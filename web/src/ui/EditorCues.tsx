@@ -1,5 +1,5 @@
 // What subtitles add to the marks editor: captions and the CC menu over the
-// picture, the cue list beside the marks, and the checks Muxscope makes of cue
+// picture, the cue list beside the marks, and the checks Vendetta makes of cue
 // marks, run before a send.
 import { useEffect, useRef } from "react";
 import { cueProblem, cueSendProblem, cueTable } from "../kit/cues";

@@ -77,7 +77,7 @@ describe("cue edits into marks", () => {
     expect(addedCue({ video, track: narration, cues: narrationCues, atMs: 0, text: "First" })!.cue).toBe(1);
   });
 
-  it("check what Muxscope checks first", () => {
+  it("check what Vendetta checks first", () => {
     const base = wire(draft());
     const spoken = [5];
     const check = (marks: Wire.Mark[], media = [blob], table: Record<string, Cue[]> = cues) => cueMarksProblem(marks, media, table, spoken);

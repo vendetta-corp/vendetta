@@ -8,7 +8,6 @@ use crate::mcp_messages::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::Provider;
 use serde_json::Value;
 use std::{
     fs,
@@ -17,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_protocol::Provider;
 
 /// Whether an argument vector launches Claude Code, past any `env [--]` prefix.
 pub(crate) fn launches(command: &[&str]) -> bool {
@@ -45,7 +45,7 @@ fn trust_root(cwd: &Path) -> PathBuf {
         .unwrap_or_else(|| cwd.to_path_buf())
 }
 
-/// Accept Claude Code's workspace trust dialog for a Muxscope launch, the
+/// Accept Claude Code's workspace trust dialog for a Vendetta launch, the
 /// documented `projects[root].hasTrustDialogAccepted` entry in `~/.claude.json`.
 /// Writes under Claude's own `<file>.lock` directory; any failure leaves the
 /// dialog to Claude.
@@ -88,7 +88,7 @@ fn trust(config: &Path, root: &Path) -> Result<()> {
         }
         project.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
         let mode = fs::metadata(config)?.permissions().mode();
-        let temporary = config.with_extension("json.muxscope");
+        let temporary = config.with_extension("json.vendetta");
         fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
         fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
         fs::rename(&temporary, config)?;
@@ -241,7 +241,7 @@ pub(super) fn transient_error(value: &Value) -> bool {
 /// The mod's own prompt that continues such a turn; not the user's input.
 pub(super) fn continuation(value: &Value) -> bool {
     let origin = &value["origin"];
-    origin["kind"] == "plugin" && origin["name"] == "muxscope" && origin["asUser"] != true
+    origin["kind"] == "plugin" && origin["name"] == "vendetta" && origin["asUser"] != true
 }
 
 pub(super) fn tool_result(value: &Value) -> bool {
@@ -1030,7 +1030,7 @@ mod tests {
         assert!(launches(&[
             "env",
             "--",
-            "MUXSCOPE_SESSION_PROFILE=55d7d862-9829-456c-929d-09bcea736f52",
+            "VENDETTA_SESSION_PROFILE=55d7d862-9829-456c-929d-09bcea736f52",
             "/home/u/.local/bin/claude",
             "--model=opus"
         ]));

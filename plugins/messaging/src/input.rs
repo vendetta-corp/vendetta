@@ -671,12 +671,12 @@ impl Router {
             let ready = checked["input_ready"]
                 .as_bool()
                 .context("Invalid agent input readiness")?;
-            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
+            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
                 checked["input_blocked_reason"].clone(),
             )
-            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             if !ready
-                && reason == muxscope_protocol::InputBlockReason::QuestionPending
+                && reason == vendetta_protocol::InputBlockReason::QuestionPending
                 && self.sync_question(index, &agent, false)?
             {
                 return done(if self.questions.contains_key(&key) {
@@ -1131,7 +1131,7 @@ impl Router {
         {
             if photo
                 .size
-                .is_some_and(|size| size > muxscope_media::MAX_IMAGE_BYTES as u64)
+                .is_some_and(|size| size > vendetta_media::MAX_IMAGE_BYTES as u64)
             {
                 return self.rejected_input(update, Refusal::TooLarge, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
             }
@@ -1198,7 +1198,7 @@ impl Router {
             } else {
                 let path = self.media.put(&image);
                 let path = self.input_preflight(update, path)?;
-                prompt = muxscope_protocol::with_photo_file(&prompt, &path);
+                prompt = vendetta_protocol::with_photo_file(&prompt, &path);
             }
         }
         if let Some(transcript) = reply_transcript {
@@ -1297,10 +1297,10 @@ impl Router {
             && receipt["rejected"] == true
         {
             self.state.topics[index].pending = None;
-            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
+            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
                 receipt["reason"].clone(),
             )
-            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,

@@ -1,4 +1,4 @@
-// Muxscope's native schedules. Failed or uncertain runs block a schedule until
+// Vendetta's native schedules. Failed or uncertain runs block a schedule until
 // the owner checks the agent and acknowledges; nothing is retried.
 import { AlertTriangle, ArrowRight, CircleHelp, FastForward, OctagonX, Pencil, Play, Plus, Repeat, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -59,11 +59,11 @@ function OutcomeLabel({ status, at }: { status: RunStatus; at?: Date }) {
 /** A file schedule goes by its id in the file; the scheduler's own id carries the folder's hash. */
 const scheduleName = (schedule: Schedule): string => schedule.file?.id ?? schedule.id;
 
-/** A schedule from a project's muxscope.toml: read-only here but for pause and run now. */
+/** A schedule from a project's vendetta.toml: read-only here but for pause and run now. */
 function FileTag() {
   return (
-    <span className="team-tag declared-mark" title="From the project’s muxscope.toml: edit the file to change it; you can pause it and run it now">
-      muxscope.toml
+    <span className="team-tag declared-mark" title="From the project’s vendetta.toml: edit the file to change it; you can pause it and run it now">
+      vendetta.toml
     </span>
   );
 }
@@ -251,7 +251,7 @@ function Detail({ id, project }: { id: string; project?: string }) {
       </header>
       {schedule.file && (
         <p className="muted small schedule-detail__file">
-          Declared in <span className="mono">{shortPath(schedule.file.folder)}/muxscope.toml</span>. Edit the file to change or remove it; here you can pause it and run it now.
+          Declared in <span className="mono">{shortPath(schedule.file.folder)}/vendetta.toml</span>. Edit the file to change or remove it; here you can pause it and run it now.
         </p>
       )}
       {schedule.recoveryNeeded && (

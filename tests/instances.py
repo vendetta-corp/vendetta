@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""`muxscope instance` against stand-ins: never sudo, the owner's units, or tailscale.
+"""`vendetta instance` against stand-ins: never sudo, the owner's units, or tailscale.
 
-People live under the test's own account: each is a real Muxscope worker that
+People live under the test's own account: each is a real Vendetta worker that
 the stand-in `systemctl` (tests/stand_in_instances.py) starts from the template
 units `instance add` writes in the test's own XDG_CONFIG_HOME, in their folder
 under the test's state directory. `tailscale` is a stand-in too. Nothing here
@@ -72,29 +72,29 @@ class Fixture:
             # Their own: units, and `instance list` never reaching the owner's worker.
             'XDG_CONFIG_HOME': str(self.xdg_config),
             'XDG_RUNTIME_DIR': str(self.runtime),
-            'MUXSCOPE_INSTANCE_ROOT': str(self.root),
-            'MUXSCOPE_INSTANCE_BIN': str(bin_dir),
+            'VENDETTA_INSTANCE_ROOT': str(self.root),
+            'VENDETTA_INSTANCE_BIN': str(bin_dir),
         }
-        self.registry = self.state / 'muxscope/instances.json'
+        self.registry = self.state / 'vendetta/instances.json'
         self.log = base / 'log.jsonl'
 
     def people(self):
-        return self.state / 'muxscope/people'
+        return self.state / 'vendetta/people'
 
     def root_of(self, name):
         return self.people() / name
 
     def links(self):
-        return self.runtime / 'muxscope/links'
+        return self.runtime / 'vendetta/links'
 
     def person_env(self, name):
-        """The environment `muxscope person NAME` gives their worker."""
+        """The environment `vendetta person NAME` gives their worker."""
         root = self.root_of(name)
         return dict(self.env, XDG_STATE_HOME=str(root / 'state'),
                     XDG_CONFIG_HOME=str(root / 'config'),
-                    XDG_RUNTIME_DIR=str(self.runtime / 'muxscope/people' / name))
+                    XDG_RUNTIME_DIR=str(self.runtime / 'vendetta/people' / name))
 
-    def muxscope(self, *args, env=None, ok=True, timeout=120):
+    def vendetta(self, *args, env=None, ok=True, timeout=120):
         result = subprocess.run(
             [str(self.binary), *args], env=env or self.env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=timeout)
@@ -105,7 +105,7 @@ class Fixture:
         return result
 
     def run(self, *args, ok=True):
-        return self.muxscope('--config', str(self.config), 'instance', *args, ok=ok)
+        return self.vendetta('--config', str(self.config), 'instance', *args, ok=ok)
 
     def commands(self):
         """The logged commands since the last call, as strings."""
@@ -132,7 +132,7 @@ class Fixture:
         return {row['name']: row for row in json.loads(self.run('list', '--json').stdout)}
 
     def stop_workers(self):
-        os.environ.update({'MUXSCOPE_INSTANCE_ROOT': str(self.root),
+        os.environ.update({'VENDETTA_INSTANCE_ROOT': str(self.root),
                            'XDG_CONFIG_HOME': str(self.xdg_config)})
         import importlib
         stand_in = importlib.reload(stand_in_instances)
@@ -161,11 +161,11 @@ def wait(condition, message, timeout=30):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/muxscope'))
+    parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/vendetta'))
     options = parser.parse_args()
     binary = Path(options.binary).resolve()
-    check((binary.parent / 'muxscope-messaging').exists(), 'build muxscope-messaging first')
-    check((binary.parent / 'muxscope-github').exists(), 'build muxscope-github first')
+    check((binary.parent / 'vendetta-messaging').exists(), 'build vendetta-messaging first')
+    check((binary.parent / 'vendetta-github').exists(), 'build vendetta-github first')
     with tempfile.TemporaryDirectory(prefix='mx-instances-', dir=HERE.parent / 'target') as base:
         cli = Path(base) / 'cli'
         cli.mkdir()
@@ -193,20 +193,20 @@ def scenario(fixture):
     check('--tailnet-host' in refused.stderr, refused.stderr)
     plan = fixture.run('add', 'ana', '--dry-run', *HOST).stdout
     check('sudo' not in plan, plan)
-    check('systemctl --user enable --now muxscope-person-schedule@ana.service '
-          'muxscope-person-notify@ana.service' in plan, plan)
-    # Muxscope never runs tailscale; without the plugin nothing serves the port.
+    check('systemctl --user enable --now vendetta-person-schedule@ana.service '
+          'vendetta-person-notify@ana.service' in plan, plan)
+    # Vendetta never runs tailscale; without the plugin nothing serves the port.
     check('tailscale' not in plan, plan)
     check(fixture.actions() == [], 'a dry run changed something')
     check(not fixture.registry.exists(), 'a dry run wrote the registry')
     check(not fixture.people().exists(), 'a dry run made a folder')
 
-    # The admin is never a person; a folder Muxscope did not make is never taken.
+    # The admin is never a person; a folder Vendetta did not make is never taken.
     refused = fixture.run('add', ADMIN, *HOST, ok=False)
     check('is you' in refused.stderr, refused.stderr)
     (fixture.people() / 'bob').mkdir(parents=True)
     refused = fixture.run('add', 'bob', *HOST, ok=False)
-    check('not a person Muxscope added' in refused.stderr, refused.stderr)
+    check('not a person Vendetta added' in refused.stderr, refused.stderr)
     shutil.rmtree(fixture.people() / 'bob')
     check(fixture.actions() == [], 'refusing ran something')
 
@@ -215,7 +215,7 @@ def scenario(fixture):
     for failing in ('daemon-reload', 'enable --now'):
         fixture.fail_at(failing)
         result = fixture.run('add', 'ana', '--port', str(port), *HOST, ok=False)
-        check('Rerun `muxscope instance add ana`' in result.stderr, result.stderr)
+        check('Rerun `vendetta instance add ana`' in result.stderr, result.stderr)
         ran = fixture.actions()
         if done:
             check(any(done[-1] in command for command in ran), f'{done[-1]} was not retried: {ran}')
@@ -239,25 +239,25 @@ def scenario(fixture):
     root = fixture.root_of('ana')
     for folder in (root, root / 'state', root / 'config', root / 'home/projects'):
         check(mode(folder) == 0o700, f'{folder} is {oct(mode(folder))}')
-    config_path = root / 'config/muxscope/config.toml'
+    config_path = root / 'config/vendetta/config.toml'
     check(mode(config_path) == 0o600, oct(mode(config_path)))
     config = config_path.read_text()
     check('name = "ana"' in config and f'admin = "{ADMIN}"' in config, config)
     check(f'listen = "127.0.0.1:{port}"' in config, config)
     check(f'public_url = "wss://test.ts.net:{port}/v1"' in config, config)
-    check('prefix = "muxscope.ana."' in config and 'runtime = "podman"' in config, config)
+    check('prefix = "vendetta.ana."' in config and 'runtime = "podman"' in config, config)
     check('pids = 1024' in config and 'max_projects = 5' in config, config)
     # Without the admin's worker, no plugin declares what people inherit.
     check('client_id' not in config, config)
     check('enabled = false' in config, 'their tmux host is not off')
     units = fixture.xdg_config / 'systemd/user'
-    for name in ('muxscope-person-schedule@.service', 'muxscope-person-notify@.service'):
+    for name in ('vendetta-person-schedule@.service', 'vendetta-person-notify@.service'):
         text = (units / name).read_text()
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
     everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy', 'master': True}
     # Without [people] master, no one has a Master, whatever their switch says.
     check('[master]\nkept = "master"\nproject = ""' in config, config)
-    shared = lambda: json.loads((root / 'state/muxscope/shared.json').read_text())
+    shared = lambda: json.loads((root / 'state/vendetta/shared.json').read_text())
     check(shared() == everything, shared())
     check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
     # Her worker serves the admin on its own socket, private.
@@ -277,18 +277,18 @@ def scenario(fixture):
 
     # Her agents run only in her container projects.
     ana = fixture.person_env('ana')
-    refused = fixture.muxscope('agent', 'create', '--cwd', str(root / 'home'), '--provider',
+    refused = fixture.vendetta('agent', 'create', '--cwd', str(root / 'home'), '--provider',
                                'claude', env=ana, ok=False)
     check('contained' in refused.stderr, refused.stderr)
-    refused = fixture.muxscope('person', 'ana', 'machine', 'image', 'build', ok=False)
+    refused = fixture.vendetta('person', 'ana', 'machine', 'image', 'build', ok=False)
     check('image_unavailable' in refused.stderr, refused.stderr)
-    refused = fixture.muxscope('person', 'nobody', 'notify', 'status', ok=False)
-    check('not a person Muxscope added' in refused.stderr, refused.stderr)
+    refused = fixture.vendetta('person', 'nobody', 'notify', 'status', ok=False)
+    check('not a person Vendetta added' in refused.stderr, refused.stderr)
     # Her pairing code comes from the plugin serving her apps, run as her; her
-    # plugins' commands register in her own Muxscope.
-    paired = json.loads(fixture.muxscope('person', 'ana', 'pair', '--json').stdout)
-    check(paired['qr'].startswith('muxscope://pair?'), paired)
-    devices = json.loads(fixture.muxscope('person', 'ana', 'messaging', 'app', 'devices').stdout)
+    # plugins' commands register in her own Vendetta.
+    paired = json.loads(fixture.vendetta('person', 'ana', 'pair', '--json').stdout)
+    check(paired['qr'].startswith('vendetta://pair?'), paired)
+    devices = json.loads(fixture.vendetta('person', 'ana', 'messaging', 'app', 'devices').stdout)
     check(isinstance(devices, (list, dict)), devices)
 
     # A finished add only shows a new pairing code.
@@ -298,9 +298,9 @@ def scenario(fixture):
     # Update: what she takes changes; her worker restarts and her machines move.
     result = fixture.run('update', 'ana', '--git', 'own', '--services', 'own')
     ran = fixture.actions()
-    check('systemctl --user restart muxscope-person-schedule@ana.service '
-          'muxscope-person-notify@ana.service' in ran, ran)
-    check('$ muxscope person ana machine image refresh' in result.stdout, result.stdout)
+    check('systemctl --user restart vendetta-person-schedule@ana.service '
+          'vendetta-person-notify@ana.service' in ran, ran)
+    check('$ vendetta person ana machine image refresh' in result.stdout, result.stdout)
     check('No machines' in result.stdout, result.stdout)
     check(shared() == {**everything, 'git': 'own', 'services': 'own'}, shared())
     check('their own: git-proxy, services' in fixture.run('list').stdout, fixture.run('list').stdout)
@@ -311,7 +311,7 @@ def scenario(fixture):
     check(master['state']['status'] == 'off' and master['actions'] == ['share'], master)
     fixture.run('update', 'ana', '--master', 'on')
     check(shared()['master'] is True, shared())
-    # A table the admin added by hand stays; what Muxscope owns comes back.
+    # A table the admin added by hand stays; what Vendetta owns comes back.
     config_path.write_text(config_path.read_text().replace('pids = 1024', 'pids = 9')
                            + '\n[plugins.ntfy]\nenabled = false\nurl = "https://ntfy.sh/t"\n')
     fixture.run('update', 'ana')
@@ -333,7 +333,7 @@ def scenario(fixture):
     check(not any(c.startswith('tailscale') for c in ran), ran)
     check(any(c.startswith('systemctl --user disable --now') for c in ran), ran)
     check(not root.exists(), 'folder left behind')
-    check(not (fixture.runtime / 'muxscope/people/ana').exists(), 'runtime left behind')
+    check(not (fixture.runtime / 'vendetta/people/ana').exists(), 'runtime left behind')
     check(not (fixture.links() / 'ana').exists(), 'link sockets left behind')
     check(fixture.entry('ana') is None, 'registry entry left behind')
     check(fixture.listed() == {}, fixture.listed())
@@ -343,7 +343,7 @@ def scenario(fixture):
     fixture.actions()
     fixture.run('remove', 'cat', '--keep-state', '--confirm', 'cat')
     kept = fixture.people() / '.removed' / f'cat-{datetime.date.today():%Y%m%d}'
-    check((kept / 'config/muxscope/config.toml').is_file(), 'state not kept')
+    check((kept / 'config/vendetta/config.toml').is_file(), 'state not kept')
     check(not fixture.root_of('cat').exists(), 'folder left in place')
     # A kept folder is never in the way of a new person of that name.
     fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair', *HOST)
@@ -366,7 +366,7 @@ def wait_job(control, job, timeout=90):
 
 
 def job_processes(name):
-    """Muxscope processes running `instance add ... NAME` for a job."""
+    """Vendetta processes running `instance add ... NAME` for a job."""
     found = []
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
@@ -420,11 +420,11 @@ def worker_scenario(fixture):
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
         check(ended['result']['web_url'] == f'https://test.ts.net:{port}/', ended)
-        their_config = (fixture.root_of('ana') / 'config/muxscope/config.toml').read_text()
+        their_config = (fixture.root_of('ana') / 'config/vendetta/config.toml').read_text()
         check('client_id = "Ov23liFixture"' in their_config, their_config)
         # Done brings her first code: her worker linked first.
         first = ended['result']['pairing']
-        check(first and len(first['code']) >= 16 and first['qr'].startswith('muxscope://pair?'), ended)
+        check(first and len(first['code']) >= 16 and first['qr'].startswith('vendetta://pair?'), ended)
         refused = admin.call('instance_add', {'name': 'ana'}, error=True)
         check(refused.startswith('exists'), refused)
 
@@ -448,8 +448,8 @@ def worker_scenario(fixture):
 
         # A pairing code made by her worker, as her, never by the admin's.
         paired = admin.call('instance_pair', {'name': 'ana'})
-        check(len(paired['code']) >= 16 and paired['qr'].startswith('muxscope://pair?'), paired)
-        devices = fixture.root_of('ana') / 'state/muxscope/notifications/app-devices.json'
+        check(len(paired['code']) >= 16 and paired['qr'].startswith('vendetta://pair?'), paired)
+        devices = fixture.root_of('ana') / 'state/vendetta/notifications/app-devices.json'
         check(json.loads(devices.read_text()).get('pairing'), 'no pairing in her own state')
         refused = ana.call('instance_pair', {'name': ADMIN}, error=True)
         check(refused.startswith('admin_only'), refused)
@@ -463,13 +463,13 @@ def worker_scenario(fixture):
         check(ended['state'] == 'done' and ended['target'] == 'ana', ended)
         # The switch is the worker's People page, as the apps draw it.
         given = next(c for c in admin.call('ui_contributions')['contributions']
-                     if c['plugin'] == 'muxscope' and c['slot'] == 'people')
+                     if c['plugin'] == 'vendetta' and c['slot'] == 'people')
         check(given['inline'] is True and given['on'] == {'page': 'people'}, given)
-        page = admin.call('ui_page', {'plugin': 'muxscope', 'page': 'people-ana'})
+        page = admin.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})
         rows = page['nodes']
         check(rows['cap:services']['value'] is True and rows['cap:services']['kind'] == 'toggle_row', rows)
         check('not deleted' in rows['cap:master'].get('confirm_off', ''), rows['cap:master'])
-        check(admin.call('ui_call', {'plugin': 'muxscope', 'page': 'people-ana', 'node': 'cap:services'}) == {},
+        check(admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana', 'node': 'cap:services'}) == {},
               'the switch did not start')
         titled = lambda: next((j for j in admin.call('jobs')['jobs']
                                if j.get('title') == 'Turning Services off for Ana B'), None)
@@ -477,19 +477,19 @@ def worker_scenario(fixture):
         job = titled()
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
-        wait(lambda: admin.call('ui_page', {'plugin': 'muxscope', 'page': 'people-ana'})['nodes']
+        wait(lambda: admin.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})['nodes']
              ['cap:services']['value'] is False, 'the page never showed the switch off')
-        check('ui_unknown' in admin.call('ui_call', {'plugin': 'muxscope', 'page': 'people-ana',
+        check('ui_unknown' in admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana',
                                                      'node': 'takes'}, error=True), 'a caption acted')
-        modes = json.loads((fixture.root_of('ana') / 'state/muxscope/shared.json').read_text())
+        modes = json.loads((fixture.root_of('ana') / 'state/vendetta/shared.json').read_text())
         check(modes['services'] == 'own', modes)
         fixture.actions()
 
-        # The admin's machine commands in her Muxscope, through his worker.
+        # The admin's machine commands in her Vendetta, through his worker.
         wait(lambda: admin.call('instances')['instances'][0]['link'] == 'linked', 'not relinked')
-        listed = fixture.muxscope('machine', 'project', 'list', '--instance', 'ana')
+        listed = fixture.vendetta('machine', 'project', 'list', '--instance', 'ana')
         check(json.loads(listed.stdout) == {'projects': []}, listed.stdout)
-        refused = fixture.muxscope('machine', 'project', 'list', '--instance', ADMIN,
+        refused = fixture.vendetta('machine', 'project', 'list', '--instance', ADMIN,
                                    env=fixture.person_env('ana'), ok=False)
         check('admin_only' in refused.stderr or 'contained' in refused.stderr, refused.stderr)
 
@@ -511,7 +511,7 @@ def worker_scenario(fixture):
              'the admin still serves a removed person')
 
         # A job's process ends with its worker.
-        (base / 'hang').write_text('enable --now muxscope-person-schedule@zed')
+        (base / 'hang').write_text('enable --now vendetta-person-schedule@zed')
         job = admin.call('instance_add', {'name': 'zed', 'port': free_port()})['job']
         wait(lambda: next(j for j in admin.call('jobs')['jobs'] if j['id'] == job['id'])['step']
              == 'worker', 'the job never reached worker', timeout=60)

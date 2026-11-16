@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// A new chat: mostly one big composer, its project and whether it is
@@ -389,7 +389,7 @@ struct NewChatScreen: View {
                     missed = (topic, reply.prompt_error ?? "it did not take input in time")
                 }
             }
-            // Muxscope answered: what it was given it no longer needs held.
+            // Vendetta answered: what it was given it no longer needs held.
             if ok || replied {
                 model.cancelUploads(files.compactMap(\.upload))
                 if missed == nil { files.forEach { Staging.remove($0.file) } }

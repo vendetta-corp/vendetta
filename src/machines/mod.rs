@@ -26,20 +26,20 @@ pub use runtime::Kind;
 
 /// Inside a machine, the worker's environment says so: only there does a
 /// reporter exec'd from outside get the owner's rights.
-pub const INSIDE_ENV: &str = "MUXSCOPE_MACHINE";
+pub const INSIDE_ENV: &str = "VENDETTA_MACHINE";
 /// What an attach pane's in-machine tmux client carries, so stale ones are reaped.
-pub const ATTACH_ENV: &str = "MUXSCOPE_ATTACH";
+pub const ATTACH_ENV: &str = "VENDETTA_ATTACH";
 /// The in-machine tmux server.
-pub const TMUX_NAME: &str = "muxscope";
+pub const TMUX_NAME: &str = "vendetta";
 /// The image's user and its home, which the volumes mount under.
 pub const HOME: &str = "/home/agent";
 /// Where Claude reads its managed `CLAUDE.md`: `[machines] instructions`,
 /// mounted read-only, so no agent changes it.
 pub const INSTRUCTIONS_MOUNT: &str = "/etc/claude-code";
-pub const LABEL_MACHINE: &str = "dev.muxscope.machine";
-pub const LABEL_INSTANCE: &str = "dev.muxscope.instance";
+pub const LABEL_MACHINE: &str = "dev.vendetta.machine";
+pub const LABEL_INSTANCE: &str = "dev.vendetta.instance";
 /// A person's machines also carry their name.
-pub const LABEL_PERSON: &str = "dev.muxscope.person";
+pub const LABEL_PERSON: &str = "dev.vendetta.person";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -93,13 +93,13 @@ impl Default for Settings {
         Self {
             runtime: Kind::Docker,
             runtime_path: None,
-            image: "muxscope-machine".into(),
-            registry: "git.example.com/gngeorgiev/muxscope-machine".into(),
+            image: "vendetta-machine".into(),
+            registry: "registry.example.com/gngeorgiev/vendetta-machine".into(),
             memory: "2g".into(),
             cpus: None,
             pids: None,
             max_projects: None,
-            prefix: "muxscope-".into(),
+            prefix: "vendetta-".into(),
             claude_proxy: ProxyMode::Socket,
             checkouts: "~/projects".into(),
             instructions: String::new(),
@@ -209,12 +209,12 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
     }
     for (name, project) in &settings.projects {
         ensure!(
-            muxscope_protocol::valid_machine_name(name),
+            vendetta_protocol::valid_machine_name(name),
             "{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
         );
         ensure!(
             !RESERVED.contains(&name.as_str()),
-            "{name}: that name is one of Muxscope's own files there"
+            "{name}: that name is one of Vendetta's own files there"
         );
         // A person's Master runs in its own machine; the admin's on the host.
         ensure!(
@@ -244,7 +244,7 @@ pub struct Machine {
     pub inbox: PathBuf,
     pub directory: PathBuf,
     pub memory: String,
-    /// The Claude proxy target's folder, mounted at /run/muxscope-claude;
+    /// The Claude proxy target's folder, mounted at /run/vendetta-claude;
     /// none for a person with their own Claude and git.
     pub claude_dir: Option<PathBuf>,
     /// A person's own Claude login, inside the machine.
@@ -255,7 +255,7 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// Its volumes: Claude's config, Muxscope's state, and installed tools.
+    /// Its volumes: Claude's config, Vendetta's state, and installed tools.
     pub fn volumes(&self) -> [&String; 3] {
         [&self.claude_volume, &self.state_volume, &self.tools_volume]
     }
@@ -363,7 +363,7 @@ pub fn instance(state: &Path) -> String {
 /// the container's, and whatever runs in it on the host (an agent's hooks, a
 /// shell prompt's git) runs what the container put there.
 pub fn refuse_clone(cwd: &str) -> Result<()> {
-    let machines = muxscope_protocol::state_directory().join("machines");
+    let machines = vendetta_protocol::state_directory().join("machines");
     let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let cwd = Path::new(cwd);
     ensure!(
@@ -378,7 +378,7 @@ pub fn refuse_clone(cwd: &str) -> Result<()> {
 /// without a restart.
 pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
     let mut settings = crate::config::Config::load(config)?.machines;
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     settings.projects = projects::as_settings(&projects::read(&state)?);
     Ok(settings)
 }
@@ -399,14 +399,14 @@ mod tests {
         let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
         assert_eq!(good.runtime, Kind::Podman);
         validate(&good, "master").unwrap();
-        for registry in ["", "127.0.0.1:5055/muxscope-machine", "git.example.dev/o/m"] {
+        for registry in ["", "127.0.0.1:5055/vendetta-machine", "git.example.dev/o/m"] {
             validate(&settings(&format!("registry = \"{registry}\"")), "master").unwrap();
         }
         for bad in [
-            "prefix = \"Muxscope-\"",
-            "image = \"muxscope-machine:1\"",
+            "prefix = \"Vendetta-\"",
+            "image = \"vendetta-machine:1\"",
             "registry = \"git.example.dev/o/m:latest\"",
-            "registry = \"muxscope-machine\"",
+            "registry = \"vendetta-machine\"",
             "registry = \"host:/m\"",
             "memory = \"lots\"",
             "memory = \"64m\"",
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn nothing_on_the_host_runs_in_a_machines_folder() {
-        let state = muxscope_protocol::state_directory();
+        let state = vendetta_protocol::state_directory();
         let clone = state.join("machines/g/g");
         assert!(refuse_clone(clone.to_str().unwrap()).is_err());
         assert!(refuse_clone(state.join("machines/g/g/../g/src").to_str().unwrap()).is_err());
@@ -505,9 +505,9 @@ mod tests {
             },
         );
         let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();
-        assert_eq!(machine.container, "muxscope-groceries");
-        assert_eq!(machine.claude_volume, "muxscope-groceries-claude");
-        assert_eq!(machine.state_volume, "muxscope-groceries-state");
+        assert_eq!(machine.container, "vendetta-groceries");
+        assert_eq!(machine.claude_volume, "vendetta-groceries-claude");
+        assert_eq!(machine.state_volume, "vendetta-groceries-state");
         assert_eq!(
             machine.clone,
             Path::new("/state/machines/groceries/groceries")

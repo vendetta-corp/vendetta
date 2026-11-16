@@ -39,7 +39,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
     ...((entry.conversationKey || chat) && !master
       ? [
           { label: entry.kept ? "Don’t keep" : "Keep", icon: entry.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping || !!deleting, onSelect: keep },
-          // Ephemeral and kept exclude each other: Muxscope clears the other.
+          // Ephemeral and kept exclude each other: Vendetta clears the other.
           { label: entry.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: entry.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling || !!deleting, onSelect: () => void store.ephemeralAgent(chat ? { topic: chat } : { conversationKey: entry.conversationKey, title: entry.title }, !entry.ephemeral) },
         ]
       : []),
@@ -145,7 +145,7 @@ export function HistoryList({ query, onResume, onConfirm }: { query: string; onR
   if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} label="Loading history" />;
   return (
     <div className="list" aria-busy={loading}>
-      {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Muxscope sees them."}</Empty>}
+      {!entries.length && <Empty title={query ? "No matches" : "No history yet"}>{query ? `Nothing in history matches "${query}".` : "Conversations appear here once Vendetta sees them."}</Empty>}
       {live.length > 0 && <div className="list__label">Live</div>}
       {live.map((e) => (
         <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />

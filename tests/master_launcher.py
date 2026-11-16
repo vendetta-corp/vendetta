@@ -25,13 +25,13 @@ hook_loader.exec_module(autostart)
 
 class AutostartCoalescing(unittest.TestCase):
     def test_overlapping_hook_does_not_launch_or_report_tmux_error(self):
-        with tempfile.TemporaryDirectory(prefix='muxscope-autostart-') as temporary:
+        with tempfile.TemporaryDirectory(prefix='vendetta-autostart-') as temporary:
             home = Path(temporary)
-            profile = home / '.omp/profiles/muxscope-master/agent'
+            profile = home / '.omp/profiles/vendetta-master/agent'
             profile.mkdir(parents=True)
             socket = str(home / 'owned.sock')
-            (home / 'config/muxscope').mkdir(parents=True)
-            (home / 'config/muxscope/config.toml').write_text(
+            (home / 'config/vendetta').mkdir(parents=True)
+            (home / 'config/vendetta/config.toml').write_text(
                 f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
             with (profile / 'master-start.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -44,7 +44,7 @@ class AutostartCoalescing(unittest.TestCase):
 
 class MasterSelection(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='muxscope-master-selection-')
+        self.tmp = tempfile.TemporaryDirectory(prefix='vendetta-master-selection-')
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.agent = self.base / 'agent'
@@ -65,7 +65,7 @@ class MasterSelection(unittest.TestCase):
 
     def topic(self, identity, deleted=False):
         parts = ['omp', identity]
-        return {'provider': 'omp', 'conversation_key': 'muxscope:conversation:v1/' +
+        return {'provider': 'omp', 'conversation_key': 'vendetta:conversation:v1/' +
                 '/'.join(f'{len(part.encode())}:{part}' for part in parts),
                 'deleted': deleted, 'superseded': False}
 

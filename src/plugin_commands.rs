@@ -1,4 +1,4 @@
-//! `muxscope NAME ...` for the commands plugins register: each enabled
+//! `vendetta NAME ...` for the commands plugins register: each enabled
 //! plugin's manifest names them, resolved from the config on disk, so they
 //! work while the worker is stopped. Built-in commands always win; a name two
 //! plugins claim, or a built-in's, registers nothing and is reported.
@@ -18,11 +18,11 @@ pub struct Declared {
     pub args: Vec<String>,
 }
 
-/// A command Muxscope's own plugins register, in its manifest: the name, its
+/// A command Vendetta's own plugins register, in its manifest: the name, its
 /// one-line description, and the fixed arguments after the plugin's argv.
 pub(crate) type Shipped = (&'static str, &'static str, &'static [&'static str]);
 
-/// A command `muxscope` runs for a plugin.
+/// A command `vendetta` runs for a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Registered {
     pub name: String,
@@ -97,7 +97,7 @@ pub(crate) fn resolve(config: &Config, builtins: &[String]) -> Result<Commands> 
         let plugins: Vec<&str> = claims.iter().map(|(plugin, ..)| plugin.as_str()).collect();
         if builtins.contains(&name) {
             commands.refused.push(format!(
-                "plugins.{}: command {name} is built into muxscope; it is not registered",
+                "plugins.{}: command {name} is built into vendetta; it is not registered",
                 plugins.join(", plugins.")
             ));
             continue;
@@ -122,7 +122,7 @@ pub(crate) fn resolve(config: &Config, builtins: &[String]) -> Result<Commands> 
 }
 
 /// Each plugin command that clashes and is not registered, as a warning on
-/// stderr: from `muxscope config check`, and the worker as it loads plugins.
+/// stderr: from `vendetta config check`, and the worker as it loads plugins.
 pub(crate) fn report(config: &Config) {
     match resolve(config, &crate::builtin_commands()) {
         Ok(commands) => {
@@ -146,7 +146,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
 }
 
 /// Runs `command` in place of this process: its argv, then the global
-/// options `muxscope` was given, then the rest of the arguments. The same
+/// options `vendetta` was given, then the rest of the arguments. The same
 /// terminal, stdin, stdout, and stderr; its exit code is the command's.
 pub(crate) fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
@@ -159,7 +159,7 @@ pub(crate) fn exec(command: &Registered, globals: &[String], rest: &[String]) ->
         .args(globals)
         .args(rest)
         .exec();
-    Err(error).with_context(|| format!("Run {} for muxscope {}", program, command.name))
+    Err(error).with_context(|| format!("Run {} for vendetta {}", program, command.name))
 }
 
 #[cfg(test)]
@@ -188,14 +188,14 @@ mod tests {
         assert_eq!(names(&none), ["tui"]);
         let tui = none.find("tui").unwrap();
         assert_eq!(tui.plugin, "tui");
-        assert!(tui.argv[0].ends_with("/muxscope-tui"), "{:?}", tui.argv);
+        assert!(tui.argv[0].ends_with("/vendetta-tui"), "{:?}", tui.argv);
         let both = resolve(&config("[plugins.messaging]\n"), &builtins()).unwrap();
         assert_eq!(names(&both), ["messaging", "tui"]);
-        assert!(both.find("messaging").unwrap().argv[0].ends_with("/muxscope-messaging"));
+        assert!(both.find("messaging").unwrap().argv[0].ends_with("/vendetta-messaging"));
         let diff = resolve(&config("[plugins.diff]\n"), &builtins()).unwrap();
         let command = diff.find("diff").unwrap();
         assert!(
-            command.argv[0].ends_with("/muxscope-diff"),
+            command.argv[0].ends_with("/vendetta-diff"),
             "{:?}",
             command.argv
         );
@@ -240,7 +240,7 @@ mod tests {
         .unwrap();
         assert_eq!(names(&commands), ["own", "tui"]);
         assert_eq!(commands.refused.len(), 2, "{:?}", commands.refused);
-        assert!(commands.refused[0].contains("agent is built into muxscope"));
+        assert!(commands.refused[0].contains("agent is built into vendetta"));
         assert!(commands.refused[1].contains("plugins.a and plugins.b"));
     }
 
@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn commands_are_checked_as_the_config_loads() {
         let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml"));
-        // Muxscope's own plugins declare theirs; a config cannot.
+        // Vendetta's own plugins declare theirs; a config cannot.
         assert!(
             parse("[plugins.messaging]\n[[plugins.messaging.commands]]\nname = 'm'\ndescription = 'x'\n")
                 .is_err()

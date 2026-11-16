@@ -1,7 +1,7 @@
 //! What keys, pastes, and mouse events do in the tree, and the actions they start.
 
 use super::*;
-use muxscope_protocol::rpc::teams::{AssignAgents, KeepAgents, MuteAgents, ReleaseAgents};
+use vendetta_protocol::rpc::teams::{AssignAgents, KeepAgents, MuteAgents, ReleaseAgents};
 
 /// What the loop does after an event.
 pub(super) enum Flow {
@@ -1074,7 +1074,7 @@ impl App {
             let Some(current) = self.selected_history() else {
                 return;
             };
-            let project = |entry: &muxscope_protocol::history::Entry| {
+            let project = |entry: &vendetta_protocol::history::Entry| {
                 self.panes
                     .iter()
                     .find(|p| entry.matches_pane(p))
@@ -1161,7 +1161,7 @@ impl App {
         }
         let mut targets: Vec<StopTarget> = Vec::new();
         let machines = self.teams.machines.clone();
-        let mut add = |agent: &muxscope_protocol::agent::Agent, project: &str| {
+        let mut add = |agent: &vendetta_protocol::agent::Agent, project: &str| {
             if targets.iter().any(|t| t.pid == agent.pid) {
                 return;
             }
@@ -1170,7 +1170,7 @@ impl App {
                 .map(|machine| machine.process_key.clone());
             let start = match &process_key {
                 Some(_) => String::new(),
-                None => muxscope_ui_common::process::process_start(agent.pid),
+                None => vendetta_ui_common::process::process_start(agent.pid),
             };
             if start.is_empty() && process_key.is_none() {
                 return;
@@ -1256,7 +1256,7 @@ impl App {
                 .and_then(|project| self.row_file(&self.rows[project]));
             match file {
                 Some(file) => crate::project_file_ui::decide(file, None, &self.icons),
-                None => Err("This project has no muxscope.toml.".into()),
+                None => Err("This project has no vendetta.toml.".into()),
             }
         };
         match decided {
@@ -1285,7 +1285,7 @@ impl App {
                     self.config.keys.label(Action::Trust)
                 ),
                 "untrusted" => format!(
-                    "Its project's muxscope.toml waits for your trust: {} trusts it.",
+                    "Its project's vendetta.toml waits for your trust: {} trusts it.",
                     self.config.keys.label(Action::Trust)
                 ),
                 _ => format!(
@@ -1454,7 +1454,7 @@ impl App {
                 .and_then(|row| self.placeholder(row))
         {
             self.error = format!(
-                "{} is not running; take it out of {}/muxscope.toml, or stop trusting the file, to stop it running.",
+                "{} is not running; take it out of {}/vendetta.toml, or stop trusting the file, to stop it running.",
                 agent.shown_name(),
                 file.folder.trim_end_matches('/')
             );
@@ -1639,7 +1639,7 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
                     .and_then(|agent| agent["id"].as_str().map(str::to_owned));
                 let Some(id) = id.filter(|_| {
                     target.process_key.is_some()
-                        || muxscope_ui_common::process::process_start(target.pid) == target.start
+                        || vendetta_ui_common::process::process_start(target.pid) == target.start
                 }) else {
                     skipped.push(name);
                     continue;

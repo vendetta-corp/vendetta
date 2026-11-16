@@ -23,7 +23,7 @@ impl Connection {
     }
 }
 
-/// Where `muxscope-hud-kitty start` leaves the desktop it resolved for the panel.
+/// Where `vendetta-hud-kitty start` leaves the desktop it resolved for the panel.
 pub fn record_path(socket: &Path) -> Result<PathBuf> {
     runtime_file(socket, "desktop.json")
 }
@@ -71,4 +71,4 @@ pub fn check() -> Result<Connection> {
     Ok(connection)
 }
 
-pub use muxscope_protocol::process::descendant;
+pub use vendetta_protocol::process::descendant;

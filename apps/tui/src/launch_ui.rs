@@ -7,12 +7,12 @@ use crate::{
     keys::{Action, Keys},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use muxscope_protocol::Provider;
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
+use vendetta_protocol::Provider;
 
 // Gemini and Aider remain discoverable, but have no shared launch policy.
-use muxscope_protocol::{LAUNCHABLE as PROVIDERS, Profile};
+use vendetta_protocol::{LAUNCHABLE as PROVIDERS, Profile};
 
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
@@ -690,7 +690,7 @@ impl Dialog {
             .map_or("Existing environment", |profile| profile.name.as_str());
         let terminal_project = format!(
             "{} · new terminal window",
-            muxscope_protocol::agent::project(&self.cwd)
+            vendetta_protocol::agent::project(&self.cwd)
         );
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s machine", shared.project, shared.by)

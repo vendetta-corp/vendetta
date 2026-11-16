@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 // A plugin's page (docs/dev/plugin-ui.md), drawn with the app's own pieces:

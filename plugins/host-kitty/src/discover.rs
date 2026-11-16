@@ -10,7 +10,7 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
         if pid == ancestor {
             return true;
         }
-        match muxscope_protocol::process::info(pid).map(|(parent, _)| parent) {
+        match vendetta_protocol::process::info(pid).map(|(parent, _)| parent) {
             Some(parent) if parent > 0 && parent != pid => pid = parent,
             _ => return false,
         }
@@ -22,14 +22,14 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
 pub fn at(socket: &str) -> Option<Instance> {
     let socket = socket.strip_prefix("unix:").unwrap_or(socket);
     let stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
-    let (pid, _) = muxscope_protocol::process::peer(&stream).ok()?;
+    let (pid, _) = vendetta_protocol::process::peer(&stream).ok()?;
     Some(Instance {
         socket: socket.to_owned(),
         pid,
     })
 }
 
-/// Every Kitty of this user with a listening socket. The panels Muxscope's own
+/// Every Kitty of this user with a listening socket. The panels Vendetta's own
 /// plugins draw are Kitty processes too, with private sockets, and are no hosts.
 #[cfg(target_os = "linux")]
 pub fn instances() -> Vec<Instance> {
@@ -138,7 +138,7 @@ mod tests {
     fn a_process_descends_from_itself_and_its_parents() {
         let own = std::process::id();
         assert!(descendant(own, own));
-        let parent = muxscope_protocol::process::info(own).unwrap().0;
+        let parent = vendetta_protocol::process::info(own).unwrap().0;
         assert!(descendant(own, parent));
         assert!(!descendant(parent, own));
     }

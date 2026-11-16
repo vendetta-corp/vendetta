@@ -40,11 +40,11 @@ parking_lot = "0.12"
 tempfile = "3"
 
 [package]
-name = "muxscope"
+name = "vendetta"
 version = "0.1.0"
 edition = "2024"
-description = "The Muxscope worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, Gemini, and Aider status"
-repository = "https://git.example.com/gngeorgiev/muxscope"
+description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, Gemini, and Aider status"
+repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -54,12 +54,12 @@ chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true
 libc.workspace = true
-muxscope-host = { path = "crates/host" }
-muxscope-media = { path = "crates/media" }
-muxscope-kit = { path = "crates/kit" }
-muxscope-protocol = { path = "crates/protocol" }
-muxscope-schedule = { path = "crates/schedule" }
-muxscope-ui-common = { path = "crates/ui-common" }
+vendetta-host = { path = "crates/host" }
+vendetta-media = { path = "crates/media" }
+vendetta-kit = { path = "crates/kit" }
+vendetta-protocol = { path = "crates/protocol" }
+vendetta-schedule = { path = "crates/schedule" }
+vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 regex.workspace = true
 serde.workspace = true
@@ -69,7 +69,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
-muxscope-tmux = { path = "crates/tmux" }
+vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true
 
 [profile.release]

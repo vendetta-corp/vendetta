@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// An agent's page as a viewer opens it: the content of one blob, under a title.
 struct PageRef: Hashable, Identifiable {
@@ -31,8 +31,8 @@ struct PageRef: Hashable, Identifiable {
     }
 }
 
-/// The native side of the page API a page's script calls: `muxscope.send`
-/// sends to the chat's agent as the owner, and `muxscope.state` loads and
+/// The native side of the page API a page's script calls: `vendetta.send`
+/// sends to the chat's agent as the owner, and `vendetta.state` loads and
 /// saves the page's value on the server. Each call carries an ID its answer
 /// settles. A page may send only shortly after the owner's own tap or key
 /// press on it, which the web view reports from a script the page cannot reach.
@@ -80,7 +80,7 @@ final class PageBridge {
     }
 
     /// Handles one message a page posted, as `WKScriptMessage.body` has it:
-    /// `{muxscope: "send"|"load"|"save", id, …}`, or the older `{reply: text}`.
+    /// `{vendetta: "send"|"load"|"save", id, …}`, or the older `{reply: text}`.
     /// Returns the answer, or nil for a message that takes none.
     func receive(_ body: Any, now: Date = Date()) async -> Answer? {
         guard let body = body as? [String: Any] else { return nil }
@@ -91,7 +91,7 @@ final class PageBridge {
             }
             return nil
         }
-        guard let kind = body["muxscope"] as? String, let id = body["id"] as? String else { return nil }
+        guard let kind = body["vendetta"] as? String, let id = body["id"] as? String else { return nil }
         switch kind {
         case "send":
             switch await send(body["text"] as? String ?? "", now: now) {
@@ -102,7 +102,7 @@ final class PageBridge {
             return answer(id, await model?.pageRequest(.load(blob: page.blob)), value: true)
         case "save":
             guard let text = body["value"] as? String, let value = try? JSON.parse(text) else {
-                return Answer(id: id, ok: false, message: "muxscope.state.save takes a JSON value")
+                return Answer(id: id, ok: false, message: "vendetta.state.save takes a JSON value")
             }
             guard text.utf8.count <= PageAction.maxState else {
                 return Answer(id: id, ok: false, message: "A page saves at most 256 KiB")
@@ -121,7 +121,7 @@ final class PageBridge {
         case .failed(let message): return Answer(id: id, ok: false, message: message)
         case .uncertain(let message):
             return Answer(id: id, ok: false, message: "\(message) It may or may not have been saved.")
-        case nil: return Answer(id: id, ok: false, message: "Muxscope is not available")
+        case nil: return Answer(id: id, ok: false, message: "Vendetta is not available")
         }
     }
 
@@ -129,12 +129,12 @@ final class PageBridge {
 
     private func send(_ text: String, now: Date) async -> Sent {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .failure("muxscope.send needs text") }
+        guard !trimmed.isEmpty else { return .failure("vendetta.send needs text") }
         guard trimmed.count <= Self.maxText else { return .failure("A page sends at most 16,000 characters") }
         guard let lastGesture, now >= lastGesture, now.timeIntervalSince(lastGesture) <= Self.gestureWindow else {
             return .failure("A page sends only right after you tap or type on it")
         }
-        guard let model else { return .failure("Muxscope is not available") }
+        guard let model else { return .failure("Vendetta is not available") }
         let title = documentTitle().flatMap { $0.isEmpty ? nil : $0 } ?? page.title
         let outcome = await model.send(text: trimmed, topic: topic, page: page, title: title) { [weak self] client in
             self?.onSent?(client)

@@ -14,12 +14,12 @@ const MAX_SHOWN = 4;
 // Where Claude lists a subagent that the session still waits on.
 const WORKING = new Set(['pending', 'running', 'waiting']);
 const RESERVED = new Set(['tool', 'tool_use_id', 'agentId', 'consent', 'requestMeta']);
-const INTERRUPTED = 'The owner interrupted this turn from Muxscope.';
-// The owner's answer to a permission dialog from Muxscope. An approved call
+const INTERRUPTED = 'The owner interrupted this turn from Vendetta.';
+// The owner's answer to a permission dialog from Vendetta. An approved call
 // ends unrun, so it never runs beside the dialog's own; the same call, made
 // again, runs once.
-const APPROVED = 'The owner approved this call from Muxscope, but it has not run yet. Make exactly the same call again, unchanged, to run it.';
-const DECLINED = 'The owner declined this call from Muxscope.';
+const APPROVED = 'The owner approved this call from Vendetta, but it has not run yet. Make exactly the same call again, unchanged, to run it.';
+const DECLINED = 'The owner declined this call from Vendetta.';
 // How long an approved call waits to be made again.
 const APPROVAL_MS = 120000;
 // Tools whose dialog only a person in the terminal settles: a hook's allow
@@ -44,7 +44,7 @@ const clip = (text, limit) => {
 };
 
 /** What a permission dialog shows of its call in full, for the owner
- * deciding from Muxscope: the command, or an edit's text and its
+ * deciding from Vendetta: the command, or an edit's text and its
  * replacement, a write's content, with their lines, each clipped. */
 export function approvalText(e) {
   const full = {};
@@ -59,7 +59,7 @@ export function approvalText(e) {
 }
 
 /** What a call shows of its input: each string field's first line, which
- * Muxscope's tool line picks from; the rest never leaves the session. */
+ * Vendetta's tool line picks from; the rest never leaves the session. */
 export function shownInput(e) {
   const input = {};
   for (const [key, value] of Object.entries(e)) {
@@ -137,13 +137,13 @@ export function skillsReminder(known, now) {
 const heldPrompt = prompt => /^[a-f0-9]{32}$/.test(prompt?.id ?? '') && typeof prompt.text === 'string';
 
 /** What the band above the prompt shows of the held prompts, from the moment
- * Muxscope accepted each until it joins the turn or Claude's own queue: each
+ * Vendetta accepted each until it joins the turn or Claude's own queue: each
  * one as a bounded paragraph, and what happens next; null with none. */
 export function heldBand(held) {
   const prompts = (Array.isArray(held) ? held : [])
     .filter(prompt => heldPrompt(prompt) && prompt.text.trim()).map(({ text }) => clip(text, SHOWN_HELD));
   if (!prompts.length) return null;
-  return { prompts, hint: `Sent from Muxscope · Claude reads ${prompts.length === 1 ? 'it' : 'them'} after its current step` };
+  return { prompts, hint: `Sent from Vendetta · Claude reads ${prompts.length === 1 ? 'it' : 'them'} after its current step` };
 }
 
 /** The native command list as the helper takes it: bounded, and only names a
@@ -177,7 +177,7 @@ export class NativeBridge {
     this.state = 'unknown';
     this.tools = new Map();
     this.asks = new Map();
-    // A call the owner approved from Muxscope, awaiting being made again.
+    // A call the owner approved from Vendetta, awaiting being made again.
     this.approved = null;
     // Subagents Claude lists as working, and their calls in flight.
     this.working = new Set();
@@ -226,8 +226,8 @@ export class NativeBridge {
     // When the session last had a response: its limits are as of then.
     this.respondedAt = null;
     // Escape in the terminal ended a turn: Claude drops prompts from Mods,
-    // Muxscope's too, until the person sends input there. Told, never worked
-    // around; the turn Muxscope itself aborted is not one.
+    // Vendetta's too, until the person sends input there. Told, never worked
+    // around; the turn Vendetta itself aborted is not one.
     this.stopped = false;
     this.aborting = null;
   }
@@ -287,7 +287,7 @@ export class NativeBridge {
     if (typeof e.tool_use_id !== 'string' || result?.decision !== 'ask' || e.approver !== 'person' ||
         e.tool === 'AskUserQuestion') return;
     if (this.asks.size >= MAX_ASKS) this.asks.delete(this.asks.keys().next().value);
-    // Only the main loop's own call can be answered from Muxscope: a
+    // Only the main loop's own call can be answered from Vendetta: a
     // subagent's runs in its own loop, maybe its own folder, and a tool that
     // needs the person, or a ceiling, stays the terminal's.
     const remote = e.agentId === undefined && !PERSON_TOOLS.has(e.tool) && e.ceiling === undefined &&
@@ -298,7 +298,7 @@ export class NativeBridge {
       shownInput: remote ? shownInput(e.input) : null, full: remote ? approvalText(e.input) : null, reason: clip(result.reason ?? '', 300) || null,
     });
   }
-  // The one permission dialog the owner can answer from Muxscope: the main
+  // The one permission dialog the owner can answer from Vendetta: the main
   // loop's, open now, alone.
   approval() {
     const open = [...this.asks].filter(([, ask]) => ask.shown);
@@ -307,7 +307,7 @@ export class NativeBridge {
     if (!ask.remote || !this.tools.get(toolUseId)?.interrupt) return null;
     return { id: ask.id, tool: ask.tool, input: ask.shownInput, full: ask.full, reason: ask.reason };
   }
-  // A call the owner approved from Muxscope, made again unchanged and soon,
+  // A call the owner approved from Vendetta, made again unchanged and soon,
   // is allowed once, where Claude would have asked; never past a deny.
   takeApproval(e, now) {
     const approved = this.approved;
@@ -404,7 +404,7 @@ export class NativeBridge {
   // The shared skills the model has been listed are kept in the session
   // (across reloads). At start, a fresh session's are what Claude lists it;
   // after a plugin reload, what changed waits as a reminder for the next
-  // Muxscope prompt, unless Claude lists them itself first (a typed prompt).
+  // Vendetta prompt, unless Claude lists them itself first (a typed prompt).
   async skillsAtStart(api) {
     this.reminder = null;
     try {
@@ -551,7 +551,7 @@ export class NativeBridge {
       this.state = 'idle';
     } catch { /* Unknown stays unknown until the prompt is drawn. */ }
   }
-  // The helper keeps the session's command list for Muxscope to read: sent to
+  // The helper keeps the session's command list for Vendetta to read: sent to
   // each new helper or session, then again only when it changes. Reading it
   // never runs anything.
   async syncCommands(api) {
@@ -733,7 +733,7 @@ export class NativeBridge {
     await this.settle(api, command, status, socket);
     void this.publish(api);
   }
-  // The owner's answer to the open permission dialog from Muxscope: the call
+  // The owner's answer to the open permission dialog from Vendetta: the call
   // ends, which closes the dialog. Declined, it is refused; approved, it ends
   // unrun and the same call, made again soon, runs once. Settled when the
   // call has ended.
@@ -770,7 +770,7 @@ export class NativeBridge {
     let status = 'rejected';
     try {
       // Claude leaves /reload-plugins out of the list mods read, yet runs it:
-      // Muxscope reloads the plugin of what the admin shares.
+      // Vendetta reloads the plugin of what the admin shares.
       const known = name === 'reload-plugins' || (await api.command.list()).some(entry => entry.name === name);
       if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
         status = 'uncertain';
@@ -870,7 +870,7 @@ export class NativeBridge {
   // Claude titles a session from its first ordinary prompt, but never from
   // /goal, nor after a /clear, which keeps the ended conversation's name. A
   // session whose first model prompt is a goal is named from it, and so is one
-  // whose first prompt follows a /clear; Muxscope's own prompts are named
+  // whose first prompt follows a /clear; Vendetta's own prompts are named
   // before they run instead.
   async goalTitle(api, e, epoch) {
     if (e.command?.name === 'rename' && e.origin?.kind !== 'plugin' && epoch === this.epoch) this.renamed = this.session;

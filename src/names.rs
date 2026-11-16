@@ -1,13 +1,12 @@
 //! Names the owner gives conversations. A name takes the place of the title
-//! the provider or terminal gives an agent wherever Muxscope shows it, and
+//! the provider or terminal gives an agent wherever Vendetta shows it, and
 //! stays with the conversation across restarts and resumes.
 //!
-//! Beside them, kept apart, are the names Muxscope gives a manager whose
+//! Beside them, kept apart, are the names Vendetta gives a manager whose
 //! provider cannot be renamed natively: from the owner's request. One shows
 //! only while the owner has given that conversation no name, and any rename
 //! by the owner, an empty one too, removes it for good.
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Provider;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -17,6 +16,7 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
+use vendetta_protocol::Provider;
 
 const FILE: &str = "names.json";
 /// Names from a manager's request, by conversation key.
@@ -29,7 +29,7 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub type Names = BTreeMap<String, String>;
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 /// A live agent's conversation key, as `list_agents` reports it.
@@ -40,7 +40,7 @@ pub fn key(provider: Provider, pid: u32, session_id: &str) -> String {
         String::new()
     };
     crate::mcp_control::conversation_key(
-        muxscope_ui_common::process::boot_id(),
+        vendetta_ui_common::process::boot_id(),
         provider.as_str(),
         pid,
         &start,
@@ -114,8 +114,8 @@ pub fn set(key: &str, name: &str) -> Result<String> {
 fn set_in(dir: &Path, key: &str, name: &str) -> Result<String> {
     let name = clean(name)?;
     ensure!(!key.is_empty(), "That agent has no conversation to name");
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, "names.lock", true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, "names.lock", true)?;
     lock.lock()?;
     let mut names = read(dir)?;
     if name.is_empty() {
@@ -167,8 +167,8 @@ fn request_in(dir: &Path, key: &str, name: &str) -> Result<bool> {
     if name.is_empty() {
         return Ok(false);
     }
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, "names.lock", true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, "names.lock", true)?;
     lock.lock()?;
     if read(dir)?.contains_key(key) {
         return Ok(false);
@@ -195,7 +195,7 @@ fn rename_in(dir: &Path, pairs: &[(String, String)]) -> Result<()> {
     }) {
         return Ok(());
     }
-    let lock = muxscope_protocol::open_state_file(dir, "names.lock", true)?;
+    let lock = vendetta_protocol::open_state_file(dir, "names.lock", true)?;
     lock.lock()?;
     let mut requested = read_file(dir, REQUESTED)?;
     let mut changed = false;
@@ -216,7 +216,7 @@ fn read(dir: &Path) -> Result<Names> {
 }
 
 fn read_file(dir: &Path, name: &str) -> Result<Names> {
-    let file = match muxscope_protocol::open_state_file(dir, name, false) {
+    let file = match vendetta_protocol::open_state_file(dir, name, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -242,7 +242,7 @@ fn write(dir: &Path, names: &Names) -> Result<()> {
 
 fn write_file(dir: &Path, name: &str, names: &Names) -> Result<()> {
     let raw = serde_json::to_vec(names)?;
-    let temporary = dir.join(format!("{}.names.tmp", muxscope_protocol::process::uuid()?));
+    let temporary = dir.join(format!("{}.names.tmp", vendetta_protocol::process::uuid()?));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

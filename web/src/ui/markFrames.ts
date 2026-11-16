@@ -14,7 +14,7 @@ const LIMIT = 40;
 const cache = new Map<string, CanvasImageSource>();
 /** The read under way for each video, with the frames (ms) it reads. */
 const reading = new Map<string, { read: Promise<void>; times: Set<number> }>();
-/** Copies Muxscope said are gone. */
+/** Copies Vendetta said are gone. */
 const goneBlobs = new Set<string>();
 /** Videos opened for marked frames, by blob: tests read it. */
 export const opened = new Map<string, number>();
@@ -52,7 +52,7 @@ export async function videoSource(blob: Blob, fresh = false): Promise<string | {
   return grant.kind === "url" ? grant.url : undefined;
 }
 
-/** A source that read nothing: a URL Muxscope forgot, or a bad kept copy; the next ask is fresh. */
+/** A source that read nothing: a URL Vendetta forgot, or a bad kept copy; the next ask is fresh. */
 export function spoiledSource(blob: Blob, url: string) {
   if (url.startsWith("blob:")) mediaSources.spoiled?.(blob);
   else mediaSources.grants.drop(blob.id);

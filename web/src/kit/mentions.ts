@@ -81,7 +81,7 @@ export function photoRefs(text: string, attachments: readonly { kind: string }[]
   return [...kit.photoReferences(text, Uint32Array.from(photos))].map((n) => ({ kind: "photo", id: String(n) }));
 }
 
-/** A message on its way as Muxscope will have it: its text, then the references lines for the photos it names, so they show as chips before the server's copy arrives. */
+/** A message on its way as Vendetta will have it: its text, then the references lines for the photos it names, so they show as chips before the server's copy arrives. */
 export function photoOutgoing(text: string, mentions: readonly MentionRef[], attachments: number): string {
   const named = mentions.filter((m) => m.kind === "photo").map((m) => Number(m.id)).filter((n) => Number.isInteger(n) && n > 0);
   return named.length ? kit.photoOutgoing(text, Uint32Array.from(named), attachments) : text;
@@ -92,9 +92,9 @@ export function photoRemoved(text: string, removed: number): string {
   return kit.photoRemoved(text, removed);
 }
 
-/** The photo number a `muxscope://photo/N` link names. */
+/** The photo number a `vendetta://photo/N` link names. */
 export function photoLink(href: string): number | undefined {
-  const match = /^muxscope:\/\/photo\/([1-9]\d*)$/.exec(href);
+  const match = /^vendetta:\/\/photo\/([1-9]\d*)$/.exec(href);
   return match ? Number(match[1]) : undefined;
 }
 

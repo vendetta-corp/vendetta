@@ -25,7 +25,7 @@ def transcript(directory, session, cwd, sidechain=False):
 
 class Selection(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='muxscope-claude-master-')
+        self.temporary = tempfile.TemporaryDirectory(prefix='vendetta-claude-master-')
         root = Path(self.temporary.name)
         self.workspace = root / 'master.space'
         self.workspace.mkdir()
@@ -70,9 +70,9 @@ class Selection(unittest.TestCase):
                 self.select(rejected)
 
     def test_keys_are_the_cores_conversation_keys(self):
-        # muxscope_protocol::conversation_key: the provider and its session.
+        # vendetta_protocol::conversation_key: the provider and its session.
         self.assertEqual(launcher.conversation_key('abc-é'),
-                         'muxscope:conversation:v1/6:claude/6:abc-é')
+                         'vendetta:conversation:v1/6:claude/6:abc-é')
 
     def test_launch_argv_is_native_without_mcp_and_forwards_literal_flags(self):
         prompt = Path(self.temporary.name) / 'prompt.md'
@@ -89,7 +89,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(executed, [['claude', '--strict-mcp-config',
                                      '--append-system-prompt-file', str(prompt), '--system-prompt-snapshot', 'off',
                                      '--dangerously-skip-permissions']])
-        lock = Path(self.temporary.name) / 'muxscope/claude-master/master.lock'
+        lock = Path(self.temporary.name) / 'vendetta/claude-master/master.lock'
         self.assertTrue(lock.is_file())
         self.assertEqual(lock.parent.stat().st_mode & 0o777, 0o700)
 

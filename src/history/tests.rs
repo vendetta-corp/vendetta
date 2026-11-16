@@ -1,6 +1,6 @@
 use super::*;
-use muxscope_protocol::Provider;
-use muxscope_protocol::{State, pane::same_server};
+use vendetta_protocol::Provider;
+use vendetta_protocol::{State, pane::same_server};
 
 #[test]
 fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
@@ -403,7 +403,7 @@ fn expiry_preserves_live_recent_and_locked_journals() {
 
 fn entry() -> Entry {
     Entry {
-        server: muxscope_tmux::server_identity(&format!("/tmp/socket,{}", std::process::id())),
+        server: vendetta_tmux::server_identity(&format!("/tmp/socket,{}", std::process::id())),
         boot: boot_id().into(),
         managed: false,
         pane: "%4".into(),

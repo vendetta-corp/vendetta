@@ -54,7 +54,7 @@ def fixture():
     for index, pending in enumerate(others, 10):
         item = topic(pending['kind'], pending, index)
         if pending['kind'] == 'conversation_reset':
-            item['process_key'] = 'muxscope:process:v1/5:owned/3:omp/2:99/1:1'
+            item['process_key'] = 'vendetta:process:v1/5:owned/3:omp/2:99/1:1'
         topics.append(item)
     return {
         'version': 1, 'platform': 'telegram', 'account': '123', 'owner': '42',
@@ -118,10 +118,10 @@ def assert_retired(before, after, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-notification-recovery-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-notification-recovery-') as temporary:
         root = Path(temporary)
         env = os.environ.copy()
         # Keep HOME and CODEX_HOME unchanged; all writable state belongs to this test.
@@ -135,7 +135,7 @@ def main():
         env['PATH'] = str(empty_path)  # No curl, tmux, provider, or credential helper.
         config = root / 'intentionally-invalid.toml'
         private_write(config, 'This is not valid TOML: recovery must never load configuration.\n')
-        state_dir = Path(env['XDG_STATE_HOME']) / 'muxscope' / 'notifications'
+        state_dir = Path(env['XDG_STATE_HOME']) / 'vendetta' / 'notifications'
         state_dir.parent.mkdir(mode=0o700)
         state_dir.mkdir(mode=0o700)
         checkpoint = state_dir / CHECKPOINT

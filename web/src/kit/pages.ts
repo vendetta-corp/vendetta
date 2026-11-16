@@ -143,8 +143,8 @@ export function stateProblem(value: unknown): string | undefined {
 const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
 /**
- * The script every page runs first. It offers `muxscope.send(text)` and
- * `muxscope.state`, and keeps the `webkit.messageHandlers.muxscope` handler
+ * The script every page runs first. It offers `vendetta.send(text)` and
+ * `vendetta.state`, and keeps the `webkit.messageHandlers.vendetta` handler
  * the skill used. Requests travel on a private channel the page's own code
  * never sees: the script removes itself before the page runs, so the token
  * that opened the channel is gone too. A send counts only within five
@@ -154,23 +154,23 @@ export function pageScript(token: string): string {
   return `(function(){
 var token=${JSON.stringify(token)},window_=${PAGE_SEND_WINDOW},channel=new MessageChannel(),port=channel.port1,seq=0,waiting={},touched=0;
 var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
-parent.postMessage({muxscopePage:token,kind:"hello"},"*",[channel.port2]);
+parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
 function note(e){if(e.isTrusted)touched=Date.now()}
 addEventListener("click",note,true);addEventListener("keydown",note,true);
-port.onmessage=function(e){var d=e.data||{},w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Muxscope refused it"))};
+port.onmessage=function(e){var d=e.data||{},w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
 function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
 function send(text){
-if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("muxscope.send needs text"));
-if(!touched||Date.now()-touched>window_)return Promise.reject(new Error("muxscope.send works only within 5 seconds of a tap or key press on the page"));
+if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("vendetta.send needs text"));
+if(!touched||Date.now()-touched>window_)return Promise.reject(new Error("vendetta.send works only within 5 seconds of a tap or key press on the page"));
 return call("send",{text:text});
 }
-function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("muxscope.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("muxscope.state.save takes plain JSON"));return call("save",{json:json})}
+function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("vendetta.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("vendetta.state.save takes plain JSON"));return call("save",{json:json})}
 function load(){return call("load",{})}
 var api={send:send,state:Object.freeze({load:load,save:save})};
-window.muxscope=Object.freeze(api);
+window.vendetta=Object.freeze(api);
 var handler={postMessage:function(m){if(m&&typeof m.reply==="string")send(m.reply).catch(function(e){console.warn(e.message)})}};
 window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};
-window.webkit.messageHandlers.muxscope=handler;
+window.webkit.messageHandlers.vendetta=handler;
 function size(){port.postMessage({method:"height",height:Math.ceil(document.documentElement.getBoundingClientRect().height)})}
 document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.getAttribute("href").charAt(0)!=="#")e.preventDefault()},true);
 document.addEventListener("submit",function(e){e.preventDefault()},true);

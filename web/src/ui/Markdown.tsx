@@ -50,7 +50,7 @@ export type LinkHandler = (href: string, event: React.MouseEvent) => boolean;
 export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): ReactNode[] {
   const out: ReactNode[] = [];
   const pattern =
-    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|muxscope:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
+    /(`+)([\s\S]*?[^`])\1(?!`)|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\7|~~(?=\S)([\s\S]+?)(?<=\S)~~|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=[^\s_])([^_]+?)(?<=\S)_(?![\w_])|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi;
   let last = 0;
   let k = 0;
   const key = () => `${keyPrefix}${k++}`;
@@ -115,7 +115,7 @@ export function linkified(text: string, onLink?: LinkHandler): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let k = 0;
-  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|muxscope:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
+  for (const match of text.matchAll(/(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*[^\s<>().,;:!?'\"])?)|(?<![\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})(?![\w-])/gi)) {
     const index = match.index ?? 0;
     if (index > last) out.push(text.slice(last, index));
     last = index + match[0].length;
@@ -154,7 +154,7 @@ function Anchor({ href, children, onLink }: { href: string; children: ReactNode;
   }
   const own = appLink(href);
   if (own) {
-    // One of this app's screens, as iOS opens `muxscope://` links.
+    // One of this app's screens, as iOS opens `vendetta://` links.
     return (
       <a
         href={own}

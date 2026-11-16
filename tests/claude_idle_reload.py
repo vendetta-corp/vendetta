@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An idle Claude Code session reads idle and takes Muxscope input after its Mod
+"""An idle Claude Code session reads idle and takes Vendetta input after its Mod
 is rewritten and after the worker restarts, as a deploy does, while nobody looks
 at its terminal.
 
@@ -21,7 +21,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC IDLE PROMPT about the owned fixture'
 SECOND = 'SYNTHETIC SECOND PROMPT after the reload'
@@ -47,7 +47,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-idle-reload-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-idle-reload-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -65,14 +65,14 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         # The Mod runs its helper from this copy, which the test replaces as a deploy does.
-        installed = root / 'bin/muxscope'
+        installed = root / 'bin/vendetta'
         installed.parent.mkdir()
         shutil.copy2(BINARY, installed)
         # Its plugins live beside it.
-        for plugin in BINARY.parent.glob('muxscope-*'):
+        for plugin in BINARY.parent.glob('vendetta-*'):
             if plugin.is_file() and os.access(plugin, os.X_OK) and not plugin.suffix:
                 shutil.copy2(plugin, installed.parent / plugin.name)
         subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
@@ -89,14 +89,14 @@ def main():
         tmux('new-session', '-d', '-s', 'idle', '-x', '160', '-y', '40', '-c', str(project), 'claude')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'idle')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
-        helpers = lambda: set((root / 'state/muxscope').glob('claude-native-*.json'))
+        helpers = lambda: set((root / 'state/vendetta').glob('claude-native-*.json'))
         rpc = tmux_control.Worker(socket, env)
 
         call = rpc.call
 
         idle = lambda: next((agent for agent in call('list_agents')['agents']
                              if agent['provider'] == 'claude' and agent['state'] == 'idle'), None)
-        agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: REPLY in screen(), f'The first prompt did not run:\n{screen()}', timeout=60)
@@ -104,7 +104,7 @@ def main():
 
         # An update rewrites the Mod while the session sits idle at its prompt.
         before = helpers()
-        bridge = config / 'skills/muxscope/hooks/bridge.js'
+        bridge = config / 'skills/vendetta/hooks/bridge.js'
         bridge.write_text(bridge.read_text() + '\n// An owned test change.\n')
         wait(lambda: helpers() - before, f'The Mod did not reload while idle:\n{screen()}', timeout=60)
         agent = wait(idle, 'Claude did not read idle again after its Mod reloaded while idle: '
@@ -114,7 +114,7 @@ def main():
         # A deploy replaces the binary: the helper exits, and the Mod starts a new one.
         for _ in range(3):
             before = helpers()
-            fresh = installed.with_name('muxscope.new')
+            fresh = installed.with_name('vendetta.new')
             shutil.copy2(BINARY, fresh)
             fresh.replace(installed)
             wait(lambda: helpers() - before, f'No new helper after the binary was replaced:\n{screen()}', timeout=60)
@@ -128,7 +128,7 @@ def main():
             helper = int(sorted(before, key=lambda path: path.stat().st_mtime)[-1].stem.split('-')[4])
             os.kill(helper, signal.SIGSTOP)
             time.sleep(2)
-            fresh = installed.with_name('muxscope.new')
+            fresh = installed.with_name('vendetta.new')
             shutil.copy2(BINARY, fresh)
             fresh.replace(installed)
             os.kill(helper, signal.SIGCONT)
@@ -143,7 +143,7 @@ def main():
         tmux('send-keys', '-t', 'idle', 'C-o')
         time.sleep(2)
         before = helpers()
-        fresh = installed.with_name('muxscope.new')
+        fresh = installed.with_name('vendetta.new')
         shutil.copy2(BINARY, fresh)
         fresh.replace(installed)
         bridge.write_text(bridge.read_text() + '\n// Another owned test change.\n')

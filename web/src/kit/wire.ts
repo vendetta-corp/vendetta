@@ -382,11 +382,11 @@ export interface Message {
 	timer?: Timer;
 	/**
 	 * The reply's reference anchor, on the first message of each agent final
-	 * reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+	 * reply: what `vendetta://conversation/HASH/reply/ANCHOR` names.
 	 */
 	anchor?: string;
 	/**
-	 * The `muxscope://conversation/…` links in the text, in order and
+	 * The `vendetta://conversation/…` links in the text, in order and
 	 * without repeats.
 	 */
 	refs?: Ref[];
@@ -602,7 +602,7 @@ export interface Job {
 	title?: string;
 	/**
 	 * An added person's first pairing code, on their `instance_add` once
-	 * done and their Muxscope linked; `pair` makes a new one.
+	 * done and their Vendetta linked; `pair` makes a new one.
 	 */
 	pairing?: Pairing;
 }
@@ -627,7 +627,7 @@ export interface InstanceAddress {
 	 * (its name cannot be served), or `off` (by port only).
 	 */
 	state: string;
-	/** `svc:muxscope-NAME`. */
+	/** `svc:vendetta-NAME`. */
 	service?: string;
 	/** The address in use. */
 	web_url?: string;
@@ -656,7 +656,7 @@ export interface Instance {
 	state: string;
 	worker_running: boolean;
 	endpoint_up: boolean;
-	/** Their installed Muxscope matches the admin's. */
+	/** Their installed Vendetta matches the admin's. */
 	current: boolean;
 	link: PeerState;
 	/** Their projects' names and machines; never their chats. */
@@ -729,7 +729,7 @@ export interface ContainerProject {
 	/** The person's checkout it was cloned from. */
 	repo: string;
 	origin: ContainerOrigin;
-	/** It runs the image the person's Muxscope builds now. */
+	/** It runs the image the person's Vendetta builds now. */
 	image_current: boolean;
 	memory: string;
 	/** Live agents in it. */
@@ -787,7 +787,7 @@ export interface ClaudeLogin {
 }
 
 /**
- * The `muxscope.toml` that declares an agent: always running, paused by a
+ * The `vendetta.toml` that declares an agent: always running, paused by a
  * stop, failed after a crash loop until the owner starts it.
  */
 export interface Declared {
@@ -854,7 +854,7 @@ export interface PendingItem {
 	schedule?: FileSchedule;
 }
 
-/** A project's `muxscope.toml`, as `project_files` lists it. */
+/** A project's `vendetta.toml`, as `project_files` lists it. */
 export interface ProjectFile {
 	folder: string;
 	project: string;
@@ -1043,7 +1043,7 @@ export interface Welcome {
 	features: Features;
 }
 
-/** A conversation from Muxscope's activity history. */
+/** A conversation from Vendetta's activity history. */
 export interface HistoryEntry {
 	/** A handle valid until the server lists history again. */
 	id: string;
@@ -1054,7 +1054,7 @@ export interface HistoryEntry {
 	updated_ms: number;
 	/** The app chat of this conversation, when it has one. */
 	topic?: string;
-	/** Muxscope's identity for the conversation, which notification links hash. */
+	/** Vendetta's identity for the conversation, which notification links hash. */
 	conversation_key: string;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;

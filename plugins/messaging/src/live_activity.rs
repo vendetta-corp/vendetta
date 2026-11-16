@@ -9,7 +9,6 @@
 
 use crate::app_devices::{LiveInstance, LiveTokens};
 use anyhow::{Result, ensure};
-use muxscope_kit::live::{self as kit, Content};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -20,6 +19,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_kit::live::{self as kit, Content};
 
 /// The status activity's id among the worker's.
 pub(crate) const STATUS: &str = "status";

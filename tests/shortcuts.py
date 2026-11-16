@@ -2,7 +2,7 @@
 """The shortcuts plugin binds the keys its config gives actions the worker and its
 plugins offer, on a stand-in Hyprland the test owns: again after the config or the
 actions change and after Hyprland reloads, and it removes them as it ends. Then the
-same on macOS's terms, with a stand-in for the Muxscope app that holds the keys and
+same on macOS's terms, with a stand-in for the Vendetta app that holds the keys and
 says which was pressed. Nothing reaches the owner's desktop."""
 import json
 import os
@@ -17,7 +17,7 @@ import owned_worker
 from stand_in_hyprland import Hyprland, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 
 # A plugin that offers one action, which writes the app in front and its key to
 # `ran`, and offers none once `quiet` exists.
@@ -26,7 +26,7 @@ import json, os, socket, sys, threading, time
 from pathlib import Path
 quiet, ran = Path(sys.argv[1]), sys.argv[2]
 control = socket.socket(socket.AF_UNIX)
-control.connect(os.environ['MUXSCOPE_CONTROL_SOCKET'])
+control.connect(os.environ['VENDETTA_CONTROL_SOCKET'])
 lines = control.makefile('rw')
 number = 0
 def call(method, params):
@@ -38,7 +38,7 @@ def call(method, params):
     assert 'error' not in answer, answer
 call('hello', {'plugin': 'key-asker', 'protocol': 1})
 call('set_actions', {'actions': [{'name': 'asker:ping', 'description': 'Offered by a plugin',
-                                  'run': ['/bin/sh', '-c', f'echo "$MUXSCOPE_FOCUSED_PID $0" > {ran}', '{key}']}]})
+                                  'run': ['/bin/sh', '-c', f'echo "$VENDETTA_FOCUSED_PID $0" > {ran}', '{key}']}]})
 call('report_health', {'state': 'running'})
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 while not quiet.exists():
@@ -48,11 +48,11 @@ threading.Event().wait()
 '''
 
 KEYS = {
-    'muxscope:chooser': 'alt+s',
-    'muxscope:history': 'alt+d',
-    'muxscope:overview': 'alt+w',
-    'muxscope:master': 'alt+shift+a',
-    'muxscope:previous': 'alt+shift+d',
+    'vendetta:chooser': 'alt+s',
+    'vendetta:history': 'alt+d',
+    'vendetta:overview': 'alt+w',
+    'vendetta:master': 'alt+shift+a',
+    'vendetta:previous': 'alt+shift+d',
     'asker:ping': 'super+shift+ctrl+alt+g',
     'nobody:offers': 'super+f12',
 }
@@ -64,7 +64,7 @@ def asker_table(asker, temp):
 
 
 def hyprland():
-    with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -93,13 +93,13 @@ def hyprland():
                 # The key that ran an action fills its {key}; a name nothing offers gets none.
                 assert "'/bin/sh' '-c'" in lua and "'super+shift+ctrl+alt+g'" in lua, lua
                 assert 'SUPER + F12' not in lua and "'agents'" not in lua, lua
-                saved = Path(env['XDG_STATE_HOME']) / 'muxscope/shortcuts/hyprland.lua'
+                saved = Path(env['XDG_STATE_HOME']) / 'vendetta/shortcuts/hyprland.lua'
                 assert saved.read_text() == lua
                 alives = desktop.alives
                 wait_for(lambda: desktop.alives >= alives + 3, 'The binds were not kept alive')
                 print('PASS the keys of offered actions are bound by name, and kept alive')
 
-                write({**KEYS, 'muxscope:chooser': 'alt+x'})
+                write({**KEYS, 'vendetta:chooser': 'alt+x'})
                 wait_for(lambda: 'hl.bind("ALT + X",' in desktop.last(), 'A changed key was not bound')
                 assert 'hl.bind("ALT + S",' not in desktop.last(), desktop.last()
                 (temp / 'quiet').touch()
@@ -107,10 +107,10 @@ def hyprland():
                 print('PASS a changed key and an action no longer offered are bound again within a second')
 
                 arms = len(desktop.arms)
-                write({**KEYS, 'muxscope:chooser': 'alt+x', 'muxscope:history': 'alt+x'})
+                write({**KEYS, 'vendetta:chooser': 'alt+x', 'vendetta:history': 'alt+x'})
                 time.sleep(2)
                 assert len(desktop.arms) == arms, 'A key set twice changed the binds'
-                write({**KEYS, 'muxscope:chooser': 'alt+x'})
+                write({**KEYS, 'vendetta:chooser': 'alt+x'})
                 # Applied now, and the restart it asks for over before going on: a call
                 # made while the old process is still stopping fails with service_gone.
                 def restarts():
@@ -162,7 +162,7 @@ def hyprland():
 def absent():
     """With no Hyprland the plugin says it is unavailable, and why, and binds the
     keys once one starts."""
-    with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-absent-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-absent-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -172,7 +172,7 @@ def absent():
                    XDG_STATE_HOME=str(temp / 'state'))
         socket = temp / 'tmux.sock'
         config = temp / 'config.toml'
-        config.write_text('[plugins.shortcuts]\n[plugins.shortcuts.keys]\n"muxscope:chooser" = "alt+s"\n')
+        config.write_text('[plugins.shortcuts]\n[plugins.shortcuts.keys]\n"vendetta:chooser" = "alt+s"\n')
         log = temp / 'worker.log'
         notify = [str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'status']
 
@@ -198,9 +198,9 @@ def absent():
 
 
 def macos():
-    """The keys as the Muxscope app gets them on macOS: a line of keys, again
+    """The keys as the Vendetta app gets them on macOS: a line of keys, again
     on each change, and a press that runs the action told the app in front."""
-    with tempfile.TemporaryDirectory(prefix='muxscope-shortcuts-mac-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-shortcuts-mac-') as temporary:
         temp = Path(temporary)
         runtime = temp / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -215,10 +215,10 @@ def macos():
         def write(key):
             config.write_text(
                 f'[plugins.shortcuts]\nplatform = "macos"\n[plugins.shortcuts.keys]\n'
-                f'"asker:ping" = {json.dumps(key)}\n"muxscope:chooser" = "alt+s"\n' + asker_table(asker, temp))
+                f'"asker:ping" = {json.dumps(key)}\n"vendetta:chooser" = "alt+s"\n' + asker_table(asker, temp))
 
         write('alt+p')
-        path = runtime / 'muxscope/shortcuts/hotkeys.sock'
+        path = runtime / 'vendetta/shortcuts/hotkeys.sock'
         app = sockets.socket(sockets.AF_UNIX)
         try:
             with owned_worker.worker(BINARY, temp / 'tmux.sock', config, env, temp / 'worker.log'):
@@ -236,7 +236,7 @@ def macos():
                             return found
 
                 found = keys(lambda found: 'alt+p' in found)
-                assert found['alt+s']['description'] == 'Muxscope chooser', found
+                assert found['alt+s']['description'] == 'Vendetta chooser', found
                 assert set(found['alt+p']) == {'id', 'key', 'description'}, 'The app was sent what actions run'
                 lines.write(json.dumps({'type': 'pressed', 'id': found['alt+p']['id'], 'pid': 4242}) + '\n')
                 lines.flush()
@@ -263,7 +263,7 @@ def macos():
 
 
 def main():
-    assert BINARY.is_file() and BINARY.with_name('muxscope-shortcuts').is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and BINARY.with_name('vendetta-shortcuts').is_file(), 'Build the release binaries first'
     hyprland()
     absent()
     macos()

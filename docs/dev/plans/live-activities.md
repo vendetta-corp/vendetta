@@ -10,8 +10,8 @@ ActivityKit and APNs documentation.
 
 - **Status**: one per paired iPhone, built by messaging. Counts (needs you · working ·
   ready), the agent that most needs the owner, and its question or approval. Tapping
-  opens that chat (`muxscope://topic/ID`, the existing deep link).
-- **Agent**: published by an agent (`muxscope live`) or a plugin, from a small typed
+  opens that chat (`vendetta://topic/ID`, the existing deep link).
+- **Agent**: published by an agent (`vendetta live`) or a plugin, from a small typed
   schema. The coach's "Squats · set 3 of 5", a rest countdown, progress. Tapping opens
   the agent's chat.
 
@@ -43,7 +43,7 @@ Content {
   usage?    [{name ≤ 12, left 0–100, window ≤ 8, resets?}]  // the status activity only, at most 2
   topic?                      // the chat a tap opens; messaging sets it
 }
-Attributes {kind: status | agent, key}         // attributes-type "MuxscopeActivity"
+Attributes {kind: status | agent, key}         // attributes-type "VendettaActivity"
 ```
 
 - Encoded content is at most 2 KB, so a push stays well under APNs's 4 KB.
@@ -59,15 +59,15 @@ Attributes {kind: status | agent, key}         // attributes-type "MuxscopeActiv
   away or by iOS).
 - `features.live_activities: true` says the server takes it.
 
-## Agents publishing: `muxscope live`
+## Agents publishing: `vendetta live`
 
 A core worker store like `src/alerts.rs`: in memory, generic, no agent logic.
 
 ```sh
-muxscope live start "Squats" --subtitle "Set 3 of 5" --progress 3/5 --icon figure.strengthtraining
-muxscope live update --countdown 90s --status "Rest" --tone accent
-muxscope live update --subtitle "Set 4 of 5" --progress 4/5 --count-up
-muxscope live end [--after 5m]
+vendetta live start "Squats" --subtitle "Set 3 of 5" --progress 3/5 --icon figure.strengthtraining
+vendetta live update --countdown 90s --status "Rest" --tone accent
+vendetta live update --subtitle "Set 4 of 5" --progress 4/5 --count-up
+vendetta live end [--after 5m]
 ```
 
 - One activity per caller (the agent's conversation; a plugin's own id), so `update`
@@ -77,9 +77,9 @@ muxscope live end [--after 5m]
   `live` listing, through the same caller routing as `alert`. Plugins call the same
   methods, so a plugin can publish one (`docs/protocol.md`).
 - Ends on its own when the agent's process exits, and after 8 hours (Apple's limit).
-- `muxscope timer` stays as is: it rings. The coach runs both, `live update --countdown
-  90s` for the lock screen and `timer 90s` for the sound. The `muxscope-alerts` skill
-  (and `muxscope`) teach it.
+- `vendetta timer` stays as is: it rings. The coach runs both, `live update --countdown
+  90s` for the lock screen and `timer 90s` for the sound. The `vendetta-alerts` skill
+  (and `vendetta`) teach it.
 
 ## Status activity: when it runs
 
@@ -112,7 +112,7 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
   still updates and ends what the phone shows.
 - The status counts the Overview's lanes: the router rereads the worker's `overview`
   after agents change (at most every 2 s, at least each minute) and splits it with
-  `muxscope_protocol::overview::lanes`, the rule the dashboard plugin draws its lanes
+  `vendetta_protocol::overview::lanes`, the rule the dashboard plugin draws its lanes
   with (each conversation once, in its first lane). Beside the count, a row per project
   with agents needing the owner or working (owner, 2026-11-15: "how many per project"):
   its colour (the app's 12, `project_colors`, reread each minute or when a project has
@@ -124,7 +124,7 @@ New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type
   router reads `agent_info` of the Master's conversation for its provider, as the apps'
   usage strip does, and of the provider's first agent in the lanes for the other (this
   machine's before a project machine's, never another person's), at most each minute or
-  when the providers change. `muxscope_kit::live::usage` orders a provider's windows weekly
+  when the providers change. `vendetta_kit::live::usage` orders a provider's windows weekly
   first, then 5-hour (of those binding all use): left is 100 less the strip's rounded used
   percent, the window its label ("wk", "5h"). One provider shows both; with several, each
   one's weekly (owner, 2026-11-16: "I care more about weekly"). Usage moving alone never pushes, only crossing 20% or 10% left
@@ -169,11 +169,11 @@ the app next connects (stale-date and the 8 h limit bound the damage).
 
 ## iOS
 
-- New target `MuxscopeWidgets` (widget extension, `com.apple.widgetkit-extension`),
+- New target `VendettaWidgets` (widget extension, `com.apple.widgetkit-extension`),
   WidgetKit + ActivityKit, an `ActivityConfiguration` with lock-screen, expanded,
   compact, and minimal views for both kinds. iOS 17.0 deployment as now; push-to-start
   code under `@available(iOS 17.2, *)`.
-- Shared code: a MuxscopeKit library `LiveActivity` (plain Foundation + ActivityKit, like
+- Shared code: a VendettaKit library `LiveActivity` (plain Foundation + ActivityKit, like
   `ShareQueue`): the attributes, `ContentState` (the generated wire type), and the views,
   so the app can draw them too (and isim can shoot them).
 - App: `NSSupportsLiveActivities` and `NSSupportsLiveActivitiesFrequentUpdates` in
@@ -181,7 +181,7 @@ the app next connects (stale-date and the 8 h limit bound the damage).
   `activityUpdates`, and each activity's `pushTokenUpdates` and state, sends
   the `live` frame on every connect and change. iOS's own per-app Live Activities
   switch turns them off; the app adds none.
-- Tap: `widgetURL` to `muxscope://topic/ID`, handled as today.
+- Tap: `widgetURL` to `vendetta://topic/ID`, handled as today.
 
 ### Signing and CI: what's needed
 
@@ -189,7 +189,7 @@ the app next connects (stale-date and the 8 h limit bound the damage).
 |---|---|---|
 | App IDs `dev.gngeorgiev.muxscope.widgets` and `dev.gngeorgiev.muxscope.dev.widgets` | agent | ASC API `POST /v1/bundleIds` with the Admin key we already use. No capabilities: Live Activities is an Info.plist key, not an entitlement, and the widget needs no push or App Group. |
 | Profiles: widgets ad hoc (owner iPhone) and widgets App Store | agent | `profiles.py` gets two rows; the existing four stay valid (no capability changes on the app IDs). |
-| CI identity secrets | agent | `set-signing-secret.py` adds `widget_profile` to `IOS_SIGNING_ADHOC` and `IOS_APPSTORE_SIGNING`; `ci-sign.sh` unpacks it to `widget.mobileprovision`; `sign-ipa.sh` signs `PlugIns/MuxscopeWidgets.appex`, checks it's the app's ID plus `.widgets`, and leaves it out without a profile, as with share. |
+| CI identity secrets | agent | `set-signing-secret.py` adds `widget_profile` to `IOS_SIGNING_ADHOC` and `IOS_APPSTORE_SIGNING`; `ci-sign.sh` unpacks it to `widget.mobileprovision`; `sign-ipa.sh` signs `PlugIns/VendettaWidgets.appex`, checks it's the app's ID plus `.widgets`, and leaves it out without a profile, as with share. |
 | App's push | none | The app's existing `aps-environment` and APNs key serve live-activity pushes. |
 | Broadcast capability | owner, only with D3 = channels | Developer portal, Push Notifications on both app App IDs. |
 | App Group on the widget | owner, only with D6 = images | Portal, as for the share extension. |
@@ -198,14 +198,14 @@ So with the recommended choices the owner does nothing in the portal. TestFlight
 the new extension in the same IPA; no review step is involved for internal testers.
 
 `ios/scripts/linux-check.sh` builds and links the widget extension too, and
-`project.yml` gets the target, embedded in the app like `MuxscopeShare`.
+`project.yml` gets the target, embedded in the app like `VendettaShare`.
 
 ## Files
 
-- `plugins/messaging/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `MUXSCOPE_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
-- `ios/Widgets` and MuxscopeKit's `LiveActivity` library: the Live Activities
+- `plugins/messaging/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `VENDETTA_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
+- `ios/Widgets` and VendettaKit's `LiveActivity` library: the Live Activities
   (`docs/dev/plans/live-activities.md`). The extension only draws: the server starts,
-  updates, and ends each `MuxscopeActivity` by push. `LiveContent` is the kit's
+  updates, and ends each `VendettaActivity` by push. `LiveContent` is the kit's
   `live::Content` as the push's `content-state`, decoded with plain `Codable` (one-word
   keys, millisecond integers, never `Date`); `LiveActivityTests` replays
   `fixtures/kit/live.json`. The views live in the library so the app draws them too:
@@ -228,8 +228,8 @@ the new extension in the same IPA; no review step is involved for internal teste
   loopback mock (never Apple), token drop on 410.
 - `tests/app_live_activity.py` (in `tests/map.toml`): owned worker, real messaging, a
   paired stand-in device sending tokens, a loopback APNs mock; an owned agent runs
-  `muxscope live start/update/end` and a fixture agent asks a question; checks each push.
-- iOS: MuxscopeKit tests decode the content state; isim shoots the views through a
+  `vendetta live start/update/end` and a fixture agent asks a question; checks each push.
+- iOS: VendettaKit tests decode the content state; isim shoots the views through a
   `-UITestScenario liveactivity` screen that draws them in the app. isim cannot run
   WidgetKit, the lock screen, or the island, and can't prove push-to-start: the first
   real check is a TestFlight/ad hoc build on the owner's phone.

@@ -71,7 +71,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         if 'send image' in said:
             text += '\n\n![plot](plot.png)'
         if 'send page' in said:
-            text += '\n\n[The plan](file:///home/agent/.local/state/muxscope/pages/plan.html)'
+            text += '\n\n[The plan](file:///home/agent/.local/state/vendetta/pages/plan.html)'
         out = b''.join([
             event('message_start', {'type': 'message_start', 'message': {
                 'id': f'msg_{count}', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-4-5',

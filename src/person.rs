@@ -1,19 +1,19 @@
-//! A person on this computer: a Muxscope worker, its state, and an app port,
+//! A person on this computer: a Vendetta worker, its state, and an app port,
 //! all under the admin's Linux account, whose agents run only in their
-//! container projects. The admin's `muxscope instance` makes the layout here;
-//! the `muxscope-person-*@NAME` units run `muxscope person NAME …` in it.
+//! container projects. The admin's `vendetta instance` makes the layout here;
+//! the `vendetta-person-*@NAME` units run `vendetta person NAME …` in it.
 //!
 //! ```text
 //! <admin state>/people/NAME/          0700
 //!   state/      XDG_STATE_HOME: their worker's whole state
-//!   config/     XDG_CONFIG_HOME: config/muxscope/config.toml
+//!   config/     XDG_CONFIG_HOME: config/vendetta/config.toml
 //!   targets/    their machines' Claude proxy targets (machines/M)
-//! <admin runtime>/muxscope/people/NAME/   their XDG_RUNTIME_DIR
-//! <admin runtime>/muxscope/links/S/C.sock the socket worker S serves caller C on
+//! <admin runtime>/vendetta/people/NAME/   their XDG_RUNTIME_DIR
+//! <admin runtime>/vendetta/links/S/C.sock the socket worker S serves caller C on
 //! ```
 //!
 //! A worker is a person's when its config has `[person]`, which the admin
-//! writes. Only Muxscope's own processes run on the host under this account;
+//! writes. Only Vendetta's own processes run on the host under this account;
 //! people's code runs in containers, which see none of these folders, so the
 //! socket a call arrives on says who makes it.
 
@@ -39,7 +39,7 @@ pub struct Settings {
 impl Settings {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            muxscope_protocol::valid_person_name(&self.name),
+            vendetta_protocol::valid_person_name(&self.name),
             "[person] name is not a person's name"
         );
         ensure!(
@@ -147,10 +147,10 @@ pub fn state_home(root: &Path) -> PathBuf {
     root.join("state")
 }
 
-/// Their state directory, as `muxscope_protocol::state_directory` gives it
+/// Their state directory, as `vendetta_protocol::state_directory` gives it
 /// in their worker.
 pub fn state_directory(root: &Path) -> PathBuf {
-    state_home(root).join("muxscope")
+    state_home(root).join("vendetta")
 }
 
 pub fn config_home(root: &Path) -> PathBuf {
@@ -158,21 +158,21 @@ pub fn config_home(root: &Path) -> PathBuf {
 }
 
 pub fn config_file(root: &Path) -> PathBuf {
-    config_home(root).join("muxscope/config.toml")
+    config_home(root).join("vendetta/config.toml")
 }
 
 pub fn machine_target(root: &Path, machine: &str) -> PathBuf {
     root.join("targets/machines").join(machine)
 }
 
-/// Every worker's link sockets: `<runtime>/muxscope/links`.
+/// Every worker's link sockets: `<runtime>/vendetta/links`.
 pub fn links_root(admin_runtime: &Path) -> PathBuf {
-    admin_runtime.join("muxscope/links")
+    admin_runtime.join("vendetta/links")
 }
 
 /// A person's `XDG_RUNTIME_DIR`.
 pub fn runtime(admin_runtime: &Path, name: &str) -> PathBuf {
-    admin_runtime.join("muxscope/people").join(name)
+    admin_runtime.join("vendetta/people").join(name)
 }
 
 /// The socket `server`'s worker serves `caller` on.
@@ -182,29 +182,29 @@ pub fn link_socket(links: &Path, server: &str, caller: &str) -> PathBuf {
 
 /// The admin's `XDG_CONFIG_HOME` (empty when unset), which Podman reads
 /// its configuration from in a person's worker.
-pub const ADMIN_CONFIG_HOME: &str = "MUXSCOPE_ADMIN_CONFIG_HOME";
+pub const ADMIN_CONFIG_HOME: &str = "VENDETTA_ADMIN_CONFIG_HOME";
 
 /// The admin's runtime directory, which the layout needs.
 pub fn admin_runtime() -> Result<PathBuf> {
-    muxscope_protocol::runtime_directory().context("XDG_RUNTIME_DIR is not set")
+    vendetta_protocol::runtime_directory().context("XDG_RUNTIME_DIR is not set")
 }
 
-/// `muxscope person NAME CMD…`: runs `muxscope CMD…` as NAME's worker, in
+/// `vendetta person NAME CMD…`: runs `vendetta CMD…` as NAME's worker, in
 /// their folders. The units run it; so do tests.
 pub fn run(name: &str, command: &[String]) -> Result<()> {
     ensure!(
-        muxscope_protocol::valid_person_name(name),
+        vendetta_protocol::valid_person_name(name),
         "Not a person's name: {name}"
     );
     ensure!(
         !is_person(),
-        "A person's Muxscope cannot start another person's"
+        "A person's Vendetta cannot start another person's"
     );
-    let admin_state = muxscope_protocol::state_directory();
+    let admin_state = vendetta_protocol::state_directory();
     let registry = crate::instances::registry::Store::peek(&admin_state)?;
     let entry = registry
         .get(name)
-        .with_context(|| format!("{name} is not a person Muxscope added"))?;
+        .with_context(|| format!("{name} is not a person Vendetta added"))?;
     // While they are removed, their machines are, but their workers never start.
     let starts = matches!(
         command
@@ -226,8 +226,8 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
         config.display()
     );
     let runtime = runtime(&admin_runtime()?, name);
-    muxscope_protocol::private_state_directory(&runtime)?;
-    // Their own `muxscope`, so their config's plugins register its commands.
+    vendetta_protocol::private_state_directory(&runtime)?;
+    // Their own `vendetta`, so their config's plugins register its commands.
     let mut child = std::process::Command::new(std::env::current_exe()?);
     child
         .args(command)
@@ -239,13 +239,13 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
         .env("XDG_STATE_HOME", state_home(&root))
         .env("XDG_CONFIG_HOME", config_home(&root))
         .env("XDG_RUNTIME_DIR", &runtime)
-        .env_remove(muxscope_protocol::CONFIG_ENV)
-        .env_remove(muxscope_protocol::SOCKET_ENV)
+        .env_remove(vendetta_protocol::CONFIG_ENV)
+        .env_remove(vendetta_protocol::SOCKET_ENV)
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .current_dir(&root);
     use std::os::unix::process::CommandExt;
-    Err(child.exec()).context("Start the person's Muxscope")
+    Err(child.exec()).context("Start the person's Vendetta")
 }
 
 #[cfg(test)]
@@ -254,24 +254,24 @@ mod tests {
 
     #[test]
     fn the_layout_is_under_the_admins_folders() {
-        let root = root(Path::new("/s/muxscope"), "ana");
-        assert_eq!(root, Path::new("/s/muxscope/people/ana"));
+        let root = root(Path::new("/s/vendetta"), "ana");
+        assert_eq!(root, Path::new("/s/vendetta/people/ana"));
         assert_eq!(
             state_directory(&root),
-            Path::new("/s/muxscope/people/ana/state/muxscope")
+            Path::new("/s/vendetta/people/ana/state/vendetta")
         );
         assert_eq!(
             config_file(&root),
-            Path::new("/s/muxscope/people/ana/config/muxscope/config.toml")
+            Path::new("/s/vendetta/people/ana/config/vendetta/config.toml")
         );
         assert_eq!(
             machine_target(&root, "pinebox"),
-            Path::new("/s/muxscope/people/ana/targets/machines/pinebox")
+            Path::new("/s/vendetta/people/ana/targets/machines/pinebox")
         );
         let links = links_root(Path::new("/run/user/1000"));
         assert_eq!(
             link_socket(&links, "ana", "georgi"),
-            Path::new("/run/user/1000/muxscope/links/ana/georgi.sock")
+            Path::new("/run/user/1000/vendetta/links/ana/georgi.sock")
         );
     }
 

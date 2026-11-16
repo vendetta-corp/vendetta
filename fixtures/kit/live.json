@@ -51,7 +51,7 @@
     {
       "name": "status activity",
       "content": {
-        "title": "muxscope",
+        "title": "vendetta",
         "subtitle": "Run the migration now?",
         "summary": {
           "needs": 1,
@@ -59,7 +59,7 @@
         },
         "projects": [
           {
-            "name": "muxscope",
+            "name": "vendetta",
             "color": 6,
             "needs": 1,
             "working": 2
@@ -97,14 +97,14 @@
     {
       "name": "status with usage",
       "content": {
-        "title": "muxscope",
+        "title": "vendetta",
         "summary": {
           "needs": 0,
           "working": 2
         },
         "projects": [
           {
-            "name": "muxscope",
+            "name": "vendetta",
             "color": 6,
             "needs": 0,
             "working": 2

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Claude Code with the Muxscope Mod continues a turn the API cut off.
+"""Real Claude Code with the Vendetta Mod continues a turn the API cut off.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model that drops the first response mid-stream.
@@ -16,7 +16,7 @@ import threading
 import time
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC CONTINUE PROMPT'
 PARTIAL = 'SYNTHETIC PARTIAL'
@@ -88,7 +88,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-continue-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-continue-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')
@@ -106,7 +106,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -151,12 +151,12 @@ def main():
         errors = [r for r in records if r.get('isApiErrorMessage')]
         assert [r.get('error') for r in errors] == ['server_error'], errors
         prompts = [r for r in records if r.get('type') == 'user' and r.get('origin', {}).get('kind') == 'plugin']
-        assert len(prompts) == 1 and prompts[0]['origin'] == {'kind': 'plugin', 'name': 'muxscope'}, prompts
+        assert len(prompts) == 1 and prompts[0]['origin'] == {'kind': 'plugin', 'name': 'vendetta'}, prompts
         assert CONTINUE in json.dumps(prompts[0]['message']['content']), prompts[0]
         # Messaging hides the error only when the continuation is the next conversation record.
         between = records[records.index(errors[0]) + 1:records.index(prompts[0])]
         assert all(r.get('type') not in ('user', 'assistant') for r in between), between
-        print('PASS a turn cut off mid-response is continued once, as a framed Muxscope prompt')
+        print('PASS a turn cut off mid-response is continued once, as a framed Vendetta prompt')
     finally:
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()

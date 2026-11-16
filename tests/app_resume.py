@@ -9,7 +9,7 @@ owned loopback model. The test pairs with the plugin's app endpoint, stops the
 agent with the app's `stop`, and sends a message to its chat as Simple mode
 does: the exact conversation resumes in a new process, in the same chat, the
 model gets the message once, and the reply arrives there. Then it stops it
-again and `muxscope agent send` to its conversation key resumes it the same
+again and `vendetta agent send` to its conversation key resumes it the same
 way: one new process, the prompt once, the same chat.
 """
 import argparse
@@ -52,12 +52,12 @@ def text_of(message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)
-    plugin = binary.parent / 'muxscope-messaging'
-    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
+    plugin = binary.parent / 'vendetta-messaging'
+    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
     asked = []
 
     def reply(request):
@@ -65,10 +65,10 @@ def main():
         asked.append(prompt)
         return openai_model.text('Owned resumed reply.' if MARK in prompt else 'Owned short reply.')
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-resume-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
-        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_CONFIG'):
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):
             env.pop(key, None)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
                          'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
@@ -102,8 +102,8 @@ def main():
                    PATH=f'{root / "bin"}:{env["PATH"]}')
         port = free_port()
         tmux_socket = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
@@ -217,7 +217,7 @@ def main():
             assert not refused, refused
             print('PASS a message to the exited chat resumes its exact conversation in the same chat, once, and is answered')
 
-            # `muxscope agent send` to the exited conversation resumes it as the app's send does.
+            # `vendetta agent send` to the exited conversation resumes it as the app's send does.
             wait_for(lambda: next((a for a in cli('list')['agents'] if a['conversation_key'] == conversation
                                    and a['state'] in ('idle', 'input')), None),
                      'the resumed agent did not finish its turn', timeout=60)
@@ -226,7 +226,7 @@ def main():
             assert reply['ok'], reply
             wait_for(lambda: not any(a['conversation_key'] == conversation for a in cli('list')['agents']),
                      'the agent did not exit again', timeout=60)
-            unknown = subprocess.run([str(binary), 'agent', 'send', 'muxscope:conversation:v1/omp:none', 'x'],
+            unknown = subprocess.run([str(binary), 'agent', 'send', 'vendetta:conversation:v1/omp:none', 'x'],
                                      env=env, capture_output=True, text=True, timeout=60)
             assert unknown.returncode == 1 and 'No live agent or exited conversation' in unknown.stderr, unknown
             before = len(asked)
@@ -248,7 +248,7 @@ def main():
             live = [a for a in cli('list')['agents'] if a['conversation_key'] == conversation]
             assert len(live) == 1 and live[0]['pid'] == again['pid'], live
             assert chat_of() == chat
-            print('PASS muxscope agent send to the exited conversation resumes it, once, and sends once')
+            print('PASS vendetta agent send to the exited conversation resumes it, once, and sends once')
             client.close()
             print('app resume smoke passed')
         except BaseException:

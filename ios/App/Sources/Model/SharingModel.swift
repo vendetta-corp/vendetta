@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// People, container projects, shares, and the Claude login: the app's side of
 /// docs/app-protocol.md's "People" to "Claude login". Nothing here is retried;
@@ -138,7 +138,7 @@ extension AppModel {
         switch await sharing(.claudeLogin) {
         case .done(let value):
             claudeLogin = ClaudeLogin(value)
-            claudeLoginError = claudeLogin == nil ? "Muxscope sent a status this app cannot read" : nil
+            claudeLoginError = claudeLogin == nil ? "Vendetta sent a status this app cannot read" : nil
         case .refused(let message, _), .uncertain(let message):
             claudeLoginError = message
         }
@@ -185,7 +185,7 @@ extension AppModel {
     }
 
     /// Agents start in a project for its owner, and in one another person
-    /// shares while that person's Muxscope answers.
+    /// shares while that person's Vendetta answers.
     func startsAgents(in project: String) -> Bool {
         guard let group = listing.groups.values.first(where: { $0.name == project && $0.sharedBy != nil }) else { return true }
         return shares?.received(group: group.id)?.state != .unreachable

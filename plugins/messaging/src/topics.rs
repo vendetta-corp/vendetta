@@ -141,8 +141,8 @@ impl Router {
                     || agent.process_key == topic.process_key
                     || (agent.machine.is_none() && !agent.pane.is_empty()
                         && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane
-                        && muxscope_protocol::process_identity(&topic.process_key)
-                            .zip(muxscope_protocol::process_identity(&agent.process_key))
+                        && vendetta_protocol::process_identity(&topic.process_key)
+                            .zip(vendetta_protocol::process_identity(&agent.process_key))
                             .is_some_and(|(old, current)| old.0 == current.0)))
         }) {
             // A reset with a lost, replaced or ambiguous identity cannot mint a

@@ -3,7 +3,6 @@
 //! full; the sharer's worker checks every call a peer makes against these.
 
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::machine_identity;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -13,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
+use vendetta_protocol::machine_identity;
 
 const FILE: &str = "shares.json";
 const LOCK: &str = "shares.lock";
@@ -68,11 +68,11 @@ impl Shares {
     /// Adds a share, or gives back the same one (same person and project).
     pub fn add(&mut self, share: Share) -> Result<Share> {
         ensure!(
-            muxscope_protocol::valid_person_name(&share.person),
+            vendetta_protocol::valid_person_name(&share.person),
             "Invalid person name"
         );
         ensure!(
-            muxscope_protocol::valid_machine_name(&share.project),
+            vendetta_protocol::valid_machine_name(&share.project),
             "not_container: only container projects can be shared"
         );
         if let Some(existing) = self
@@ -99,12 +99,12 @@ impl Shares {
 pub fn new_id() -> Result<String> {
     Ok(format!(
         "s-{}",
-        &muxscope_protocol::process::uuid()?.replace('-', "")[..12]
+        &vendetta_protocol::process::uuid()?.replace('-', "")[..12]
     ))
 }
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 /// Every share, reread only when the file changes. Unreadable is none: a
@@ -140,8 +140,8 @@ pub fn update<T>(change: impl FnOnce(&mut Shares) -> Result<T>) -> Result<T> {
 }
 
 fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Shares) -> Result<T>) -> Result<T> {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, LOCK, true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, LOCK, true)?;
     lock.lock()?;
     let before = read(dir)?;
     let mut shares = before.clone();
@@ -153,7 +153,7 @@ fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Shares) -> Result<T>) -> Re
 }
 
 fn read(dir: &Path) -> Result<Shares> {
-    let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
+    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -177,7 +177,7 @@ fn write(dir: &Path, shares: &Shares) -> Result<()> {
     let raw = serde_json::to_vec_pretty(shares)?;
     let temporary = dir.join(format!(
         "{}.shares.tmp",
-        muxscope_protocol::process::uuid()?
+        vendetta_protocol::process::uuid()?
     ));
     let mut file = OpenOptions::new()
         .write(true)
@@ -203,8 +203,8 @@ mod tests {
     use super::*;
 
     fn conversation(machine: &str, session: &str) -> String {
-        let inner = muxscope_protocol::serialized_key("conversation", &["claude", session]);
-        muxscope_protocol::machine_key(machine, &inner).unwrap()
+        let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
+        vendetta_protocol::machine_key(machine, &inner).unwrap()
     }
 
     fn share(id: &str, project: &str) -> Share {
@@ -226,7 +226,7 @@ mod tests {
         assert!(shares.covering("bob", &[&a]).is_none());
         assert!(shares.covering("ana", &[&other]).is_none());
         // A host conversation is never covered.
-        let host = muxscope_protocol::serialized_key("conversation", &["claude", "a"]);
+        let host = vendetta_protocol::serialized_key("conversation", &["claude", "a"]);
         assert!(shares.covering("ana", &[&host]).is_none());
         // Sharing the same again gives the same share back.
         assert_eq!(shares.add(share("s2", "groceries")).unwrap().id, "s1");

@@ -36,14 +36,14 @@ pub fn head(text: &str, cells: usize) -> String {
     out
 }
 
-pub use muxscope_kit::team::{NAME_LIMIT, manager_name};
+pub use vendetta_kit::team::{NAME_LIMIT, manager_name};
 
 /// The member tag naming its managers, as the kit words it; none for none.
 pub fn managers_tag(managers: &[String]) -> Option<String> {
     (!managers.is_empty()).then(|| {
         format!(
             "↳ {}",
-            muxscope_kit::team::member_names(managers, false, NAME_LIMIT)
+            vendetta_kit::team::member_names(managers, false, NAME_LIMIT)
         )
     })
 }
@@ -53,7 +53,7 @@ pub fn others_tag(others: &[String]) -> Option<String> {
     (!others.is_empty()).then(|| {
         format!(
             "↳ {}",
-            muxscope_kit::team::member_names(others, true, NAME_LIMIT)
+            vendetta_kit::team::member_names(others, true, NAME_LIMIT)
         )
     })
 }

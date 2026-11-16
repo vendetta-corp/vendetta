@@ -24,7 +24,7 @@
     {
       "description" : "Queue a prompt for after this turn",
       "name" : "queue",
-      "source" : "muxscope"
+      "source" : "vendetta"
     },
     {
       "description" : "Draft release notes",
@@ -66,8 +66,8 @@
       "source" : ""
     },
     {
-      "label" : "Muxscope",
-      "source" : "muxscope"
+      "label" : "Vendetta",
+      "source" : "vendetta"
     },
     {
       "label" : "MCP",

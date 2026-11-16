@@ -1,12 +1,12 @@
 //! Finding a conversation's saved session file and the provider executable.
 use super::{session_layout, session_metadata, session_roots};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Provider;
 
 pub(crate) fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
     let provider = Provider::parse(&entry.provider);
@@ -242,7 +242,7 @@ pub(crate) mod tests {
     pub(crate) fn exited_entry(cwd: &Path) -> crate::history::Entry {
         crate::history::Entry {
             server: "fixture".into(),
-            boot: muxscope_ui_common::process::boot_id().into(),
+            boot: vendetta_ui_common::process::boot_id().into(),
             managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),

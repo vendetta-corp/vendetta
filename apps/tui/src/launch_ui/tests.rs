@@ -8,7 +8,7 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
     };
     let claude = Profile {
         name: "claude-reader".into(),
-        provider: muxscope_protocol::SessionProvider::Claude,
+        provider: vendetta_protocol::SessionProvider::Claude,
         ..Default::default()
     };
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
@@ -66,7 +66,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
     );
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(dialog.error, "Give the folder's full path, starting with /");
-    dialog.cwd = "/nonexistent-muxscope-folder".into();
+    dialog.cwd = "/nonexistent-vendetta-folder".into();
     dialog.key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::empty()),
         &keys,
@@ -75,7 +75,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
     assert_eq!(
         dialog.error,
-        "/nonexistent-muxscope-folder is not an existing folder"
+        "/nonexistent-vendetta-folder is not an existing folder"
     );
     dialog.cwd = "/tmp".into();
     dialog.project = "  ".into();
@@ -144,7 +144,7 @@ fn model_and_effort_follow_the_provider() {
     let profile = Profile {
         name: "fast".into(),
         model: Some("haiku".into()),
-        provider: muxscope_protocol::SessionProvider::Claude,
+        provider: vendetta_protocol::SessionProvider::Claude,
         ..Default::default()
     };
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
@@ -487,7 +487,7 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
 fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
     let receipt = serde_json::json!({
         "machine": {"name": "g", "state": "running", "target": "$9:@9.%9", "pane": "%9"},
-        "process_key": "muxscope:machine:v1/1:g/5:inner",
+        "process_key": "vendetta:machine:v1/1:g/5:inner",
         "server_key": "host,1",
         "target": "$1:@2.%41",
         "pane": "%41",
@@ -501,7 +501,7 @@ fn a_machine_agent_opens_through_its_attach_pane_never_its_own_receipt() {
         ))
     })
     .unwrap();
-    assert_eq!(asked.as_deref(), Some("muxscope:machine:v1/1:g/5:inner"));
+    assert_eq!(asked.as_deref(), Some("vendetta:machine:v1/1:g/5:inner"));
     let receipt = opened.receipt.unwrap();
     assert_eq!(
         (receipt.server_key.as_str(), receipt.target.as_str()),

@@ -16,7 +16,7 @@ import { MarkButton } from "./MarkEditor";
 // MARK: Images
 
 function Tile({ blob, onOpen, overlay, inline = false }: { blob: Blob; onOpen: Opener; overlay?: string; inline?: boolean }) {
-  // The owner's video before Muxscope has it: its first frame from this browser's copy.
+  // The owner's video before Vendetta has it: its first frame from this browser's copy.
   if (isVideo(blob) && blob.id.startsWith("local-")) return <LocalVideoTile blob={blob} />;
   if (isVideo(blob)) return <VideoTile blob={blob} inline={inline} onOpen={onOpen} />;
   return <PhotoTile blob={blob} onOpen={onOpen} overlay={overlay} />;
@@ -44,7 +44,7 @@ function LocalVideoTile({ blob }: { blob: Blob }) {
   );
 }
 
-/** How much of the owner's videos and large files Muxscope holds while they upload, with Stop. */
+/** How much of the owner's videos and large files Vendetta holds while they upload, with Stop. */
 export function UploadProgress({ message }: { message: Message }) {
   const fraction = useApp((s) => (message.clientId ? s.uploading.get(message.clientId) : undefined));
   if (fraction === undefined || !message.clientId) return null;
@@ -393,7 +393,7 @@ function size(bytes: number): string {
 }
 
 export function DocumentBubble({ blob }: { blob: Blob }) {
-  // An uploaded file Muxscope keeps as media: saved from its URL, which always downloads.
+  // An uploaded file Vendetta keeps as media: saved from its URL, which always downloads.
   if (blob.id.startsWith("m-")) return <KeptDocument blob={blob} />;
   return <InlineDocument blob={blob} />;
 }

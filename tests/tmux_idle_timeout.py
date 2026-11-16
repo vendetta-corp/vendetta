@@ -116,7 +116,7 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-telegram-lifecycle-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-telegram-lifecycle-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
@@ -140,7 +140,7 @@ def main():
             wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(argv) + ' "$@"\n')
             wrapper.chmod(0o700)
         env = dict(os.environ)
-        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_SESSION_PROFILE'):
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
         # The worker of a smoke serves tmux here too, so every process shares its runtime.
         (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
@@ -151,8 +151,8 @@ def main():
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         socket = str(root / 'tmux.sock')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
-        (root / 'config/muxscope').mkdir()
-        (root / 'config/muxscope/config.toml').write_text('[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n[master]\nproject = "owned-master"\n')
+        (root / 'config/vendetta').mkdir()
+        (root / 'config/vendetta/config.toml').write_text('[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n[master]\nproject = "owned-master"\n')
         rpc = smoke = None
         client = None
         client_master, client_slave = pty.openpty()
@@ -172,7 +172,7 @@ def main():
                            env=env, check=True)
             def windows():
                 return subprocess.check_output(tmux + ['list-windows', '-t', '=owned-project',
-                    '-f', '#{==:#{@muxscope_agents},}', '-F',
+                    '-f', '#{==:#{@vendetta_agents},}', '-F',
                     '#{window_id}:#{window_name}:#{window_active}'], env=env, text=True)
             original_windows = windows()
             def controlling_terminal():
@@ -206,9 +206,9 @@ def main():
                 assert seed['managed'] and seed['session_id']
                 saved_id, old_pid = seed['session_id'], seed['pid']
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
-                smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,
-                             'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
-                             'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token'}
+                smoke_env = {**env, 'VENDETTA_LIFECYCLE_SOCKET': socket,
+                             'VENDETTA_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
+                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token'}
                 def start():
                     # The test is the messaging plugin of an owned worker on this tmux socket.
                     (root / 'status.json').unlink(missing_ok=True)
@@ -257,7 +257,7 @@ def main():
                 assert subprocess.check_output(tmux + ['display-message', '-p', '-c',
                     os.ttyname(client_slave), '#{session_name}'], env=env, text=True).strip() == 'owned-project'
                 assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
-                checkpoint = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                checkpoint = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
                 wait_for(lambda: json.loads(checkpoint.read_text())['topics'][0]['closed'],
                          'Silent timeout did not archive its local binding')
                 wait_for(lambda: any(h['session_id'] == saved_id and h['exited']

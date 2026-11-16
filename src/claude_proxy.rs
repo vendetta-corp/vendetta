@@ -1,7 +1,7 @@
 //! The worker's half of the Claude proxy: which targets it serves (each of
 //! the admin's machines, and each person's machines once their link reports
 //! them or asks), and the status the plugin reports, read
-//! by the apps and `muxscope claude-proxy status`. Never a token: the plugin
+//! by the apps and `vendetta claude-proxy status`. Never a token: the plugin
 //! alone reads the admin's login.
 
 use anyhow::{Context, Result};
@@ -14,9 +14,9 @@ use std::{
 };
 
 /// Where a machine sees its target's folder.
-pub const MOUNT: &str = "/run/muxscope-claude";
-/// The `muxscope` a machine's processes run, which runs the MCP bridge there.
-pub const MACHINE_BRIDGE: &str = "/usr/local/bin/muxscope";
+pub const MOUNT: &str = "/run/vendetta-claude";
+/// The `vendetta` a machine's processes run, which runs the MCP bridge there.
+pub const MACHINE_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = "claude.sock";
 /// The folder of what the admin shares, in each target.
 pub const SHARED: &str = "shared";
@@ -25,9 +25,9 @@ pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a machine, and the
 /// constant token Claude sends it (the socket names the target).
 pub const FORWARD: &str = "127.0.0.1:47111";
-pub const TOKEN_MODE_TOKEN: &str = "muxscope-proxy";
+pub const TOKEN_MODE_TOKEN: &str = "vendetta-proxy";
 
-/// `muxscope claude-forward`: token mode's forwarder inside a machine, from
+/// `vendetta claude-forward`: token mode's forwarder inside a machine, from
 /// a loopback port to the proxy's socket, byte for byte.
 pub fn forward(listen: &str, socket: &Path) -> Result<()> {
     use std::net::TcpListener;
@@ -76,7 +76,7 @@ pub struct Target {
     pub git: bool,
     /// The admin's skills and MCP servers picked for it.
     pub shared: crate::shared_tools::Set,
-    /// The `muxscope` its processes run, for the MCP bridge.
+    /// The `vendetta` its processes run, for the MCP bridge.
     pub bridge: Option<PathBuf>,
 }
 
@@ -98,7 +98,7 @@ pub fn machine_dir(machine_directory: &Path) -> PathBuf {
 /// A person's machine's target folder, in the admin's state directory.
 pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
     crate::person::machine_target(
-        &crate::person::root(&muxscope_protocol::state_directory(), person),
+        &crate::person::root(&vendetta_protocol::state_directory(), person),
         machine,
     )
 }
@@ -110,7 +110,7 @@ pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<Pat
     let Some(person) = crate::person::current() else {
         return Some(machine_dir(machine_directory));
     };
-    let modes = crate::instances::setup::shared(&muxscope_protocol::state_directory())?;
+    let modes = crate::instances::setup::shared(&vendetta_protocol::state_directory())?;
     use crate::instances::registry::Mode;
     (modes.claude == Mode::Proxy || modes.git == Mode::Proxy)
         .then(|| person.machine_target(machine))
@@ -119,7 +119,7 @@ pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<Pat
 /// Whether a person's machines run their own Claude login.
 pub fn own_claude() -> bool {
     crate::person::current().is_some()
-        && crate::instances::setup::shared(&muxscope_protocol::state_directory())
+        && crate::instances::setup::shared(&vendetta_protocol::state_directory())
             .is_none_or(|modes| modes.claude == crate::instances::registry::Mode::Own)
 }
 
@@ -184,7 +184,7 @@ fn merged(known: &PersonMachines) -> Reported {
 /// machine that is listed is no longer only requested. Returns whether the
 /// targets changed, so the caller publishes `proxy_targets`.
 pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
-    machines.retain(|machine| muxscope_protocol::valid_machine_name(machine));
+    machines.retain(|machine| vendetta_protocol::valid_machine_name(machine));
     machines.sort();
     machines.dedup();
     machines.truncate(MAX_PERSON_MACHINES);
@@ -202,7 +202,7 @@ pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
 /// target's folder, and whether the targets changed.
 pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf, bool)> {
     anyhow::ensure!(
-        muxscope_protocol::valid_machine_name(machine),
+        vendetta_protocol::valid_machine_name(machine),
         "claude_target: {machine:?} is not a machine name"
     );
     let mut known = person_machines().lock().unwrap();
@@ -275,7 +275,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     if crate::person::is_person() {
         return Ok(Vec::new());
     }
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let settings = match crate::machines::link::links() {
         Some(links) => links.settings()?,
         None => crate::machines::settings(None)?,
@@ -446,13 +446,13 @@ pub fn status() -> Value {
     }
 }
 
-/// `muxscope claude-proxy status [--json]`.
+/// `vendetta claude-proxy status [--json]`.
 pub fn status_command(json_output: bool) -> Result<()> {
-    let client = muxscope_protocol::Client::connect(
-        &muxscope_protocol::socket_path()?,
+    let client = vendetta_protocol::Client::connect(
+        &vendetta_protocol::socket_path()?,
         "claude-proxy-status",
     )
-    .context("The worker is not running: muxscope notify start")?;
+    .context("The worker is not running: vendetta notify start")?;
     let status = client.call("claude_login", json!({}))?;
     if json_output {
         println!("{}", serde_json::to_string_pretty(&status)?);
@@ -591,7 +591,7 @@ mod tests {
         assert!(
             targets[1]
                 .dir
-                .ends_with("muxscope/people/ana/targets/machines/shop"),
+                .ends_with("vendetta/people/ana/targets/machines/shop"),
             "{}",
             targets[1].dir.display()
         );

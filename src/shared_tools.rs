@@ -28,7 +28,7 @@ const MAX_ITEMS: usize = 2000;
 /// save that removes and writes again comes back well within it.
 const GRACE: Duration = Duration::from_secs(60);
 /// For tests: the grace, in seconds.
-const GRACE_TEST_ENV: &str = "MUXSCOPE_SHARE_GRACE_TEST";
+const GRACE_TEST_ENV: &str = "VENDETTA_SHARE_GRACE_TEST";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -114,8 +114,8 @@ pub fn load(state: &Path) -> Result<Picks> {
 }
 
 fn change(state: &Path, edit: impl FnOnce(&mut Picks)) -> Result<Picks> {
-    muxscope_protocol::private_state_directory(state)?;
-    let _lock = muxscope_protocol::lock_state_file(state, "shared-items.lock")?
+    vendetta_protocol::private_state_directory(state)?;
+    let _lock = vendetta_protocol::lock_state_file(state, "shared-items.lock")?
         .context("Another change to the shared items is being saved; try again")?;
     let mut picks = load(state)?;
     edit(&mut picks);
@@ -263,7 +263,7 @@ pub fn prune() -> Result<bool> {
             })
             .collect()
     };
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let picked = picked_ids(&load(&state)?);
     let gone: BTreeSet<String> = {
         let mut missing = missing().lock().unwrap();
@@ -328,7 +328,7 @@ pub fn set_clashes(person: &str, set: Set) -> bool {
 /// The names picked for `person` (or [`MACHINES`]) that the plugin can
 /// share now, without those clashing with their own.
 pub fn picked_for(person: &str) -> Set {
-    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     picked_from(&picks, person)
 }
 
@@ -383,7 +383,7 @@ fn machines_with_own(person: &str, kind: Kind, name: &str) -> Vec<String> {
 /// What is picked for `person` before their own clashes are left out: the
 /// names their worker is asked whether they have their own of.
 pub fn requested_for(person: &str) -> Set {
-    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     if person == MACHINES {
         return picks.machines;
     }
@@ -418,7 +418,7 @@ pub fn set(person: &str, id: &str, on: bool) -> Result<()> {
         known(kind, name)?;
     }
     let person = person.to_owned();
-    change(&muxscope_protocol::state_directory(), |picks| {
+    change(&vendetta_protocol::state_directory(), |picks| {
         let set = if person == MACHINES {
             &mut picks.machines
         } else {
@@ -439,7 +439,7 @@ pub fn set_everyone(id: &str, on: bool) -> Result<()> {
     if on {
         known(kind, name)?;
     }
-    change(&muxscope_protocol::state_directory(), |picks| {
+    change(&vendetta_protocol::state_directory(), |picks| {
         if on {
             picks.everyone.of(kind).insert(name.to_owned());
         } else {
@@ -451,7 +451,7 @@ pub fn set_everyone(id: &str, on: bool) -> Result<()> {
 
 /// `share_items`: what the admin has, with what is picked for everyone.
 pub fn listing() -> Value {
-    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     let running = reports().lock().unwrap().is_some();
     json!({
         "plugin": if running { "running" } else { "unavailable" },
@@ -480,7 +480,7 @@ pub fn set_status(person: &str, status: Value) -> bool {
 /// The picker for a person (or [`MACHINES`]) as a provider the apps render
 /// from data alone: one item per skill and server, each with its switch.
 pub fn provider(person: &str) -> Value {
-    let picks = load(&muxscope_protocol::state_directory()).unwrap_or_default();
+    let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     let running = reports().lock().unwrap().is_some();
     let own = if person == MACHINES {
         picks.machines.clone()

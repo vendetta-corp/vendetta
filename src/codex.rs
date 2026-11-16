@@ -2,7 +2,7 @@
 
 use crate::host::Pane;
 use crate::providers::detect::{is_omp_service, is_runtime, process_provider};
-use muxscope_protocol::Provider;
+use vendetta_protocol::Provider;
 
 use serde_json::Value;
 use std::{
@@ -12,10 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use muxscope_protocol::State;
-pub use muxscope_ui_common::process::process_start;
+pub use vendetta_protocol::State;
+pub use vendetta_ui_common::process::process_start;
 
-pub use muxscope_protocol::agent::Agent;
+pub use vendetta_protocol::agent::Agent;
 
 /// How long after its process started an agent whose provider has said
 /// nothing yet counts as starting rather than unknown.
@@ -25,7 +25,7 @@ const STARTING_MS: i64 = 5 * 60 * 1000;
 /// since its process started, at most a few minutes ago.
 pub fn starting(updated_ms: i64, process_start: &str) -> bool {
     updated_ms == 0
-        && muxscope_protocol::process::started_ms(process_start)
+        && vendetta_protocol::process::started_ms(process_start)
             .is_some_and(|started| chrono::Utc::now().timestamp_millis() - started < STARTING_MS)
 }
 
@@ -45,15 +45,15 @@ pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
                 .map(move |agent| RankedAgent { pane, agent })
         })
         .collect();
-    fn key<'a>(item: &'a RankedAgent<'_>) -> muxscope_ui_common::rank::Key<'a> {
-        muxscope_ui_common::rank::Key {
+    fn key<'a>(item: &'a RankedAgent<'_>) -> vendetta_ui_common::rank::Key<'a> {
+        vendetta_ui_common::rank::Key {
             state: item.agent.state,
             updated_ms: item.agent.updated_ms,
             pid: item.agent.pid,
             session: &item.pane.session,
         }
     }
-    items.sort_by(|a, b| muxscope_ui_common::rank::compare(&key(a), &key(b)));
+    items.sort_by(|a, b| vendetta_ui_common::rank::compare(&key(a), &key(b)));
     let mut seen = HashSet::new();
     items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
     items.truncate(count);
@@ -207,7 +207,7 @@ pub struct Monitor {
 
 /// Parent and command name of every process, read from /proc in-process:
 /// spawning `ps` for this dominated the worker's CPU.
-use muxscope_protocol::INTERNAL_ENV;
+use vendetta_protocol::INTERNAL_ENV;
 
 /// Whether a process's environment carries [`INTERNAL_ENV`]=1, inherited by
 /// its children.
@@ -218,14 +218,14 @@ fn internal(environment: &[u8]) -> bool {
         .any(|entry| entry == marker.as_bytes())
 }
 
-/// Whether a process's environment names another Muxscope state directory
+/// Whether a process's environment names another Vendetta state directory
 /// than this one, as an owned test's does: its hooks report to another worker.
 fn elsewhere(environment: &[u8], state: &Path) -> bool {
-    muxscope_protocol::state_directory_of(environment).is_some_and(|theirs| theirs != state)
+    vendetta_protocol::state_directory_of(environment).is_some_and(|theirs| theirs != state)
 }
 
 pub fn processes() -> HashMap<u32, (u32, String)> {
-    muxscope_protocol::process::table()
+    vendetta_protocol::process::table()
 }
 
 pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &str) -> Option<u32> {
@@ -251,7 +251,7 @@ pub struct Discovered {
     terminal: bool,
     /// Runs inside a tmux server, whether or not it is the one being placed.
     multiplexed: bool,
-    /// Reports to another Muxscope's state directory; see [`elsewhere`].
+    /// Reports to another Vendetta's state directory; see [`elsewhere`].
     elsewhere: bool,
     conversation_title: Option<String>,
 }
@@ -287,7 +287,7 @@ fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
     chain
 }
 
-pub use muxscope_protocol::agent::project;
+pub use vendetta_protocol::agent::project;
 
 /// An agent started by another agent's tool, such as `claude -p` from a Bash
 /// call, belongs to that agent's turn: it is never an agent of its own.
@@ -323,7 +323,7 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
                 &pane.cwd,
             ),
             Provider::Omp => crate::titles::omp(terminal),
-            Provider::Claude => muxscope_protocol::claude_title(terminal),
+            Provider::Claude => vendetta_protocol::claude_title(terminal),
             _ => terminal.trim().to_owned(),
         };
         pane.agents.push(found.agent);
@@ -338,7 +338,7 @@ impl Monitor {
         let discovered = self.discover();
         let mut unplaced = place(discovered, panes);
         for pane in panes.iter_mut() {
-            // A conversation Muxscope resumed is known before its provider
+            // A conversation Vendetta resumed is known before its provider
             // reports it, from the launch that resumed it in this pane.
             for agent in &mut pane.agents {
                 if agent.session_id.is_empty()
@@ -375,9 +375,9 @@ impl Monitor {
     /// Every agent process, including those another agent started.
     fn all_agents(&mut self) -> Vec<Discovered> {
         let processes = processes();
-        let uid = Some(muxscope_protocol::process::uid());
+        let uid = Some(vendetta_protocol::process::uid());
         let hooks = crate::hooks::load();
-        let state = muxscope_protocol::state_directory();
+        let state = vendetta_protocol::state_directory();
         let default_index = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -391,12 +391,12 @@ impl Monitor {
             if Provider::parse(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
                 continue;
             }
-            if uid.is_none() || muxscope_protocol::process::owner(pid) != uid {
+            if uid.is_none() || vendetta_protocol::process::owner(pid) != uid {
                 continue;
             }
             // A container's processes are the owner's too, with their own
             // PIDs: its worker lists them, never this one.
-            if !muxscope_protocol::process::same_pid_namespace(pid) {
+            if !vendetta_protocol::process::same_pid_namespace(pid) {
                 continue;
             }
             let start = process_start(pid);
@@ -404,7 +404,7 @@ impl Monitor {
                 continue;
             }
             let command_line = if is_runtime(name) || name == "omp" {
-                muxscope_protocol::process::command_line(pid).unwrap_or_default()
+                vendetta_protocol::process::command_line(pid).unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -435,14 +435,14 @@ impl Monitor {
             }
             // Bounded: an environment larger than this is not ours. Read only
             // for agents: most runtimes on a machine are not one.
-            let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
+            let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
             if internal(&environment) {
                 continue;
             }
             let mut best: Option<(String, Signal)> = None;
             let mut index_path = default_index.clone();
             if provider == Provider::Codex {
-                for path in muxscope_protocol::process::open_files(pid) {
+                for path in vendetta_protocol::process::open_files(pid) {
                     if !path
                         .file_name()
                         .is_some_and(|s| s.to_string_lossy().starts_with("rollout-"))
@@ -504,10 +504,10 @@ impl Monitor {
                     titles.get(&session_id).map(String::from)
                 })
                 .flatten();
-            let cwd = muxscope_protocol::process::cwd(pid)
+            let cwd = vendetta_protocol::process::cwd(pid)
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
-            let terminal = muxscope_protocol::process::terminal(pid);
+            let terminal = vendetta_protocol::process::terminal(pid);
             let title = conversation_title.clone().unwrap_or_else(|| project(&cwd));
             let ancestry = ancestry(pid, &processes);
             let multiplexed = ancestry

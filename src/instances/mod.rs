@@ -1,4 +1,4 @@
-//! `muxscope instance`: people on this computer. A person is a Muxscope
+//! `vendetta instance`: people on this computer. A person is a Vendetta
 //! worker, its state, and an app port, all under the admin's account; their
 //! agents run only in their container projects, under the admin's Podman.
 //! Nothing here needs root.
@@ -28,7 +28,7 @@ const RESTART_UNIT: &str = "podman-restart.service";
 #[derive(clap::Args, Clone, Copy, Debug, Default)]
 pub(crate) struct Shares {
     /// Whose Claude login: the admin's, through the Claude proxy, or their own
-    /// account, logged in inside each machine (`muxscope machine login`).
+    /// account, logged in inside each machine (`vendetta machine login`).
     #[arg(long, value_enum)]
     claude_login: Option<registry::Claude>,
     /// Whose git login for the admin's git hosts.
@@ -69,7 +69,7 @@ impl Shares {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Add a person: a Muxscope of their own under your account, their agents in containers.
+    /// Add a person: a Vendetta of their own under your account, their agents in containers.
     Add {
         name: String,
         /// Their app port (default: the next free from 8744).
@@ -182,7 +182,7 @@ impl Admin {
         let loaded = crate::config::Config::load(config.clone())?;
         ensure!(
             loaded.person.is_none(),
-            "A person's Muxscope has no people of its own"
+            "A person's Vendetta has no people of its own"
         );
         let inherited = inherited_settings();
         Ok(Admin {
@@ -203,7 +203,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         return shared_command(command);
     }
     let system = System::from_environment()?;
-    let directory = muxscope_protocol::state_directory();
+    let directory = vendetta_protocol::state_directory();
     let admin = Admin::load(config)?;
     if let Command::List { json } = command {
         return list(&system, &directory, json);
@@ -238,7 +238,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         } => {
             if let Some(display) = &display_name {
                 ensure!(
-                    muxscope_protocol::sharing::valid_display_name(display),
+                    vendetta_protocol::sharing::valid_display_name(display),
                     "A display name is 1 to 40 characters with no quote, newline, or control character"
                 );
             }
@@ -260,7 +260,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             let entry = registered(&store, &name)?;
             ensure!(
                 entry.state == State::Ready,
-                "{name} is not ready; finish with `muxscope instance add {name}`"
+                "{name} is not ready; finish with `vendetta instance add {name}`"
             );
             system.run(&pair_command(&name))
         }
@@ -294,7 +294,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
-    muxscope_kit::names::instance_name_problem(name).is_none()
+    vendetta_kit::names::instance_name_problem(name).is_none()
 }
 
 fn registered(store: &Store, name: &str) -> Result<Instance> {
@@ -302,7 +302,7 @@ fn registered(store: &Store, name: &str) -> Result<Instance> {
         .load()?
         .get(name)
         .cloned()
-        .with_context(|| format!("{name} is not a person Muxscope added"))
+        .with_context(|| format!("{name} is not a person Vendetta added"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -398,13 +398,13 @@ fn unit_texts() -> Result<Vec<(String, String)>> {
     };
     Ok(vec![
         (
-            "muxscope-person-schedule@.service".into(),
-            common("Muxscope schedule worker", "schedule run", ""),
+            "vendetta-person-schedule@.service".into(),
+            common("Vendetta schedule worker", "schedule run", ""),
         ),
         (
-            "muxscope-person-notify@.service".into(),
+            "vendetta-person-notify@.service".into(),
             common(
-                "Muxscope worker",
+                "Vendetta worker",
                 "notify run",
                 &format!("ExecStop={exe} person %i notify stop\nTimeoutStopSec=35\n"),
             ),
@@ -438,7 +438,7 @@ fn write_units() -> Result<()> {
 }
 
 fn root_of(name: &str) -> PathBuf {
-    crate::person::root(&muxscope_protocol::state_directory(), name)
+    crate::person::root(&vendetta_protocol::state_directory(), name)
 }
 
 /// What their config says, as the admin decides it now.
@@ -489,8 +489,8 @@ static ADMIN_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// them (`provider_inherits`); none without a worker, and then their config
 /// keeps what it has.
 fn inherited_settings() -> toml::Table {
-    let answer = muxscope_protocol::socket_path()
-        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "instances"))
+    let answer = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "instances"))
         .and_then(|client| {
             client.call_timeout(
                 "provider_inherits",
@@ -578,7 +578,7 @@ impl Plan<'_> {
             done_if(seen.units),
             vec![
                 Cmd::Note(format!(
-                    "write {}/muxscope-person-{{schedule,notify}}@.service",
+                    "write {}/vendetta-person-{{schedule,notify}}@.service",
                     units_folder().display()
                 )),
                 Cmd::systemctl(["daemon-reload"]),
@@ -743,7 +743,7 @@ impl Plan<'_> {
             block(
                 &mut steps,
                 &format!(
-                    "{} is not ready; finish with `muxscope instance add {}`",
+                    "{} is not ready; finish with `vendetta instance add {}`",
                     self.name, self.name
                 ),
             );
@@ -877,11 +877,11 @@ fn master_in(name: &str, history: bool) -> bool {
     let Ok(runtime) = crate::person::admin_runtime() else {
         return false;
     };
-    let socket = muxscope_protocol::socket_path_in(
+    let socket = vendetta_protocol::socket_path_in(
         &crate::person::runtime(&runtime, name),
         &crate::person::state_directory(&root_of(name)),
     );
-    let Ok(client) = muxscope_protocol::Client::connect(&socket, "instance") else {
+    let Ok(client) = vendetta_protocol::Client::connect(&socket, "instance") else {
         return false;
     };
     let in_master = |listing: &serde_json::Value, field: &str| {
@@ -909,7 +909,7 @@ fn volumes_folder(archive: &Path) -> PathBuf {
 
 /// A person's machine's volumes, as their worker names them.
 fn volumes(name: &str, machine: &str) -> Vec<String> {
-    let container = format!("muxscope.{name}.{machine}");
+    let container = format!("vendetta.{name}.{machine}");
     ["claude", "state", "tools"]
         .iter()
         .map(|kind| format!("{container}-{kind}"))
@@ -1106,12 +1106,12 @@ fn add(
         .as_ref()
         .is_some_and(|entry| entry.state == State::Removing)
     {
-        bail!("{name} is being removed; finish with `muxscope instance remove {name}`");
+        bail!("{name} is being removed; finish with `vendetta instance remove {name}`");
     }
     if entry.is_none() {
         ensure!(
             !root_of(name).exists(),
-            "{} exists and is not a person Muxscope added",
+            "{} exists and is not a person Vendetta added",
             root_of(name).display()
         );
     }
@@ -1169,7 +1169,7 @@ fn add(
     }
     if !system.lingering() {
         eprintln!(
-            "Note: your user manager stops when you log out, and their Muxscope with it. \
+            "Note: your user manager stops when you log out, and their Vendetta with it. \
              Run `loginctl enable-linger` once to keep it running."
         );
     }
@@ -1211,7 +1211,7 @@ fn add(
         },
     );
     if let Err(error) = result {
-        eprintln!("Rerun `muxscope instance add {name}` to finish; done steps are skipped.");
+        eprintln!("Rerun `vendetta instance add {name}` to finish; done steps are skipped.");
         return Err(error);
     }
     println!(
@@ -1242,7 +1242,7 @@ fn update(
         Some(name) => vec![
             registry
                 .get(name)
-                .with_context(|| format!("{name} is not a person Muxscope added"))?
+                .with_context(|| format!("{name} is not a person Vendetta added"))?
                 .clone(),
         ],
         None => registry
@@ -1364,7 +1364,7 @@ fn removal_lines(
     both(workers.clone(), workers);
     for machine in &seen.machines {
         let line = format!(
-            "Machine {machine}: container muxscope.{name}.{machine} and volumes {}",
+            "Machine {machine}: container vendetta.{name}.{machine} and volumes {}",
             volumes(name, machine).join(", ")
         );
         both(line.clone(), line);
@@ -1423,7 +1423,7 @@ fn remove(
 ) -> Result<()> {
     let entry = registered(store, name)?;
     let archive = keep_state.then(|| {
-        crate::person::people_root(&muxscope_protocol::state_directory())
+        crate::person::people_root(&vendetta_protocol::state_directory())
             .join(".removed")
             .join(format!("{name}-{}", chrono::Local::now().format("%Y%m%d")))
     });
@@ -1517,7 +1517,7 @@ fn remove(
         },
     );
     if let Err(error) = result {
-        eprintln!("Rerun `muxscope instance remove {name}` to finish; done steps are skipped.");
+        eprintln!("Rerun `vendetta instance remove {name}` to finish; done steps are skipped.");
         return Err(error);
     }
     match archive {
@@ -1530,7 +1530,7 @@ fn remove(
     Ok(())
 }
 
-/// Removes a folder of Muxscope's, never following a link out of it.
+/// Removes a folder of Vendetta's, never following a link out of it.
 fn remove_tree(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => {
@@ -1560,7 +1560,7 @@ pub(crate) fn follow_address(
     name: &str,
     switch: impl FnOnce(&str) -> Option<String>,
 ) -> Result<()> {
-    let directory = muxscope_protocol::state_directory();
+    let directory = vendetta_protocol::state_directory();
     let Some(entry) = Store::peek(&directory)?.get(name).cloned() else {
         return Ok(());
     };
@@ -1591,12 +1591,12 @@ pub(crate) fn follow_address(
 
 fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
     ensure!(
-        muxscope_protocol::sharing::valid_display_name(display_name),
+        vendetta_protocol::sharing::valid_display_name(display_name),
         "A display name is 1 to 40 characters with no quote, newline, or control character"
     );
     ensure!(
         store.load()?.get(name).is_some(),
-        "{name} is not an instance Muxscope added"
+        "{name} is not an instance Vendetta added"
     );
     store.update(name, |entry| {
         entry.display_name = Some(display_name.to_owned());
@@ -1610,7 +1610,7 @@ fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
 /// and reaches people.
 fn shared_command(command: Command) -> Result<()> {
     let client =
-        muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "instance-shared")?;
+        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "instance-shared")?;
     let person = |name: Option<String>, machines: bool| -> Result<String> {
         match (name, machines) {
             (_, true) => Ok(crate::shared_tools::MACHINES.to_owned()),
@@ -1745,8 +1745,8 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
     let mut rows = rows(system, directory)?;
     let registry = Store::peek(directory)?;
     // Their machines and own connections come from the worker, which links to them.
-    let client = muxscope_protocol::socket_path()
-        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "instance-list"))
+    let client = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "instance-list"))
         .ok();
     let linked = client
         .as_ref()
@@ -1805,7 +1805,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
         print!("{}", wrapped("You: ", "     ", note));
     }
     if rows.is_empty() {
-        println!("No people. Add one with `muxscope instance add NAME`.");
+        println!("No people. Add one with `vendetta instance add NAME`.");
     }
     for row in rows {
         println!(
@@ -1861,7 +1861,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
                     "    ",
                     &format!(
                         "machines on an old image: {}. Recreate each once its agents \
-                         are done (muxscope machine recreate NAME --stop --instance {}).",
+                         are done (vendetta machine recreate NAME --stop --instance {}).",
                         names.join(", "),
                         row["name"].as_str().unwrap_or_default()
                     )
@@ -1902,7 +1902,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
 pub(crate) fn list_rows() -> Result<Vec<serde_json::Value>> {
     rows(
         &System::from_environment()?,
-        &muxscope_protocol::state_directory(),
+        &vendetta_protocol::state_directory(),
     )
 }
 
@@ -1994,9 +1994,9 @@ fn wrapped(first: &str, rest: &str, text: &str) -> String {
 }
 
 /// What the admin gives `name` now, each capability as `providers` words it,
-/// and their display name; none for someone Muxscope did not add.
+/// and their display name; none for someone Vendetta did not add.
 pub(crate) fn given(name: &str) -> Result<Option<(String, serde_json::Value)>> {
-    let registry = Store::peek(&muxscope_protocol::state_directory())?;
+    let registry = Store::peek(&vendetta_protocol::state_directory())?;
     Ok(registry
         .instances
         .iter()
@@ -2106,9 +2106,9 @@ mod tests {
             "nothing runs as root: {shown:?}"
         );
         assert!(shown.contains(
-            &"systemctl --user enable --now muxscope-person-schedule@ana.service muxscope-person-notify@ana.service".to_owned()
+            &"systemctl --user enable --now vendetta-person-schedule@ana.service vendetta-person-notify@ana.service".to_owned()
         ));
-        // Muxscope never runs tailscale: without the plugin nothing serves it, and
+        // Vendetta never runs tailscale: without the plugin nothing serves it, and
         // there is nothing to wait for.
         assert!(
             shown.iter().all(|line| !line.starts_with("tailscale")),
@@ -2121,7 +2121,7 @@ mod tests {
                 .map(|step| &step.status),
             Some(&Status::Done)
         );
-        assert!(shown.contains(&"muxscope person ana machine project add master --new".to_owned()));
+        assert!(shown.contains(&"vendetta person ana machine project add master --new".to_owned()));
     }
 
     #[test]
@@ -2207,7 +2207,7 @@ mod tests {
         };
         let (status, shown) = master(off(), &seen);
         assert_eq!(status, Status::Todo);
-        assert_eq!(shown, ["muxscope person ana machine stop master"]);
+        assert_eq!(shown, ["vendetta person ana machine stop master"]);
         // Off with no machine of the Master's: nothing to stop.
         let none = Seen {
             machines: Vec::new(),
@@ -2264,17 +2264,17 @@ mod tests {
         let machines: Vec<String> = steps[2].cmds.iter().map(ToString::to_string).collect();
         assert_eq!(
             machines[1],
-            "podman volume export --output /s/people/.removed/ana-20261111.volumes/muxscope.ana.master-claude.tar muxscope.ana.master-claude"
+            "podman volume export --output /s/people/.removed/ana-20261111.volumes/vendetta.ana.master-claude.tar vendetta.ana.master-claude"
         );
         assert!(
             machines
-                .contains(&"muxscope person ana machine remove pinebox --purge --force".to_owned())
+                .contains(&"vendetta person ana machine remove pinebox --purge --force".to_owned())
         );
         let (lines, digest) = removal_lines("ana", &entry(State::Ready), &seen, None, "1G");
         assert!(
             lines
                 .iter()
-                .any(|line| line.contains("muxscope.ana.pinebox"))
+                .any(|line| line.contains("vendetta.ana.pinebox"))
         );
         let (_, again) = removal_lines("ana", &entry(State::Ready), &seen, None, "2G");
         assert_eq!(digest, again, "the size is not part of the plan");

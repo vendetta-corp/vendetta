@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 extension AlertSound {

@@ -1,7 +1,7 @@
-"""Run an ignored muxscope-messaging test as the supervised plugin of an owned worker.
+"""Run an ignored vendetta-messaging test as the supervised plugin of an owned worker.
 
 The plugin can only act through the worker's control socket, so these smokes
-start a real `muxscope notify run` whose messaging plugin command is the test
+start a real `vendetta notify run` whose messaging plugin command is the test
 binary. Everything stays on the caller's owned tmux socket and state directories.
 """
 import json
@@ -20,10 +20,10 @@ END = '# --- end owned plugin smoke ---'
 
 
 def test_binary(explicit, test):
-    """The muxscope-messaging unit-test executable that lists `test`."""
+    """The vendetta-messaging unit-test executable that lists `test`."""
     if explicit:
         return explicit.resolve()
-    candidates = sorted((ROOT / 'target/debug/deps').glob('muxscope_messaging-*'),
+    candidates = sorted((ROOT / 'target/debug/deps').glob('vendetta_messaging-*'),
                         key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in candidates:
         if path.suffix or not os.access(path, os.X_OK):
@@ -48,7 +48,7 @@ class Smoke:
     """A worker supervising one smoke test; quacks like the Popen it replaces."""
 
     def __init__(self, *, binary, root, env, socket, unit_binary, test, log, extra_env=None):
-        config = self.config = root / 'config/muxscope/config.toml'
+        config = self.config = root / 'config/vendetta/config.toml'
         config.parent.mkdir(parents=True, exist_ok=True)
         base = re.sub(re.escape(MARK) + r'.*?' + re.escape(END) + r'\n', '',
                       config.read_text() if config.exists() else '', flags=re.S)

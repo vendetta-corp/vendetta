@@ -4,12 +4,6 @@ use crate::dictation::{self, Reading, Waveform};
 use anyhow::Result;
 use gtk::{cairo, glib, prelude::*};
 use gtk4 as gtk;
-use muxscope_hyprland_ui::{
-    panel::{self, Card},
-    theme::Theme,
-};
-use muxscope_protocol::Dictation;
-use muxscope_ui_common::icons::IconSet;
 use std::{
     cell::{Cell, RefCell},
     f64::consts::{FRAC_PI_2, PI},
@@ -17,6 +11,12 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
+use vendetta_hyprland_ui::{
+    panel::{self, Card},
+    theme::Theme,
+};
+use vendetta_protocol::Dictation;
+use vendetta_ui_common::icons::IconSet;
 
 const FRAME: Duration = Duration::from_millis(33);
 /// The waveform's height before Noctalia's scale.

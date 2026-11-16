@@ -1,4 +1,4 @@
-//! `muxscope mcp-bridge SOCKET`: the MCP server Claude starts for a server
+//! `vendetta mcp-bridge SOCKET`: the MCP server Claude starts for a server
 //! the admin shares. It relays JSON-RPC lines between Claude (stdio) and the
 //! admin's proxy (`SOCKET`), which runs the server as the admin.
 //!
@@ -26,8 +26,8 @@ const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How long the bridge waits for the server before answering for it.
 const FIRST: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(250);
-const REPLAY: &str = "muxscope-bridge-initialize";
-use muxscope_protocol::MCP_START_FAILED as START_FAILED;
+const REPLAY: &str = "vendetta-bridge-initialize";
+use vendetta_protocol::MCP_START_FAILED as START_FAILED;
 /// How long a server that would not start waits before the next try.
 const START_AGAIN: Duration = Duration::from_secs(30);
 
@@ -99,7 +99,7 @@ fn answer_alone(shared: &Shared, message: &Value) {
             json!({
                 "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": "muxscope-bridge", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "vendetta-bridge", "version": env!("CARGO_PKG_VERSION")},
             })
         }
         "tools/list" => json!({"tools": []}),
@@ -282,7 +282,7 @@ fn start_failed(shared: &Shared, message: &Value) {
 /// The admin's name as this person's directory has it; inside a machine, or
 /// unknown, "the admin".
 fn admin_name() -> String {
-    crate::peers::identity::directory(&muxscope_protocol::state_directory(), None)
+    crate::peers::identity::directory(&vendetta_protocol::state_directory(), None)
         .ok()
         .and_then(|directory| {
             directory

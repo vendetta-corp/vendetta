@@ -87,7 +87,7 @@ while True:
 # A plugin that times transcription through the services route when the bench asks.
 CALLER = r'''
 import base64, json, os, socket, sys, time
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 n = [0]
 def call(method, params):
@@ -240,24 +240,24 @@ def main():
     parser.add_argument('--no-extra', action='store_true', help='without the ntfy and speech plugins')
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
     args = parser.parse_args()
-    binary = (args.bin / 'muxscope').resolve(strict=True)
-    plugin = (args.bin / 'muxscope-messaging').resolve(strict=True)
+    binary = (args.bin / 'vendetta').resolve(strict=True)
+    plugin = (args.bin / 'vendetta-messaging').resolve(strict=True)
     root = Path(tempfile.mkdtemp(prefix='mxperf-'))
-    env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'MUXSCOPE_CONFIG')}
+    env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE', 'VENDETTA_CONFIG')}
     for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
         directory = root / variable.lower()
         directory.mkdir(mode=0o700)
         env[variable] = str(directory)
-    env['MUXSCOPE_NTFY_ALLOW_LOCAL_HTTP'] = '1'
+    env['VENDETTA_NTFY_ALLOW_LOCAL_HTTP'] = '1'
     env['TERM'] = 'xterm-256color'
-    state = Path(env['XDG_STATE_HOME']) / 'muxscope'
+    state = Path(env['XDG_STATE_HOME']) / 'vendetta'
     history = state / 'history'
     history.mkdir(parents=True)
     state.chmod(0o700)
     data = Path(env['XDG_DATA_HOME'])
     tmux_socket = root / 'tmux.sock'
     port = free_port()
-    config = Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml'
+    config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
     config.parent.mkdir()
     config.write_text(
         owned_worker.tmux_table(tmux_socket) + '[master]\nproject = "bench-master"\n'
@@ -405,7 +405,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
     def window(label):
         """The worker tree's CPU, memory, and process launches over args.seconds."""
         before, names = tree_cpu(worker.pid)
-        parents = [pid for pid in before if names[pid].startswith('muxscope')]
+        parents = [pid for pid in before if names[pid].startswith('vendetta')]
         seen = {}
 
         def children():

@@ -1,6 +1,6 @@
 # Hostless Core Plan
 
-**Goal:** Muxscope works in a plain terminal with no multiplexer. tmux becomes one optional host that adds placement, navigation, screen capture, raw input, and launch locations. Other hosts can follow without touching the core.
+**Goal:** Vendetta works in a plain terminal with no multiplexer. tmux becomes one optional host that adds placement, navigation, screen capture, raw input, and launch locations. Other hosts can follow without touching the core.
 
 **Architecture:** The core owns agents: discovered from `/proc`, identified by boot, PID, and process start time, grouped into logical projects, observed through hooks and transcripts, and controlled through native provider channels and signals. A host only answers where an agent is shown and what it can do there. Every agent has an optional placement; features that need one degrade when it is missing.
 
@@ -20,7 +20,7 @@ Without a host, `launch` runs a configured terminal command (for example `kitty 
 ## Status
 
 Phases 1, 2, 4, 5, and 6 shipped on 2026-10-22, and the live state was rewritten
-to the new keys (backup in `~/.local/state/muxscope.backup-2026-10-22`). Phase 3's
+to the new keys (backup in `~/.local/state/vendetta.backup-2026-10-22`). Phase 3's
 runtime goal shipped too: the worker, scheduler, MCP, and chooser start without a
 tmux server. Phase 3 shipped as `src/host.rs`: `Control` and schedule dispatch reach
 tmux only through the `Host` trait. The chooser's session/window/pane tree is still a
@@ -35,7 +35,7 @@ Each phase passes `cargo fmt --check`, workspace tests, and strict clippy, plus 
 3. **Host boundary.** A `Host` trait with a capability set; the tmux code (`tmux.rs` discovery and navigation, `managed.rs`, preview capture, `input.rs`, popup) moves behind it. The worker, scheduler, and MCP start without a tmux server.
 4. **Hostless chooser.** The tree groups agents by logical project; placed agents keep their session/window/pane rows. Transcript preview for unplaced agents; actions a host lacks are hidden. Runs outside tmux.
 5. **Hostless launch.** `[launch] terminal` command template used by the TUI, schedules, messaging, and Master when no host is attached.
-6. **Identity.** One worker per user. Host-neutral server identity and state directories; schedules and history keyed without a tmux socket. Back up `~/.local/state/muxscope` first, then reset history and schedule state. Systemd units drop the socket argument. README, AGENTS.md, `docs/protocol.md`, and the example config describe the result.
+6. **Identity.** One worker per user. Host-neutral server identity and state directories; schedules and history keyed without a tmux socket. Back up `~/.local/state/vendetta` first, then reset history and schedule state. Systemd units drop the socket argument. README, AGENTS.md, `docs/protocol.md`, and the example config describe the result.
 
 ## Phase 1 detail
 

@@ -1,5 +1,5 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 /// What in the app plays or records right now. An alert borrows the audio

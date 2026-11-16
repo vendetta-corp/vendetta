@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -171,7 +171,7 @@ struct Composer: View {
         .fullScreenCover(isPresented: $expanded) {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
-                title: topic.map { model.state.displayName($0) } ?? "Muxscope", send: send,
+                title: topic.map { model.state.displayName($0) } ?? "Vendetta", send: send,
                 voice: model.listing.transcription ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
                     replyTo = nil
@@ -250,7 +250,7 @@ struct Composer: View {
         }
         // The voice button stays in one branch, so a recording's hold survives.
         if !recorder.active && (drafted || (!model.listing.transcription && !(running && topic != nil))) {
-            // Where Muxscope transcribes nothing, Send stands in for the voice button.
+            // Where Vendetta transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 14, weight: .semibold))
@@ -280,7 +280,7 @@ struct Composer: View {
 
     private var placeholder: String {
         if replyTo?.replyPrompt == true { return "Your answer" }
-        return topic == nil ? "Message Muxscope" : "Message"
+        return topic == nil ? "Message Vendetta" : "Message"
     }
 
     /// Adds the text to the chat's queue; it goes once the agent's turn ends.
@@ -334,7 +334,7 @@ struct Composer: View {
         replyTo = nil
     }
 
-    /// A note goes to the people it names; the draft stays until Muxscope took it.
+    /// A note goes to the people it names; the draft stays until Vendetta took it.
     private func sendNote(_ note: NoteDraft) {
         guard let topic, note.blocked == nil, !model.notesSending.contains(topic) else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -696,7 +696,7 @@ struct VoiceButton: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
     @Binding var slide: CGFloat
-    /// The seconds this recording may take; nil for Muxscope's whole limit.
+    /// The seconds this recording may take; nil for Vendetta's whole limit.
     var limit: Int? = nil
     /// At rest, a 32-point rounded square inside the composer's box, as the web client's.
     var boxed = false
@@ -1589,7 +1589,7 @@ struct PastedItems {
 
 extension NSAttributedString.Key {
     /// An `@Photo N` drawn as a chip in the composer.
-    static let photoChip = NSAttributedString.Key("muxscope.photoChip")
+    static let photoChip = NSAttributedString.Key("vendetta.photoChip")
 }
 
 extension PastingTextView {

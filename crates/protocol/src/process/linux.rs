@@ -334,7 +334,7 @@ mod tests {
     #[test]
     #[ignore]
     fn non_dumpable_until_killed() {
-        if std::env::var_os("MUXSCOPE_TEST_NON_DUMPABLE").is_some() {
+        if std::env::var_os("VENDETTA_TEST_NON_DUMPABLE").is_some() {
             // SAFETY: PR_SET_DUMPABLE takes integer arguments and reads no memory.
             unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
             std::thread::sleep(Duration::from_secs(30));
@@ -349,7 +349,7 @@ mod tests {
                 "process::imp::tests::non_dumpable_until_killed",
                 "--ignored",
             ])
-            .env("MUXSCOPE_TEST_NON_DUMPABLE", "1")
+            .env("VENDETTA_TEST_NON_DUMPABLE", "1")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()

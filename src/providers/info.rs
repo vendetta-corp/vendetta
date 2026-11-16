@@ -5,7 +5,6 @@
 use super::{claude, codex, omp};
 use crate::mcp_messages::hash_bytes;
 use anyhow::{Context as _, Result, ensure};
-use muxscope_protocol::Provider;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -17,6 +16,7 @@ use std::{
     sync::Mutex,
     time::Instant,
 };
+use vendetta_protocol::Provider;
 
 /// The most transcript one read covers. A longer one is read from this far
 /// before its end, and then has no session totals.
@@ -31,7 +31,7 @@ const CACHED: usize = 64;
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Info {
     pub provider: String,
-    /// Muxscope reads this provider's records.
+    /// Vendetta reads this provider's records.
     pub supported: bool,
     /// When the newest record read was written.
     pub as_of_ms: Option<i64>,

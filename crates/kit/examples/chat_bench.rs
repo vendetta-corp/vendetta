@@ -1,7 +1,7 @@
 //! Times the chat engine over a large snapshot: `cargo run --release -p
-//! muxscope-kit --example chat_bench -- SNAPSHOT.json`.
-use muxscope_kit::chat::Chat;
+//! vendetta-kit --example chat_bench -- SNAPSHOT.json`.
 use std::time::Instant;
+use vendetta_kit::chat::Chat;
 
 fn main() {
     let path = std::env::args().nth(1).expect("a snapshot file");

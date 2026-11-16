@@ -1,6 +1,6 @@
 import AVFoundation
 import CryptoKit
-import MuxscopeKit
+import VendettaKit
 import NaturalLanguage
 import Observation
 

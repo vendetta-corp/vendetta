@@ -61,7 +61,7 @@ pub fn forget(kept: &mut Kept, gone: impl Fn(&str) -> bool) -> bool {
 }
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Kept>, String>)>;
@@ -135,8 +135,8 @@ impl Store {
     }
 
     fn update_in<T>(&self, dir: &Path, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
-        muxscope_protocol::private_state_directory(dir)?;
-        let lock = muxscope_protocol::open_state_file(dir, self.lock, true)?;
+        vendetta_protocol::private_state_directory(dir)?;
+        let lock = vendetta_protocol::open_state_file(dir, self.lock, true)?;
         lock.lock()?;
         let before = self.read(dir)?;
         let mut kept = before.clone();
@@ -148,7 +148,7 @@ impl Store {
     }
 
     fn read(&self, dir: &Path) -> Result<Kept> {
-        let file = match muxscope_protocol::open_state_file(dir, self.file, false) {
+        let file = match vendetta_protocol::open_state_file(dir, self.file, false) {
             Ok(file) => file,
             Err(error)
                 if error
@@ -173,7 +173,7 @@ impl Store {
         let raw = serde_json::to_vec(kept)?;
         let temporary = dir.join(format!(
             "{}.{}.tmp",
-            muxscope_protocol::process::uuid()?,
+            vendetta_protocol::process::uuid()?,
             self.lock.trim_end_matches(".lock")
         ));
         let mut file = OpenOptions::new()

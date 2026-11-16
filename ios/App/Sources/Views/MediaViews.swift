@@ -1,5 +1,5 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import QuickLook
 import SwiftUI
 import UIKit
@@ -71,7 +71,7 @@ struct MediaItem: Identifiable, Equatable {
         let groups = MarkGroups.groups(messages)
         for message in messages {
             let group = groups[message.id] ?? message.id
-            // A video still on its way up plays once Muxscope has it.
+            // A video still on its way up plays once Vendetta has it.
             for blob in message.blobs
             where blob.isMarkable && !seen.contains(blob.id) && !(blob.isVideo && blob.id.hasPrefix("local-")) {
                 seen.insert(blob.id)
@@ -179,7 +179,7 @@ struct ImageGrid: View {
     @ViewBuilder
     func tile(_ blob: Blob) -> some View {
         if blob.isVideo && blob.id.hasPrefix("local-") {
-            // The owner's own, on its way up: played once Muxscope has it.
+            // The owner's own, on its way up: played once Vendetta has it.
             LocalVideoTile(blob: blob)
         } else if blob.isVideo {
             VideoTile(blob: blob, inline: blobs.filter(\.isMedia).count == 1) { viewing = GalleryStart(id: blob.id, time: $0, autoplay: $1, playback: $2) }
@@ -633,7 +633,7 @@ struct DocumentBubble: View {
 
     var body: some View {
         if blob.id.hasPrefix("m-") {
-            // Uploaded in pieces: Muxscope streams it through `media`, never `fetch`.
+            // Uploaded in pieces: Vendetta streams it through `media`, never `fetch`.
             UploadedDocumentRow(blob: blob, preview: $preview)
                 .quickLookPreview($preview)
         } else {

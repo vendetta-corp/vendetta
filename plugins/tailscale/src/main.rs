@@ -13,8 +13,6 @@ mod serve;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use muxscope_protocol::{Client, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +20,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 /// A pass runs on the worker's events and this often besides.
 const PASS: Duration = Duration::from_secs(30);
@@ -30,12 +30,12 @@ const REPEAT: Duration = Duration::from_secs(300);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-tailscale",
+    name = "vendetta-tailscale",
     version,
     about = "App endpoints on the tailnet, by port and at their own names; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -49,11 +49,11 @@ pub(crate) struct Settings {
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
     /// The admin's own name; empty serves the admin by port only. By default
-    /// `muxscope-HOST`, HOST this machine's tailnet name, since a Service
+    /// `vendetta-HOST`, HOST this machine's tailnet name, since a Service
     /// name is the whole tailnet's.
     pub(crate) admin: Option<String>,
     /// Each instance's name is this and theirs; empty serves instances by port
-    /// only. By default `muxscope-HOST-` (`svc:muxscope-arch-ana`).
+    /// only. By default `vendetta-HOST-` (`svc:vendetta-arch-ana`).
     pub(crate) prefix: Option<String>,
     /// What runs `tailscale`: the admin is its operator
     /// (`sudo tailscale set --operator=$USER`, once), so no sudo.
@@ -93,14 +93,14 @@ struct Plugins {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-tailscale: {error:#}");
+        eprintln!("vendetta-tailscale: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.tailscale;
@@ -113,14 +113,14 @@ fn run() -> Result<()> {
     if config.person.is_some() {
         // The admin's plugin serves every person.
         client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("muxscope-tailscale: the admin's plugin serves people; idle");
+        eprintln!("vendetta-tailscale: the admin's plugin serves people; idle");
         while !terminating() && !client.closed() {
             heartbeat.beat();
             thread::sleep(Duration::from_secs(1));
         }
         return Ok(());
     }
-    let owned_path = muxscope_protocol::state_directory().join("tailscale/owned.json");
+    let owned_path = vendetta_protocol::state_directory().join("tailscale/owned.json");
     let mut server = serve::Server::new(&settings, owned_path);
     client.subscribe(&[Topic::Expose, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;

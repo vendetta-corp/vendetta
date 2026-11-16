@@ -1,12 +1,9 @@
-//! Exact-process native question and image IPC (with `integrations/.muxscope/interactive.ts`).
+//! Exact-process native question and image IPC (with `integrations/.vendetta/interactive.ts`).
 
 use crate::prompts::Delivery;
 use crate::{codex::Agent, mcp_messages::ToolCall, media::Image, providers::commands::Reported};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
-use muxscope_protocol::{
-    Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Provider, Question, SizeLimit, valid_nonce,
-};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -17,6 +14,9 @@ use std::{
     },
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
+};
+use vendetta_protocol::{
+    Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Provider, Question, SizeLimit, valid_nonce,
 };
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
@@ -219,7 +219,7 @@ pub(crate) fn directory() -> Result<PathBuf> {
         state.is_absolute(),
         "Native interaction state directory must be absolute"
     );
-    Ok(state.join("muxscope/interactive"))
+    Ok(state.join("vendetta/interactive"))
 }
 
 #[derive(Debug)]
@@ -430,7 +430,7 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
 }
 
 /// The main loop's permission dialog a Claude agent has open now, which the
-/// owner can answer from Muxscope; `None` when there is none to answer.
+/// owner can answer from Vendetta; `None` when there is none to answer.
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
@@ -762,7 +762,7 @@ impl Client {
 }
 
 fn secure_socket(directory: &Path, socket: &Path) -> Result<Option<fs::Metadata>> {
-    let owner = muxscope_protocol::process::uid();
+    let owner = vendetta_protocol::process::uid();
     let mut ancestor = PathBuf::new();
     for component in directory.components() {
         ancestor.push(component);
@@ -869,7 +869,7 @@ pub(crate) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
 }
 
 fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<()> {
-    let (pid, uid) = muxscope_protocol::process::peer(stream)?;
+    let (pid, uid) = vendetta_protocol::process::peer(stream)?;
     let mod_helper = Provider::parse(&identity.provider).is_some_and(Provider::has_mod);
     ensure!(
         (pid == identity.pid && !mod_helper

@@ -30,8 +30,8 @@ pub fn runtime_directory() -> Option<PathBuf> {
         })
 }
 
-/// Muxscope's per-user state root: `$XDG_STATE_HOME/muxscope`, else
-/// `$HOME/.local/state/muxscope`.
+/// Vendetta's per-user state root: `$XDG_STATE_HOME/vendetta`, else
+/// `$HOME/.local/state/vendetta`.
 pub fn state_directory() -> PathBuf {
     state_root(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
 }
@@ -54,7 +54,7 @@ fn state_root(state: Option<OsString>, home: Option<OsString>) -> PathBuf {
     state
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(".local/state"))
-        .join("muxscope")
+        .join("vendetta")
 }
 
 /// Where the notification worker, plugins' checkpoints, and deletion
@@ -131,16 +131,16 @@ mod tests {
         let of = |environment: &[u8]| state_directory_of(environment);
         assert_eq!(
             of(b"HOME=/home/a\0PATH=/bin\0"),
-            Some(PathBuf::from("/home/a/.local/state/muxscope"))
+            Some(PathBuf::from("/home/a/.local/state/vendetta"))
         );
         assert_eq!(
             of(b"HOME=/home/a\0XDG_STATE_HOME=/tmp/test/state\0"),
-            Some(PathBuf::from("/tmp/test/state/muxscope"))
+            Some(PathBuf::from("/tmp/test/state/vendetta"))
         );
         // The first assignment wins, as getenv finds it; a longer name is another.
         assert_eq!(
             of(b"XDG_STATE_HOME_X=/x\0HOME=/a\0HOME=/b\0"),
-            Some(PathBuf::from("/a/.local/state/muxscope"))
+            Some(PathBuf::from("/a/.local/state/vendetta"))
         );
         assert_eq!(of(b"PATH=/bin\0"), None);
         assert_eq!(of(b""), None);

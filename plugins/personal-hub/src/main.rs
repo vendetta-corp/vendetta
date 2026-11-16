@@ -1,7 +1,7 @@
-//! `muxscope-personal-hub`: the Personal Hub as a Muxscope plugin. It serves
+//! `vendetta-personal-hub`: the Personal Hub as a Vendetta plugin. It serves
 //! the owner's tasks as the `tasks` service, raising `tasks` when the vault's
 //! tasks or inbox change, and the hub's own operations as the `personal-hub`
-//! service (the Master's through `muxscope service call`, reminder receipts to
+//! service (the Master's through `vendetta service call`, reminder receipts to
 //! messaging). It keeps the hub's reminders and captures as its own schedules
 //! that prompt the Master.
 
@@ -12,8 +12,6 @@ mod mutation;
 
 use adapter::Adapter;
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::{Client, Event, Heartbeat, Master, ServiceCall, Topic, tasks};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -23,6 +21,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Event, Heartbeat, Master, ServiceCall, Topic, tasks};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 /// How often the vault's tasks and inbox are looked at for a change.
 const VAULT_TICK: Duration = Duration::from_millis(500);
@@ -319,7 +319,7 @@ impl Plugin {
         hub::settle(&mut state, &records);
         hub::save(&self.path, &state)?;
         if let Err(error) = hub::acknowledge(&mut state, &self.adapter) {
-            eprintln!("muxscope-personal-hub: reminder acknowledgement: {error:#}");
+            eprintln!("vendetta-personal-hub: reminder acknowledgement: {error:#}");
         }
         let changes = hub::reconcile(&mut state, &records, wanted, &binding);
         hub::save(&self.path, &state)?;
@@ -335,7 +335,7 @@ impl Plugin {
                 hub::Change::Remove(id) => control.call("schedule_remove", json!({"id": id})),
             };
             if let Err(error) = result {
-                eprintln!("muxscope-personal-hub: {change:?}: {error:#}");
+                eprintln!("vendetta-personal-hub: {change:?}: {error:#}");
                 // A schedule never added is not one someone deleted.
                 if let hub::Change::Upsert(schedule) = &change
                     && let Some(id) = schedule["id"].as_str()
@@ -351,7 +351,7 @@ impl Plugin {
 
 /// The plugin's schedules as the scheduler records them.
 fn own_records(control: &Client) -> Result<Vec<Value>> {
-    let snapshot = control.request(&muxscope_protocol::rpc::schedules::ScheduleSnapshot {})?;
+    let snapshot = control.request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})?;
     Ok(snapshot["records"]
         .as_array()
         .context("schedule_snapshot lists records")?
@@ -386,19 +386,19 @@ fn vault_stamp(vault: &Path) -> u64 {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-personal-hub: {error:#}");
+        eprintln!("vendetta-personal-hub: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let file: File = load_config(None)?;
     let settings = file.plugins.hub;
     validate(&settings, &file.master)?;
-    let directory = muxscope_protocol::state_directory().join(PLUGIN);
-    muxscope_protocol::private_state_directory(&directory)?;
+    let directory = vendetta_protocol::state_directory().join(PLUGIN);
+    vendetta_protocol::private_state_directory(&directory)?;
     let path = directory.join("state.json");
     let plugin = Arc::new(Plugin {
         adapter: Adapter {
@@ -451,7 +451,7 @@ fn run() -> Result<()> {
             // A vault or sync error must not end the plugin or reconcile from
             // a partial view.
             if let Err(error) = plugin.pass(&control) {
-                eprintln!("muxscope-personal-hub: reconciliation: {error:#}");
+                eprintln!("vendetta-personal-hub: reconciliation: {error:#}");
             }
         }
     }
@@ -472,7 +472,7 @@ fn answer(service: &Client, plugin: &Plugin, call: u64) {
     };
     if let Err(error) = service.call("service_reply", reply) {
         eprintln!(
-            "muxscope-personal-hub: reply to {}: {error:#}",
+            "vendetta-personal-hub: reply to {}: {error:#}",
             taken.method
         );
     }
@@ -499,7 +499,7 @@ mod tests {
             toml::from_str::<File>("[plugins.personal-hub]\nvault = \"/vault\"\npoll = 3\n")
                 .is_err()
         );
-        let declared: Vec<muxscope_protocol::ServiceDeclaration> =
+        let declared: Vec<vendetta_protocol::ServiceDeclaration> =
             serde_json::from_value(declaration()).unwrap();
         assert_eq!(declared[0].name, PLUGIN);
         assert_eq!(declared[1].name, tasks::SERVICE);

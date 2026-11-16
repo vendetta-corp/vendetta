@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// Every async test also throws: isim's XCTest retains an error argument from
 /// each async test's completion, which a non-throwing test never passes, so
@@ -103,7 +103,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(online)
         let tree = model.state.tree()
         XCTAssertEqual(tree.master?.id, "t-master")
-        XCTAssertEqual(Set(tree.sections.map(\.title)), ["muxscope", "shop", "peak-coach", "groceries", "legacy"])
+        XCTAssertEqual(Set(tree.sections.map(\.title)), ["vendetta", "shop", "peak-coach", "groceries", "legacy"])
         // An agent in a project machine names it; local agents have none.
         XCTAssertEqual(model.state.topics["t-grocery"]?.machine, WireAgentMachine(name: "groceries", state: .running))
         XCTAssertNil(model.state.topics["t-running"]?.machine)
@@ -466,7 +466,7 @@ final class AppModelTests: XCTestCase {
         model.toast = nil
         await model.openReference(try XCTUnwrap(Reference(hash: String(repeating: "ab", count: 16))))
         XCTAssertEqual(model.path, [.topic("t-running")])
-        XCTAssertEqual(model.toast?.text, "That conversation is no longer in Muxscope's history")
+        XCTAssertEqual(model.toast?.text, "That conversation is no longer in Vendetta's history")
     }
 
     func voiceNote() -> OutgoingAttachment {
@@ -477,10 +477,10 @@ final class AppModelTests: XCTestCase {
     /// A refused voice note stays outside the caches, through a relaunch and
     /// a cleared cache, so Send again finds it; an accepted one, once its
     /// transcript lands, moves to the caches.
-    /// Voice notes run to the limit Muxscope last said, kept across launches.
+    /// Voice notes run to the limit Vendetta last said, kept across launches.
     func testTheVoiceLimitIsTheServersLastWord() async throws {
         let first = model()
-        XCTAssertEqual(first.voiceLimit, 300, "before Muxscope says")
+        XCTAssertEqual(first.voiceLimit, 300, "before Vendetta says")
         first.start()
         let said = await wait { first.voiceLimit == 900 }
         XCTAssertTrue(said)
@@ -559,7 +559,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(voices.count, 1, "sent once, the failed copy replaced")
         let blob = try XCTUnwrap(voices.first?.blobs.first?.id)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(second.blobs.url(blob))), voiceNote().data, "shown from this device's copy")
-        XCTAssertNil(second.blobs.url(local), "the kept copy goes once Muxscope has it")
+        XCTAssertNil(second.blobs.url(local), "the kept copy goes once Vendetta has it")
         let kept = try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("kept").path)
         XCTAssertEqual(kept, [])
     }
@@ -576,7 +576,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.clientId == note.clientId } ?? false)
     }
 
-    func testASendTheAppEndedBeforeMuxscopeAnsweredWaitsAsUnconfirmed() throws {
+    func testASendTheAppEndedBeforeVendettaAnsweredWaitsAsUnconfirmed() throws {
         var saved = ChatState()
         saved.epoch = "mock"
         saved.addOutgoing(clientId: "c-cut", topic: "t-running", text: "Ship it")
@@ -650,7 +650,7 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(again)
         XCTAssertEqual(model.state.find("t-running", id: note.id)?.receipt, .dropped)
-        // Not while a question waits, where Muxscope would refuse it.
+        // Not while a question waits, where Vendetta would refuse it.
         var asked = note
         asked.topic = "t-approval"
         XCTAssertFalse(model.canResend(asked))
@@ -911,16 +911,16 @@ final class AppModelTests: XCTestCase {
         _ = await wait { model.isOnline && model.synced }
         let bridge = PageBridge(
             model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
-        let stored = await bridge.receive(["muxscope": "save", "id": "1", "value": #"{"sets":[{"kg":62.5,"reps":8}]}"#])
+        let stored = await bridge.receive(["vendetta": "save", "id": "1", "value": #"{"sets":[{"kg":62.5,"reps":8}]}"#])
         XCTAssertEqual(stored, PageBridge.Answer(id: "1", ok: true))
-        let loaded = await bridge.receive(["muxscope": "load", "id": "2"])
+        let loaded = await bridge.receive(["vendetta": "load", "id": "2"])
         XCTAssertEqual(loaded, PageBridge.Answer(id: "2", ok: true, value: ["sets": [["kg": .number(62.5), "reps": 8]]]))
         // Neither a value too large nor one that is not JSON reaches the server.
-        let large = await bridge.receive(["muxscope": "save", "id": "3", "value": "\"" + String(repeating: "x", count: 300_000) + "\""])
+        let large = await bridge.receive(["vendetta": "save", "id": "3", "value": "\"" + String(repeating: "x", count: 300_000) + "\""])
         XCTAssertEqual(large?.ok, false)
-        let broken = await bridge.receive(["muxscope": "save", "id": "4", "value": "{"])
+        let broken = await bridge.receive(["vendetta": "save", "id": "4", "value": "{"])
         XCTAssertEqual(broken?.ok, false)
-        let again = await bridge.receive(["muxscope": "load", "id": "5"])
+        let again = await bridge.receive(["vendetta": "load", "id": "5"])
         XCTAssertEqual(again?.value, ["sets": [["kg": .number(62.5), "reps": 8]]])
     }
 
@@ -939,16 +939,16 @@ final class AppModelTests: XCTestCase {
             model: model, topic: "t-coach", page: PageRef(blob: "page-training", title: "Training log", page: "2026-10-31-training-log"))
         var sent: [String] = []
         bridge.onSent = { sent.append($0) }
-        let untapped = await bridge.receive(["muxscope": "send", "id": "1", "text": "Dips: 12, 10"])
+        let untapped = await bridge.receive(["vendetta": "send", "id": "1", "text": "Dips: 12, 10"])
         XCTAssertEqual(untapped?.ok, false)
         bridge.gesture(at: Date().addingTimeInterval(-6))
-        let late = await bridge.receive(["muxscope": "send", "id": "2", "text": "Dips: 12, 10"])
+        let late = await bridge.receive(["vendetta": "send", "id": "2", "text": "Dips: 12, 10"])
         XCTAssertEqual(late?.ok, false)
         XCTAssertEqual(sent, [])
         XCTAssertFalse(model.state.messages["t-coach"]?.contains { $0.text == "Dips: 12, 10" } ?? true)
 
         bridge.gesture()
-        let accepted = await bridge.receive(["muxscope": "send", "id": "3", "text": "Dips: 12, 10"])
+        let accepted = await bridge.receive(["vendetta": "send", "id": "3", "text": "Dips: 12, 10"])
         XCTAssertEqual(accepted, PageBridge.Answer(id: "3", ok: true))
         XCTAssertEqual(sent.count, 1)
         let message = try XCTUnwrap(model.state.sent(clientId: sent[0], in: "t-coach"))
@@ -1061,7 +1061,7 @@ final class AppModelTests: XCTestCase {
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
-        // Release lead in muxscope leads Fix flaky tests there and Deploy in shop.
+        // Release lead in vendetta leads Fix flaky tests there and Deploy in shop.
         let lead = try XCTUnwrap(model.state.tree().sections.flatMap(\.rows).first { $0.id == "t-lead" })
         XCTAssertTrue(lead.topic.manager)
         XCTAssertEqual(Set(lead.members.map(\.id)), ["t-running", "t-approval", "t-checklist"])
@@ -1144,17 +1144,17 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(team.contains("t-checklist"))
         XCTAssertEqual(team.count, Set(team).count)
         // A project covers what entering it shows, the teams of its managers included.
-        let covered = model.state.readCovers(projects: ["muxscope"])
+        let covered = model.state.readCovers(projects: ["vendetta"])
         XCTAssertTrue(covered.contains("t-running") && covered.contains("t-checklist"))
         XCTAssertFalse(covered.contains("t-master"))
         let unread = covered.filter { model.state.unreadUpto($0) != nil }.count
         XCTAssertGreaterThan(unread, 0, "the mock has unread chats here")
-        XCTAssertTrue(model.hasUnread(projects: ["muxscope"]))
-        XCTAssertEqual(model.markRead(projects: ["muxscope"]), unread)
+        XCTAssertTrue(model.hasUnread(projects: ["vendetta"]))
+        XCTAssertEqual(model.markRead(projects: ["vendetta"]), unread)
         XCTAssertEqual(model.toast?.text, unread == 1 ? "Marked 1 chat as read" : "Marked \(unread) chats as read")
         XCTAssertTrue(covered.allSatisfy { model.state.unreadUpto($0) == nil })
-        XCTAssertFalse(model.hasUnread(projects: ["muxscope"]))
-        XCTAssertEqual(model.markRead(projects: ["muxscope"]), 0)
+        XCTAssertFalse(model.hasUnread(projects: ["vendetta"]))
+        XCTAssertEqual(model.markRead(projects: ["vendetta"]), 0)
         XCTAssertEqual(model.toast?.text, "Nothing unread")
     }
 
@@ -1237,7 +1237,7 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         XCTAssertEqual(model.state.topics["t-checklist"]?.managers, ["t-lead", "t-boss"])
-        let mux = try XCTUnwrap(model.state.tree().sections.first { $0.title == "muxscope" })
+        let mux = try XCTUnwrap(model.state.tree().sections.first { $0.title == "vendetta" })
         let lines = mux.rows.flatMap { $0.lines(folded: FoldedTeams(), searching: false) }
         let checklist = lines.filter { $0.topic.id == "t-checklist" }
         XCTAssertEqual(Set(checklist.map(\.parent)), ["t-lead", "t-boss"])
@@ -1312,7 +1312,7 @@ final class AppModelTests: XCTestCase {
         let broken = try XCTUnwrap(model.projectFiles.files(in: "notes").first)
         XCTAssertFalse(broken.canTrust)
         await model.trust(broken)
-        XCTAssertEqual(model.toast?.text.hasPrefix("/home/me/notes's muxscope.toml doesn't check"), true)
+        XCTAssertEqual(model.toast?.text.hasPrefix("/home/me/notes's vendetta.toml doesn't check"), true)
         // An invalid file's folder is trusted: Untrust, never Trust.
         let invalid = try XCTUnwrap(model.projectFiles.files(in: "xdealer").first)
         XCTAssertTrue(invalid.canUntrust)
@@ -1429,15 +1429,15 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         await model.refreshColors()
-        let mux = try XCTUnwrap(model.projectColor("muxscope"))
+        let mux = try XCTUnwrap(model.projectColor("vendetta"))
         let lead = try XCTUnwrap(model.listing.topics["t-lead"])
         let team = try XCTUnwrap(model.managerColor(lead))
         XCTAssertNotEqual(team, mux)
         XCTAssertEqual(model.accentContext(.topic("t-running")), team, "a member: its manager's colour")
         XCTAssertEqual(model.accentContext(.topic("t-lead")), team, "the manager: its own")
         XCTAssertEqual(model.accentContext(.topic("t-question")), mux, "in no team: its project's")
-        XCTAssertEqual(model.accentContext(.project("muxscope")), mux)
-        XCTAssertEqual(model.accentContext(.projectTasks("muxscope")), mux)
+        XCTAssertEqual(model.accentContext(.project("vendetta")), mux)
+        XCTAssertEqual(model.accentContext(.projectTasks("vendetta")), mux)
         XCTAssertNil(model.accentContext(.topic(nil)))
         XCTAssertNil(model.accentContext(.settings))
         XCTAssertNil(model.accentContext(nil))

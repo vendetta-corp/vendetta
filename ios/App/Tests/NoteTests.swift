@@ -1,8 +1,8 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// Notes between the people of a shared chat against the mock's sharing world:
 /// @ lists the chat's people first, a draft naming one is a note with the

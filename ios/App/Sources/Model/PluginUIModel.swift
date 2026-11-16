@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 // Plugin UI (docs/dev/plugin-ui.md): the slots' contributions, the plugin
@@ -277,7 +277,7 @@ extension AppModel {
         }
     }
 
-    /// Sends a page's drafts to its chat and opens the chat once Muxscope has
+    /// Sends a page's drafts to its chat and opens the chat once Vendetta has
     /// answered; they clear only once it takes them, and stay to send again when it refuses.
     func sendPageMarks(_ plugin: String, _ pageID: String, _ page: UiPage) {
         let key = Self.uiKey(plugin, pageID)

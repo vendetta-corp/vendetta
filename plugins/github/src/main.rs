@@ -9,16 +9,6 @@ mod api;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
-use muxscope_git_proxy::{
-    git::{self, Credential, Host},
-    http::Upstream,
-    listen::{
-        Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
-        write_gitconfig,
-    },
-};
-use muxscope_protocol::{Client, Event, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +22,16 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_git_proxy::{
+    git::{self, Credential, Host},
+    http::Upstream,
+    listen::{
+        Handler, Limits, Listener, Slots, Spot, listen, quiet_error, remove_stale, stop_listener,
+        write_gitconfig,
+    },
+};
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 const ID: &str = "github";
 const HOST: &str = "github.com";
@@ -47,7 +47,7 @@ const GIT_LIMITS: Limits = Limits {
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-github",
+    name = "vendetta-github",
     version,
     about = "Your own GitHub as a provider; started by the notification worker"
 )]
@@ -110,7 +110,7 @@ fn now_ms() -> u64 {
 }
 
 fn store_path() -> PathBuf {
-    muxscope_protocol::state_directory().join(STORE)
+    vendetta_protocol::state_directory().join(STORE)
 }
 
 /// The GitHub this plugin serves: its host, web, API, and git addresses.
@@ -307,7 +307,7 @@ impl Shared {
                     next.refresh_token = token.refresh_token.or(Some(refresh));
                     next.expires_ms = token.expires_in.map(|seconds| now_ms() + seconds * 1000);
                     if let Err(error) = write_store(&next) {
-                        eprintln!("muxscope-github: keep the refreshed token: {error:#}");
+                        eprintln!("vendetta-github: keep the refreshed token: {error:#}");
                     }
                     *stored = Some(next);
                 }
@@ -352,7 +352,7 @@ impl Credential for OwnLogin {
     }
 
     fn unavailable(&self, _host: &str) -> String {
-        "Muxscope: GitHub is not connected; connect it in Settings → Connections, or run muxscope providers connect github".into()
+        "Vendetta: GitHub is not connected; connect it in Settings → Connections, or run vendetta providers connect github".into()
     }
 }
 
@@ -607,7 +607,7 @@ impl Git {
                 Ok(listener) => {
                     self.live.insert(id, (spot, listener));
                 }
-                Err(error) => eprintln!("muxscope-github: {id}: {error:#}"),
+                Err(error) => eprintln!("vendetta-github: {id}: {error:#}"),
             }
         }
     }
@@ -622,14 +622,14 @@ impl Git {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-github: {error:#}");
+        eprintln!("vendetta-github: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.github;
@@ -726,7 +726,7 @@ fn run() -> Result<()> {
                             Err(error) => json!({"call": call, "error": format!("{error:#}")}),
                         };
                         if let Err(error) = client.call("ui_reply", reply) {
-                            eprintln!("muxscope-github: answer a call: {error:#}");
+                            eprintln!("vendetta-github: answer a call: {error:#}");
                         }
                     })
                     .map_err(|error| anyhow!("Start a call: {error}"))?;

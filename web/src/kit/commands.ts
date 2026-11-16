@@ -1,4 +1,4 @@
-// The slash commands a chat's agent takes, as Muxscope lists them for the
+// The slash commands a chat's agent takes, as Vendetta lists them for the
 // composer's suggestions: what follows the `/`, what it does, and its arguments.
 import { arr, bool, obj, str } from "./models";
 import * as kit from "./rust";
@@ -10,12 +10,12 @@ export interface SlashCommand {
   description: string;
   /** The arguments it takes, as the provider writes them: `<optional instructions>`. */
   hint?: string;
-  /** `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, `prompt`, or `muxscope`. */
+  /** `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, `prompt`, or `vendetta`. */
   source: string;
 }
 
 export interface CommandList {
-  /** The running agent listed them itself, rather than Muxscope's table and files. */
+  /** The running agent listed them itself, rather than Vendetta's table and files. */
   live: boolean;
   commands: SlashCommand[];
 }

@@ -9,7 +9,7 @@ the provider nodes and source are listed; a call reaches the plugin with the
 caller's typed context and its answer comes back; a call nobody answers times
 out and is never resent; one call per node and action at a time; the secret
 reaches the plugin and no log; a plugin's end takes its UI; and
-`muxscope providers` drives the secret flow from standard input and lists a
+`vendetta providers` drives the secret flow from standard input and lists a
 source's items, as an agent would.
 
 Usage: tests/providers.py
@@ -29,14 +29,14 @@ import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 SECRET = 'SYNTHETIC-provider-secret-' + 's' * 20
 
 PLUGIN = r'''
 import json, os, socket, sys, threading, time
 log = open(sys.argv[1], 'a', buffering=1)
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 lock = threading.Lock()
 pending = {}
@@ -145,9 +145,9 @@ def main():
 command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
 ''' if with_plugin else ''))
         write_config(True)  # noqa: the plugin is declared once for the run
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         env.update(XDG_STATE_HOME=str(root / 'state'), XDG_RUNTIME_DIR=str(root / 'run'),
-                   MUXSCOPE_CONFIG=str(config), EXPECTED=SECRET, GIT_CONFIG_GLOBAL=str(root / 'g.gitconfig'))
+                   VENDETTA_CONFIG=str(config), EXPECTED=SECRET, GIT_CONFIG_GLOBAL=str(root / 'g.gitconfig'))
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', 'p',
                         '-x', '100', '-y', '30'], env=env, check=True)
@@ -202,7 +202,7 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
                                    capture_output=True, text=True, timeout=60)
             assert found.returncode == 0 and found.stdout.split() == ['beta', 'https://example.invalid/beta.git'], \
                 (found.stdout, found.stderr)
-            print('PASS muxscope providers drives a secret flow from standard input and lists a source, '
+            print('PASS vendetta providers drives a secret flow from standard input and lists a source, '
                   'as an agent would')
 
             # The plugin dies: its providers go with its connection.

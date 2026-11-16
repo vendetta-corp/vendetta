@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-speech"
+name = "vendetta-speech"
 version = "0.1.0"
 edition = "2024"
-description = "Transcription and narration for Muxscope, served to its plugins through the worker"
+description = "Transcription and narration for Vendetta, served to its plugins through the worker"
 license = "AGPL-3.0-only"
 
 [[bin]]
-name = "muxscope-speech"
+name = "vendetta-speech"
 path = "src/main.rs"
 
 [dependencies]
@@ -16,8 +16,8 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-muxscope-credentials = { path = "../../crates/credentials" }
-muxscope-protocol = { path = "../../crates/protocol" }
-muxscope-transcription = { path = "../../crates/transcription" }
-muxscope-ui-common = { path = "../../crates/ui-common" }
-muxscope-voice = { path = "../../crates/voice" }
+vendetta-credentials = { path = "../../crates/credentials" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-transcription = { path = "../../crates/transcription" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+vendetta-voice = { path = "../../crates/voice" }

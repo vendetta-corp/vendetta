@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// A draft in a shared chat that names one of its people: it goes to them as
 /// a note, never to the agent (docs/app-protocol.md, "Notes between people").
@@ -55,7 +55,7 @@ extension AppModel {
         return NoteDraft(people: named, blocked: blocked)
     }
 
-    /// Sends a note to the people it names; true once Muxscope took it. Its
+    /// Sends a note to the people it names; true once Vendetta took it. Its
     /// message arrives as any other does.
     func addNote(topic: String, text: String, mentions: [String]) async -> Bool {
         notesSending.insert(topic)

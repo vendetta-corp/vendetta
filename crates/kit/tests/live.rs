@@ -1,8 +1,8 @@
 //! Replays `fixtures/kit/live.json`: which live activity contents pass, and
 //! how updates merge.
-use muxscope_kit::live::{self, Content, Update};
 use serde_json::Value;
 use std::path::Path;
+use vendetta_kit::live::{self, Content, Update};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/live.json");

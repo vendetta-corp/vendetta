@@ -42,13 +42,13 @@ const SEND_TEST = `<!doctype html><html><head><title>Send test</title></head><bo
 <p id="load"></p><p id="out"></p><p id="token"></p>
 <script>
 const say = (id, text) => (document.getElementById(id).textContent = text);
-// The page's own code never sees the token Muxscope's script used.
+// The page's own code never sees the token Vendetta's script used.
 say("token", document.scripts.length === 1 ? "token hidden" : "token visible");
-muxscope.send("Sent on load").then(() => say("load", "load: sent"), (e) => say("load", "load: refused"));
-window.webkit.messageHandlers.muxscope.postMessage({ reply: "Old handler on load" });
-document.getElementById("now").onclick = () => muxscope.send("Sent after a click").then((v) => say("out", "now: sent " + v), (e) => say("out", "now: " + e.message));
-document.getElementById("later").onclick = () => { say("out", "waiting"); setTimeout(() => muxscope.send("Sent too late").then(() => say("out", "later: sent"), (e) => say("out", "later: " + e.message)), 5300); };
-document.getElementById("old").onclick = () => window.webkit.messageHandlers.muxscope.postMessage({ reply: "Old handler after a click" });
+vendetta.send("Sent on load").then(() => say("load", "load: sent"), (e) => say("load", "load: refused"));
+window.webkit.messageHandlers.vendetta.postMessage({ reply: "Old handler on load" });
+document.getElementById("now").onclick = () => vendetta.send("Sent after a click").then((v) => say("out", "now: sent " + v), (e) => say("out", "now: " + e.message));
+document.getElementById("later").onclick = () => { say("out", "waiting"); setTimeout(() => vendetta.send("Sent too late").then(() => say("out", "later: sent"), (e) => say("out", "later: " + e.message)), 5300); };
+document.getElementById("old").onclick = () => window.webkit.messageHandlers.vendetta.postMessage({ reply: "Old handler after a click" });
 </script></body></html>`;
 
 test("a page sends only within five seconds of a click on it, and never on its own", async ({ page }) => {
@@ -65,14 +65,14 @@ test("a page sends only within five seconds of a click on it, and never on its o
   await frame.getByRole("button", { name: "Old handler" }).click();
   await expect(page.locator(".message--owner", { hasText: "Old handler after a click" })).toBeVisible();
   await frame.getByRole("button", { name: "Send later" }).click();
-  await expect(frame.locator("#out")).toHaveText("later: muxscope.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
+  await expect(frame.locator("#out")).toHaveText("later: vendetta.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
   // Nothing it tried without the owner reached the chat.
   for (const text of ["Sent on load", "Old handler on load", "Sent too late"]) await expect(page.locator(".message", { hasText: text })).toHaveCount(0);
 });
 
 test("the pages skill's starter page saves each set and sends the session from a tap", async ({ page }) => {
   // The page agents start from, as the skill teaches it.
-  const skill = readFileSync(new URL("../../integrations/skills/muxscope-pages/SKILL.md", import.meta.url), "utf8");
+  const skill = readFileSync(new URL("../../integrations/skills/vendetta-pages/SKILL.md", import.meta.url), "utf8");
   const starter = /```html\n([^]*?)\n```/.exec(skill)![1];
   await open(page, "#/topic/t7");
   await postPage(starter, "t7", "2026-10-31-starter-log.html");
@@ -266,7 +266,7 @@ test("a page link waits through pairing, and a page without a chat keeps its sta
   await expect(page.getByRole("dialog", { name: "Stretches" }).frameLocator("iframe").getByLabel("Hips, 60 seconds a side")).toBeChecked();
 });
 
-test("a link in a message opens the page the reply carries, or the one Muxscope's address names", async ({ page }) => {
+test("a link in a message opens the page the reply carries, or the one Vendetta's address names", async ({ page }) => {
   await open(page, "#/topic/t7");
   await page.locator(".message", { hasText: "Here is this week's plan" }).getByRole("link", { name: "Training log" }).click();
   const viewer = page.getByRole("dialog", { name: "Training log" });

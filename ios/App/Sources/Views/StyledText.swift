@@ -1,16 +1,16 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
 extension NSAttributedString.Key {
     /// A run's `RichStyle`, as its raw value.
-    static let richStyle = NSAttributedString.Key("muxscope.richStyle")
+    static let richStyle = NSAttributedString.Key("vendetta.richStyle")
     /// A run's link.
-    static let richLink = NSAttributedString.Key("muxscope.richLink")
+    static let richLink = NSAttributedString.Key("vendetta.richLink")
     /// A paragraph's `RichBlock`, on all of it and its line break.
-    static let richBlock = NSAttributedString.Key("muxscope.richBlock")
+    static let richBlock = NSAttributedString.Key("vendetta.richBlock")
     /// A code block's language, on its first line.
-    static let richFence = NSAttributedString.Key("muxscope.richFence")
+    static let richFence = NSAttributedString.Key("vendetta.richFence")
 }
 
 /// What the owner can apply while writing, from the text's Format menu, the

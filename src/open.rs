@@ -1,17 +1,17 @@
-//! `muxscope open LINK`: a `muxscope://conversation/…` link opens its live
+//! `vendetta open LINK`: a `vendetta://conversation/…` link opens its live
 //! agent through the worker's `focus_agent`, as a HUD click does, in the
 //! terminal the owner is at. The URL handler `install.sh` registers runs it.
 use crate::host::Hosts;
 use anyhow::{Context, Result, bail};
-use muxscope_protocol::reference;
 use serde_json::{Value, json};
+use vendetta_protocol::reference;
 
 pub(crate) fn command(hosts: &Hosts, client: Option<&str>, link: &str) -> Result<()> {
     let wanted = reference::parse(link).context(
-        "Not a Muxscope link; links look like muxscope://conversation/HASH or …/HASH/reply/ANCHOR",
+        "Not a Vendetta link; links look like vendetta://conversation/HASH or …/HASH/reply/ANCHOR",
     )?;
-    let worker = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "open")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")?;
+    let worker = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "open")
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")?;
     let names = |entry: &&Value| {
         entry["conversation_key"]
             .as_str()
@@ -32,17 +32,17 @@ pub(crate) fn command(hosts: &Hosts, client: Option<&str>, link: &str) -> Result
             .find(names)
         {
             Some(entry) => bail!(
-                "That conversation has exited; resume it with `muxscope agent resume {}`",
+                "That conversation has exited; resume it with `vendetta agent resume {}`",
                 entry["conversation_key"].as_str().unwrap_or_default()
             ),
-            None => bail!("No agent Muxscope knows has that conversation"),
+            None => bail!("No agent Vendetta knows has that conversation"),
         }
     };
     let id = agent["id"].as_str().context("The worker named no agent")?;
     // Where the link was clicked, when that is in a terminal; else the worker
     // finds where the owner is.
     let viewport = hosts.current_viewport(client)?;
-    worker.request(&muxscope_protocol::rpc::desktop::FocusAgent {
+    worker.request(&vendetta_protocol::rpc::desktop::FocusAgent {
         id: Some(id.to_owned()),
         viewport,
         ..Default::default()

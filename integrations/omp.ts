@@ -1,10 +1,10 @@
-// Muxscope observer and private native input bridge. Journals contain metadata only.
+// Vendetta observer and private native input bridge. Journals contain metadata only.
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.muxscope/interactive";
+import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
@@ -15,13 +15,13 @@ type Signal = {
   state: string; activity: Activity; detail: string; updated_ms: number;
 };
 
-// The muxscope skill says what reaches the owner and how; this points every
+// The vendetta skill says what reaches the owner and how; this points every
 // session at it. Keep in step with integrations/claude/hooks/register.js.
-const ownerNote = "The owner may follow and answer this session away from this terminal, from their phone or another computer, through Muxscope (its app, web client, Telegram, or Discord). Read the `muxscope` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.";
+const ownerNote = "The owner may follow and answer this session away from this terminal, from their phone or another computer, through Vendetta (its app, web client, Telegram, or Discord). Read the `vendetta` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.";
 
 // Extension factories also run for in-process task agents. Only the first root
 // session owns this process's record; UI availability does not identify a root.
-const ownerKey = Symbol.for("muxscope.omp.observer");
+const ownerKey = Symbol.for("vendetta.omp.observer");
 const host = globalThis as typeof globalThis & { [ownerKey]?: object };
 
 // Mirror managed.rs provenance validation. Names and cwd never prove ownership.
@@ -82,9 +82,9 @@ function remoteResult(question: Question, request: Request): AskResult {
   return { content: [{ type: "text" as const, text: parts.length ? parts.join("\n") : "User did not select any options" }], details };
 }
 
-export default function muxscope(pi: ExtensionAPI) {
+export default function vendetta(pi: ExtensionAPI) {
   const owner = {};
-  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "muxscope");
+  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
   const destination = join(dir, `omp-${process.pid}.json`);
   const temporary = join(dir, `.omp-${process.pid}.tmp`);
   let session = "";
@@ -252,7 +252,7 @@ export default function muxscope(pi: ExtensionAPI) {
     return { supported: true, todos: null };
   }
 
-  /** Extension, prompt, and skill commands; built-ins are Muxscope's table. */
+  /** Extension, prompt, and skill commands; built-ins are Vendetta's table. */
   function readCommands(): CommandInspection {
     if (!context || !root(context)) throw rejection("stale_identity");
     if (typeof pi.getCommands !== "function") return { supported: false, commands: null };
@@ -356,7 +356,7 @@ export default function muxscope(pi: ExtensionAPI) {
     let managed = false;
     if (server) try {
       const location = execFileSync("tmux", ["-u", "-S", socket, "display-message", "-p",
-        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_pid}\t#{@muxscope_agents}\t#{@muxscope_launch}"],
+        "-t", `${tmuxSession}:.${pane}`, "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_pid}\t#{@vendetta_agents}\t#{@vendetta_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\t");
       if (location[0] === tmuxSession && location[1] === pane) {
         managed = managedProject(location[5], location[6], location[4]) !== undefined;

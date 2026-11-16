@@ -28,7 +28,7 @@ PUBLIC = "https://ipa.gngeorgiev.dev"
 APP = "dev.gngeorgiev.muxscope"
 ICON = f"{PUBLIC}/icons/{APP}/327017d2906a5c46d9fe1f18f5d4440fe0073ed79b82793d2b376797a8de4256.png"
 CACHE = "public, max-age=31536000, immutable"
-AGENT = "muxscope-ios-ci"
+AGENT = "vendetta-ios-ci"
 
 
 def info_plist(ipa):
@@ -49,15 +49,15 @@ def files(ipa, base, version, build):
                    {"kind": "display-image", "url": ICON},
                    {"kind": "full-size-image", "url": ICON}],
         "metadata": {"bundle-identifier": info["CFBundleIdentifier"], "bundle-version": version,
-                     "kind": "software", "title": "Muxscope"}}]})
+                     "kind": "software", "title": "Vendetta"}}]})
     mh = hashlib.sha256(manifest).hexdigest()
     out[f"{mh}.plist"] = (manifest, "text/xml")
     link = "itms-services://?action=download-manifest&amp;url=" + base + f"{mh}.plist"
     html = f'''<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Install Muxscope</title><meta name="color-scheme" content="light dark">
+<title>Install Vendetta</title><meta name="color-scheme" content="light dark">
 <style>body{{font:17px -apple-system,system-ui;margin:0;padding:48px 16px;text-align:center}}img{{width:96px;border-radius:22px}}
 a{{display:inline-block;margin-top:24px;padding:14px 28px;border-radius:12px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600}}p{{opacity:.7}}</style>
-<img src="{ICON}" alt=""><h1>Muxscope {version} ({build})</h1><a href="{link}">Install</a><p>Open this page in Safari on your iPhone.</p>'''.encode()
+<img src="{ICON}" alt=""><h1>Vendetta {version} ({build})</h1><a href="{link}">Install</a><p>Open this page in Safari on your iPhone.</p>'''.encode()
     page = f"{hashlib.sha256(html).hexdigest()}.html"
     out[page] = (html, "text/html; charset=utf-8")
     return out, page

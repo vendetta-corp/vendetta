@@ -11,8 +11,8 @@ async function open(page: Page, simple: boolean) {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.evaluate((simple) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    localStorage.setItem("muxscope.simple", String(simple));
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.simple", String(simple));
   }, simple);
   await page.goto("/#/");
   await page.reload();

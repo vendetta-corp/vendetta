@@ -1,5 +1,5 @@
 // Sends a dropped connection never confirmed: they fail at once, as on iOS,
-// and Muxscope's copy, when it had one after all, takes the failure away.
+// and Vendetta's copy, when it had one after all, takes the failure away.
 import { expect, test } from "@playwright/test";
 import { MOCK, open } from "./helpers";
 
@@ -21,7 +21,7 @@ test("a send its connection dropped unread fails at once, Not confirmed", async 
   await expect(mine(page, "Lost on the way")).toHaveCount(1);
 });
 
-test("a send Muxscope took before the connection dropped clears its failure once the copy arrives", async ({ page }) => {
+test("a send Vendetta took before the connection dropped clears its failure once the copy arrives", async ({ page }) => {
   await open(page, "#/topic/t4");
   await fetch(`${MOCK}/drop?request=send&taken`);
   await send(page, "Made it after all");
@@ -33,7 +33,7 @@ test("a send Muxscope took before the connection dropped clears its failure once
 
 test("a send still waiting when the page closed reads Not confirmed after a reload", async ({ page }) => {
   await open(page, "#/topic/t4");
-  // Muxscope answers in 6 s: the page reloads before then.
+  // Vendetta answers in 6 s: the page reloads before then.
   await fetch(`${MOCK}/delay?request=send&ms=6000`);
   await send(page, "Sent as the tab closed");
   await expect(mine(page, "Sent as the tab closed")).toHaveCount(1);

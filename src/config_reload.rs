@@ -1,6 +1,6 @@
 //! The worker's config reload: watches `config.toml`, reads a changed file
 //! whole, and says what applying it changes. An invalid file changes nothing.
-//! `notifications::run` applies the plan; `muxscope config reload` asks for a
+//! `notifications::run` applies the plan; `vendetta config reload` asks for a
 //! pass through the control socket (`config_reload`).
 
 use crate::config::Config;
@@ -52,11 +52,11 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
         Command::Reload => {
-            let reply = muxscope_protocol::Client::connect(
-                &muxscope_protocol::socket_path()?,
+            let reply = vendetta_protocol::Client::connect(
+                &vendetta_protocol::socket_path()?,
                 "config-reload",
             )
-            .context("The worker applies the config; start it with `muxscope notify start`")?
+            .context("The worker applies the config; start it with `vendetta notify start`")?
             .call_timeout(
                 "config_reload",
                 json!({}),
@@ -139,7 +139,7 @@ impl Plan {
     }
 }
 
-/// What a reload did, for the log and for `muxscope config reload`.
+/// What a reload did, for the log and for `vendetta config reload`.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     pub sections: BTreeSet<String>,

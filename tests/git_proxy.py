@@ -2,7 +2,7 @@
 """The git proxy end to end, on a synthetic token and a stand-in git host.
 
 An owned worker on an owned tmux server supervises the real
-`muxscope-claude-proxy`, whose `[plugins.claude-proxy.git]` names two hosts
+`vendetta-claude-proxy`, whose `[plugins.claude-proxy.git]` names two hosts
 served by a loopback stand-in (`git http-backend` over owned bare repos,
 answering 401 unless it sees the exact Basic login), with a synthetic token
 command that needs its configured environment. A fixture container project is
@@ -37,8 +37,8 @@ import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-PLUGIN = ROOT / 'target/release/muxscope-claude-proxy'
+BINARY = ROOT / 'target/release/vendetta'
+PLUGIN = ROOT / 'target/release/vendetta-claude-proxy'
 HOST = 'git.test.invalid'
 PUSHLESS = 'pushless.test.invalid'
 TOKENS = ['SYNTHETIC-git-token-first-' + 'a' * 30,
@@ -175,7 +175,7 @@ def main():
         fail = root / 'token-fails'
         command = root / 'token-command'
         command.write_text(f'''#!/bin/sh
-[ "$MUXSCOPE_TEST_REASON" = "git proxy test" ] || exit 4
+[ "$VENDETTA_TEST_REASON" = "git proxy test" ] || exit 4
 echo run >> '{runs}'
 [ -e '{fail}' ] && exit 1
 cat '{token_file}'
@@ -186,7 +186,7 @@ cat '{token_file}'
 [plugins.claude-proxy.git.hosts."{name}"]
 username = "owner"
 token = {{ command = ["{command}"] }}
-env = {{ MUXSCOPE_TEST_REASON = "git proxy test" }}
+env = {{ VENDETTA_TEST_REASON = "git proxy test" }}
 upstream = "http://127.0.0.1:{port}"
 push = {'false' if name == PUSHLESS else 'true'}
 ''' for name in (HOST, PUSHLESS))
@@ -197,15 +197,15 @@ claude = "/bin/false"
 upstream = "http://127.0.0.1:1"
 {hosts}
 [machines]
-prefix = "muxscope-test-gitproxy-"
+prefix = "vendetta-test-gitproxy-"
 ''')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
-        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config),
+        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    # A refused token reloads after 15 s here, not 5 minutes.
-                   MUXSCOPE_TEST_GIT_RELOAD_SECONDS='15')
+                   VENDETTA_TEST_GIT_RELOAD_SECONDS='15')
         owned_worker.container_projects(env, {'fixture': repo})
-        target = state / 'muxscope/machines/fixture/claude'
+        target = state / 'vendetta/machines/fixture/claude'
         socket = target / 'git.sock'
         gitconfig = target / 'gitconfig'
         log = root / 'worker.log'
@@ -220,9 +220,9 @@ prefix = "muxscope-test-gitproxy-"
             assert oct(socket.stat().st_mode & 0o777) == '0o600', oct(socket.stat().st_mode)
             assert oct(gitconfig.stat().st_mode & 0o777) == '0o600', oct(gitconfig.stat().st_mode)
             text = gitconfig.read_text()
-            for line in (f'[url "http://muxscope-git/{HOST}/"]', f'insteadOf = https://{HOST}/',
+            for line in (f'[url "http://vendetta-git/{HOST}/"]', f'insteadOf = https://{HOST}/',
                          f'insteadOf = git@{HOST}:', f'insteadOf = ssh://git@{HOST}/',
-                         'proxy = "socks5h://localhost/run/muxscope-claude/git.sock"'):
+                         'proxy = "socks5h://localhost/run/vendetta-claude/git.sock"'):
                 assert line in text, (line, text)
             print('PASS the target gets git.sock and a gitconfig sending each host through it')
 
@@ -231,7 +231,7 @@ prefix = "muxscope-test-gitproxy-"
             client_config = root / 'client.gitconfig'
             client_config.write_text(f'''[include]
 \tpath = {gitconfig}
-[http "http://muxscope-git/"]
+[http "http://vendetta-git/"]
 \tproxy = "socks5h://localhost{socket}"
 [credential]
 \thelper = "!f() {{ echo username=client; echo password={CLIENT_SECRET}; }}; f"
@@ -282,19 +282,19 @@ prefix = "muxscope-test-gitproxy-"
 
             # Refused before the host: other paths, LFS, another SOCKS name or port.
             before = len(seen)
-            for request in (f'GET /{HOST}/api/v1/user HTTP/1.1\r\nHost: muxscope-git\r\n\r\n',
+            for request in (f'GET /{HOST}/api/v1/user HTTP/1.1\r\nHost: vendetta-git\r\n\r\n',
                             f'POST /{HOST}/owner/app.git/info/lfs/objects/batch HTTP/1.1\r\nHost: x\r\n'
                             'Content-Length: 2\r\n\r\n{}',
                             f'GET /{HOST}/owner/app.git/info/refs HTTP/1.1\r\nHost: x\r\n\r\n',
                             'GET /elsewhere.invalid/owner/app.git/info/refs?service=git-upload-pack HTTP/1.1\r\n'
                             'Host: x\r\n\r\n'):
-                code, answer = socks_http(socket, 'muxscope-git', 80, request.encode())
+                code, answer = socks_http(socket, 'vendetta-git', 80, request.encode())
                 assert code == 0 and answer.startswith(b'HTTP/1.1 403'), (request, answer[:200])
             assert socks_http(socket, HOST, 443, b'')[0] == 2
-            assert socks_http(socket, 'muxscope-git', 443, b'')[0] == 2
+            assert socks_http(socket, 'vendetta-git', 443, b'')[0] == 2
             assert len(seen) == before, seen[before:]
-            code, answer = socks_http(socket, 'muxscope-git', 80, (
-                f'GET /{HOST}/owner/app.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: muxscope-git\r\n'
+            code, answer = socks_http(socket, 'vendetta-git', 80, (
+                f'GET /{HOST}/owner/app.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: vendetta-git\r\n'
                 'Cookie: mine=1\r\nAuthorization: Basic ' + base64.b64encode(b'client:x').decode() +
                 '\r\n\r\n').encode())
             head = answer.split(b'\r\n\r\n')[0].lower()

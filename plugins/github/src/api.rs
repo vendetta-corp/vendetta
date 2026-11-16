@@ -203,7 +203,7 @@ impl Api {
             .header("Accept", "application/vnd.github+json")
             .header("Authorization", format!("Bearer {token}"))
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "muxscope-github")
+            .header("User-Agent", "vendetta-github")
             .call()
             .map_err(|_| anyhow!("GitHub could not be reached"))?;
         if response.status().as_u16() == 401 {

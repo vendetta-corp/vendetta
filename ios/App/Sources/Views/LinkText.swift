@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -85,7 +85,7 @@ extension EnvironmentValues {
         set { self[PageLinkKey.self] = newValue }
     }
 
-    /// Opens a plugin's page, as a `muxscope://page/PLUGIN/PAGE` link or a
+    /// Opens a plugin's page, as a `vendetta://page/PLUGIN/PAGE` link or a
     /// message's page marks name it; nil where no page can open.
     var openPluginPage: (@MainActor (String, String) -> Void)? {
         get { self[PluginPageKey.self] }

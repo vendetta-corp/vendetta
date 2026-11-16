@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import Photos
 import SwiftUI
 import UIKit
@@ -157,7 +157,7 @@ struct MediaViewer: View {
         }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            model.toast = AppModel.Toast(text: "Muxscope may not add to Photos. Allow it in Settings.", isError: true)
+            model.toast = AppModel.Toast(text: "Vendetta may not add to Photos. Allow it in Settings.", isError: true)
             return
         }
         do {

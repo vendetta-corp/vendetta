@@ -3,11 +3,11 @@
 //! default provider, it asks the worker.
 use crate::{Settings, validate};
 use anyhow::{Context, Result};
-use muxscope_protocol::Master;
 use serde::Deserialize;
 use std::path::PathBuf;
+use vendetta_protocol::Master;
 
-pub use muxscope_protocol::CONFIG_ENV;
+pub use vendetta_protocol::CONFIG_ENV;
 
 pub struct Loaded {
     pub master: Master,
@@ -29,7 +29,7 @@ struct Plugins {
     _others: toml::Table,
 }
 
-pub use muxscope_protocol::config_path as path;
+pub use vendetta_protocol::config_path as path;
 
 pub fn load(explicit: Option<PathBuf>) -> Result<Loaded> {
     let (path, explicit) = path(explicit);
@@ -65,7 +65,7 @@ project = "master"
 [[master.sessions.profiles]]
 name = "reader"
 [plugins.messaging]
-command = ["muxscope-messaging"]
+command = ["vendetta-messaging"]
 enabled = true
 [plugins.messaging.telegram]
 owner_id = 42

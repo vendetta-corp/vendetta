@@ -4,13 +4,6 @@
 //! with its usual input guards. A kept recording is sent again to the same
 //! agent, found by its conversation, or to Master.
 use anyhow::{Result, bail};
-use muxscope_dictation::{Recipient, Taken, kept::Destination};
-use muxscope_protocol::rpc::{
-    agents::{AgentInWindow, ListAgents},
-    conversation::{Origin, OriginKind, SendMessage},
-};
-use muxscope_protocol::{Client, InputBlockReason, State};
-use muxscope_ui_common::plugin::control_socket;
 use std::{
     collections::BTreeSet,
     sync::{
@@ -21,6 +14,13 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_dictation::{Recipient, Taken, kept::Destination};
+use vendetta_protocol::rpc::{
+    agents::{AgentInWindow, ListAgents},
+    conversation::{Origin, OriginKind, SendMessage},
+};
+use vendetta_protocol::{Client, InputBlockReason, State};
+use vendetta_ui_common::plugin::control_socket;
 
 /// A pick asks the worker for the agent in the focused window.
 const PICK: Duration = Duration::from_secs(5);
@@ -29,7 +29,7 @@ const SUBMIT: Duration = Duration::from_secs(15);
 const WATCH: Duration = Duration::from_secs(1);
 
 /// A listed agent; its `id` is valid only on the connection that listed it.
-type Agent = muxscope_protocol::AgentInfo;
+type Agent = vendetta_protocol::AgentInfo;
 
 type Pick = Result<Option<(Agent, String)>, String>;
 
@@ -383,9 +383,9 @@ mod tests {
     #[test]
     fn agents_are_named_by_title_then_project() {
         let mut agent: Agent = serde_json::from_value(json!({"id": "a1", "pid": 1, "pane": "%1",
-            "project": "muxscope", "title": " ", "provider": "codex", "state": "running"}))
+            "project": "vendetta", "title": " ", "provider": "codex", "state": "running"}))
         .unwrap();
-        assert_eq!(name(&agent), "muxscope");
+        assert_eq!(name(&agent), "vendetta");
         agent.title = "Fix the overlay".into();
         assert_eq!(name(&agent), "Fix the overlay");
         agent.title = "x".repeat(60);

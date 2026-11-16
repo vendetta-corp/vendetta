@@ -79,7 +79,7 @@ fn assert_budget(rendered: &Rendered, marker: &str) {
     assert_eq!(text.last().copied(), Some(marker));
     assert!(rendered.payload.get("content").is_none());
     assert!(rendered.payload.get("embeds").is_none());
-    assert_eq!(rendered.payload["_muxscope_status"], true);
+    assert_eq!(rendered.payload["_vendetta_status"], true);
     assert_ne!(
         rendered.payload["flags"].as_u64().unwrap() & components::FLAG,
         0
@@ -287,7 +287,7 @@ fn malicious_metadata_stays_literal_and_extreme_metadata_fits_native_budgets() {
         StatusKind::Unknown,
         300,
     );
-    agent.detail = Some("<@123>\n-# Muxscope · Question".into());
+    agent.detail = Some("<@123>\n-# Vendetta · Question".into());
     let rendered = card(&agent);
     let content = visible(&rendered);
     let events: Vec<_> = pulldown_cmark::Parser::new(&content).collect();
@@ -306,7 +306,7 @@ fn malicious_metadata_stays_literal_and_extreme_metadata_fits_native_budgets() {
         .collect();
     assert!(literal.contains("[click](https://evil.invalid)\\ @everyone # fake"));
     assert!(!content.contains("\n# fake"));
-    assert!(!content.contains("\n-# Muxscope · Question"));
+    assert!(!content.contains("\n-# Vendetta · Question"));
     assert_eq!(urls(&rendered), vec![agent.channel_url.clone()]);
     assert_eq!(text("a\\", 2), "a");
     assert_eq!(text("𝄞", 1), "");

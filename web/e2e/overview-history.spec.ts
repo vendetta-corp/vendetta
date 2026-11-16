@@ -52,7 +52,7 @@ test("opens the overview on a phone, where home is the chat list", async ({ page
 });
 
 test("says a one-time run has passed instead of adding it", async ({ page }) => {
-  await open(page, "#/schedules/muxscope");
+  await open(page, "#/schedules/vendetta");
   await page.getByRole("button", { name: "New schedule" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("past-once");
@@ -69,15 +69,15 @@ test("says a one-time run has passed instead of adding it", async ({ page }) => 
 });
 
 test("fills a new schedule's folder from its project, until one is typed", async ({ page }) => {
-  await open(page, "#/schedules/muxscope");
+  await open(page, "#/schedules/vendetta");
   await page.getByRole("button", { name: "New schedule" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Project")).toHaveValue("muxscope");
-  await expect(dialog.getByLabel("Folder")).toHaveValue("/home/me/projects/muxscope");
+  await expect(dialog.getByLabel("Project")).toHaveValue("vendetta");
+  await expect(dialog.getByLabel("Folder")).toHaveValue("/home/me/projects/vendetta");
   await dialog.getByLabel("Project").fill("dot");
   await expect(dialog.getByLabel("Folder")).toHaveValue("/home/me/projects/dot");
   await dialog.getByLabel("Folder").fill("/srv/elsewhere");
-  await dialog.getByLabel("Project").fill("muxscope");
+  await dialog.getByLabel("Project").fill("vendetta");
   await expect(dialog.getByLabel("Folder")).toHaveValue("/srv/elsewhere");
 });
 
@@ -129,7 +129,7 @@ test("shows loaders, never empty states, until history, the overview, schedules,
   await expect(page.locator(".task", { hasText: "Renew the domain" })).toBeVisible();
 });
 
-test("shows a resumed conversation starting in history and its chat before Muxscope answers", async ({ page }) => {
+test("shows a resumed conversation starting in history and its chat before Vendetta answers", async ({ page }) => {
   await open(page, "#/", {}, { "agents.resume": 1500 });
   await fetch(`${MOCK}/exit?topic=t5`);
   await expect(row(page, "Product photos")).toHaveCount(0);
@@ -241,7 +241,7 @@ test("keeps an exited conversation when its deletion is cancelled or refused", a
   expect(sent).toEqual([JSON.stringify({ conversation_key: "k-old" })]);
 });
 
-test("shows a rename as pending until Muxscope answers", async ({ page }) => {
+test("shows a rename as pending until Vendetta answers", async ({ page }) => {
   await open(page, "#/topic/t4", {}, { "agents.rename": 1500 });
   await row(page, "Checkout copy").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Rename" }).click();

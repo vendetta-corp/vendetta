@@ -1,4 +1,4 @@
-//! The keys on macOS, where the Muxscope app registers them as global hotkeys.
+//! The keys on macOS, where the Vendetta app registers them as global hotkeys.
 //! This plugin serves them on a private socket: one JSON line each time they
 //! change, and again to an app that connects. The app answers with each key
 //! pressed and the app in front; this plugin runs its action, so the app never
@@ -19,14 +19,14 @@ use std::{
 };
 
 /// What an action learns of the app that was in front as its key was pressed.
-pub const FOCUSED_ENV: &str = "MUXSCOPE_FOCUSED_PID";
+pub const FOCUSED_ENV: &str = "VENDETTA_FOCUSED_PID";
 const MAX_LINE: usize = 64 * 1024;
 
 /// The app's socket, private to the user: one worker serves each user.
 pub fn socket() -> Result<PathBuf> {
-    Ok(muxscope_protocol::runtime_directory()
+    Ok(vendetta_protocol::runtime_directory()
         .context("No runtime directory for the shortcuts socket")?
-        .join("muxscope/shortcuts/hotkeys.sock"))
+        .join("vendetta/shortcuts/hotkeys.sock"))
 }
 
 /// What the app gets: each key, numbered for its answers.
@@ -60,7 +60,7 @@ enum Input {
 pub fn encode(binds: &[Bind]) -> Result<String> {
     for bind in binds {
         ensure!(
-            muxscope_protocol::valid_key(&bind.key),
+            vendetta_protocol::valid_key(&bind.key),
             "macOS has no key {}",
             bind.key
         );
@@ -177,7 +177,7 @@ impl Hotkeys {
             if let Some(bind) = self.binds.get(id) {
                 match run(bind, pid) {
                     Ok(child) => self.running.push(child),
-                    Err(error) => eprintln!("muxscope-shortcuts: {}: {error:#}", bind.description),
+                    Err(error) => eprintln!("vendetta-shortcuts: {}: {error:#}", bind.description),
                 }
             }
         }
@@ -188,9 +188,9 @@ impl Hotkeys {
 
     /// An app of this user, told the keys.
     fn welcome(&self, stream: UnixStream) -> Result<App> {
-        let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+        let (_, uid) = vendetta_protocol::process::peer(&stream)?;
         ensure!(
-            uid == muxscope_protocol::process::uid(),
+            uid == vendetta_protocol::process::uid(),
             "Another user's app"
         );
         // Nonblocking is the stream's own, so its writes are too: an app that
@@ -209,7 +209,7 @@ impl Hotkeys {
     /// it and its ancestors that is one.
     pub fn activate(&mut self, pid: u32) -> Result<()> {
         let mut pids = vec![pid];
-        while let Some((parent, _)) = muxscope_protocol::process::info(pids[pids.len() - 1])
+        while let Some((parent, _)) = vendetta_protocol::process::info(pids[pids.len() - 1])
             && parent > 1
             && pids.len() < 64
         {
@@ -219,7 +219,7 @@ impl Hotkeys {
         line.push(b'\n');
         self.apps
             .retain_mut(|app| app.writer.write_all(&line).is_ok());
-        ensure!(!self.apps.is_empty(), "The Muxscope app is not running");
+        ensure!(!self.apps.is_empty(), "The Vendetta app is not running");
         Ok(())
     }
 
@@ -271,9 +271,9 @@ mod tests {
             run: vec![
                 "/bin/sh".into(),
                 "-c".into(),
-                format!("echo $MUXSCOPE_FOCUSED_PID > {}", ran.display()),
+                format!("echo $VENDETTA_FOCUSED_PID > {}", ran.display()),
             ],
-            description: "Muxscope chooser".into(),
+            description: "Vendetta chooser".into(),
         }];
         hotkeys.load(&encode(&binds).unwrap()).unwrap();
         // An app that leaves before it is accepted is no app, and no error.
@@ -291,7 +291,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             line,
-            "{\"type\":\"keys\",\"keys\":[{\"id\":0,\"key\":\"alt+s\",\"description\":\"Muxscope chooser\"}]}\n"
+            "{\"type\":\"keys\",\"keys\":[{\"id\":0,\"key\":\"alt+s\",\"description\":\"Vendetta chooser\"}]}\n"
         );
         app.write_all(b"{\"type\":\"pressed\",\"id\":0,\"pid\":4242}\n")
             .unwrap();

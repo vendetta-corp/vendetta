@@ -113,7 +113,7 @@ impl Reading for Command {
         command
             .args(&argv[1..])
             // Never an agent: discovery skips processes carrying this marker.
-            .env(muxscope_protocol::INTERNAL_ENV, "1")
+            .env(vendetta_protocol::INTERNAL_ENV, "1")
             .stdin(Stdio::piped())
             .stdout(if output.is_some() {
                 Stdio::null()
@@ -264,7 +264,7 @@ mod tests {
         let audio = standin(directory.path(), 38);
         let stop = AtomicBool::new(false);
         let stdout = format!(
-            "test \"$(cat)\" = 'Hello there.' && test \"$MUXSCOPE_INTERNAL\" = 1 && cat {audio}"
+            "test \"$(cat)\" = 'Hello there.' && test \"$VENDETTA_INTERNAL\" = 1 && cat {audio}"
         );
         let mut reading = voice(&sh(&stdout), 10).begin(&stop).unwrap();
         let read = reading.read("Hello there.", &stop).unwrap();

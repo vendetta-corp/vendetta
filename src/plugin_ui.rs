@@ -6,13 +6,13 @@
 
 use crate::plugin_calls::Calls;
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_kit::ui::{Page, Patch, VERSION, diff};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Mutex, OnceLock, mpsc::Receiver},
     time::Duration,
 };
+use vendetta_kit::ui::{Page, Patch, VERSION, diff};
 
 const MAX_CONTRIBUTIONS: usize = 16;
 const MAX_PAGES: usize = 8;
@@ -35,7 +35,7 @@ pub const CALL_TIME: Duration = Duration::from_secs(10);
 /// How long a `new_project` source's list waits: a search can be slow.
 pub const LIST_TIME: Duration = Duration::from_secs(30);
 /// The name the worker publishes its own UI under; no plugin may take it.
-pub const WORKER: &str = "muxscope";
+pub const WORKER: &str = "vendetta";
 /// The worker's own "connection", which no socket ever has.
 const WORKER_CONNECTION: u64 = u64::MAX;
 /// How long a plugin command waits for its plugin.
@@ -666,7 +666,7 @@ pub fn wanted(plugin: &str, page: &str) -> bool {
         .is_some_and(|published| published.builds(page) && !published.pages.contains_key(page))
 }
 
-/// Starts a plugin's own command (`muxscope diff …`): `action` and `args`
+/// Starts a plugin's own command (`vendetta diff …`): `action` and `args`
 /// as its caller gave them, with who the caller is, as the worker found it.
 pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answer)> {
     let plugin = params["plugin"]

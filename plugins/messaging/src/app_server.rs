@@ -6,7 +6,6 @@ use crate::app_devices::Store;
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
@@ -25,6 +24,7 @@ use tungstenite::{
     handshake::server::{ErrorResponse, Request, Response},
     protocol::WebSocketConfig,
 };
+use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
 pub(crate) const PATH: &str = "/v1";
 const MAX_CONNECTIONS: usize = 8;
@@ -96,7 +96,7 @@ struct Shared {
     tasks: AtomicBool,
     /// The web client's canonical folder, when one is served.
     web: Option<PathBuf>,
-    client: Mutex<Option<Arc<muxscope_protocol::Client>>>,
+    client: Mutex<Option<Arc<vendetta_protocol::Client>>>,
     calls: Mutex<Calls>,
     narrations: AtomicUsize,
     failures: Mutex<VecDeque<Instant>>,
@@ -270,7 +270,7 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
         .name("app-tasks".into())
         .spawn(move || {
             let mut last: Option<String> = None;
-            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut events: Option<vendetta_protocol::Client> = None;
             let mut checked = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
                 // Listens only while a plugin serves tasks.
@@ -282,11 +282,11 @@ fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
                 }
                 if events
                     .as_ref()
-                    .is_none_or(muxscope_protocol::Client::closed)
+                    .is_none_or(vendetta_protocol::Client::closed)
                 {
-                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
                         .and_then(|client| {
-                            client.subscribe(&[muxscope_protocol::Topic::Tasks])?;
+                            client.subscribe(&[vendetta_protocol::Topic::Tasks])?;
                             Ok(client)
                         })
                         .ok();
@@ -340,16 +340,16 @@ fn watch_project_files(shared: Arc<Shared>) -> Result<()> {
         .name("app-project-files".into())
         .spawn(move || {
             let mut last: Option<String> = None;
-            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut events: Option<vendetta_protocol::Client> = None;
             let mut checked = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
                 if events
                     .as_ref()
-                    .is_none_or(muxscope_protocol::Client::closed)
+                    .is_none_or(vendetta_protocol::Client::closed)
                 {
-                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
                         .and_then(|client| {
-                            client.subscribe(&[muxscope_protocol::Topic::ProjectFiles])?;
+                            client.subscribe(&[vendetta_protocol::Topic::ProjectFiles])?;
                             Ok(client)
                         })
                         .ok();
@@ -413,18 +413,18 @@ fn watch_teams(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-teams".into())
         .spawn(move || {
-            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut events: Option<vendetta_protocol::Client> = None;
             let mut teams: Option<Value> = None;
             let mut stamp: Option<u64> = None;
             let mut checked: Option<Instant> = None;
             while !shared.stop.load(Ordering::Acquire) {
                 if events
                     .as_ref()
-                    .is_none_or(muxscope_protocol::Client::closed)
+                    .is_none_or(vendetta_protocol::Client::closed)
                 {
-                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
                         .and_then(|client| {
-                            client.subscribe(&[muxscope_protocol::Topic::Teams])?;
+                            client.subscribe(&[vendetta_protocol::Topic::Teams])?;
                             Ok(client)
                         })
                         .ok();
@@ -547,7 +547,7 @@ fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-accept".into())
         .spawn(move || {
-            let heartbeat = muxscope_protocol::Heartbeat::new("App accept", ACCEPT_WATCH);
+            let heartbeat = vendetta_protocol::Heartbeat::new("App accept", ACCEPT_WATCH);
             while !shared.stop.load(Ordering::Acquire) {
                 heartbeat.beat();
                 match listener.accept() {
@@ -996,7 +996,7 @@ fn session(
     let mut last_check = Instant::now();
     // Each pass waits on bounded reads, writes, and synchronous handling; a
     // longer call runs on its own thread.
-    let heartbeat = muxscope_protocol::Heartbeat::new("App connection", CONNECTION_WATCH);
+    let heartbeat = vendetta_protocol::Heartbeat::new("App connection", CONNECTION_WATCH);
     while !shared.stop.load(Ordering::Acquire) {
         heartbeat.beat();
         match read_incoming(socket) {
@@ -1678,7 +1678,7 @@ fn handle(shared: &Arc<Shared>, connection: u64, device: &str, value: &Value) ->
                     ensure!(action == "mutate", "Unsupported task action");
                     (
                         "service_call",
-                        tasks_call(muxscope_protocol::tasks::TASK_MUTATE, value["args"].clone()),
+                        tasks_call(vendetta_protocol::tasks::TASK_MUTATE, value["args"].clone()),
                     )
                 };
                 spawn_call(
@@ -1759,12 +1759,12 @@ fn page_marks(shared: &Shared, value: &Value) -> Result<Option<crate::page_marks
     .map(Some)
 }
 
-fn client(shared: &Shared) -> Result<Arc<muxscope_protocol::Client>> {
+fn client(shared: &Shared) -> Result<Arc<vendetta_protocol::Client>> {
     let mut client = shared.client.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(current) = client.as_ref().filter(|client| !client.closed()) {
         return Ok(current.clone());
     }
-    let connected = Arc::new(muxscope_protocol::Client::connect(
+    let connected = Arc::new(vendetta_protocol::Client::connect(
         &shared.control,
         "messaging",
     )?);
@@ -1976,10 +1976,10 @@ fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
 fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Another person's agent: only they delete it.
     ensure!(
-        muxscope_protocol::peer_identity(conversation).is_none(),
+        vendetta_protocol::peer_identity(conversation).is_none(),
         "sharer_only: Only the person who shares this project can delete its agents. Nothing was deleted."
     );
-    let reply = muxscope_protocol::Client::connect(&shared.control, "messaging")?.call_timeout(
+    let reply = vendetta_protocol::Client::connect(&shared.control, "messaging")?.call_timeout(
         "delete_agent",
         json!({"agent": conversation}),
         RUN_TIMEOUT,
@@ -2075,15 +2075,15 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
     {
         let client = client(worker)?;
         let transcriber =
-            muxscope_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
+            vendetta_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
                 .context("Voice needs transcription, which is not set up")?;
         let max_seconds = worker
             .hub
             .voice_max_seconds
             .load(std::sync::atomic::Ordering::Relaxed);
-        let heard = muxscope_transcription::Transcriber::transcribe_up_to(
+        let heard = vendetta_transcription::Transcriber::transcribe_up_to(
             &transcriber,
-            muxscope_transcription::Audio::from_bytes(voice.bytes.clone())?,
+            vendetta_transcription::Audio::from_bytes(voice.bytes.clone())?,
             max_seconds,
             &worker.stop,
         )?;
@@ -2147,14 +2147,14 @@ fn create_and_send(worker: &Shared, mut arguments: Value, first: FirstMessage) -
         ));
         arguments["files"] = json!(true);
     }
-    let created = muxscope_protocol::Client::connect(&worker.control, "messaging")
+    let created = vendetta_protocol::Client::connect(&worker.control, "messaging")
         .and_then(|client| client.call_timeout("create_agent", arguments, RUN_TIMEOUT));
     let mut value = match created {
         Ok(value) => value,
         Err(error) => {
             // Refused, as for a project machine: no agent reads them. An
             // uncertain call may have started one that does.
-            if !muxscope_protocol::uncertain(&error) {
+            if !vendetta_protocol::uncertain(&error) {
                 for path in written {
                     let _ = std::fs::remove_file(path);
                 }
@@ -2438,7 +2438,7 @@ fn spawn_call(
     let alone = method == "create_agent" && arguments["manager"] == true;
     spawn_request(shared, connection, kind, request, action, move |worker| {
         let mut value = if alone {
-            muxscope_protocol::Client::connect(&worker.control, "messaging")?
+            vendetta_protocol::Client::connect(&worker.control, "messaging")?
                 .call_timeout(method, arguments, timeout)?
         } else {
             client(worker)?.call_timeout(method, arguments, timeout)?
@@ -2479,7 +2479,7 @@ fn spawn_call(
 
 /// Runs one request's `work` off the connection thread and answers that
 /// connection alone with `{kind}_result`. An error marked
-/// `muxscope_protocol::Uncertain` reached the core with an unknown outcome:
+/// `vendetta_protocol::Uncertain` reached the core with an unknown outcome:
 /// it is reported as uncertain, never retried, and the control connection is
 /// reopened for the next request.
 fn spawn_request(
@@ -2500,7 +2500,7 @@ fn spawn_request(
             }
             Err(error) => {
                 let uncertain = error
-                    .downcast_ref::<muxscope_protocol::Uncertain>()
+                    .downcast_ref::<vendetta_protocol::Uncertain>()
                     .is_some();
                 if uncertain {
                     forget_client(worker);
@@ -2658,7 +2658,7 @@ fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<
             Ok(_) => payload["ok"] = json!(true),
             Err(error) => {
                 payload["ok"] = json!(false);
-                payload["message"] = if muxscope_protocol::uncertain(&error) {
+                payload["message"] = if vendetta_protocol::uncertain(&error) {
                     forget_client(worker);
                     json!("The cancel's outcome is unknown; check the timer before trying again.")
                 } else {
@@ -2696,7 +2696,7 @@ fn forget_client(shared: &Shared) {
 fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // Another person's agent: only they stop it, and nothing is sent.
     ensure!(
-        muxscope_protocol::peer_identity(conversation).is_none(),
+        vendetta_protocol::peer_identity(conversation).is_none(),
         "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
     );
     let client = client(shared)?;
@@ -2705,7 +2705,7 @@ fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
     // in the chat resumes the conversation.
     look(shared, &client, "list_history", "Nothing was stopped.")?;
     let uncertain = || {
-        anyhow::Error::new(muxscope_protocol::Uncertain(
+        anyhow::Error::new(vendetta_protocol::Uncertain(
             "The stop's outcome is unknown; check the agent before trying again.".into(),
         ))
     };
@@ -2734,7 +2734,7 @@ fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
 /// the error ends with `undone`, such as "Nothing was stopped.".
 fn look(
     shared: &Shared,
-    client: &muxscope_protocol::Client,
+    client: &vendetta_protocol::Client,
     method: &str,
     undone: &str,
 ) -> Result<Value> {
@@ -2742,7 +2742,7 @@ fn look(
         .call_timeout(method, json!({}), CALL_TIMEOUT)
         .map_err(|error| {
             if error
-                .downcast_ref::<muxscope_protocol::Uncertain>()
+                .downcast_ref::<vendetta_protocol::Uncertain>()
                 .is_some()
             {
                 forget_client(shared);
@@ -2755,7 +2755,7 @@ fn look(
 /// approval open. Each refusal ends with `undone`.
 fn chat_agent(
     shared: &Shared,
-    client: &muxscope_protocol::Client,
+    client: &vendetta_protocol::Client,
     conversation: &str,
     undone: &str,
 ) -> Result<String> {
@@ -2808,7 +2808,7 @@ fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
     let client = client(shared)?;
     let id = chat_agent(shared, &client, conversation, UNDONE)?;
     let uncertain = || {
-        anyhow::Error::new(muxscope_protocol::Uncertain(
+        anyhow::Error::new(vendetta_protocol::Uncertain(
             "The interrupt's outcome is unknown; check the agent before trying again.".into(),
         ))
     };
@@ -2946,7 +2946,7 @@ fn with_references(
                         .and_then(|binding| binding[key].as_str())
                         .filter(|value| !value.is_empty())
                 };
-                let mut reference = String::from("Muxscope agent");
+                let mut reference = String::from("Vendetta agent");
                 if let Some(project) = project.filter(|project| !project.is_empty()) {
                     let project = project.as_ref();
                     reference.push_str(&format!(" in project {project}"));
@@ -2988,8 +2988,8 @@ fn with_references(
                     "A mentioned photo is not attached"
                 );
                 (
-                    muxscope_kit::mentions::photo_name(number as u32),
-                    muxscope_kit::mentions::photo_reference(number as u32, attachments.len()),
+                    vendetta_kit::mentions::photo_name(number as u32),
+                    vendetta_kit::mentions::photo_reference(number as u32, attachments.len()),
                 )
             }
             _ => bail!("Invalid mention"),
@@ -3002,7 +3002,7 @@ fn with_references(
     Ok(if lines.is_empty() {
         text.to_owned()
     } else {
-        format!("{text}\n\nMuxscope references:\n{}", lines.join("\n"))
+        format!("{text}\n\nVendetta references:\n{}", lines.join("\n"))
     })
 }
 
@@ -3269,20 +3269,20 @@ fn spawn_narration(
 
 /// Whether a plugin serves the `tasks` service now.
 fn tasks_served(control: &std::path::Path) -> bool {
-    muxscope_protocol::Client::connect(control, "messaging")
+    vendetta_protocol::Client::connect(control, "messaging")
         .and_then(|client| client.call_timeout("services", json!({}), CALL_TIMEOUT))
         .is_ok_and(|listed| {
             listed["services"].as_array().is_some_and(|services| {
                 services
                     .iter()
-                    .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+                    .any(|service| service["name"] == vendetta_protocol::tasks::SERVICE)
             })
         })
 }
 
 /// A call to the `tasks` service.
 pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
-    json!({"service": muxscope_protocol::tasks::SERVICE, "method": method, "args": args})
+    json!({"service": vendetta_protocol::tasks::SERVICE, "method": method, "args": args})
 }
 
 /// The personal hub's active tasks for the Master's task view, with each
@@ -3294,7 +3294,7 @@ fn tasks(shared: &Shared) -> Value {
     let result = client(shared).and_then(|client| {
         client.call_timeout(
             "service_call",
-            tasks_call(muxscope_protocol::tasks::PROJECTION, json!({})),
+            tasks_call(vendetta_protocol::tasks::PROJECTION, json!({})),
             CALL_TIMEOUT,
         )
     });
@@ -3338,7 +3338,7 @@ fn tasks(shared: &Shared) -> Value {
         }
         Err(error) => {
             if error
-                .downcast_ref::<muxscope_protocol::Uncertain>()
+                .downcast_ref::<vendetta_protocol::Uncertain>()
                 .is_some()
             {
                 *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;

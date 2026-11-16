@@ -6,16 +6,16 @@ mod view;
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use config::Loaded;
-use muxscope_protocol::AgentInfo;
-use muxscope_ui_common::{
-    desktop::{self as hyprland, Connection},
-    plugin::{Feed, terminating, watch_termination},
-    runtime::runtime_file,
-};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
     time::{Duration, Instant},
+};
+use vendetta_protocol::AgentInfo;
+use vendetta_ui_common::{
+    desktop::{self as hyprland, Connection},
+    plugin::{Feed, terminating, watch_termination},
+    runtime::runtime_file,
 };
 use view::{Display, Row};
 
@@ -24,12 +24,12 @@ const CONTROL: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-hud-kitty",
+    name = "vendetta-hud-kitty",
     version,
-    about = "Desktop agent panel for Muxscope; started by the notification worker"
+    about = "Desktop agent panel for Vendetta; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -112,7 +112,7 @@ impl Active {
         })
     }
 
-    /// The desktop that `muxscope-hud-kitty start` recorded from a local terminal;
+    /// The desktop that `vendetta-hud-kitty start` recorded from a local terminal;
     /// otherwise the one this process's own environment resolves.
     fn connection(&mut self) -> Result<Connection> {
         if self.connection_read.elapsed() >= CONTROL {
@@ -133,7 +133,7 @@ impl Active {
         if feed.dirty() {
             match feed.agents() {
                 Ok(agents) => self.agents = agents,
-                Err(error) => eprintln!("muxscope HUD: {error:#}"),
+                Err(error) => eprintln!("vendetta HUD: {error:#}"),
             }
         }
         let rows = view::rows(&self.agents, loaded.hud.max_agents);
@@ -168,7 +168,7 @@ impl Active {
             Err(error) => {
                 let message = format!("{error:#}");
                 if message != self.last_error {
-                    eprintln!("muxscope HUD: {message}");
+                    eprintln!("vendetta HUD: {message}");
                 }
                 self.last_error = message;
             }
@@ -178,18 +178,18 @@ impl Active {
 }
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let mut loaded = config::load(explicit)?;
     let socket = loaded.socket.clone();
-    let mut feed = Feed::connect_with("hud-kitty", &[muxscope_protocol::Topic::Choosers])?;
+    let mut feed = Feed::connect_with("hud-kitty", &[vendetta_protocol::Topic::Choosers])?;
     feed.client().call(
         "set_actions",
         serde_json::json!({ "actions": toggle::actions(&program()?) }),
     )?;
     let mut active: Option<Active> = None;
     let mut checked = Instant::now() - CONTROL;
-    let heartbeat = muxscope_protocol::Heartbeat::new("HUD", Duration::from_secs(120));
+    let heartbeat = vendetta_protocol::Heartbeat::new("HUD", Duration::from_secs(120));
     while !terminating() {
         heartbeat.beat();
         if checked.elapsed() >= CONTROL {

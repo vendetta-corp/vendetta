@@ -93,7 +93,7 @@
   gap: var(--space-xs);
 }
 
-/* An agent its project's muxscope.toml declares: a quiet label, no outline, as it is no button, with its paused or failed state; failure alone takes colour. */
+/* An agent its project's vendetta.toml declares: a quiet label, no outline, as it is no button, with its paused or failed state; failure alone takes colour. */
 .declared-mark {
   gap: 4px;
   color: var(--color-muted);
@@ -109,7 +109,7 @@
   margin-left: 2px;
 }
 
-/* A project's muxscope.toml on its page: the folder and its state, then its declared agents in their teams. */
+/* A project's vendetta.toml on its page: the folder and its state, then its declared agents in their teams. */
 .project-file {
   padding: var(--space-sm) 0;
   border-top: var(--rule-hair) solid var(--color-rule);
@@ -324,7 +324,7 @@ li.file-info__pending .file-info__detail {
 .declared-row .row__id {
   font-size: var(--text-2xs);
 }
-/* A project row's muxscope.toml waiting on the owner: asked, like a question; broken, in the alarm tone. */
+/* A project row's vendetta.toml waiting on the owner: asked, like a question; broken, in the alarm tone. */
 .file-need {
   color: var(--tone-ask);
 }

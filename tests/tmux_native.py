@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native Agents-tab smoke with real OMP and owned loopback model traffic.
 
-Run: python3 tests/tmux_native.py --binary target/release/muxscope --omp /path/to/omp
+Run: python3 tests/tmux_native.py --binary target/release/vendetta --omp /path/to/omp
 No provider credentials, Telegram, production sockets, or synthetic output proof.
 """
 import argparse
@@ -43,7 +43,7 @@ def main():
             return openai_model.lines(long_reply)
         return openai_model.lines(f'OWNED_BACKGROUND_REPLY_{len(requests)}')
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-native-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-native-') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
@@ -74,7 +74,7 @@ def main():
         (root / 'bin/tmux').write_text('#!/bin/sh\nexec ' + shlex.join([real_tmux, '-f', '/dev/null']) + ' "$@"\n')
         (root / 'bin/tmux').chmod(0o700)
         env = dict(os.environ)
-        for name in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_SESSION_PROFILE',
+        for name in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_SESSION_PROFILE',
                      'OWNED_LITERAL', 'OWNED_REMOVED'):
             env.pop(name, None)
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
@@ -155,8 +155,8 @@ def main():
             assert receipt['tmux_session_id'] == project_session
             assert tmux('display-message', '-p', '-t', receipt['pane'],
                         '#{session_name}:#{window_index}') == 'native-project:0'
-            owner = tmux('show-options', '-wqv', '-t', receipt['pane'], '@muxscope_agents')
-            metadata = json.loads(tmux('show-options', '-pqv', '-t', receipt['pane'], '@muxscope_launch'))
+            owner = tmux('show-options', '-wqv', '-t', receipt['pane'], '@vendetta_agents')
+            metadata = json.loads(tmux('show-options', '-pqv', '-t', receipt['pane'], '@vendetta_launch'))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             agent = wait(lambda: ready(receipt), 'Real managed OMP did not become ready')
             assert metadata['pid'] == agent['pid'] and metadata['start'] == tmux_control.process_start(agent['pid'])
@@ -167,10 +167,10 @@ def main():
 
         def open_agent(receipt, client):
             # Search is the production chooser path; native pane IDs disambiguate agents.
-            tmux('respawn-pane', '-k', '-t', chooser, str(tmux_control.BINARY.with_name("muxscope-tui")), '--socket', socket,
+            tmux('respawn-pane', '-k', '-t', chooser, str(tmux_control.BINARY.with_name("vendetta-tui")), '--socket', socket,
                  '--client', client, '--config', str(config))
             # Agent rows show their titles; the search below matches the exact pane ID.
-            wait(lambda: 'MUXSCOPE' in capture(chooser) and 'native-project' in capture(chooser),
+            wait(lambda: 'VENDETTA' in capture(chooser) and 'native-project' in capture(chooser),
                  'Chooser did not discover the target native project:\n' + capture(chooser))
             tmux('send-keys', '-t', chooser, '/')
             tmux('send-keys', '-t', chooser, '-l', '--', receipt['pane'])
@@ -182,20 +182,20 @@ def main():
                     or len(tmux('list-panes', '-t', receipt['window'], '-F', '#{pane_id}').splitlines()) == 1), \
                 'Selected multi-pane agent was not zoomed'
             assert tmux('display-message', '-p', '-t', receipt['pane'], '#{pane_pid}') == str(
-                json.loads(tmux('show-options', '-pqv', '-t', receipt['pane'], '@muxscope_launch'))['pid'])
+                json.loads(tmux('show-options', '-pqv', '-t', receipt['pane'], '@vendetta_launch'))['pid'])
 
         def topology(receipts):
             assert set(tmux('list-sessions', '-F', '#{session_name}').splitlines()) == {
                 'native-project', 'chooser-home'}
             windows = tmux('list-windows', '-t', '=native-project', '-F', '#{window_id}').splitlines()
             assert set(windows) == {user_window, editor_window, receipts[0]['window']}, windows
-            assert tmux('show-options', '-wqv', '-t', user_window, '@muxscope_agents') == ''
+            assert tmux('show-options', '-wqv', '-t', user_window, '@vendetta_agents') == ''
             assert tmux('display-message', '-p', '-t', user_pane, '#{pane_pid}') == user_pid
             assert tmux('display-message', '-p', '-t', editor_pane, '#{pane_pid}') == editor_pid
             assert tmux('display-message', '-p', '-t', user_window, '#{window_name}') == 'Agents'
             assert tmux('display-message', '-p', '-t', user_window, '#{window_index}') != '0'
-            assert not tmux('show-options', '-qv', '-t', project_session, '@muxscope_storage')
-            assert not tmux('list-windows', '-a', '-f', '#{!=:#{@muxscope_projection},}', '-F', '#{window_id}')
+            assert not tmux('show-options', '-qv', '-t', project_session, '@vendetta_storage')
+            assert not tmux('list-windows', '-a', '-f', '#{!=:#{@vendetta_projection},}', '-F', '#{window_id}')
             assert set(tmux('list-clients', '-F', '#{client_name}').splitlines()) == {client, other}
             for receipt in receipts:
                 assert tmux('display-message', '-p', '-t', receipt['pane'],

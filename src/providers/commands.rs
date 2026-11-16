@@ -8,9 +8,9 @@
 //! through its native bridge; the others take them typed into their terminal,
 //! so an agent no terminal shows gets none.
 
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use vendetta_protocol::Provider;
 
 mod claude;
 mod codex;

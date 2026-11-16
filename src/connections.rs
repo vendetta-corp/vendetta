@@ -25,7 +25,7 @@ const CALL_TIME: Duration = Duration::from_secs(35);
 /// How often the worker's own connections are built again.
 const TICK: Duration = Duration::from_secs(2);
 /// Where a machine sees its providers' folders.
-pub const MOUNT: &str = "/run/muxscope-providers";
+pub const MOUNT: &str = "/run/vendetta-providers";
 const GITCONFIG: &str = "gitconfig";
 
 fn text(value: &Value, field: &str, max: usize, required: bool) -> Result<Option<String>> {
@@ -247,7 +247,7 @@ pub fn git_hosts() -> Vec<(String, Vec<String>)> {
 
 /// This user's machines, by name, with their folders.
 pub fn machines() -> Vec<(String, PathBuf)> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let settings = match crate::machines::link::links() {
         Some(links) => links.settings(),
         None => crate::machines::settings(None),
@@ -287,7 +287,7 @@ pub fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf)]) -> 
 /// The include a folder of providers gets: one `include.path` per git-host
 /// provider, at `inside` (its path as git there sees it).
 pub fn includes(providers: &[String], inside: &Path) -> String {
-    let mut out = String::from("# Muxscope: git through your connected providers.\n");
+    let mut out = String::from("# Vendetta: git through your connected providers.\n");
     for provider in providers {
         out.push_str(&format!(
             "[include]\n\tpath = \"{}\"\n",
@@ -389,7 +389,7 @@ fn admin_name() -> String {
 /// What the admin gives this person, as `provider` nodes they see and
 /// cannot change, by id: none on the admin's own worker.
 fn given() -> Vec<(String, Value)> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let Some(modes) = crate::instances::setup::shared(&state) else {
         return Vec::new();
     };
@@ -509,7 +509,7 @@ pub fn open(page: &str) -> bool {
 
 /// One person's switches and own connections: a caption, a `toggle_row`
 /// per capability, and a line per provider of their own. Empty for anyone
-/// Muxscope did not add, such as `_machines`.
+/// Vendetta did not add, such as `_machines`.
 fn person_page(person: &str) -> Value {
     let mut nodes = Map::new();
     let mut children = Vec::new();
@@ -566,7 +566,7 @@ fn person_page(person: &str) -> Value {
                 continue;
             };
             let state = &provider["state"];
-            let line = muxscope_kit::providers::person_line(
+            let line = vendetta_kit::providers::person_line(
                 name,
                 state["status"].as_str().unwrap_or_default(),
                 state["account"].as_str(),
@@ -641,13 +641,13 @@ pub fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Re
 
 /// Keeps the worker's own UI current: built again every couple of seconds,
 /// and a `ui` event only when it changed.
-pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("connections".into())
         .spawn(move || {
             loop {
                 match republish() {
-                    Ok(true) => publish(&muxscope_protocol::Event::Ui {
+                    Ok(true) => publish(&vendetta_protocol::Event::Ui {
                         plugin: crate::plugin_ui::WORKER.to_owned(),
                     }),
                     Ok(false) => {}
@@ -756,9 +756,9 @@ mod tests {
     fn includes_name_each_git_host_provider_where_git_sees_it() {
         let text = includes(&["github".into(), "gitlab".into()], Path::new(MOUNT));
         assert!(
-            text.contains("[include]\n\tpath = \"/run/muxscope-providers/github/gitconfig\"\n")
+            text.contains("[include]\n\tpath = \"/run/vendetta-providers/github/gitconfig\"\n")
         );
-        assert!(text.contains("/run/muxscope-providers/gitlab/gitconfig"));
+        assert!(text.contains("/run/vendetta-providers/gitlab/gitconfig"));
     }
 
     #[test]
@@ -785,7 +785,7 @@ mod tests {
     }
 }
 
-/// `muxscope providers`: what this person can connect or is given, and
+/// `vendetta providers`: what this person can connect or is given, and
 /// connecting, from a terminal or an agent alike, through the plugins' UI.
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -816,9 +816,9 @@ pub enum Command {
     },
 }
 
-fn worker() -> Result<muxscope_protocol::Client> {
-    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "providers")
-        .context("The worker is not running: muxscope notify start")
+fn worker() -> Result<vendetta_protocol::Client> {
+    vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "providers")
+        .context("The worker is not running: vendetta notify start")
 }
 
 /// A `connections` contribution's provider node, where it lives.
@@ -830,7 +830,7 @@ struct Found {
     provider: Value,
 }
 
-fn contributions(client: &muxscope_protocol::Client, slot: &str) -> Result<Vec<Value>> {
+fn contributions(client: &vendetta_protocol::Client, slot: &str) -> Result<Vec<Value>> {
     Ok(client.call("ui_contributions", json!({}))?["contributions"]
         .as_array()
         .into_iter()
@@ -841,7 +841,7 @@ fn contributions(client: &muxscope_protocol::Client, slot: &str) -> Result<Vec<V
 }
 
 /// Every provider node of the `connections` slot, by contribution.
-fn providers(client: &muxscope_protocol::Client) -> Result<Vec<Found>> {
+fn providers(client: &vendetta_protocol::Client) -> Result<Vec<Found>> {
     let mut found = Vec::new();
     for contribution in contributions(client, "connections")? {
         let (Some(id), Some(plugin), Some(page)) = (
@@ -880,16 +880,16 @@ fn providers(client: &muxscope_protocol::Client) -> Result<Vec<Found>> {
     Ok(found)
 }
 
-fn find(client: &muxscope_protocol::Client, id: &str) -> Result<Found> {
+fn find(client: &vendetta_protocol::Client, id: &str) -> Result<Found> {
     providers(client)?
         .into_iter()
         .find(|found| found.id == id)
-        .with_context(|| format!("No provider {id}: muxscope providers lists them"))
+        .with_context(|| format!("No provider {id}: vendetta providers lists them"))
 }
 
 /// Runs one of a provider node's actions by its id.
 fn call(
-    client: &muxscope_protocol::Client,
+    client: &vendetta_protocol::Client,
     id: &str,
     action: &str,
     context: Value,
@@ -1020,7 +1020,7 @@ pub fn command(command: Command) -> Result<()> {
     }
 }
 
-fn connect(client: &muxscope_protocol::Client, id: &str, no_wait: bool) -> Result<()> {
+fn connect(client: &vendetta_protocol::Client, id: &str, no_wait: bool) -> Result<()> {
     call(client, id, "connect", json!({}))?;
     let started = std::time::Instant::now();
     let mut shown = false;
@@ -1060,7 +1060,7 @@ fn connect(client: &muxscope_protocol::Client, id: &str, no_wait: bool) -> Resul
                     let secret = secret.trim_end_matches(['\r', '\n']).to_owned();
                     call(client, id, "submit", json!({"secret": secret}))?;
                 }
-                other => bail!("This muxscope cannot drive a {other:?} flow; use the apps"),
+                other => bail!("This vendetta cannot drive a {other:?} flow; use the apps"),
             }
             if no_wait {
                 return Ok(());
@@ -1070,7 +1070,7 @@ fn connect(client: &muxscope_protocol::Client, id: &str, no_wait: bool) -> Resul
             .as_u64()
             .is_some_and(|expires| expires < now_ms())
         {
-            bail!("The code expired: run muxscope providers connect {id} again");
+            bail!("The code expired: run vendetta providers connect {id} again");
         }
         std::thread::sleep(Duration::from_secs(1));
     }

@@ -18,7 +18,7 @@ use std::path::Path;
 
 fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
     let (state, name) = parse_name(name);
-    let project = group.map(|_| "muxscope");
+    let project = group.map(|_| "vendetta");
     wire::Topic {
         id: id.into(),
         title: wire::clean_title(name, project),
@@ -84,7 +84,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             features: Features::default(),
             groups: vec![Group {
                 id: "g1".into(),
-                name: "muxscope".into(),
+                name: "vendetta".into(),
                 shared_by: None,
                 machine: None,
             }],
@@ -103,9 +103,9 @@ fn event(seq: u64, mut value: Value) -> Value {
 
 fn sync() -> Value {
     let master = topic("t0", "✓ Master", None, 0);
-    let fixing = topic("t1", "▶ muxscope / ✳ Fix it", Some("g1"), 0);
-    let review = topic("t2", "✓ muxscope / \u{f121} Review", Some("g1"), 0);
-    let resuming = topic("t3", "◌ muxscope / Resumed", Some("g1"), 0);
+    let fixing = topic("t1", "▶ vendetta / ✳ Fix it", Some("g1"), 0);
+    let review = topic("t2", "✓ vendetta / \u{f121} Review", Some("g1"), 0);
+    let resuming = topic("t3", "◌ vendetta / Resumed", Some("g1"), 0);
     let mut renamed = fixing.clone();
     renamed.state = TopicState::Idle;
     let mut edited = message("102", Some("t1"), Sender::Agent, "Looking **again**");
@@ -118,7 +118,7 @@ fn sync() -> Value {
             vec![
                 message("101", Some("t1"), Sender::Owner, "hello"),
                 message("102", Some("t1"), Sender::Agent, "Looking"),
-                message("103", None, Sender::Agent, "Muxscope is ready"),
+                message("103", None, Sender::Agent, "Vendetta is ready"),
                 message("110", Some("t2"), Sender::Agent, "Reviewed"),
             ],
         ),
@@ -166,7 +166,7 @@ fn sync() -> Value {
                 {"id": "t3", "title": "Resumed", "state": "starting", "read": 0},
             ],
             "messages": {
-                "": [{"id": "103", "from": "agent", "text": "Muxscope is ready", "history": false}],
+                "": [{"id": "103", "from": "agent", "text": "Vendetta is ready", "history": false}],
                 "t1": [
                     {"id": "101", "from": "owner", "text": "hello", "history": false, "delivery": "accepted"},
                     {"id": "102", "from": "agent", "text": "Looking **again**", "history": false},
@@ -182,7 +182,7 @@ fn sync() -> Value {
 /// An owner prompt's receipt follows each `edit`: waiting, then read or
 /// dropped; an edit without one clears it, as when the worker forgot it.
 fn receipts() -> Value {
-    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let owner = |id: &str, text: &str, receipt: Option<wire::Receipt>| {
         let mut message = message(id, Some("t1"), Sender::Owner, text);
         message.outcome = Some(wire::Outcome::Accepted);
@@ -234,7 +234,7 @@ fn receipts() -> Value {
 }
 
 fn history_matching() -> Value {
-    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let mut voice = message("201", Some("t1"), Sender::Owner, "");
     voice.kind = Kind::Voice;
     voice.transcript = Some("check the logs".into());
@@ -321,8 +321,8 @@ fn tracks() -> Vec<wire::Subtitle> {
 /// the live message stands for.
 fn media_subtitles() -> Value {
     use crate::app_wire::CueEdit;
-    use muxscope_media::subtitles::Cue;
-    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    use vendetta_media::subtitles::Cue;
+    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let video = wire::BlobRef {
         id: "m-22222222222222222222222222222222".into(),
         mime: "video/mp4".into(),
@@ -490,7 +490,7 @@ fn media_subtitles() -> Value {
 /// after its text, in history as blobs on the reply, keyed alike; and a spoken
 /// reply, which is no file.
 fn media_reply() -> Value {
-    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let anchor = "0123456789abcdef";
     let photo = wire::BlobRef {
         id: "m-11111111111111111111111111111111".into(),
@@ -596,7 +596,7 @@ fn media_reply() -> Value {
         snapshot(
             "a",
             1,
-            vec![topic("t1", "✓ muxscope / Fix it", Some("g1"), 0)],
+            vec![topic("t1", "✓ vendetta / Fix it", Some("g1"), 0)],
             vec![],
         ),
         event(
@@ -657,7 +657,7 @@ fn media_history() -> Value {
 /// note on an audio file's segment: live, then its transcript, then its
 /// history copy, which the live message stands for.
 fn media_voice() -> Value {
-    let chat = topic("t1", "✓ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "✓ vendetta / Fix it", Some("g1"), 0);
     let video = wire::BlobRef {
         id: "m-22222222222222222222222222222222".into(),
         mime: "video/mp4".into(),
@@ -804,7 +804,7 @@ fn media_voice() -> Value {
 }
 
 fn backfill() -> Value {
-    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
     let frames = vec![
         snapshot("a", 1, vec![chat], vec![]),
         // A revived conversation's transcript arrives as one batch.
@@ -839,7 +839,7 @@ fn backfill() -> Value {
 }
 
 fn timers() -> Value {
-    let chat = topic("t1", "✓ muxscope / Coach", Some("g1"), 0);
+    let chat = topic("t1", "✓ vendetta / Coach", Some("g1"), 0);
     let timer = |state| {
         let mut message = message("401", Some("t1"), Sender::Agent, "Start set 4");
         message.timer = Some(wire::Timer {
@@ -892,7 +892,7 @@ fn timers_running() -> Value {
 }
 
 fn catch_up() -> Value {
-    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
     let mut ready = chat.clone();
     ready.state = TopicState::Idle;
     let progress = |responses: &[&str]| {
@@ -1025,7 +1025,7 @@ fn plan(done: u32) -> wire::Plan {
 /// response, a new plan, a missed event the client recovers with
 /// `get_message` while it holds the next one back, then the final reply.
 fn progress() -> Value {
-    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
     let revisions = [
         turn(1, &["Looking"], None),
         turn(2, &["Looking", "Found it"], None),
@@ -1115,7 +1115,7 @@ fn progress() -> Value {
 /// A device that missed `progress` events gets the message whole in the
 /// batch after its welcome; later events apply to that copy.
 fn progress_catch_up() -> Value {
-    let chat = topic("t1", "▶ muxscope / Fix it", Some("g1"), 0);
+    let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
     let first = turn(1, &["Looking"], None);
     let caught = turn(4, &["Looking", "Found it", "Fixing"], Some(plan(1)));
     let next = turn(
@@ -1178,7 +1178,7 @@ fn progress_catch_up() -> Value {
 /// A two-question menu as Claude's AskUserQuestion asks it, each option
 /// described, as the router shows it: one card whose page turns in place.
 fn question() -> Value {
-    let native: muxscope_protocol::Question = serde_json::from_value(json!({
+    let native: vendetta_protocol::Question = serde_json::from_value(json!({
         "id": "0123456789abcdef0123456789abcdef",
         "questions": [
             {"id": "0", "header": "Events", "question": "Who hears about it?", "custom": true,
@@ -1215,13 +1215,13 @@ fn question() -> Value {
     let pick = first.question.as_ref().unwrap().options[0].data.clone();
     draft.callback(&pick).unwrap();
     let second = menu(&draft);
-    let mut asking = topic("t1", "? muxscope / Plugins", Some("g1"), 0);
+    let mut asking = topic("t1", "? vendetta / Plugins", Some("g1"), 0);
     asking.state = TopicState::Question;
     let frames = vec![
         snapshot(
             "a",
             10,
-            vec![topic("t1", "▶ muxscope / Plugins", Some("g1"), 0)],
+            vec![topic("t1", "▶ vendetta / Plugins", Some("g1"), 0)],
             Vec::new(),
         ),
         event(11, json!({"type": "topic", "topic": asking})),
@@ -1292,7 +1292,7 @@ fn approval() -> Value {
     allowed.rev = 2;
     let second = card("302", edit.clone());
     let third = card("303", bash);
-    let mut asking = topic("t1", "⚠ muxscope / Survey", Some("g1"), 0);
+    let mut asking = topic("t1", "⚠ vendetta / Survey", Some("g1"), 0);
     asking.state = TopicState::Approval;
     let mut closed = second.approval.clone().unwrap();
     closed.decision = Some(wire::ApprovalDecision::Closed);
@@ -1300,7 +1300,7 @@ fn approval() -> Value {
         snapshot(
             "a",
             10,
-            vec![topic("t1", "▶ muxscope / Survey", Some("g1"), 0)],
+            vec![topic("t1", "▶ vendetta / Survey", Some("g1"), 0)],
             Vec::new(),
         ),
         event(11, json!({"type": "topic", "topic": asking})),
@@ -1366,7 +1366,7 @@ fn client_fixtures_are_current() {
             let current = fs::read_to_string(&path).unwrap_or_default();
             assert!(
                 current == expected,
-                "{} is stale; run UPDATE_WIRE=1 cargo test -p muxscope-messaging fixtures",
+                "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-messaging fixtures",
                 path.display()
             );
         }

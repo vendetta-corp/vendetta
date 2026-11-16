@@ -24,9 +24,9 @@ import owned_worker
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path,
-                        default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
+                        default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='muxscope-session-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-session-ui-') as temporary:
         root = Path(temporary)
         project = root / 'project'
         project.mkdir()
@@ -37,7 +37,7 @@ def main():
         env = dict(os.environ, TERM='xterm-256color', SHELL='/bin/sh',
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'))
-        for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'ENV', 'BASH_ENV'):
+        for name in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE', 'ENV', 'BASH_ENV'):
             env.pop(name, None)
         socket = str(root / 'tmux.sock')
         config = root / 'chooser.toml'
@@ -147,14 +147,14 @@ def main():
                               + owned_worker.TREE_LAYOUT
                               + ('[tui.keys]\nnew_session = ["F6"]\nconfirm = ["F7"]\n'
                                  if remapped else ''))
-            args = [str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', origin, '--config', str(config)]
+            args = [str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', origin, '--config', str(config)]
             if chooser is None:
                 chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}',
                                '-s', 'chooser', '-c', str(root), '-x', '160', '-y', '44', *args)
             else:
                 tmux('resize-window', '-t', chooser, '-x', '160', '-y', '44')
                 tmux('respawn-pane', '-k', '-t', chooser, *args)
-            rendered('MUXSCOPE', 'alpha')
+            rendered('VENDETTA', 'alpha')
             key('Home')
 
         def open_form(open_key='N'):
@@ -167,7 +167,7 @@ def main():
 
         def cancel():
             key('Escape')
-            wait(lambda: 'New session' not in screen() and 'MUXSCOPE' in screen(),
+            wait(lambda: 'New session' not in screen() and 'VENDETTA' in screen(),
                  'cancel did not return to chooser')
 
         def review(confirm='Enter'):
@@ -216,12 +216,12 @@ def main():
             help_screen = rendered('ordinary tmux session')
             assert re.search(r'\bN\b.*ordinary tmux session', help_screen), help_screen
             key('Escape')
-            rendered('MUXSCOPE', 'N new session')
+            rendered('VENDETTA', 'N new session')
             baseline = snapshot()
             key('n')
             rendered('New agent')
             key('Escape')
-            rendered('MUXSCOPE', 'N new session')
+            rendered('VENDETTA', 'N new session')
             unchanged(baseline)
 
             open_form()
@@ -296,7 +296,7 @@ def main():
             help_screen = rendered('ordinary tmux session')
             assert re.search(r'F6.*ordinary tmux session', help_screen), help_screen
             key('Escape')
-            rendered('MUXSCOPE', 'F6 new session')
+            rendered('VENDETTA', 'F6 new session')
             baseline = snapshot()
             open_form('F6')
             text('compact-created')

@@ -1,8 +1,8 @@
 use anyhow::{Result, bail, ensure};
-use muxscope_protocol::Provider;
 use serde_json::{Value, json};
+use vendetta_protocol::Provider;
 
-use muxscope_protocol::{Answer, Question};
+use vendetta_protocol::{Answer, Question};
 
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
@@ -531,7 +531,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::{QuestionItem, QuestionOption};
+    use vendetta_protocol::{QuestionItem, QuestionOption};
 
     fn question(multi: bool, count: usize) -> Question {
         Question {

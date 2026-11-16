@@ -12,7 +12,7 @@ pub fn typing(text: &str) -> Option<&str> {
 pub fn source_label(source: &str) -> Option<&str> {
     match source {
         "builtin" | "" => None,
-        "muxscope" => Some("Muxscope"),
+        "vendetta" => Some("Vendetta"),
         "mcp" => Some("MCP"),
         other => Some(other),
     }

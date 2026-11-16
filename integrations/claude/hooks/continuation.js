@@ -1,7 +1,7 @@
 // Claude does not retry a response the API cut off after output began, and
 // gives up on persistent overload; the turn just ends on an API error. Such
 // errors usually clear, so continue the turn after a pause, a few times.
-// Muxscope hides an error only once this continuation follows it.
+// Vendetta hides an error only once this continuation follows it.
 const TRANSIENT = new Set(['server_error', 'overloaded']);
 const MAX_CONTINUATIONS = 3;
 const DELAYS = [5_000, 30_000, 120_000];
@@ -64,7 +64,7 @@ export class Continuation {
   }
 }
 
-// Muxscope's own continuation enters as a framed plugin prompt; the bridge
+// Vendetta's own continuation enters as a framed plugin prompt; the bridge
 // submits the owner's prompts as their own words.
 export const isContinuation = origin =>
-  origin?.kind === 'plugin' && origin.name === 'muxscope' && origin.asUser !== true;
+  origin?.kind === 'plugin' && origin.name === 'vendetta' && origin.asUser !== true;

@@ -1,5 +1,5 @@
-# The worker applies this file when it is saved; `muxscope config check` validates it.
-# Native cron and one-time schedules use `muxscope schedule --help`.
+# The worker applies this file when it is saved; `vendetta config check` validates it.
+# Native cron and one-time schedules use `vendetta schedule --help`.
 # Cron uses UTC unless --timezone names a zone; one-time dates use RFC3339 with an explicit UTC offset.
 # Both are durable and run under the scheduler: its installed service, `schedule start`, or `schedule run`.
 # Managed launches/resumes use native panes in each project's pinned Agents tab.
@@ -24,18 +24,18 @@ keep_finished = 20
 # the Master. "tmux" by default, or "kitty" with [plugins.host-kitty]. See docs/terminals.md.
 # host = "tmux"
 # Start agents outside every host in a new window of this terminal: the chooser's `n`
-# when it runs outside them, and `muxscope agent create --placement terminal`. The
+# when it runs outside them, and `vendetta agent create --placement terminal`. The
 # agent command is appended and {cwd} becomes its directory.
 # terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 
 [plugins.host-tmux]
-# tmux as a terminal host, run by the `muxscope notify start` worker. Remove this table
+# tmux as a terminal host, run by the `vendetta notify start` worker. Remove this table
 # or set enabled = false to run without tmux. See docs/terminals.md.
 # socket = "/tmp/tmux-1000/default" # the tmux server; default: tmux's own
 # tab_labels = false   # title tmux windows after the agents in them (integrations/tmux-tabs.conf)
 # tab_label_width = 42 # longest title in a label, in columns, 8–200
 # [plugins.host-tmux.keys]
-# Muxscope's shortcuts, bound in tmux and bound again when you change them. Only the
+# Vendetta's shortcuts, bound in tmux and bound again when you change them. Only the
 # keys named here are bound; with none, the host leaves the server's options alone.
 # chooser = "alt+s"
 # history = "alt+d"
@@ -55,19 +55,19 @@ keep_finished = 20
 # chooser = "alt+s"
 
 # [plugins.shortcuts]
-# Desktop-wide keys on Hyprland, or on macOS through the Muxscope app, for actions
-# Muxscope and its plugins offer by name.
+# Desktop-wide keys on Hyprland, or on macOS through the Vendetta app, for actions
+# Vendetta and its plugins offer by name.
 # platform = "auto" # or "hyprland" or "macos"
-# muxscope: actions act where you are: a focused Kitty or tmux takes the key as its own,
+# vendetta: actions act where you are: a focused Kitty or tmux takes the key as its own,
 # elsewhere the chooser floats. kitty: actions always use Kitty. See docs/terminals.md.
 # [plugins.shortcuts.keys]
-# "muxscope:chooser" = "alt+s"
-# "muxscope:history" = "alt+d"
-# "muxscope:overview" = "alt+w"
-# "muxscope:master" = "alt+shift+a"
-# "muxscope:previous" = "alt+shift+d"
-# "muxscope:agents" = "alt+a"
-# "muxscope:layout" = "alt+z"
+# "vendetta:chooser" = "alt+s"
+# "vendetta:history" = "alt+d"
+# "vendetta:overview" = "alt+w"
+# "vendetta:master" = "alt+shift+a"
+# "vendetta:previous" = "alt+shift+d"
+# "vendetta:agents" = "alt+a"
+# "vendetta:layout" = "alt+z"
 # "dictation:toggle" = "super+d"
 # "dictation:master" = "super+shift+d"
 # "dictation:cancel" = "escape" # bound only while recording or transcribing
@@ -76,7 +76,7 @@ keep_finished = 20
 
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
-# used by `muxscope agent create` without --provider, and listed first in Telegram.
+# used by `vendetta agent create` without --provider, and listed first in Telegram.
 default = "claude"
 # models: offered when creating an agent in the chooser and apps; any other may be typed.
 # team: the model and effort of agents a manager creates, unless it names its own or
@@ -97,7 +97,7 @@ args = []
 env = { OPENCODE_PERMISSION = '"allow"' }
 
 [notifications]
-# The worker: muxscope notify start. The chooser acts through it, and HUD alerts come from it.
+# The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.
 # Native Linux notifications require notify-send and a desktop notification daemon.
 desktop = false
 label = "" # Optional machine alias, shown below the conversation—not in the heading.
@@ -105,11 +105,11 @@ include_title = false # Opt in to sending conversation titles, which may be priv
 include_reply = false # Opt in to the start of each final reply in desktop and ntfy alerts.
 # The HUD, on this machine only, always shows the title and all of the reply.
 
-# Optional phone alerts: the muxscope-ntfy plugin. Use a protected topic, not a public name.
+# Optional phone alerts: the vendetta-ntfy plugin. Use a protected topic, not a public name.
 # [plugins.ntfy]
 # url = "https://ntfy.example.com/my-protected-topic"
-# token = { env = "MUXSCOPE_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
-# app_links = false # Tapping opens the chat in the Muxscope app; sends only a hash.
+# token = { env = "VENDETTA_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
+# app_links = false # Tapping opens the chat in the Vendetta app; sends only a hash.
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
@@ -118,15 +118,15 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # See docs/changes.md.
 # nudge = true # Tell an agent ending its turn with commits in no change, once per tip.
 
-# Optional agent messaging: the muxscope-messaging plugin, supervised by the existing
-# `muxscope notify start` worker. The core owns [master]; the plugin owns
-# [plugins.messaging]. `command` (argv; default: muxscope-messaging beside muxscope)
+# Optional agent messaging: the vendetta-messaging plugin, supervised by the existing
+# `vendetta notify start` worker. The core owns [master]; the plugin owns
+# [plugins.messaging]. `command` (argv; default: vendetta-messaging beside vendetta)
 # and `enabled` (default true when the table exists) are read by the worker; the
 # plugin parses everything else and rejects unknown keys. Plugins follow the tmux
 # server in [plugins.host-tmux] socket, or tmux's default. Restart notify after config edits.
 # See docs/plugins.md, also for writing your own.
 # [plugins.messaging]
-# command = ["/home/you/.local/bin/muxscope-messaging"]
+# command = ["/home/you/.local/bin/vendetta-messaging"]
 # enabled = true
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
@@ -163,7 +163,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Failed/late/interrupted albums are not replayed. Provider approvals stay local.
 # Restart/resume omp or restart OpenCode after integration upgrades.
 # [master]
-# project = "muxscope-master" # Omit for worker topics without a Master.
+# project = "vendetta-master" # Omit for worker topics without a Master.
 # The Master is on the tmux server set in [plugins.host-tmux] socket.
 # This exact project is pinned first in every chooser sort, including reverse.
 # Alt+Shift+A selects its running agent in the chooser; the tmux M-A binding opens
@@ -172,14 +172,14 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Telegram OMP /new resets worker or Master conversations in the same process and topic.
 # Start a missing Master for a new General/root-chat prompt; commands never launch it.
 # [master.start]
-# cwd = "/home/you/.local/share/muxscope/master" # Existing absolute directory.
+# cwd = "/home/you/.local/share/vendetta/master" # Existing absolute directory.
 # command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
 # Claude uses the same start command seam, with the official native UI. The
 # installed launcher runs it with no MCP servers, resumes the newest allowed
-# conversation, and appends ~/.config/muxscope/master-prompt.md:
+# conversation, and appends ~/.config/vendetta/master-prompt.md:
 # command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
 # Provider-managed MCP policy can still override native CLI settings. No trust,
-# permission or authentication is granted. The Master controls agents with `muxscope agent`.
+# permission or authentication is granted. The Master controls agents with `vendetta agent`.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.
 # [plugins.messaging.idle_timeout]
 # enabled = true
@@ -227,13 +227,13 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Uses per-run flags, not an OMP account profile.
 # [plugins.messaging.telegram]
 # owner_id = 123456789
-# token = { env = "MUXSCOPE_TELEGRAM_TOKEN" } # Export before starting the worker.
+# token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.
 # Or choose one credential command; explicitly select its item and field:
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # token = { command = ["op", "read", "op://Vault/Item/password"] } # 1Password alternative.
 # Commands run as argv, without a shell, and must print only the token to stdout.
 # Authenticate/unlock your manager first. Eight-second timeout; 256-byte output limit.
-# Never put the token itself in config/argv. Muxscope does not log or persist it.
+# Never put the token itself in config/argv. Vendetta does not log or persist it.
 # Optional Discord, alone or alongside Telegram: private setup category and control channel.
 # Deny @everyone View Channel; explicitly allow only your user and the bot as members.
 # Sync control-channel permissions to the category. Enable Message Content Intent.
@@ -244,7 +244,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # guild_id = "234567890123456789"
 # category_id = "456789012345678901" # Privacy template; project categories are created separately.
 # channel_id = "345678901234567890" # Existing #control text channel in that category.
-# token = { env = "MUXSCOPE_DISCORD_TOKEN" }
+# token = { env = "VENDETTA_DISCORD_TOKEN" }
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # One private category per exact tmux project; one owned text channel per conversation.
 # Recorded category IDs survive restart; uncertain creation is never replayed.
@@ -259,18 +259,18 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
 # Optional native iOS app, alone or alongside Telegram/Discord. Listens on loopback only;
 # publish it privately, e.g. `tailscale serve --bg --https=8743 http://127.0.0.1:8743`.
-# Pair with `muxscope messaging app pair`; manage with `app devices` and `app revoke ID`.
+# Pair with `vendetta messaging app pair`; manage with `app devices` and `app revoke ID`.
 # Messages and media stay in memory; only topic names, read markers, and token digests persist.
 # [plugins.messaging.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
-# The same port serves the web client; install.sh builds it into ~/.local/share/muxscope/web.
-# web = "~/.local/share/muxscope/web"
+# The same port serves the web client; install.sh builds it into ~/.local/share/vendetta/web.
+# web = "~/.local/share/vendetta/web"
 # Optional push and Live Activities through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
 # [plugins.messaging.app.apns]
 # team_id = "ABCDE12345"
 # key_id = "KEY1234567"
-# topics = ["dev.example.muxscope"] # The apps' bundle identifiers; a device without one gets the first.
+# topics = ["dev.example.vendetta"] # The apps' bundle identifiers; a device without one gets the first.
 # key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
 # preview = true # Include up to 150 characters of each message.
 # Web Push for browsers that turn it on in their Settings; on by default.
@@ -290,7 +290,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # effort = "low"
 # timeout_seconds = 30 # 5–120
 
-# Optional local Obsidian task/project vault, served by the muxscope-personal-hub
+# Optional local Obsidian task/project vault, served by the vendetta-personal-hub
 # plugin. Both this table and vault Hub.yaml reminders_enabled must be deliberately
 # enabled before reminders dispatch. No external task actions.
 # [plugins.personal-hub]
@@ -302,7 +302,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # conversation; ambiguity never starts a new one, and resuming needs master.start.command.
 # They cannot be edited; pausing, running now, and deleting work. A run whose outcome
 # is uncertain is never replayed; consumed one-time intents never return.
-# Submission is not delivery. The hub's task operations (`muxscope service call
+# Submission is not delivery. The hub's task operations (`vendetta service call
 # personal-hub METHOD`) require configured master
 # process ancestry. Same-user processes are not an OS security boundary; context/change
 # tools expose project knowledge only.
@@ -313,7 +313,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # adapter; the other keys are its own. Nothing is retried; audio and text are never stored.
 # [plugins.speech.transcription]
 # provider = "command" # Reads one 16-bit mono WAV on stdin, prints the transcript.
-# command = ["/path/to/transcribe"] # MUXSCOPE_TRANSCRIPTION_LANGUAGE carries language.
+# command = ["/path/to/transcribe"] # VENDETTA_TRANSCRIPTION_LANGUAGE carries language.
 # language = "en" # Omit for automatic language detection.
 # timeout_seconds = 60 # 1–300, for each part of about two minutes; a recording has 600 s in all.
 #
@@ -327,7 +327,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # provider = "codex-lb"
 # endpoint = "http://127.0.0.1:2455/backend-api/transcribe"
 # token = { env = "CODEX_LB_API_KEY" } # Optional proxy key; required with allow_remote.
-# prompt = "Muxscope, tmux, Hyprland" # Optional vocabulary hint.
+# prompt = "Vendetta, tmux, Hyprland" # Optional vocabulary hint.
 # allow_remote = false # A remote HTTPS proxy receives your recordings and key.
 #
 # Listen and voice mode in the app read replies with this voice; without it the
@@ -345,11 +345,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Optional push-to-talk dictation: it offers dictation:toggle, dictation:master,
 # dictation:cancel, and dictation:retry, which [plugins.shortcuts] gives keys; the
 # frontend shows the recording. The transcript comes from [plugins.speech.transcription] above and is
-# always copied. A dictation that fails is kept; `muxscope-dictation retry` sends it again.
+# always copied. A dictation that fails is kept; `vendetta-dictation retry` sends it again.
 # [plugins.dictation]
 # delivery = "agent" # Prompt the focused terminal's agent, else paste; "paste" always pastes.
 # [plugins.dictation.frontend]
-# command = ["muxscope-dictation-hyprland"]
+# command = ["vendetta-dictation-hyprland"]
 # paste_modifiers = "CTRL"
 # terminal_paste_modifiers = "CTRL SHIFT" # For the classes below; default: common terminals.
 # terminal_window_classes = ["kitty", "Alacritty", "foot"]
@@ -359,7 +359,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # paste_delay_ms = 20
 # command_timeout_ms = 2000
 # [plugins.dictation.recording]
-# device = "pipewire:input_default" # From `muxscope-dictation devices`; default input otherwise.
+# device = "pipewire:input_default" # From `vendetta-dictation devices`; default input otherwise.
 # max_seconds = 1800 # Up to 7200; recording stops and is transcribed at this length.
 
 # Optional webhooks: each hook's URL, /hooks/NAME, runs one schedule (docs/webhooks.md).
@@ -373,7 +373,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # per_minute = 6 # Runs accepted a minute, 1–60.
 
 # Your Claude login for project machines and people's, never copied: one Unix socket
-# each (docs/machines.md#your-claude-login). `muxscope claude-proxy status` shows it.
+# each (docs/machines.md#your-claude-login). `vendetta claude-proxy status` shows it.
 # [plugins.claude-proxy]
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
@@ -382,9 +382,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.claude-proxy.git.hosts."git.example.dev"]
 # username = "you"
 # token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
-# env = { PROTON_PASS_AGENT_REASON = "Muxscope git proxy" } # Set for the command only.
+# env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" } # Set for the command only.
 # push = true # false: clone and fetch only.
-# Your skills and MCP servers, shared one by one from People or `muxscope instance pick`
+# Your skills and MCP servers, shared one by one from People or `vendetta instance pick`
 # (docs/plugins.md#skills-and-mcp-servers-you-share). These are the defaults.
 # [plugins.claude-proxy.share]
 # claude_dir = "~/.claude"
@@ -393,20 +393,20 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
 
 # Your app endpoint and each person's on the tailnet, by port and at its own name
-# (svc:muxscope-HOST, svc:muxscope-HOST-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
+# (svc:vendetta-HOST, svc:vendetta-HOST-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
 # Your own GitHub, as a provider (docs/plugins.md#github); connect from Settings → Connections.
 # [plugins.github]
 # client_id = "Ov23li..." # Your GitHub OAuth App's client ID, Device Flow enabled; no secret.
 # host = "github.com" # Or a GitHub Enterprise Server's host name.
 
 # [plugins.tailscale]
-# admin = "muxscope-arch" # Default muxscope-HOST, this machine's tailnet name; "" serves yours by port only.
-# prefix = "muxscope-arch-" # Default muxscope-HOST-; "" serves each person's by port only.
+# admin = "vendetta-arch" # Default vendetta-HOST, this machine's tailnet name; "" serves yours by port only.
+# prefix = "vendetta-arch-" # Default vendetta-HOST-; "" serves each person's by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
 
-# Optional presentation plugins, supervised by the same `muxscope notify start` worker
-# and shown with `muxscope-hud-kitty start`. They read agents from the worker's control
+# Optional presentation plugins, supervised by the same `vendetta notify start` worker
+# and shown with `vendetta-hud-kitty start`. They read agents from the worker's control
 # socket, so each needs the [plugins.<name>] table; restart notify after enabling one.
 # [plugins.hud-kitty]
 # Optional top-right rectangle on Kitty/Hyprland.
@@ -450,7 +450,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # interval_seconds = 60 # Run again this long after it exits.
 
 [tui]
-# The terminal chooser, `muxscope tui`, which checks these when it opens.
+# The terminal chooser, `vendetta tui`, which checks these when it opens.
 # Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
 view = "agents"
 focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
@@ -516,27 +516,27 @@ events = ["started", "working", "input", "approval", "completed", "interrupted",
 remind_after = "15m"
 
 [auto_delete]
-# The worker deletes a conversation stopped longer than `after` from Muxscope, as x
+# The worker deletes a conversation stopped longer than `after` from Vendetta, as x
 # does: its history entry, Telegram topics, Discord channels, and app chats. Files stay.
 # Never kept ones (P), live ones, those a schedule reuses or targets, the Master, a
 # manager with members, or a member while any of its managers runs.
-# `muxscope agent auto-delete --dry-run` previews a pass.
+# `vendetta agent auto-delete --dry-run` previews a pass.
 enabled = false
 after = "72h" # 1m to 6d, as 3d, 72h, 1d12h, or 90m; history keeps seven days
 projects = [] # regexes over project names; empty means every project
 skip_projects = [] # regexes; a match is never auto-deleted, whatever projects says
-# An ephemeral conversation (the apps' timer, `muxscope agent create --ephemeral`)
+# An ephemeral conversation (the apps' timer, `vendetta agent create --ephemeral`)
 # is stopped and deleted once idle this long, even with enabled = false.
 ephemeral_after = "30m" # 1m to 6d
 
 # Project machines (docs/machines.md): a container project runs its agents in a
-# container on a private clone. `muxscope machine project add` and the apps make them.
+# container on a private clone. `vendetta machine project add` and the apps make them.
 # [machines]
 # runtime = "docker" # or "podman" (rootless)
 # memory = "2g"      # each machine's limit
-# image = "muxscope-machine"
-# registry = "git.example.com/gngeorgiev/muxscope-machine" # CI's :latest; "" builds locally
-# prefix = "muxscope-"
+# image = "vendetta-machine"
+# registry = "registry.example.com/gngeorgiev/vendetta-machine" # CI's :latest; "" builds locally
+# prefix = "vendetta-"
 # claude_proxy = "socket" # or "token" for a Claude whose socket mode broke
 # checkouts = "~/projects" # where new and cloned container projects go
 # cpus = 2.0         # each machine's CPUs, when limited
@@ -545,7 +545,7 @@ ephemeral_after = "30m" # 1m to 6d
 # Each machine works on its own clone: git pull before you start, git push when done.
 # """
 
-# People on this computer (docs/instances.md): each a Muxscope under your account, their
+# People on this computer (docs/instances.md): each a Vendetta under your account, their
 # agents only in their container projects, in your rootless Podman.
 # [people]
 # memory = "2g"  # each of their machines
@@ -606,7 +606,7 @@ release = ["M"] # out of their team; on a manager, its team dissolves
 mute = ["d"] # mute or unmute the selected or tagged agents; the overview's card too
 keep = ["P"] # keep the selected or tagged conversations from auto-delete, or stop keeping them
 team_choice = ["E"] # the selected manager's team model & effort: what its new agents run on, by provider
-trust = ["A"] # trust the selected project's muxscope.toml, approve what it added, or stop trusting it, after a confirmation
+trust = ["A"] # trust the selected project's vendetta.toml, approve what it added, or stop trusting it, after a confirmation
 native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # tasks, from the plugin serving them

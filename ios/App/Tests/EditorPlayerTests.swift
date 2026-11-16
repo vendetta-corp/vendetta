@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The marks editor's playing, on a real 30-second clip.
 @MainActor

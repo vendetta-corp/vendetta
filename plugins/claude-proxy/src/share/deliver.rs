@@ -5,7 +5,7 @@
 //! ```text
 //! shared/plugin/.claude-plugin/plugin.json
 //! shared/plugin/skills/NAME -> ../../store/NAME-HASH
-//! shared/plugin/.mcp.json        each server runs `muxscope mcp-bridge SOCKET`
+//! shared/plugin/.mcp.json        each server runs `vendetta mcp-bridge SOCKET`
 //! shared/store/NAME-HASH/…        read-only copies
 //! shared/mcp/HASH.sock            the bridge sockets
 //! shared/state.json               what changed: {skills, mcp} digests
@@ -30,7 +30,7 @@ pub const PLUGIN_NAME: &str = "shared";
 pub struct Place<'a> {
     pub dir: &'a Path,
     pub inside: &'a Path,
-    /// The `muxscope` executable as the target's processes see it.
+    /// The `vendetta` executable as the target's processes see it.
     pub bridge: &'a Path,
 }
 
@@ -163,7 +163,7 @@ pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(St
     let manifest = json!({
         "name": PLUGIN_NAME,
         "version": "1.0.0",
-        "description": "Skills and MCP servers the admin shares with you, through Muxscope",
+        "description": "Skills and MCP servers the admin shares with you, through Vendetta",
     });
     let manifest_path = root.join("plugin/.claude-plugin/plugin.json");
     if std::fs::read(&manifest_path).ok().as_deref() != Some(manifest.to_string().as_bytes()) {
@@ -273,8 +273,8 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let place = Place {
             dir: target.path(),
-            inside: Path::new("/run/muxscope-claude"),
-            bridge: Path::new("/usr/local/bin/muxscope"),
+            inside: Path::new("/run/vendetta-claude"),
+            bridge: Path::new("/usr/local/bin/vendetta"),
         };
         let one = skill(source.path(), "one", "---\ndescription: one\n---\n");
         let two = skill(source.path(), "two", "---\ndescription: two\n---\n");
@@ -288,7 +288,7 @@ mod tests {
         let run = std::fs::metadata(root.join("plugin/skills/one/bin/run")).unwrap();
         assert_eq!(run.permissions().mode() & 0o777, 0o700);
         let mcp = std::fs::read_to_string(root.join("plugin/.mcp.json")).unwrap();
-        assert!(mcp.contains("mcp-bridge") && mcp.contains("/run/muxscope-claude/shared/mcp/"));
+        assert!(mcp.contains("mcp-bridge") && mcp.contains("/run/vendetta-claude/shared/mcp/"));
         assert!(
             !mcp.contains("S3CRET") && !mcp.contains("secret-server"),
             "{mcp}"

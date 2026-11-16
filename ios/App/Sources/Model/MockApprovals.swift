@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 
@@ -24,7 +24,7 @@ extension MockSocket {
         MockApproval(key: "survey", number: 91, minutes: 5, approval: [
             "tool": "Bash", "title": "List all call/request sites and topics",
             "code": """
-                cd ~/projects/muxscope-wt/tui-split &&
+                cd ~/projects/vendetta-wt/tui-split &&
                 F=(src/ui.rs src/ui/*.rs src/*_ui.rs src/navigation.rs src/overview.rs)
                 F=(${F:#*tests.rs})
                 rg -U -o --no-filename 'call\\("[a-z_]+"' "${F[@]}" |

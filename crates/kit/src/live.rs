@@ -4,7 +4,7 @@
 //! `content-state` as APNs carries it and the widget decodes it with plain
 //! `Codable`: every key is one lowercase word and every time is integer
 //! milliseconds, so no key or date strategy is needed. Cases in
-//! `fixtures/kit/live.json`, which MuxscopeKit's `LiveActivityTests` replays.
+//! `fixtures/kit/live.json`, which VendettaKit's `LiveActivityTests` replays.
 
 use serde::{Deserialize, Serialize};
 
@@ -253,7 +253,7 @@ pub struct Attributes {
 }
 
 /// The Swift `ActivityAttributes` type both kinds use.
-pub const ATTRIBUTES_TYPE: &str = "MuxscopeActivity";
+pub const ATTRIBUTES_TYPE: &str = "VendettaActivity";
 
 fn text(field: &str, value: &str, limit: usize, empty: bool) -> Result<(), String> {
     if !empty && value.trim().is_empty() {

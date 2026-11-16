@@ -1,5 +1,5 @@
 //! The worker's half of the plugin that exposes (its manifest's `exposes`;
-//! Muxscope ships `tailscale`): the addresses it serves (this worker's app
+//! Vendetta ships `tailscale`): the addresses it serves (this worker's app
 //! endpoint and each instance's, by port), the status it reports, and each
 //! address's switch to its own name once that name answers. The plugin alone
 //! runs `tailscale` or its like; without it, nothing here acts.
@@ -9,12 +9,12 @@
 //! never written into anyone's config.
 
 use anyhow::{Result, ensure};
-use muxscope_protocol::services::{ENDPOINT, Endpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use vendetta_protocol::services::{ENDPOINT, Endpoint};
 
 /// Where the owner approves a service's host.
 pub const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
@@ -62,7 +62,7 @@ pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
         moved.url.starts_with("wss://") && !moved.url.contains(char::is_whitespace),
         "An app address is a wss:// URL"
     );
-    muxscope_protocol::private_state_directory(state)?;
+    vendetta_protocol::private_state_directory(state)?;
     crate::instances::setup::write_replacing(
         &state.join(MOVED),
         &serde_json::to_string(moved)?,
@@ -81,7 +81,7 @@ struct Served {
 /// while that plugin is down but still enabled, as it last said. Only in
 /// the worker; elsewhere [`app_address`] through it.
 pub(crate) fn endpoint() -> Option<Endpoint> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let path = state.join(SERVED);
     let kept: Option<Served> = std::fs::read(&path)
         .ok()
@@ -114,7 +114,7 @@ pub(crate) fn endpoint() -> Option<Endpoint> {
                 let served = endpoint.clone().map(|endpoint| Served { plugin, endpoint });
                 if served != kept {
                     let saved = match &served {
-                        Some(served) => muxscope_protocol::private_state_directory(&state)
+                        Some(served) => vendetta_protocol::private_state_directory(&state)
                             .and_then(|()| {
                                 crate::instances::setup::write_replacing(
                                     &path,
@@ -152,15 +152,15 @@ pub fn app_address() -> Value {
     let Some(endpoint) = endpoint() else {
         return json!({"url": null, "port": null});
     };
-    let moved = read_moved(&muxscope_protocol::state_directory());
+    let moved = read_moved(&vendetta_protocol::state_directory());
     json!({"url": in_use(moved.as_ref(), &endpoint.public_url), "port": endpoint.port()})
 }
 
 /// The app endpoint's address in use and its port, asked of this user's
 /// worker from any process; nulls without one.
 pub fn ask_app_address() -> (Option<String>, Option<u16>) {
-    let answer = muxscope_protocol::socket_path()
-        .and_then(|socket| muxscope_protocol::Client::connect(&socket, "app-address"))
+    let answer = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "app-address"))
         .and_then(|client| client.call_timeout("app_address", json!({}), Duration::from_secs(5)));
     match answer {
         Ok(answer) => (
@@ -183,7 +183,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
             port,
         });
     }
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     for instance in crate::instances::registry::Store::peek(&state)?.instances {
         if instance.state == crate::instances::registry::State::Removing {
             continue;
@@ -316,7 +316,7 @@ pub fn policy(report: &Value) -> Option<String> {
 /// one or without the plugin.
 pub fn read() -> Option<Value> {
     let client =
-        muxscope_protocol::Client::connect(&muxscope_protocol::socket_path().ok()?, "tailnet")
+        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path().ok()?, "tailnet")
             .ok()?;
     let status = client.call("tailnet", json!({})).ok()?;
     (status["plugin"] == "running").then_some(status)
@@ -343,7 +343,7 @@ pub struct Address {
 }
 
 fn web(url: &str) -> String {
-    muxscope_protocol::web_base(url).unwrap_or_else(|| url.to_owned())
+    vendetta_protocol::web_base(url).unwrap_or_else(|| url.to_owned())
 }
 
 pub fn address(node: &Value, target: &Value) -> Address {
@@ -450,7 +450,7 @@ fn follow_admin(address: &Address) -> Result<()> {
     let Some(endpoint) = endpoint() else {
         return Ok(());
     };
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let current = in_use(read_moved(&state).as_ref(), &endpoint.public_url);
     let Some(url) = switch_to(&current, address) else {
         return Ok(());
@@ -476,7 +476,7 @@ mod tests {
 
     fn target(state: &str) -> Value {
         json!({"id": "instance:ana", "port": 8744, "port_state": "served",
-            "service": "svc:muxscope-ana", "host": "muxscope-ana.t.ts.net", "state": state})
+            "service": "svc:vendetta-ana", "host": "vendetta-ana.t.ts.net", "state": state})
     }
 
     #[test]
@@ -485,8 +485,8 @@ mod tests {
         assert_eq!(waiting.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
         assert!(
             waiting.note.starts_with(&format!(
-                "muxscope-ana.t.ts.net is waiting for approval. First define svc:muxscope-ana at \
-             {ADMIN_CONSOLE} (Advertise, then Define a Service: name muxscope-ana, endpoint \
+                "vendetta-ana.t.ts.net is waiting for approval. First define svc:vendetta-ana at \
+             {ADMIN_CONSOLE} (Advertise, then Define a Service: name vendetta-ana, endpoint \
              tcp:443). Then approve arch as its host there, or, once for every name, add the \
              policy snippet to the tailnet policy."
             )),
@@ -497,12 +497,12 @@ mod tests {
         let answering = address(&node(), &target("answering"));
         assert_eq!(
             answering.url.as_deref(),
-            Some("wss://muxscope-ana.t.ts.net/v1")
+            Some("wss://vendetta-ana.t.ts.net/v1")
         );
         assert!(
             answering
                 .note
-                .starts_with("Served at https://muxscope-ana.t.ts.net/")
+                .starts_with("Served at https://vendetta-ana.t.ts.net/")
         );
         let off = address(&node(), &target("unavailable"));
         assert_eq!(off.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
@@ -512,7 +512,7 @@ mod tests {
     fn the_admins_note_names_its_port_address() {
         let node = json!({"host": "arch.example.ts.net", "tags": ["tag:ssh"], "ports": [8743]});
         let admin = json!({"id": "admin", "port": 8743, "port_state": "served",
-            "service": "svc:muxscope", "host": "muxscope.example.ts.net", "state": "waiting"});
+            "service": "svc:vendetta", "host": "vendetta.example.ts.net", "state": "waiting"});
         let address = address(&node, &admin);
         assert_eq!(
             address.port_url.as_deref(),
@@ -535,16 +535,16 @@ mod tests {
     fn one_policy_snippet_covers_every_name() {
         let mut admin = target("answering");
         admin["id"] = json!("admin");
-        admin["service"] = json!("svc:muxscope");
+        admin["service"] = json!("svc:vendetta");
         let report = json!({"node": node(), "targets": [target("waiting"), admin,
             {"id": "instance:bo", "port": 8745, "state": "off"}]});
         let snippet = policy(&report).unwrap();
         assert_eq!(
             snippet,
-            "\"autoApprovers\": {\n  \"services\": {\n    \"svc:muxscope\": [\"tag:server\"],\n    \"svc:muxscope-ana\": [\"tag:server\"]\n  }\n},\n\"grants\": [\n  {\"src\": [\"autogroup:member\"], \"dst\": [\"svc:muxscope\", \"svc:muxscope-ana\"], \"ip\": [\"tcp:443\"]}\n]"
+            "\"autoApprovers\": {\n  \"services\": {\n    \"svc:vendetta\": [\"tag:server\"],\n    \"svc:vendetta-ana\": [\"tag:server\"]\n  }\n},\n\"grants\": [\n  {\"src\": [\"autogroup:member\"], \"dst\": [\"svc:vendetta\", \"svc:vendetta-ana\"], \"ip\": [\"tcp:443\"]}\n]"
         );
         let parsed: Value = serde_json::from_str(&format!("{{{snippet}}}")).unwrap();
-        assert_eq!(parsed["grants"][0]["dst"][1], "svc:muxscope-ana");
+        assert_eq!(parsed["grants"][0]["dst"][1], "svc:vendetta-ana");
         let mut untagged = report.clone();
         untagged["node"]["tags"] = json!([]);
         assert_eq!(policy(&untagged), None);
@@ -555,23 +555,23 @@ mod tests {
         let answering = address(&node(), &target("answering"));
         assert_eq!(
             switch_to("wss://arch.t.ts.net:8744/v1", &answering).as_deref(),
-            Some("wss://muxscope-ana.t.ts.net/v1")
+            Some("wss://vendetta-ana.t.ts.net/v1")
         );
         assert_eq!(
-            switch_to("wss://muxscope-ana.t.ts.net/v1", &answering),
+            switch_to("wss://vendetta-ana.t.ts.net/v1", &answering),
             None
         );
         assert_eq!(switch_to("wss://elsewhere.example/v1", &answering), None);
         let lost = address(&node(), &target("waiting"));
         assert_eq!(
-            switch_to("wss://muxscope-ana.t.ts.net/v1", &lost).as_deref(),
+            switch_to("wss://vendetta-ana.t.ts.net/v1", &lost).as_deref(),
             Some("wss://arch.t.ts.net:8744/v1")
         );
         let mut unserved = target("waiting");
         unserved["port_state"] = json!("taken");
         assert_eq!(
             switch_to(
-                "wss://muxscope-ana.t.ts.net/v1",
+                "wss://vendetta-ana.t.ts.net/v1",
                 &address(&node(), &unserved)
             ),
             None
@@ -593,11 +593,11 @@ mod tests {
     fn a_moved_address_holds_while_the_endpoint_keeps_its_own() {
         let moved = Moved {
             from: "wss://arch.t.ts.net:8743/v1".into(),
-            url: "wss://muxscope-arch.t.ts.net/v1".into(),
+            url: "wss://vendetta-arch.t.ts.net/v1".into(),
         };
         assert_eq!(
             in_use(Some(&moved), "wss://arch.t.ts.net:8743/v1"),
-            "wss://muxscope-arch.t.ts.net/v1"
+            "wss://vendetta-arch.t.ts.net/v1"
         );
         // The owner set another address: theirs is in use.
         assert_eq!(

@@ -10,7 +10,6 @@ use super::{
     runtime::{Runtime, Status},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use muxscope_protocol::{Event, Frame, MachineState, Topic, Uncertain};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -25,6 +24,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Event, Frame, MachineState, Topic, Uncertain};
 
 /// The most a link may have queued for its reporter before it is closed.
 const MAX_QUEUED: usize = 64 * 1024 * 1024;
@@ -191,7 +191,7 @@ impl Conn {
         self.request(
             c,
             "hello",
-            json!({"plugin": "machine-link", "protocol": muxscope_protocol::PROTOCOL}),
+            json!({"plugin": "machine-link", "protocol": vendetta_protocol::PROTOCOL}),
             Duration::from_secs(10),
         )
         .map(drop)
@@ -265,7 +265,7 @@ pub struct Lease {
 impl Lease {
     pub fn call(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
         let result = self.conn.request(self.c, method, params, timeout);
-        if result.as_ref().is_err_and(muxscope_protocol::uncertain) {
+        if result.as_ref().is_err_and(vendetta_protocol::uncertain) {
             self.healthy = false;
         }
         result
@@ -471,7 +471,7 @@ impl Link {
             }
         }
         for key in dirty.transcripts {
-            if let Some(process_key) = muxscope_protocol::machine_key(&self.machine.name, &key) {
+            if let Some(process_key) = vendetta_protocol::machine_key(&self.machine.name, &key) {
                 events.push(Event::Transcript { process_key });
             }
         }
@@ -842,7 +842,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
 
 /// A failure before anything was written: certain, whatever it says.
 pub fn certain(error: anyhow::Error) -> anyhow::Error {
-    if muxscope_protocol::uncertain(&error) {
+    if vendetta_protocol::uncertain(&error) {
         anyhow!("{error:#}")
     } else {
         error
@@ -880,7 +880,7 @@ pub fn host_caller(machine: &Machine, caller: &Value) -> Result<Value> {
         .as_str()
         .context("Inside a machine, only its agents run plugin commands")?;
     let wrapped =
-        muxscope_protocol::machine_key(&machine.name, key).context("Not an agent's key")?;
+        vendetta_protocol::machine_key(&machine.name, key).context("Not an agent's key")?;
     let inside = |field: &str| -> Result<Option<String>> {
         let Some(path) = caller[field].as_str() else {
             return Ok(None);
@@ -995,7 +995,7 @@ impl Links {
 
     fn supervise(self: Arc<Self>) {
         let heartbeat =
-            muxscope_protocol::Heartbeat::new("Machine supervisor", Duration::from_secs(300));
+            vendetta_protocol::Heartbeat::new("Machine supervisor", Duration::from_secs(300));
         let mut settings: Option<Settings> = None;
         loop {
             heartbeat.beat();
@@ -1034,7 +1034,7 @@ impl Links {
         // Relink at once, whatever the backoff says.
         *link.retry.lock().unwrap() = (Instant::now(), Duration::from_secs(1));
         if known.state != Some(MachineState::Running) {
-            let state = muxscope_protocol::state_directory();
+            let state = vendetta_protocol::state_directory();
             let context = super::cli::Machines {
                 instance: super::instance(&state),
                 built: super::cli::built_file(&state),
@@ -1050,7 +1050,7 @@ impl Links {
     }
 
     fn poll(self: &Arc<Self>, settings: &Settings) {
-        let state = muxscope_protocol::state_directory();
+        let state = vendetta_protocol::state_directory();
         let instance = super::instance(&state);
         let configured = super::configured(settings, &state);
         {
@@ -1115,7 +1115,7 @@ impl Links {
                     Known {
                         state: Some(MachineState::Unavailable),
                         error: Some(format!(
-                            "{} belongs to another Muxscope",
+                            "{} belongs to another Vendetta",
                             link.machine.container
                         )),
                         image: container.image.clone(),
@@ -1208,12 +1208,12 @@ mod tests {
             cpus: None,
             pids: None,
         };
-        let inner = muxscope_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
         let caller = json!({"conversation_key": inner, "cwd": "/state/machines/groceries/groceries/src",
             "top": "/state/machines/groceries/groceries", "branch": "fix/login", "owner": false});
         let host = host_caller(&machine, &caller).unwrap();
         assert_eq!(
-            muxscope_protocol::machine_identity(host["conversation_key"].as_str().unwrap()),
+            vendetta_protocol::machine_identity(host["conversation_key"].as_str().unwrap()),
             Some(("groceries", inner.as_str()))
         );
         assert_eq!(
@@ -1288,7 +1288,7 @@ mod tests {
         let error = conn
             .wait((3, 1), receiver, Duration::from_secs(1))
             .unwrap_err();
-        assert!(muxscope_protocol::uncertain(&error));
+        assert!(vendetta_protocol::uncertain(&error));
         // The machine's own refusal is certain.
         let (sender, receiver) = mpsc::sync_channel(1);
         sender
@@ -1297,8 +1297,8 @@ mod tests {
         let error = conn
             .wait((3, 2), receiver, Duration::from_secs(1))
             .unwrap_err();
-        assert!(!muxscope_protocol::uncertain(&error));
-        assert!(!muxscope_protocol::uncertain(&certain(
+        assert!(!vendetta_protocol::uncertain(&error));
+        assert!(!vendetta_protocol::uncertain(&certain(
             Uncertain("x".into()).into()
         )));
         conn.close();

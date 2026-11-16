@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -996,7 +996,7 @@ struct PullUpToRefresh: ViewModifier {
                 Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(ok ? Color.green : Color.orange)
                     .symbolEffect(.bounce, value: phase),
-                ok ? "Up to date" : "Couldn't reach Muxscope")
+                ok ? "Up to date" : "Couldn't reach Vendetta")
         default:
             EmptyView()
         }
@@ -1956,7 +1956,7 @@ struct QueueSheet: View {
                         Button("Queue Them Again") { model.restoreDropped(topic, queue: true) }
                         Button("Discard", role: .destructive) { model.restoreDropped(topic, queue: false) }
                     } header: {
-                        Text("Lost when Muxscope restarted")
+                        Text("Lost when Vendetta restarted")
                     } footer: {
                         Text("These were never sent.")
                     }
@@ -2177,7 +2177,7 @@ struct AgentInfoSheet: View {
 
     @ViewBuilder private func content(_ info: AgentInfo) -> some View {
         if info.supported == false {
-            Text("Muxscope can't read usage for \(info.providerName) agents yet.")
+            Text("Vendetta can't read usage for \(info.providerName) agents yet.")
                 .foregroundStyle(Quiet.muted)
                 .padding(.top, Quiet.Metrics.sectionAbove)
         } else {

@@ -56,7 +56,7 @@ describe("plugin UI", () => {
 
   it("reads a people contribution drawn inline, and only a true one", () => {
     const [given, rows] = parseContributions([
-      { plugin: "muxscope", id: "given", slot: "people", label: "Takes from you", inline: true, on: { page: "people" } },
+      { plugin: "vendetta", id: "given", slot: "people", label: "Takes from you", inline: true, on: { page: "people" } },
       { plugin: "toolbox", id: "tools", slot: "people", label: "Tools", inline: "yes", on: { page: "share" } },
     ]);
     expect(given.inline).toBe(true);
@@ -267,8 +267,8 @@ describe("plugin UI", () => {
   it("reads a page's chat and page links", () => {
     expect(chatOf(page({ top: { kind: "stack", chat: "42" } }))).toBe("42");
     expect(chatOf(page({ top: { kind: "stack" } }))).toBeUndefined();
-    expect(pageLink("muxscope://page/diff/change%3Ac-7f3a")).toEqual({ plugin: "diff", page: "change:c-7f3a" });
-    expect(pageLink("muxscope://page/diff")).toBeUndefined();
-    expect(pageLink("muxscope://conversation/abc")).toBeUndefined();
+    expect(pageLink("vendetta://page/diff/change%3Ac-7f3a")).toEqual({ plugin: "diff", page: "change:c-7f3a" });
+    expect(pageLink("vendetta://page/diff")).toBeUndefined();
+    expect(pageLink("vendetta://conversation/abc")).toBeUndefined();
   });
 });

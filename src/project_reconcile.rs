@@ -1,4 +1,4 @@
-//! The worker's reconciler for project files: it finds `muxscope.toml` at the
+//! The worker's reconciler for project files: it finds `vendetta.toml` at the
 //! roots of the projects it knows, keeps a trusted file's schedules in step
 //! with it, and keeps its declared agents running: started the first time,
 //! resumed whenever they exit, paced, and failed after a crash loop.
@@ -8,7 +8,6 @@ use crate::{
     project_file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
 };
 use anyhow::{Context, Result};
-use muxscope_protocol::Provider;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
@@ -17,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Provider;
 
 /// Tells the owner something: a title and a line.
 pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -43,7 +43,7 @@ const MAX_ROOTS: usize = 512;
 
 /// Tests pace restarts a second apart and lift the start limit.
 fn fast() -> bool {
-    std::env::var_os("MUXSCOPE_TEST_FAST_RESTARTS").is_some()
+    std::env::var_os("VENDETTA_TEST_FAST_RESTARTS").is_some()
 }
 
 fn starts_per_minute() -> usize {
@@ -68,7 +68,7 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
         .name("project-files".into())
         .spawn(move || {
             let heartbeat =
-                muxscope_protocol::Heartbeat::new("Project files", Duration::from_secs(120));
+                vendetta_protocol::Heartbeat::new("Project files", Duration::from_secs(120));
             let mut reconciler = Reconciler::new(tmux_socket, alert);
             // Agent listings keep the worker scanning: only while a trusted
             // file declares an agent.
@@ -217,7 +217,7 @@ impl Reconciler {
             .map(str::to_owned)
     }
 
-    fn pass(&mut self, heartbeat: &muxscope_protocol::Heartbeat) -> Result<()> {
+    fn pass(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
         let now = Instant::now();
         if self.first {
             settle_uncertain_starts()?;
@@ -506,7 +506,7 @@ impl Reconciler {
     fn agents(
         &mut self,
         trust: &project_file::Trust,
-        heartbeat: &muxscope_protocol::Heartbeat,
+        heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
         let live = self.live.clone().unwrap_or_default();
         let store = project_file::store()?;
@@ -593,7 +593,7 @@ impl Reconciler {
                 if run.quick >= CRASH_LOOP {
                     fail(declared, "crash_loop")?;
                     (self.alert)(
-                        "Muxscope",
+                        "Vendetta",
                         &format!(
                             "{} in {} keeps exiting; it is stopped until you start it again",
                             spec.name.as_deref().unwrap_or(&spec.id),
@@ -638,7 +638,7 @@ impl Reconciler {
         spec: &project_file::Agent,
         project: &str,
         store: &project_file::Store,
-        heartbeat: &muxscope_protocol::Heartbeat,
+        heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
@@ -711,7 +711,7 @@ impl Reconciler {
                     )),
                 )?;
                 (self.alert)(
-                    "Muxscope",
+                    "Vendetta",
                     &format!(
                         "{} in {project} may have started; check it, then start it again",
                         spec.name.as_deref().unwrap_or(&spec.id)
@@ -732,7 +732,7 @@ impl Reconciler {
                 if run.quick >= CRASH_LOOP {
                     fail_keys(&folder, &id, "crash_loop", run.note.clone())?;
                     (self.alert)(
-                        "Muxscope",
+                        "Vendetta",
                         &format!(
                             "{} in {project} keeps failing to start; it is stopped until you start it again",
                             spec.name.as_deref().unwrap_or(&spec.id)
@@ -750,7 +750,7 @@ impl Reconciler {
         project: &str,
         choice: &crate::harnesses::Choice,
         manager: Option<&str>,
-        heartbeat: &muxscope_protocol::Heartbeat,
+        heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
@@ -854,7 +854,7 @@ impl Reconciler {
         project: &str,
         choice: &crate::harnesses::Choice,
         session: &str,
-        heartbeat: &muxscope_protocol::Heartbeat,
+        heartbeat: &vendetta_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
         let receipt = crate::launch::declared(
@@ -888,7 +888,7 @@ impl Reconciler {
     }
 
     /// Members in their declared managers' teams, and names as the file gives them.
-    fn teams_and_names(&mut self, heartbeat: &muxscope_protocol::Heartbeat) -> Result<()> {
+    fn teams_and_names(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
         let store = project_file::store()?;
         let teams = crate::teams::current();
         let names = crate::names::current();
@@ -939,7 +939,7 @@ impl Reconciler {
             if !dropped.is_empty() {
                 let (control, _) = self.control()?;
                 for manager in dropped {
-                    let _ = control.request(&muxscope_protocol::rpc::teams::ReleaseAgents {
+                    let _ = control.request(&vendetta_protocol::rpc::teams::ReleaseAgents {
                         agents: vec![key.clone()],
                         manager: Some(manager),
                     });
@@ -1178,7 +1178,7 @@ fn await_agent(
     receipt: &Value,
     provider: Provider,
     ready: bool,
-    heartbeat: &muxscope_protocol::Heartbeat,
+    heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<Found> {
     let mut seen: Option<String> = None;
     let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
@@ -1242,7 +1242,7 @@ fn await_agent(
 /// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
 /// an agent a manager starts; a sub-manager joins as any member does.
 pub(crate) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
-    use muxscope_protocol::rpc::teams::{AssignAgents, MuteAgents};
+    use vendetta_protocol::rpc::teams::{AssignAgents, MuteAgents};
     let assigned = control.request(&AssignAgents {
         manager: Some(manager.to_owned()),
         members: vec![member.to_owned()],
@@ -1421,9 +1421,9 @@ fn settle_uncertain_starts() -> Result<()> {
 
 /// Whether the process a key names still runs, this boot.
 fn process_alive(key: Option<&str>) -> bool {
-    key.and_then(muxscope_protocol::process_identity)
+    key.and_then(vendetta_protocol::process_identity)
         .is_some_and(|(boot, _, pid, start)| {
-            boot == muxscope_ui_common::process::boot_id()
+            boot == vendetta_ui_common::process::boot_id()
                 && crate::codex::process_start(pid) == start
         })
 }

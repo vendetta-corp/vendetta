@@ -1,9 +1,9 @@
 //! Replays `fixtures/kit`: each case is what the iOS kit did before it
 //! called this crate (search: what Foundation finds), so both apps and the
 //! server keep that behaviour.
-use muxscope_kit::{commands, fold, markdown, mentions, speakable};
 use serde_json::Value;
 use std::path::Path;
+use vendetta_kit::{commands, fold, markdown, mentions, speakable};
 
 fn fixture(name: &str) -> Value {
     let path =
@@ -68,11 +68,11 @@ fn tool_calls_parse_and_name_their_kind() {
 #[test]
 fn previews_never_show_tool_call_lines() {
     for case in fixture("tool_previews").as_array().unwrap() {
-        let message = muxscope_kit::models::Message::from_json(case["wire"].clone()).unwrap();
+        let message = vendetta_kit::models::Message::from_json(case["wire"].clone()).unwrap();
         let id = &case["wire"]["id"];
         assert_eq!(message.preview(), str_of(&case["preview"]), "{id}");
         for state in ["running", "idle"] {
-            let agent = muxscope_kit::models::AgentState::ALL
+            let agent = vendetta_kit::models::AgentState::ALL
                 .iter()
                 .find(|s| s.name() == state)
                 .unwrap();
@@ -152,7 +152,7 @@ fn owner_messages_show_without_the_references_block() {
         assert_eq!(shown.unwrap_or(Value::Null), case["shown"], "{text:?}");
         // The model shows an owner's message so, and an agent's as it came.
         let wire = |from: &str| {
-            muxscope_kit::models::Message::from_json(serde_json::json!({
+            vendetta_kit::models::Message::from_json(serde_json::json!({
                 "id": "1", "from": from, "ts": 0, "kind": "text", "format": "plain", "rev": 0, "text": text,
             }))
             .unwrap()
@@ -232,24 +232,24 @@ fn team_updates_show_each_member_in_a_line() {
     for case in fixture("team_updates").as_array().unwrap() {
         let text = str_of(&case["text"]);
         assert_eq!(
-            muxscope_kit::team::shown(text).as_deref(),
+            vendetta_kit::team::shown(text).as_deref(),
             case["shown"].as_str(),
             "{text}"
         );
         // A worker's prompt is Markdown, an update in its shown form.
-        let message = muxscope_kit::models::Message::from_json(serde_json::json!({
+        let message = vendetta_kit::models::Message::from_json(serde_json::json!({
             "id": "1", "from": "owner", "ts": 0, "kind": "text", "format": "plain", "rev": 0,
             "text": text, "origin": {"kind": "worker", "name": "Team update"},
         }))
         .unwrap();
-        assert_eq!(message.format, muxscope_app_wire::TextFormat::Markdown);
+        assert_eq!(message.format, vendetta_app_wire::TextFormat::Markdown);
         assert_eq!(message.text, case["shown"].as_str().unwrap_or(text));
     }
 }
 
 #[test]
 fn approval_cards_fold_commands_and_edits_and_group_in_runs() {
-    use muxscope_kit::approval;
+    use vendetta_kit::approval;
     let cases = fixture("approvals");
     for case in cases["cards"].as_array().unwrap() {
         let wire = serde_json::from_value(case["approval"].clone()).unwrap();

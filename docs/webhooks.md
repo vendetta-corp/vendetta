@@ -14,7 +14,7 @@ this machine reaches it until you expose it yourself, as with
 1. Make the job a schedule that runs on demand, with no time of its own:
 
    ```sh
-   muxscope schedule add --id deploy-review --on-demand --reuse --provider claude \
+   vendetta schedule add --id deploy-review --on-demand --reuse --provider claude \
      --cwd /abs/project --tmux-session project \
      --prompt 'A deploy just finished. Check that the site works and tell me.'
    ```
@@ -22,7 +22,7 @@ this machine reaches it until you expose it yourself, as with
    `--reuse` sends every run to the same agent; `--new` starts one each time. A hook can
    run a cron schedule too, as **Run now** does.
 
-2. Give it a hook in `~/.config/muxscope/config.toml`:
+2. Give it a hook in `~/.config/vendetta/config.toml`:
 
    ```toml
    [plugins.webhooks]
@@ -45,7 +45,7 @@ this machine reaches it until you expose it yourself, as with
 3. Save the config, and check that the plugin runs:
 
    ```sh
-   muxscope notify status   # plugins: webhooks=running
+   vendetta notify status   # plugins: webhooks=running
    ```
 
 4. Call it:
@@ -62,7 +62,7 @@ this machine reaches it until you expose it yourself, as with
 |---|---|
 | `bearer` | `Authorization: Bearer SECRET` |
 | `github` | GitHub's `X-Hub-Signature-256: sha256=HEX`, the HMAC-SHA256 of the exact body with the secret |
-| `hmac` | The same signature, as `sha256=HEX` or bare `HEX`, in `X-Muxscope-Signature-256`, or the header `signature_header` names |
+| `hmac` | The same signature, as `sha256=HEX` or bare `HEX`, in `X-Vendetta-Signature-256`, or the header `signature_header` names |
 
 Forgejo and Gitea sign in a header of their own: use `auth = "hmac"` with
 `signature_header = "X-Forgejo-Signature"` (or `X-Gitea-Signature`). To sign by hand:
@@ -71,7 +71,7 @@ Forgejo and Gitea sign in a header of their own: use `auth = "hmac"` with
 body='{"ref": "main"}'
 signature=$(printf %s "$body" | openssl dgst -sha256 -hmac "$DEPLOY_HOOK_SECRET" -hex | sed 's/^.* //')
 curl -X POST http://127.0.0.1:8787/hooks/deploy \
-  -H "X-Muxscope-Signature-256: sha256=$signature" --data-binary "$body"
+  -H "X-Vendetta-Signature-256: sha256=$signature" --data-binary "$body"
 ```
 
 ## What happens
@@ -79,7 +79,7 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 - The plugin answers `202` with the run's ID as soon as the run is queued, and never
   waits for the agent. The run goes through the scheduler as **Run now** does, and its
   history entry's occurrence is `webhook:HOOK:RUN`:
-  `muxscope schedule history --id deploy-review` shows how it went, and the worker's log
+  `vendetta schedule history --id deploy-review` shows how it went, and the worker's log
   says it in a line.
 - Pausing the schedule pauses its hooks: their runs end as `disabled`. A failed or
   uncertain run stops the schedule until you check it, as any schedule's does, and the

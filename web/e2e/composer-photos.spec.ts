@@ -69,7 +69,7 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
   await expect(tray(page)).toHaveCount(0);
   // The removal is written to this device's storage before the page goes.
   await expect.poll(() => page.evaluate(() => new Promise<number>((resolve) => {
-    const open = indexedDB.open("muxscope-drafts");
+    const open = indexedDB.open("vendetta-drafts");
     open.onsuccess = () => {
       const count = open.result.transaction("attachments").objectStore("attachments").count();
       count.onsuccess = () => (open.result.close(), resolve(count.result));
@@ -122,7 +122,7 @@ test("@ lists the message's own photos first, as chips that send their reference
   const sent = page.locator(".message--owner").last();
   const chip = sent.getByRole("button", { name: "@Photo 2" });
   await expect(chip).toBeVisible();
-  await expect(sent).not.toContainText("Muxscope references");
+  await expect(sent).not.toContainText("Vendetta references");
   await chip.click();
   const viewer = page.getByRole("dialog", { name: "Photos and videos" });
   await expect(viewer).toBeVisible();
@@ -274,7 +274,7 @@ test("the photo editor draws every tool", async ({ page }) => {
   await expect.poll(() => traySizes(page)).toEqual(["1600x1000"]);
 });
 
-test("a failed message shows its @Photo chips before Muxscope has it, and Send again names the same photos", async ({ page }) => {
+test("a failed message shows its @Photo chips before Vendetta has it, and Send again names the same photos", async ({ page }) => {
   const frames = sentFrames(page, ["send"]);
   await open(page, "#/topic/t5");
   await fetch(`${MOCK}/fail?request=send&message=${encodeURIComponent("Not taken")}`);
@@ -290,7 +290,7 @@ test("a failed message shows its @Photo chips before Muxscope has it, and Send a
   const sent = page.locator(".message--owner").last();
   await expect(sent.locator(".failed-mark")).toBeVisible();
   await expect(sent.getByRole("button", { name: "@Photo 2" })).toBeVisible();
-  await expect(sent).not.toContainText("Muxscope references");
+  await expect(sent).not.toContainText("Vendetta references");
   await fetch(`${MOCK}/fail?request=send&clear`);
   await sent.locator(".failed-mark").click();
   await expect.poll(() => frames.length).toBe(2);

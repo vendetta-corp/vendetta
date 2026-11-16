@@ -71,7 +71,7 @@ describe("shared chats", () => {
   });
 
   test("the composer's place says why a shared chat takes no input: only an unreachable sharer", () => {
-    expect(inputBlocked({ ...shared, state: "unreachable" })).toBe("Georgi's Muxscope is not reachable. What shows is the last it sent.");
+    expect(inputBlocked({ ...shared, state: "unreachable" })).toBe("Georgi's Vendetta is not reachable. What shows is the last it sent.");
     expect(inputBlocked(shared)).toBeUndefined();
     expect(inputBlocked(undefined)).toBeUndefined();
   });
@@ -183,12 +183,12 @@ describe("parsers", () => {
 
   test("instances list each person's projects with their machines, never chats", () => {
     const [ana] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: false, link: "linked", projects: [{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }] }] });
-    const [named] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], address: { state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", service_web_url: null, note: "muxscope-ana.t.ts.net is waiting for approval.", policy: "P" } }] });
-    expect(named.address).toEqual({ state: "waiting", service: "svc:muxscope-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", note: "muxscope-ana.t.ts.net is waiting for approval.", policy: "P" });
+    const [named] = parseInstances({ instances: [{ name: "ana", display_name: "Ana", port: 8744, web_url: "https://x:8744/", state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], address: { state: "waiting", service: "svc:vendetta-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", service_web_url: null, note: "vendetta-ana.t.ts.net is waiting for approval.", policy: "P" } }] });
+    expect(named.address).toEqual({ state: "waiting", service: "svc:vendetta-ana", web_url: "https://x:8744/", port_web_url: "https://x:8744/", note: "vendetta-ana.t.ts.net is waiting for approval.", policy: "P" });
     expect(parseInstances({ instances: [{ name: "b", address: { state: "off" } }] })[0].address).toBeUndefined();
     expect(ana.current).toBe(false);
     expect(ana.projects).toEqual([{ name: "garden", machine: { name: "garden", state: "stopped" } }, { name: "notes" }]);
-    expect(parsePairing({ code: "123-456", qr: "muxscope://pair?x", web_url: "https://x", expires_ms: 7 })?.code).toBe("123-456");
+    expect(parsePairing({ code: "123-456", qr: "vendetta://pair?x", web_url: "https://x", expires_ms: 7 })?.code).toBe("123-456");
     expect(parsePairing({})).toBeUndefined();
   });
 
@@ -288,7 +288,7 @@ describe("a share that ends", () => {
     expect(endedText({ by: "Ana", what: "recipes" })).toBe("Ana stopped sharing recipes with you.");
   });
 
-  test("Muxscope's own toast for the same share is a repeat", () => {
+  test("Vendetta's own toast for the same share is a repeat", () => {
     expect(repeatsEnded("Ana stopped sharing recipes with you.", [{ by: "Ana" }])).toBe(true);
     expect(repeatsEnded("Boris stopped sharing trip with you.", [{ by: "Ana" }])).toBe(false);
     expect(repeatsEnded("Up to date", [{ by: "Ana" }])).toBe(false);
@@ -296,7 +296,7 @@ describe("a share that ends", () => {
 });
 describe("plainJobFailure", () => {
   test("says what a failed create means, plainly", () => {
-    expect(plainJobFailure("project_create", "== qa-badclone: clone ==\nfatal: repository 'http://muxscope-git/x.git/' not found")).toBe("That repository wasn't found, or you can't reach it.");
+    expect(plainJobFailure("project_create", "== qa-badclone: clone ==\nfatal: repository 'http://vendetta-git/x.git/' not found")).toBe("That repository wasn't found, or you can't reach it.");
     expect(plainJobFailure("project_create", "fatal: could not read Username for 'https://github.com'")).toBe("That repository wasn't found, or you can't reach it.");
     expect(plainJobFailure("project_create", "The requested URL returned error: 403")).toBe("That repository wasn't found, or you can't reach it.");
     expect(plainJobFailure("project_create", "destination path 'soup' already exists")).toBe("A project with that name already exists.");

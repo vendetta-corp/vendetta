@@ -29,7 +29,7 @@ PROMPTER = r'''
 import json, os, pathlib, socket, sys, threading, time
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 folder = pathlib.Path(sys.argv[1])
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 counter = [0]
 def call(method, params):
@@ -57,18 +57,18 @@ while True:
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-plugin-prompt-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-prompt-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         config_home = temp / 'config'
-        (config_home / 'muxscope').mkdir(parents=True)
+        (config_home / 'vendetta').mkdir(parents=True)
         prompter = temp / 'prompter.py'
         prompter.write_text(PROMPTER)
-        (config_home / 'muxscope/config.toml').write_text(
+        (config_home / 'vendetta/config.toml').write_text(
             f'[plugins.prompter]\ncommand = ["{sys.executable}", "{prompter}", "{temp}"]\n')
         bin_dir = temp / 'bin'
         bin_dir.mkdir()

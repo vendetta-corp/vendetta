@@ -1,9 +1,9 @@
 //! The apps' local views of the wire's chats and messages, built from the
-//! `muxscope-app-wire` types as the iOS kit built them, with what both apps
+//! `vendetta-app-wire` types as the iOS kit built them, with what both apps
 //! derive from them: previews, the lines a working agent shows, how a running
 //! turn is displayed, albums, folded responses, and origins.
-use muxscope_app_wire as wire;
 use serde::{Deserialize, Serialize};
+use vendetta_app_wire as wire;
 
 pub use wire::{BlobRef as Blob, Kind, Sender, TextFormat as Format};
 
@@ -381,7 +381,7 @@ impl Message {
             });
             shown.delivery = None;
             shown.receipt = None;
-            // Muxscope's own prompts are Markdown; a team update shows its
+            // Vendetta's own prompts are Markdown; a team update shows its
             // members' events without what only the manager needs.
             if origin.kind == wire::OriginKind::Worker {
                 shown.format = wire::TextFormat::Markdown;
@@ -692,7 +692,7 @@ pub fn is_media(blob: &Blob) -> bool {
     is_image(blob) || is_video(blob)
 }
 
-/// An agent's audio file Muxscope keeps, not a voice note or spoken reply.
+/// An agent's audio file Vendetta keeps, not a voice note or spoken reply.
 pub fn is_audio_file(blob: &Blob) -> bool {
     blob.mime.starts_with("audio/") && blob.id.starts_with("m-")
 }
@@ -704,7 +704,7 @@ pub fn is_markable(mime: &str, id: &str) -> bool {
         || (mime.starts_with("audio/") && id.starts_with("m-"))
 }
 
-/// Listed but no longer kept by Muxscope: its size is 0.
+/// Listed but no longer kept by Vendetta: its size is 0.
 pub fn is_gone(size: u32) -> bool {
     size == 0
 }
@@ -831,7 +831,7 @@ pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
     use wire::OriginKind as K;
     let name = origin.name.clone();
     match origin.kind {
-        K::Worker => (name.unwrap_or_else(|| "Muxscope".to_owned()), None),
+        K::Worker => (name.unwrap_or_else(|| "Vendetta".to_owned()), None),
         K::Agent => match name {
             Some(name) => ("From".to_owned(), Some(name)),
             None => ("From another agent".to_owned(), None),

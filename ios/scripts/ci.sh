@@ -58,7 +58,7 @@ step "toolchain"
 [ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
 
 step "Rust kit"
-# The shared Rust kit, as MuxscopeKit's XCFramework: iOS device, simulator, and macOS.
+# The shared Rust kit, as VendettaKit's XCFramework: iOS device, simulator, and macOS.
 if bounded 1200 env PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple > "$OUT/kit-rust.log" 2>&1; then
   echo "rust kit: built" | tee -a "$OUT/summary.txt"
 else
@@ -66,8 +66,8 @@ else
 fi
 tail -5 "$OUT/kit-rust.log"
 
-step "MuxscopeKit tests"
-if bounded 900 swift test --package-path Packages/MuxscopeKit > "$OUT/kit.log" 2>&1; then
+step "VendettaKit tests"
+if bounded 900 swift test --package-path Packages/VendettaKit > "$OUT/kit.log" 2>&1; then
   echo "kit: passed" | tee -a "$OUT/summary.txt"
 else
   echo "kit: FAILED" | tee -a "$OUT/summary.txt"; status=1
@@ -100,7 +100,7 @@ bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
 step "xcodebuild test"
 FORMAT=cat
 command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output"
-bounded 2400 xcodebuild test -project Muxscope.xcodeproj -scheme Muxscope \
+bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta \
   -destination "id=$UDID" -resultBundlePath "$OUT/tests.xcresult" \
   -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO \
   > "$OUT/xcodebuild-raw.log" 2>&1
@@ -115,7 +115,7 @@ mkdir -p "$OUT/screens"
 xcrun xcresulttool export attachments --path "$OUT/tests.xcresult" --output-path "$OUT/screens" > /dev/null 2>&1 || true
 
 step "dark mode screenshots"
-APP=$(find "$PWD/DerivedData" -path '*Debug-iphonesimulator/Muxscope.app' -maxdepth 6 | head -1)
+APP=$(find "$PWD/DerivedData" -path '*Debug-iphonesimulator/Vendetta.app' -maxdepth 6 | head -1)
 if [ -n "$APP" ]; then
   xcrun simctl install "$UDID" "$APP"
   for style in dark light; do
@@ -131,8 +131,8 @@ rm -rf "$OUT/tests.xcresult"
 fi
 
 step "unsigned ipa"
-if bounded 1800 scripts/build-ipa.sh "$OUT/Muxscope.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
-  echo "ipa: built $(stat -f %z "$OUT/Muxscope.ipa") bytes" | tee -a "$OUT/summary.txt"
+if bounded 1800 scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
+  echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
 else
   echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
 fi

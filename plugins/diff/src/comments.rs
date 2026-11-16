@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 /// The plugin's name, as page marks name it.
 const PLUGIN: &str = "diff";
-const START: &str = "Muxscope page marks: ";
+const START: &str = "Vendetta page marks: ";
 
 /// A mark as the owner's prompt carried it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn this_plugins_marks_read_back_from_a_prompt() {
-        let prompt = "Look\n\nMuxscope page marks: the owner marked 3 places on pages. Act on each numbered note.\n\n\
+        let prompt = "Look\n\nVendetta page marks: the owner marked 3 places on pages. Act on each numbered note.\n\n\
             Mark 1 on \"change ab r2 · a.rs\", old 41 to new 42\n\
             - Page: diff change-ab-r2 \"h:2:0:0:0\" lines 1-3\n\
             - Lines:\n  - x\n\

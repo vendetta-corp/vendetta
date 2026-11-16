@@ -91,7 +91,7 @@ pub struct AgentInfo {
     pub updated_ms: i64,
     #[serde(default)]
     pub tmux_session_id: String,
-    /// Shown in a pane Muxscope launched; unknown counts as managed, for the
+    /// Shown in a pane Vendetta launched; unknown counts as managed, for the
     /// worker to decide.
     #[serde(default = "unknown_is_managed")]
     pub managed: bool,
@@ -141,7 +141,7 @@ pub struct AgentInfo {
     /// Its provider has reported nothing since it started.
     #[serde(default)]
     pub starting: bool,
-    /// The launch that started it, while its pane is Muxscope's.
+    /// The launch that started it, while its pane is Vendetta's.
     #[serde(default)]
     pub launch_token: Option<String>,
     /// The terminal host that shows it.
@@ -176,7 +176,7 @@ fn unknown_is_managed() -> bool {
     true
 }
 
-/// The `muxscope.toml` that declares an agent.
+/// The `vendetta.toml` that declares an agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Declared {
     /// The project folder.
@@ -307,7 +307,7 @@ mod tests {
     fn a_machine_agent_entry_parses_with_pid_zero_and_no_host_pane() {
         let entry = json!({
             "provider": "claude", "title": "groceries", "state": "idle", "pid": 0,
-            "process_key": "muxscope:machine:v1/9:groceries/5:inner", "pane": "", "window": "",
+            "process_key": "vendetta:machine:v1/9:groceries/5:inner", "pane": "", "window": "",
             "tmux_session_id": "", "sessions": [],
             "machine": {"name": "groceries", "state": "unreachable", "pid": 170,
                 "pane": "%1", "window": "@1", "session": "$0", "host_pane": null}

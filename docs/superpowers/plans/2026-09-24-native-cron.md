@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Execute the assigned disjoint slices, then the integration owner runs all verification and commits the feature.
 
-**Goal:** Schedule literal prompts against exact existing agent conversations or explicitly fresh agents using a Muxscope-owned worker.
+**Goal:** Schedule literal prompts against exact existing agent conversations or explicitly fresh agents using a Vendetta-owned worker.
 
 **Architecture:** A private durable per-socket schedule store claims occurrences before dispatch. Dispatch discovers exact live conversations or launches a provider-supported resume/new process in the selected tmux session, then uses existing guarded prompt submission. CLI management and foreground/detached worker commands require neither systemd nor external scheduling.
 

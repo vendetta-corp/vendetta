@@ -1,4 +1,4 @@
-//! What a terminal or multiplexer provides to Muxscope, in neutral terms.
+//! What a terminal or multiplexer provides to Vendetta, in neutral terms.
 //!
 //! A host owns panes: it lists them, reads and types into them, and launches
 //! new ones. A viewport is where the owner is looking: it can show a pane or a
@@ -15,7 +15,7 @@ pub mod rpc;
 
 pub use key::KeyPress;
 
-pub use muxscope_protocol::pane::*;
+pub use vendetta_protocol::pane::*;
 
 /// Where a launch goes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -298,7 +298,7 @@ pub struct Placement {
     pub pane: String,
     pub project: String,
     pub tab: String,
-    /// Whether Muxscope launched it, when its pane's root is exactly that process.
+    /// Whether Vendetta launched it, when its pane's root is exactly that process.
     pub managed: Option<bool>,
 }
 

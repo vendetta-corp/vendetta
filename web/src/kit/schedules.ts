@@ -1,4 +1,4 @@
-// Native Muxscope schedules, their runs, and the scheduler's five-field cron.
+// Native Vendetta schedules, their runs, and the scheduler's five-field cron.
 import { obj, str } from "./models";
 import * as kit from "./rust";
 import { parseInstant } from "./time";
@@ -58,7 +58,7 @@ export interface Schedule {
   nextRun?: Date;
   /** Its cron in words, for common patterns. */
   description?: string;
-  /** From a project's muxscope.toml: read-only but for pause and run now. */
+  /** From a project's vendetta.toml: read-only but for pause and run now. */
   file?: ScheduleFile;
 }
 

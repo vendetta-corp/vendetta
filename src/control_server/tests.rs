@@ -1,5 +1,5 @@
 use super::*;
-use muxscope_protocol::Client;
+use vendetta_protocol::Client;
 
 fn server() -> (tempfile::TempDir, Server) {
     let directory = crate::test_support::tempdir().unwrap();
@@ -84,7 +84,7 @@ fn calls_reach_a_per_connection_control_and_errors_stay_certain() {
     let error = client
         .call("read_agent", json!({"id":"missing"}))
         .unwrap_err();
-    assert!(!muxscope_protocol::uncertain(&error));
+    assert!(!vendetta_protocol::uncertain(&error));
     assert!(client.call("hello", json!({})).is_err());
     assert!(client.call("no_such_tool", json!({})).is_err());
     client.subscribe(&[Topic::Agents]).unwrap();
@@ -110,17 +110,17 @@ fn protocol_mismatch_and_missing_hello_are_rejected() {
     ] {
         let stream = UnixStream::connect(server.path()).unwrap();
         let mut writer = stream.try_clone().unwrap();
-        muxscope_protocol::write_frame(&mut writer, &first).unwrap();
+        vendetta_protocol::write_frame(&mut writer, &first).unwrap();
         let mut reader = BufReader::new(stream);
         let Some(Frame::Response {
             error: Some(_),
             result: None,
             ..
-        }) = muxscope_protocol::read_frame(&mut reader).unwrap()
+        }) = vendetta_protocol::read_frame(&mut reader).unwrap()
         else {
             panic!("expected an error response");
         };
-        assert_eq!(muxscope_protocol::read_frame(&mut reader).unwrap(), None);
+        assert_eq!(vendetta_protocol::read_frame(&mut reader).unwrap(), None);
     }
 }
 
@@ -150,7 +150,7 @@ fn subscribers_get_their_topics_in_order_and_resync_after_overflow() {
     drop(writer);
     let mut reader = BufReader::new(right);
     let mut frames = Vec::new();
-    while let Some(frame) = muxscope_protocol::read_frame(&mut reader).unwrap() {
+    while let Some(frame) = vendetta_protocol::read_frame(&mut reader).unwrap() {
         frames.push(frame);
     }
     assert_eq!(
@@ -325,17 +325,17 @@ fn plugins_offer_actions_that_end_with_them() {
     .unwrap();
     let connect = |name| Client::connect(server.path(), name).unwrap();
     let offered = json!({"actions": [{"name": "dictation:toggle",
-            "run": ["/bin/muxscope-dictation", "toggle"], "description": "Toggle dictation"}]});
+            "run": ["/bin/vendetta-dictation", "toggle"], "description": "Toggle dictation"}]});
     // Only a plugin the worker started offers actions; anyone may read them.
     assert!(
         connect("dictation")
             .call("set_actions", offered.clone())
             .is_err()
     );
-    server.offer_actions(vec![muxscope_protocol::Action {
-        name: "muxscope:chooser".into(),
-        run: vec!["/bin/muxscope".into(), "shortcut".into(), "chooser".into()],
-        description: "Muxscope: chooser".into(),
+    server.offer_actions(vec![vendetta_protocol::Action {
+        name: "vendetta:chooser".into(),
+        run: vec!["/bin/vendetta".into(), "shortcut".into(), "chooser".into()],
+        description: "Vendetta: chooser".into(),
     }]);
     let binder = connect("shortcuts");
     binder.subscribe(&[Topic::Actions]).unwrap();
@@ -354,8 +354,8 @@ fn plugins_offer_actions_that_end_with_them() {
     );
     let listed = binder.call("actions", json!({})).unwrap();
     // The worker's own come first.
-    assert_eq!(listed["actions"][0]["name"], "muxscope:chooser");
-    assert_eq!(listed["actions"][0]["plugin"], "muxscope");
+    assert_eq!(listed["actions"][0]["name"], "vendetta:chooser");
+    assert_eq!(listed["actions"][0]["plugin"], "vendetta");
     assert_eq!(listed["actions"][1]["plugin"], "dictation");
     assert_eq!(listed["actions"][1]["run"][1], "toggle");
     for bad in [
@@ -511,7 +511,7 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
         json!({"text": "x", "in": "5m"}),
     ] {
         let error = agent.call("alert", bad.clone()).unwrap_err();
-        assert!(!muxscope_protocol::uncertain(&error), "{bad}");
+        assert!(!vendetta_protocol::uncertain(&error), "{bad}");
     }
     let event = || display.next_event(Duration::from_secs(5)).unwrap();
     let listed = || -> Vec<(String, String)> {
@@ -603,7 +603,7 @@ fn live_activities_belong_to_their_caller_and_publish_live() {
         json!({"content": {"title": "x", "html": "<b>"}}),
     ] {
         let error = agent.call("live_set", bad.clone()).unwrap_err();
-        assert!(!muxscope_protocol::uncertain(&error), "{bad}");
+        assert!(!vendetta_protocol::uncertain(&error), "{bad}");
     }
     let shown = agent
         .call(
@@ -694,7 +694,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
             )
             .is_err()
     );
-    // `muxscope notify test` shows one in the HUD, with nobody to push it.
+    // `vendetta notify test` shows one in the HUD, with nobody to push it.
     let tester = Client::connect(server.path(), "notify-test").unwrap();
     assert_eq!(
         tester.call("test_notification", json!({})).unwrap(),
@@ -704,7 +704,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     let test = &read["notifications"][0];
     assert_eq!(
         (test["agent"].as_str(), test["event"].as_str()),
-        (Some("Muxscope"), Some("test"))
+        (Some("Vendetta"), Some("test"))
     );
     assert_eq!(test["push"]["test"], true);
     let first_test = test["id"].as_u64().unwrap();
@@ -745,13 +745,13 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
 fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
     let (left, right) = UnixStream::pair().unwrap();
     let writer: Writer = Arc::new(Mutex::new(left));
-    let huge = json!({"data": "a".repeat(muxscope_protocol::MAX_FRAME)});
+    let huge = json!({"data": "a".repeat(vendetta_protocol::MAX_FRAME)});
     respond(&writer, 7, Ok(huge)).unwrap();
     respond(&writer, 8, Ok(json!({"small": true}))).unwrap();
     drop(writer);
     let mut reader = BufReader::new(right);
     assert_eq!(
-        muxscope_protocol::read_frame(&mut reader).unwrap(),
+        vendetta_protocol::read_frame(&mut reader).unwrap(),
         Some(Frame::Response {
             id: 7,
             result: None,
@@ -759,7 +759,7 @@ fn an_oversized_reply_becomes_an_error_instead_of_closing_the_connection() {
         })
     );
     assert_eq!(
-        muxscope_protocol::read_frame(&mut reader).unwrap(),
+        vendetta_protocol::read_frame(&mut reader).unwrap(),
         Some(Frame::Response {
             id: 8,
             result: Some(json!({"small": true})),
@@ -783,7 +783,7 @@ fn image_batches_are_validated_before_dispatch() {
                 json!({"id":"missing","text":"","images":images}),
             )
             .unwrap_err();
-        assert!(!muxscope_protocol::uncertain(&error));
+        assert!(!vendetta_protocol::uncertain(&error));
     }
 }
 

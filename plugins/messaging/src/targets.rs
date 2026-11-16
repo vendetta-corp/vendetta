@@ -21,7 +21,7 @@ impl Router {
             // Unknown providers cannot affect routing, even if their schema differs.
             if !value["provider"]
                 .as_str()
-                .is_some_and(|provider| muxscope_protocol::Provider::parse(provider).is_some())
+                .is_some_and(|provider| vendetta_protocol::Provider::parse(provider).is_some())
             {
                 continue;
             }
@@ -33,14 +33,14 @@ impl Router {
                     agent
                         .machine
                         .as_ref()
-                        .is_none_or(|machine| muxscope_protocol::valid_machine_name(&machine.name))
+                        .is_none_or(|machine| vendetta_protocol::valid_machine_name(&machine.name))
                 })
                 .ok_or_else(|| anyhow::anyhow!("Invalid agent discovery metadata"))?;
             // Another person's agent: listed only with its sharer, in a
             // group of their own; one that names no valid person is skipped.
             if let Some(shared) = &agent.shared {
-                if !muxscope_protocol::valid_person_name(&shared.person)
-                    || muxscope_protocol::peer_identity(&agent.process_key)
+                if !vendetta_protocol::valid_person_name(&shared.person)
+                    || vendetta_protocol::peer_identity(&agent.process_key)
                         .is_none_or(|(person, _)| person != shared.person)
                 {
                     continue;
@@ -49,7 +49,7 @@ impl Router {
             }
             // A provider that titles a shared conversation by its first prompt
             // names it by the worker's sender line: no title at all.
-            if muxscope_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
+            if vendetta_protocol::sharing::Sender::parse(agent.title.trim()).is_some() {
                 agent.title.clear();
             }
             ensure!(
@@ -338,7 +338,7 @@ impl Router {
             }
             ensure!(
                 live,
-                "This chat's agent is running, but Muxscope could not reach it just now. Send it again"
+                "This chat's agent is running, but Vendetta could not reach it just now. Send it again"
             );
         }
         if live {
@@ -417,7 +417,7 @@ impl Router {
                     .as_str()
                     .is_some_and(|id| bounded(id, 8192))
                 // A machine's entry names no folder here; its machine resumes it.
-                && (muxscope_protocol::machine_identity(&key).is_some()
+                && (vendetta_protocol::machine_identity(&key).is_some()
                     || entry["cwd"]
                         .as_str()
                         .is_some_and(|cwd| Path::new(cwd).is_absolute()))
@@ -471,7 +471,7 @@ impl Router {
         };
         // A machine's terminal is its own: its agent is known by its machine
         // and the process the receipt names, never by a host pane.
-        let machine = muxscope_protocol::machine_identity(&key).map(|(name, _)| name.to_owned());
+        let machine = vendetta_protocol::machine_identity(&key).map(|(name, _)| name.to_owned());
         let resumed = match &machine {
             Some(name) => {
                 ensure!(

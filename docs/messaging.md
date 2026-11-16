@@ -1,14 +1,14 @@
 # Telegram and Discord
 
 Messaging gives each conversation its own Telegram topic or Discord channel. The
-`muxscope-messaging` plugin is supervised by the notification worker, so there is no
+`vendetta-messaging` plugin is supervised by the notification worker, so there is no
 other daemon to run. It handles all six providers, in tmux or in any other terminal.
 Only the configured owner can send input. The same plugin serves the
 [iOS and web apps](apps.md); most of the commands and behavior below apply to them too.
 
 ```sh
-muxscope notify start
-muxscope notify status   # plugins: messaging=running
+vendetta notify start
+vendetta notify status   # plugins: messaging=running
 ```
 
 ## Telegram setup
@@ -17,11 +17,11 @@ Enable **Topics** for your bot in @BotFather, then:
 
 ```toml
 [master]
-project = "muxscope-master"   # optional
+project = "vendetta-master"   # optional
 
 [plugins.messaging.telegram]
 owner_id = 123456789          # your numeric user ID
-token = { env = "MUXSCOPE_TELEGRAM_TOKEN" }
+token = { env = "VENDETTA_TELEGRAM_TOKEN" }
 # or a command that prints only the token:
 # token = { command = ["op", "read", "op://Vault/Item/password"] }
 ```
@@ -79,7 +79,7 @@ owner_id = "123456789012345678"   # quoted IDs
 guild_id = "234567890123456789"
 category_id = "456789012345678901"
 channel_id = "345678901234567890" # #control
-token = { env = "MUXSCOPE_DISCORD_TOKEN" }
+token = { env = "VENDETTA_DISCORD_TOKEN" }
 ```
 
 Discord layout and behavior:
@@ -175,7 +175,7 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   before your message. Replying to a question's prompt answers it instead.
 
 - **Links to other agents**: an agent can link another agent's chat, or one of its
-  replies, as `muxscope://conversation/…` (the `muxscope` skill tells it how). The
+  replies, as `vendetta://conversation/…` (the `vendetta` skill tells it how). The
   app opens them in place. Discord links to that channel or reply message; otherwise
   the link goes to the web client when `[plugins.messaging.app] public_url` is set,
   and is shown as its label alone without it.
@@ -186,7 +186,7 @@ push and leaves them out of its badge. Their alerts still sound. Agents a manage
 starts are muted, and the manager tells you what matters. The manager's own turns
 that its team's updates start go the same way, reply and progress, unless it flags
 one for you; their questions and approvals still notify. `/mute` and `/unmute` in
-an agent's topic change it, as do `muxscope agent mute` and the chooser.
+an agent's topic change it, as do `vendetta agent mute` and the chooser.
 
 Input is refused while the agent has a pending question or approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
@@ -194,7 +194,7 @@ replayed later; send it again.
 
 **Voice transcription** uses the speech plugin's [transcription](voice.md#transcription).
 Without `[plugins.speech.transcription]`, voice notes are refused, unless this is a person's
-Muxscope that takes the admin's services ([voice for people](voice.md#for-people)).
+Vendetta that takes the admin's services ([voice for people](voice.md#for-people)).
 
 ```toml
 [plugins.messaging.voice]
@@ -212,7 +212,7 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
   new topic and app chat; the deleted ones never come back.
 - With `[auto_delete]` on, a conversation stopped longer than its `after` is
   deleted the same way, topic and app chat included, unless it is kept (`/keep`,
-  `muxscope agent keep`, the chooser, or the apps' Keep). Its files stay.
+  `vendetta agent keep`, the chooser, or the apps' Keep). Its files stay.
 - An ephemeral conversation is stopped and deleted the same way once idle for
   `[auto_delete] ephemeral_after` (30 minutes by default), auto-delete on or not.
 - Deleting a topic in Telegram itself does not stop the agent, because the Bot API
@@ -220,7 +220,7 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 
 ## Uncertain operations
 
-Telegram and Discord can lose a response. When Muxscope can't tell whether
+Telegram and Discord can lose a response. When Vendetta can't tell whether
 something happened (a prompt, launch, stop, deletion, or reply), it **never repeats
 it**:
 
@@ -235,12 +235,12 @@ it**:
 To retire a Telegram one sooner, stop the worker, then:
 
 ```sh
-muxscope messaging recovery list
-muxscope messaging recovery retire --checkpoint BASENAME --revision REVISION \
+vendetta messaging recovery list
+vendetta messaging recovery retire --checkpoint BASENAME --revision REVISION \
   --operation OPERATION --without-replay
 ```
 
-Checkpoints in `~/.local/state/muxscope/notifications/` hold IDs, cursors, and
+Checkpoints in `~/.local/state/vendetta/notifications/` hold IDs, cursors, and
 receipts, never credentials, prompts, or replies. Don't delete them to force a
 retry.
 

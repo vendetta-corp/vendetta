@@ -11,7 +11,7 @@ Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/p
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
 - `src/mcp_control.rs` and `src/mcp_messages.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/mcp_control/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
-- `src/agent_cli.rs`: `muxscope agent` and `muxscope service`, the CLI an agent (the Master too) controls other agents
+- `src/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/mcp_control.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
@@ -19,14 +19,14 @@ Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/p
   members' events. `src/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
 - `src/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
   (`auto_delete_plan`), and the worker's watched pass, through `src/deletion.rs`'s confirmed-deletion path.
-- `src/interactive.rs` and `integrations/.muxscope/interactive.ts`: exact-process native question/image IPC.
-- `plugins/webhooks`: the `muxscope-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
+- `src/interactive.rs` and `integrations/.vendetta/interactive.ts`: exact-process native question/image IPC.
+- `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- Gemini hooks preserve enable/trust settings. `integrations/muxscope-aider` is an
+- Gemini hooks preserve enable/trust settings. `integrations/vendetta-aider` is an
   opt-in, version-gated in-process observer; keep provider answers unchanged, nested
   prompts in approval, unsupported versions unknown, and session IDs empty.
 - A manager is an agent with a team; every client shows members beneath it, wherever
@@ -53,16 +53,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
   guards. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
   starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
-  manager flags it during the turn (`muxscope agent notify`); a turn anyone else
+  manager flags it during the turn (`vendetta agent notify`); a turn anyone else
   prompts is never quiet. A member's finished turn, question, or error a manager was
   told of and has not acted on since (no prompt, answer, interrupt, close, rename,
   release, or deletion of it from that manager, and no owner prompt) brings that
   manager one reminder team update `[teams] remind_after` later (default 15m, `off`
   never), a newer event replacing it; kept in memory only.
-- All Muxscope-managed launches use fresh native panes in the real project's
+- All Vendetta-managed launches use fresh native panes in the real project's
   explicitly owned `Agents` window, pinned at index zero on the same tmux socket.
   Keep physical session/window/pane IDs separate from validated managed ownership
-  tied to PID/start time. `muxscope agent create`, TUI creation, schedules, Telegram,
+  tied to PID/start time. `vendetta agent create`, TUI creation, schedules, Telegram,
   and Master startup share this launcher. Do not create hidden backing servers or projection
   terminals. Selecting an agent zooms its native pane and retains that selection
   across chooser closes; native scrollback and terminal controls remain available.
@@ -124,7 +124,7 @@ owner's HUD notifications.
 Project file changes also run `python3 tests/project_file.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
 owned worker and server and sees the declared team start (`--screens` prints the views).
-`muxscope agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
+`vendetta agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.
 

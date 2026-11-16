@@ -54,7 +54,7 @@ pub(super) struct Wizard {
     text_receipt: Option<String>,
     pub(super) expires: Instant,
     projects: Vec<Project>,
-    profiles: Vec<muxscope_protocol::Profile>,
+    profiles: Vec<vendetta_protocol::Profile>,
     project: Option<Project>,
     profile: Option<usize>,
     /// What the worker launches, the configured default first.
@@ -99,7 +99,7 @@ fn provider_name(provider: Provider) -> &'static str {
 }
 
 /// Whether a session profile is for `provider`.
-fn profile_for(profile: &muxscope_protocol::Profile, provider: Provider) -> bool {
+fn profile_for(profile: &vendetta_protocol::Profile, provider: Provider) -> bool {
     profile.provider.as_str() == provider.as_str()
 }
 
@@ -129,7 +129,7 @@ fn label(path: &Path) -> String {
 }
 
 impl Router {
-    pub(crate) fn configure_sessions(&mut self, settings: muxscope_protocol::SessionSettings) {
+    pub(crate) fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings) {
         self.sessions = settings;
     }
 
@@ -273,7 +273,7 @@ impl Router {
                 let project = wizard.project.as_ref().context("Missing project")?;
                 let profile = wizard.profile.and_then(|i| wizard.profiles.get(i));
                 rows.push(button("Start".into(), "start".into()));
-                let capabilities = if muxscope_protocol::SessionProvider::of(wizard.provider).is_some() {
+                let capabilities = if vendetta_protocol::SessionProvider::of(wizard.provider).is_some() {
                     format!("Profile: {}\n{}\n", profile.map_or("Existing environment", |p| p.name.as_str()), profile.map_or("Inherit existing environment", |p| p.description.as_str()))
                 } else {
                     String::new()
@@ -554,7 +554,7 @@ impl Router {
                     "back" => {
                         wizard.step = match wizard.step {
                             Step::Confirm
-                                if muxscope_protocol::SessionProvider::of(wizard.provider)
+                                if vendetta_protocol::SessionProvider::of(wizard.provider)
                                     .is_some() =>
                             {
                                 Step::Profiles(0)
@@ -579,7 +579,7 @@ impl Router {
                         wizard.provider = provider;
                         wizard.profile = None;
                         // Only OMP and Claude take launch-time profiles.
-                        wizard.step = if muxscope_protocol::SessionProvider::of(provider).is_some()
+                        wizard.step = if vendetta_protocol::SessionProvider::of(provider).is_some()
                         {
                             Step::Profiles(0)
                         } else {
@@ -762,14 +762,14 @@ impl Router {
         // Where profiles exist, even inheritance gets a launch token, so a
         // replacement process cannot be bound by placement or provider alone.
         // Other providers are bound by their fresh pane on the host's server.
-        let profile = muxscope_protocol::SessionProvider::of(wizard.provider)
+        let profile = vendetta_protocol::SessionProvider::of(wizard.provider)
             .map(|provider| {
                 serde_json::to_value(
                     wizard
                         .profile
                         .and_then(|i| wizard.profiles.get(i))
                         .cloned()
-                        .unwrap_or_else(|| muxscope_protocol::Profile {
+                        .unwrap_or_else(|| vendetta_protocol::Profile {
                             name: "default".into(),
                             description: "Existing environment".into(),
                             provider,
@@ -1159,7 +1159,7 @@ impl State {
                 "Invalid session launch identity"
             );
             if let Some(profile) = &launch.profile {
-                let profile: muxscope_protocol::Profile = serde_json::from_value(profile.clone())?;
+                let profile: vendetta_protocol::Profile = serde_json::from_value(profile.clone())?;
                 profile.validate()?;
             }
         }

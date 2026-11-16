@@ -1,0 +1,5 @@
+module VendettaKitFFI {
+    header "VendettaKitFFI.h"
+    header "VendettaKitC.h"
+    export *
+}

@@ -100,15 +100,15 @@ def clock(ms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)
-    plugin = binary.parent / 'muxscope-messaging'
-    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
+    plugin = binary.parent / 'vendetta-messaging'
+    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
     received = []
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-media-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-media-', dir='/tmp') as temporary:
         root = Path(temporary)
         out = root / 'project/out'
         out.mkdir(parents=True)
@@ -140,7 +140,7 @@ def main():
                 request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 prompt = next((m for m in reversed(request['messages']) if m['role'] == 'user'), {})
                 text = text_of(prompt)
-                if 'Muxscope marks: ' in text:
+                if 'Vendetta marks: ' in text:
                     received.append(prompt)
                     reply = 'Marks noted.'
                 elif MEDIA_PROMPT in text:
@@ -163,7 +163,7 @@ def main():
                 self.wfile.flush()
 
         env = dict(os.environ)
-        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_CONFIG'):
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):
             env.pop(key, None)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
                          'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
@@ -188,10 +188,10 @@ def main():
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), TERM='xterm-256color')
         port = free_port()
         tmux_socket = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         stand_in = root / 'transcribe.py'
         stand_in.write_text(STAND_IN)
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.speech.transcription]\nprovider = "command"\n'
             f'command = ["python3", "{stand_in}", "{root}"]\ntimeout_seconds = 30\n'
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
@@ -417,7 +417,7 @@ def main():
             assert pinned_video.read_bytes() == fixture and pinned_photo.is_file()
             expected = (
                 'Fix these.\n\n'
-                'Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. '
+                'Vendetta marks: the owner marked 2 things you sent. Act on each numbered note. '
                 'Images 1-2 below show where each mark is, with its number, not its note.\n\n'
                 'Video 1 intro.mp4\n'
                 f'- Sent from: {video_path}\n'
@@ -470,7 +470,7 @@ def main():
             assert pinned_mp3.read_bytes() == mp3
             expected = (
                 'Use the second, but\n\n'
-                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                'Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. '
                 'Spoken notes and messages are transcriptions; read past misheard words.\n\n'
                 'Audio 1 whoosh-2.mp3\n'
                 f'- Sent from: {mp3_path}\n'
@@ -548,7 +548,7 @@ def main():
 
             expected = (
                 'Tighten the script\n\n'
-                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                'Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. '
                 "Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut. "
                 'On-screen text cues are text drawn on the frames: change the text shown. '
                 "Suggested: lines are the owner's exact wording. "
@@ -590,7 +590,7 @@ def main():
             stream.close()
 
             def plugin_pid():
-                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'muxscope-messag'],
+                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-messag'],
                                           capture_output=True, text=True).stdout.split()
                 return int(children[0]) if children else None
 
@@ -707,7 +707,7 @@ def main():
             wait_for(lambda: received, 'the spoken prompt did not reach the agent', timeout=60)
             expected = (
                 'make the intro calmer\n\n'
-                'Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. '
+                'Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. '
                 "The owner's message above was spoken. "
                 'Spoken notes and messages are transcriptions; read past misheard words.\n\n'
                 'Video 1 intro.mp4\n'

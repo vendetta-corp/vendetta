@@ -1,10 +1,10 @@
 # Control protocol
 
 The reference for the notification worker's control socket, the only way plugins
-reach Muxscope. [Plugins](plugins.md) explains what they are and how to write one. The
+reach Vendetta. [Plugins](plugins.md) explains what they are and how to write one. The
 core performs every check; a plugin can ask, never decide.
 
-Rust plugins use `muxscope-protocol` (`crates/protocol`): `Client`, the wire
+Rust plugins use `vendetta-protocol` (`crates/protocol`): `Client`, the wire
 types, `Provider`, and shared data such as questions and session profiles.
 
 ## Who may call
@@ -20,7 +20,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
 ## Wire format
 
 One JSON object per line on a Unix stream socket, at most `MAX_FRAME` (160 MiB) bytes.
-The socket is `$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`, one per state
+The socket is `$XDG_RUNTIME_DIR/vendetta/control/<hash>.sock`, one per state
 directory (so one per user), mode 0600; peers must share the worker's uid.
 
 ```json
@@ -89,7 +89,7 @@ client turns a gap into `resync`.
 
 ## Methods
 
-Agent tools, which `muxscope agent` calls (its `--help` describes their arguments):
+Agent tools, which `vendetta agent` calls (its `--help` describes their arguments):
 `list_tmux_sessions`, `list_agents`, `read_agent`, `read_agent_messages`,
 `send_message`, `interrupt_agent`, `close_agent`, `create_agent`,
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
@@ -119,14 +119,14 @@ refused.
 
 | Method | Result |
 |---|---|
-| `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `muxscope open` use it. |
+| `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `vendetta open` use it. |
 | `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
 | `chooser_shown {client?}` | Any client, on its own connection: a full chooser shows on the caller's terminal (its standard input, as the kernel says), `client` the viewport a popup started from, until the connection ends. Publishes `choosers`. |
-| `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `muxscope master-focus` and the hosts' Master key call it. |
+| `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `vendetta master-focus` and the hosts' Master key call it. |
 | `window_viewports {pid}` | For the owner and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
-| `master_location {project?}` | Where the Master agent's own pane is, in `project` (the caller's `[master] project`, else the worker's): `{location: {server, target}}`, never merely its project's selected terminal; refused while it is not running or runs in more than one pane. `muxscope master-focus` shows it. |
-| `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `muxscope agent-focus` shows it. |
-| `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `muxscope last-agent` shows it. |
+| `master_location {project?}` | Where the Master agent's own pane is, in `project` (the caller's `[master] project`, else the worker's): `{location: {server, target}}`, never merely its project's selected terminal; refused while it is not running or runs in more than one pane. `vendetta master-focus` shows it. |
+| `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `vendetta agent-focus` shows it. |
+| `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
 | `open_project {entry}` | The owner's: a project header's session for a `list_history` entry: `{location}`, the existing session named for its project, else a new shell session in the directory it recorded. It never resumes a conversation. |
 
 `list_history {limit?, conversation_key?}` lists the newest conversations; with
@@ -172,7 +172,7 @@ ago; `list_history` marks live entries the same way), and its place in tmux:
 `tmux_session_id`, `managed`, and `sessions`. A window linked into several
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
 window_index, window_name}` entry per session that shows the pane, ordered by
-session ID. `muxscope-protocol` exposes the presentation subset as `AgentInfo`.
+session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 
 ## Teams
 
@@ -200,14 +200,14 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this computer: a project machine's agent cannot read them, so it is refused there, as a chat's send of a document is, before the machine starts. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master's project and `placement: "terminal"`. |
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. The receipt adds `conversation_key`, `prompted`, and `prompt_error` when it was not sent; the agent runs either way. |
-| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/muxscope/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. A manager that a manager creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
+| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/vendetta/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. A manager that a manager creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
 | `delete_agent {agent}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs. Stops it, if live, with one SIGTERM once it is idle with no question open, waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
 | `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner (the chooser, supervised plugins, and callers no agent runs) may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
-| `set_managers {agent, managers}` | The owner's alone: sets the agent's `managers` to exactly these conversation keys, in this order where they are new; each added one becomes a manager, and the managers added and removed are told as `assign_agents` and `release_agents` tell them. `[]` takes it out of every team. `{agent, managers, added, removed, notified, notice_error?}`. Refuses, changing nothing, an agent caller, unknown keys, the Master, the agent itself, and a cycle. `muxscope agent managers AGENT [MANAGER…]` calls it. |
+| `set_managers {agent, managers}` | The owner's alone: sets the agent's `managers` to exactly these conversation keys, in this order where they are new; each added one becomes a manager, and the managers added and removed are told as `assign_agents` and `release_agents` tell them. `[]` takes it out of every team. `{agent, managers, added, removed, notified, notice_error?}`. Refuses, changing nothing, an agent caller, unknown keys, the Master, the agent itself, and a cycle. `vendetta agent managers AGENT [MANAGER…]` calls it. |
 
 A muted agent's finished turns, questions, and approvals notify the owner nowhere;
-its chats still update. Its own `muxscope alert` and `muxscope timer` still sound.
+its chats still update. Its own `vendetta alert` and `vendetta timer` still sound.
 Mutes are kept like teams, in `mutes.json`. An agent a manager creates starts muted.
 
 A muted member's finished turn (its reply's first 500 characters and link), question,
@@ -243,7 +243,7 @@ managers flags it.
 
 | Method | Notes |
 |---|---|
-| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `muxscope agent notify` calls it. |
+| `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
 
 | Method | Notes |
 |---|---|
@@ -254,7 +254,7 @@ stops keeping it.
 
 ## Project files
 
-A project's `muxscope.toml` ([Project file](project-file.md)) declares agents the worker
+A project's `vendetta.toml` ([Project file](project-file.md)) declares agents the worker
 keeps running and schedules it keeps in step. `list_agents` and `list_history` entries of
 a declared agent carry `declared: {folder, id, paused, failed}`; scheduler records of a
 file schedule carry `source: {kind: "file", folder, id, agent?}`, and `update_schedule`
@@ -312,14 +312,14 @@ idle and not exempt (past means the next check).
 | Method | Notes |
 |---|---|
 | `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
-| `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `muxscope agent ephemeral AGENT…` and `--off` call it. |
-| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `muxscope agent auto-delete --dry-run` calls it. |
+| `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
+| `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
 Agents running in a [project machine](#project-machines) are listed too, under their
 own keys; see there for what differs.
 
 Agents running in a terminal outside every tmux server are listed too, unless
-their environment names another Muxscope state directory (`XDG_STATE_HOME`), whose
+their environment names another Vendetta state directory (`XDG_STATE_HOME`), whose
 worker they report to. Their tmux fields are empty, `sessions` is `[]`, and `project` is the name of their
 git root, or of their working directory. Native questions, images, Claude, omp,
 and OpenCode text and `interrupt_agent`, and `close_agent` work for them; terminal
@@ -359,26 +359,26 @@ Additional methods, for any client:
 | `process_gone {process_key}` | `{gone, project_removed}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a machine's, asked in its machine, or gone with its project once that is no longer a container project), and whether its project's removal is why. Never inferred from a listing; a router deletes a chat whose agent and history are gone only with this proof. |
 | `idle_agent_status`, `close_idle_agent` | Inactivity checks and the guarded stop. |
 | `agent_info {id}` or `{conversation_key}` | What a live or recorded conversation's own records say, for a `list_agents` or `list_history` handle or a conversation key: `{id, conversation_key, provider, supported, as_of_ms, model:{id, name, provider, effort, detail}, context:{used, window}, session:{input, output, cache_read, cache_write, reasoning, cost_usd, responses}, limits:[{name, scope, used_percent, window_minutes, resets_at_ms, as_of_ms}], plan, credits:{balance, unlimited}}`. `context` is in tokens; `session` sums every recorded response, `input` uncached and `reasoning` part of `output`; `limits` are the account's windows that have not reset since. What the provider does not record is `null` (`limits` `[]`); nothing is estimated. Claude: root responses, the window from Claude Code's cached model catalog (or `[1m]`), and the plan; a live session's `cost_usd` comes from its Mod, and its limits from every reading there is, Claude Code's cache and each of the account's live sessions' Mod (read from every response): of a window's readings the highest, as of the newest, since use only grows until the window resets; a recorded one's `cost_usd` once it stopped, and the cached limits. Codex: turn settings and token counts, totals across resumes, limits, plan, and credits. OMP: model changes, thinking level, and per-response usage and cost; no window or limits. Other providers: `supported: false`. A transcript is read once, then only what it gains. |
-| `agent_commands {id}` or `{conversation_key}` | The slash commands a message can run in a live or recorded conversation, for the same handles as `agent_info`: `{id, conversation_key, provider, live, commands:[{name, description, hint, source}]}`, sorted by name. `name` is what follows the `/`; `hint` is the argument hint or `null`; `source` is `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`. Built-ins that open a terminal picker or dialog, are terminal-only, quit, or sign in or out are left out, and so are aliases and Claude's `/new` and `/clear`. Claude: the session's own list from the Muxscope Mod (`live: true`), with argument hints from the vendored built-ins and the command and skill files; without a Mod to ask, the vendored built-ins and the files. OMP: the vendored built-ins, and with the Muxscope extension, its extension, prompt, and skill commands (`live: true`). Codex: the vendored built-ins. OMP and Codex take commands typed into their terminal, so an agent no tmux pane shows gets none; a recorded conversation resumes into one. Other providers: none. Read-only; nothing is kept. |
+| `agent_commands {id}` or `{conversation_key}` | The slash commands a message can run in a live or recorded conversation, for the same handles as `agent_info`: `{id, conversation_key, provider, live, commands:[{name, description, hint, source}]}`, sorted by name. `name` is what follows the `/`; `hint` is the argument hint or `null`; `source` is `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`. Built-ins that open a terminal picker or dialog, are terminal-only, quit, or sign in or out are left out, and so are aliases and Claude's `/new` and `/clear`. Claude: the session's own list from the Vendetta Mod (`live: true`), with argument hints from the vendored built-ins and the command and skill files; without a Mod to ask, the vendored built-ins and the files. OMP: the vendored built-ins, and with the Vendetta extension, its extension, prompt, and skill commands (`live: true`). Codex: the vendored built-ins. OMP and Codex take commands typed into their terminal, so an agent no tmux pane shows gets none; a recorded conversation resumes into one. Other providers: none. Read-only; nothing is kept. |
 | `start_master {}`, `confirm_master_start` | The configured Master's guarded launch, from the worker's own `[master]` project and `[master.start]`. |
-| `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `muxscope alert` and `muxscope timer` (an alert set its duration ahead) call it. |
+| `alert {text, sound?, at_ms?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. It belongs to the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time, and goes to that conversation's chat; without one, to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key}`, `conversation_key` `null` for the root chat. `vendetta alert` and `vendetta timer` (an alert set its duration ahead) call it. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
 | `prompts {conversation_key?}` | `{prompts: [{prompt, conversation_key, delivery?, changed_ms, origin, text_hash}]}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read` or `dropped`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`. Ids, states, and origins only, no text. |
-| `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `muxscope alert --cancel ID` and the app's timer cancel call it. |
-| `live_set {content}` or `{update}` | Shows the caller's Live Activity on the owner's iPhone: `content` starts or replaces it, `update` changes the one showing (each field given replaces, `clear` lists fields to remove). Content is `muxscope_kit::live::Content` (`docs/dev/plans/live-activities.md`): `title`, `subtitle`, `status {text, tone}`, `progress {value, total}`, `timer {ends}` or `{starts}` (ms), up to three `counters [{label, value}]`, `icon` (an SF Symbol name), `tone`. The caller is a supervised plugin (`plugin:NAME`), else the agent among the caller and its ancestors as for `alert` (`agent:KEY`), else `root`; each has one. At most 4 show at once. Replies the activity `{id, conversation_key?, content, started_ms, updated_ms, state, ended_ms?, dismiss_ms?}` and publishes `live`. Kept in memory only. `muxscope live start` and `update` call it. |
-| `live_end {dismiss_after_ms?}` | Ends the caller's Live Activity; its last content stays on the lock screen `dismiss_after_ms` (at most 4 h), else leaves at once. An agent's also ends when `list_agents` no longer lists it live, and any after 7 h 55 min. `muxscope live end` calls it. |
+| `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `vendetta alert --cancel ID` and the app's timer cancel call it. |
+| `live_set {content}` or `{update}` | Shows the caller's Live Activity on the owner's iPhone: `content` starts or replaces it, `update` changes the one showing (each field given replaces, `clear` lists fields to remove). Content is `vendetta_kit::live::Content` (`docs/dev/plans/live-activities.md`): `title`, `subtitle`, `status {text, tone}`, `progress {value, total}`, `timer {ends}` or `{starts}` (ms), up to three `counters [{label, value}]`, `icon` (an SF Symbol name), `tone`. The caller is a supervised plugin (`plugin:NAME`), else the agent among the caller and its ancestors as for `alert` (`agent:KEY`), else `root`; each has one. At most 4 show at once. Replies the activity `{id, conversation_key?, content, started_ms, updated_ms, state, ended_ms?, dismiss_ms?}` and publishes `live`. Kept in memory only. `vendetta live start` and `update` call it. |
+| `live_end {dismiss_after_ms?}` | Ends the caller's Live Activity; its last content stays on the lock screen `dismiss_after_ms` (at most 4 h), else leaves at once. An agent's also ends when `list_agents` no longer lists it live, and any after 7 h 55 min. `vendetta live end` calls it. |
 | `live` | `{activities: [...]}`: those showing, then the newest 16 ended, as `live_set` replies them. |
-| `actions` | `{actions: [{plugin, name, run, description}]}`: every action offered for desktop-wide keys, the worker's own (`plugin` `muxscope`) first. |
+| `actions` | `{actions: [{plugin, name, run, description}]}`: every action offered for desktop-wide keys, the worker's own (`plugin` `vendetta`) first. |
 | `dictation_state` | `{state, age_ms}`: the latest reported dictation, or `null`, and how long ago it came. A display shows an ending for as long as it likes. |
 | `notifications` | `{notifications: [{id, agent, project, pane, provider, event, text, at_ms, push?}]}`: the worker's newest 100 alerts, newest first, kept while any connection subscribes to `notifications`: which agent, its project and tmux pane (empty outside tmux), what happened (`finished`, `needs input`, `needs approval`, `reported an error`), and all it said or asks, in lines, up to 4,000 characters. `push {title, body, chat, expires_ms, test?}` comes once the alert is due (its chat shown, or the wait over; see `hold_alerts`): what a plugin that delivers alerts sends, as private as `[notifications]` makes it, `chat` the conversation's hash or `null`, and `expires_ms` when it stops being worth sending. Kept in memory only. |
-| `config_reload` | Has the worker read and apply its config file now, as it does about a second after the file changes: `{changed, started, stopped, restarted, errors, restart, summary}`, the top-level sections that changed, the plugins started, stopped, and restarted, those that could not be, and why the worker restarts to apply it, or `null`. An invalid file is an error and changes nothing. `muxscope config reload` calls it. |
-| `test_notification` | Adds a `test` alert from `Muxscope`, due at once, and waits up to 30 s for each plugin that called `deliver_notifications` to report it: `{deliveries: [{plugin, delivered}]}`, one that never reported `delivered: false`. `muxscope notify test` calls it. |
+| `config_reload` | Has the worker read and apply its config file now, as it does about a second after the file changes: `{changed, started, stopped, restarted, errors, restart, summary}`, the top-level sections that changed, the plugins started, stopped, and restarted, those that could not be, and why the worker restarts to apply it, or `null`. An invalid file is an error and changes nothing. `vendetta config reload` calls it. |
+| `test_notification` | Adds a `test` alert from `Vendetta`, due at once, and waits up to 30 s for each plugin that called `deliver_notifications` to report it: `{deliveries: [{plugin, delivered}]}`, one that never reported `delivered: false`. `vendetta notify test` calls it. |
 
 Supervised plugins only:
 
 | Method | Notes |
 |---|---|
-| `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `muxscope notify status`. |
+| `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `vendetta notify status`. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from the chooser or an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
 | `trigger_schedule {id, source, name, run, data?}` | A supervised plugin's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `source` is the kind of trigger, such as `webhook` (a lowercase word of up to 32 letters, digits, or `-`, other than `at`, `minute`, and `manual`); `name` says which one and `run` the plugin's ID for the run (1–128 letters, digits, `-`, `_`, `.`). They make its history occurrence `SOURCE:NAME:RUN`. `data`, up to 64 KiB, follows the prompt for this run only as "The SOURCE NAME sent this", fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
@@ -412,7 +412,7 @@ links each running machine and lists its agents and history beside its own; clie
 talk only to the host worker, with the methods above. Everything a machine reports is
 untrusted input from that machine.
 
-Inside a machine, `plugin_call` for a plugin its worker does not run, such as `muxscope
+Inside a machine, `plugin_call` for a plugin its worker does not run, such as `vendetta
 diff`'s, waits for the host (40 s): the machine's worker publishes `host_call {call}`
 (topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
 them, and the host's link reads it with `host_take {call}` and answers with `host_reply
@@ -424,14 +424,14 @@ machines register them inside one though no such plugin runs there.
 ### Keys
 
 ```
-muxscope:machine:v1/<len>:<NAME>/<len>:<inner key>
+vendetta:machine:v1/<len>:<NAME>/<len>:<inner key>
 ```
 
 `<inner key>` is the machine worker's own process or conversation key. Every key the
 host reports for a machine agent is wrapped this way: `process_key`, `conversation_key`,
 `managers`, team members, `prompts` entries' `conversation_key`, alert owners, and
 `transcript` events' `process_key`. A machine agent's conversation key is never equal to
-a host conversation key, even for the same provider session. `muxscope-protocol` has
+a host conversation key, even for the same provider session. `vendetta-protocol` has
 `machine_key(name, inner)`, `machine_identity(key) -> (name, inner)`, `key_provider(key)`
 (the provider of any process, conversation, or machine key), and `valid_machine_name`.
 `process_identity` returns `None` for a machine key: its pid, boot, and start time
@@ -458,7 +458,7 @@ absent for the host's own:
 - The entry's own `pid` is `0` and its host tmux fields (`pane`, `pane_index`, `window`,
   `window_index`, `window_name`, `tmux_session_id`) are empty and `sessions` is `[]`, so
   nothing that matches agents by pane or pid confuses a machine agent with a host one or
-  with another agent of the same machine. `project` is the host project. `muxscope-protocol`'s
+  with another agent of the same machine. `project` is the host project. `vendetta-protocol`'s
   `AgentInfo` has it as `machine: Option<Machine>`.
 - A machine agent's exit reaches `list_agents` and `list_history` together: once
   `list_agents` no longer lists it, its `list_history` entry reads `exited`.
@@ -467,7 +467,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `muxscope machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
+| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?}]}`, every configured machine: `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`. Any client. |
 
 ### Methods
 
@@ -512,7 +512,7 @@ navigation to the returned host pane, with the exact IDs and its own tmux client
 
 | Method | Notes |
 |---|---|
-| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `muxscope agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
+| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `vendetta agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
 
 Several host clients may show the attach pane at once; they share the machine's
 selection, so the newest `focus_machine_agent` wins in all of them.
@@ -554,7 +554,7 @@ agent's alerts from the merged list, as for its own, so mutes, holds, and the re
 
 ## People and shares
 
-Each person on the computer has a full Muxscope, all under the admin's account: the
+Each person on the computer has a full Vendetta, all under the admin's account: the
 **admin**'s own, and each [person](instances.md)'s, whose agents run only in their
 container projects. A person shares a
 [container project](machines.md), every conversation of it now and later, with another
@@ -566,9 +566,9 @@ shares carry neither a kind nor a role.
 ### Instance links
 
 Workers reach each other on this computer only, over Unix sockets in a private folder,
-`$XDG_RUNTIME_DIR/muxscope/links/SERVER/CALLER.sock` (0700 folders, 0600 sockets): each
+`$XDG_RUNTIME_DIR/vendetta/links/SERVER/CALLER.sock` (0700 folders, 0600 sockets): each
 worker serves one socket per person it knows, and the socket a connection arrives on
-names the caller. Only Muxscope's own processes run on the host under this account;
+names the caller. Only Vendetta's own processes run on the host under this account;
 machines see none of these folders. Both ends check the peer is this account
 (`SO_PEERCRED`), and a hello must name the person its socket serves. The admin knows
 people from its `instances.json`; a person knows the admin from their `[person]` and
@@ -646,10 +646,10 @@ keeps or logs what a call carries, and nothing is retried.
 ### Keys and entries
 
 ```
-muxscope:peer:v1/<len>:<person>/<len>:<inner key>
+vendetta:peer:v1/<len>:<person>/<len>:<inner key>
 ```
 
-The inner key is the sharer's own, a machine key. `muxscope-protocol` has `peer_key`,
+The inner key is the sharer's own, a machine key. `vendetta-protocol` has `peer_key`,
 `peer_identity`, and `valid_person_name`; `key_provider` reads any key, and
 `process_identity` is `None` for a peer key. Entries of a shared agent or conversation
 (`list_agents`, `list_history`, `overview`, `team`) carry, where they are received:
@@ -662,7 +662,7 @@ The inner key is the sharer's own, a machine key. `muxscope-protocol` has `peer_
 `state` is `linked` or `unreachable` (the entry shows the last state reported, history
 comes from a kept copy without replies, and writes are refused). `machine` is the
 sharer's; its `host_pane` is `null`, `pid` is 0, and host tmux fields are empty.
-`muxscope://conversation/HASH` links match either key. The sharer's own entries carry
+`vendetta://conversation/HASH` links match either key. The sharer's own entries carry
 `shares: [{id, person, name}]`. A final reference from another person
 carries `peer`, their name; `read_final` reads it through their worker.
 
@@ -678,7 +678,7 @@ sending.
 | Stopping (`/exit` and the like, `close_agent`), deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no |
 
 `create_agent {person, project, provider?, name?, model?, effort?}` starts an agent in a
-project `person` shares with the caller (`muxscope agent create --person`). The receiver's own mutes of a shared agent are theirs and silence only
+project `person` shares with the caller (`vendetta agent create --person`). The receiver's own mutes of a shared agent are theirs and silence only
 their alerts.
 Their managers take no shared members, and their schedules target no shared agent or
 project. Each person's worker derives alerts for the shared agents it lists, as for its
@@ -707,21 +707,21 @@ In a shared conversation the worker begins every prompt the agent gets, the shar
 own included, with its own line:
 
 ```
-Muxscope: from "Ana".
-Muxscope: from "Ana" (agent "Shopper").
+Vendetta: from "Ana".
+Vendetta: from "Ana" (agent "Shopper").
 ```
 
 The line is the sender's durable record: history reads it back from the first line
 only, in exactly this form, and clients show the text below it. In every prompt to a
 machine agent, shared or not, any line of the text that starts, after spaces, with
-`Muxscope: from` in any case (zero-width characters left out) is sent as a quote, `> `
+`Vendetta: from` in any case (zero-width characters left out) is sent as a quote, `> `
 before it; a line ends at a line feed, a carriage return, a vertical tab, a form feed,
 U+0085, U+2028, or U+2029. So no text passes for
 the worker's line. A slash command's first line goes as typed, with no line, and the
 lines after it are escaped the same way. Across a share a person sends only
 `/compact`, `/context`, `/cost`, and `/usage`; any other slash command, `/clear`, `/new`,
 and `/resume` among them, is refused (`sharer_only`), as are quit commands. Display names are 1 to
-40 characters with no quote, newline, or control character. `muxscope-protocol::sharing` has the line, its parsing, and the
+40 characters with no quote, newline, or control character. `vendetta-protocol::sharing` has the line, its parsing, and the
 escaping.
 
 ### Methods
@@ -736,7 +736,7 @@ Refusals start with a reason code and `: `, as machines' do: `share_none`, `shar
 |---|---|---|
 | `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked` or `unreachable`. Names only. |
 | `shares {}` | owner callers, host agents | `{given: [{id, project, person, name, created_ms}], received: [{id, project, by, person, state}]}`. |
-| `share {project, person}` | owner callers, host agents | Shares a container project in full. Refuses `not_container`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `muxscope share` calls these. |
+| `share {project, person}` | owner callers, host agents | Shares a container project in full. Refuses `not_container`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `vendetta share` calls these. |
 | `unshare {id}` | owner callers, host agents | The sharer's. |
 | `leave_share {id}` | owner callers, host agents | The receiver's: ends the share at the sharer's. |
 
@@ -744,14 +744,14 @@ A share ends when its project stops being a container project or its person is r
 
 ### Instances
 
-Admin only (`admin_only` elsewhere), owner callers. They run `muxscope instance`'s steps
+Admin only (`admin_only` elsewhere), owner callers. They run `vendetta instance`'s steps
 in the worker, without a terminal; none needs root. A paired app device of the admin can
 therefore add and remove people and their containers.
 
 | Method | Notes |
 |---|---|
 | `instances {}` | `{instances: [{name, display_name, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link (`old_image` when a machine runs on an image an earlier install built); never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
-| `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Muxscope links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Muxscope did not link in time. |
+| `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Vendetta did not link in time. |
 | `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
 | `instance_update {name?}` | A job. |
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
@@ -769,10 +769,10 @@ callers).
 |---|---|
 | `container_projects {instance?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?}]}`, `state` as `list_machines`, or `absent`. |
 | `container_project_finish {instance?, name}` | Finishes a recorded project that has no machine, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its machine methods are refused: "NAME was never finished: finish creating it, or remove it". |
-| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `muxscope_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin in an instance; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
-| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `muxscope machine`: `{name, said}`. |
+| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin in an instance; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
+| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `vendetta machine`: `{name, said}`. |
 | `machine_recreate {instance?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
-| `container_project_remove_plan {instance?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Muxscope made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
+| `container_project_remove_plan {instance?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
 | `container_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
 
 ### Jobs
@@ -788,8 +788,8 @@ which `claude_login` reports.
 
 ### Testing people
 
-Tests add people with the real `muxscope instance add` under their own account, with
-`systemctl` and `tailscale` stood in (`MUXSCOPE_INSTANCE_BIN`, tests/people.py).
+Tests add people with the real `vendetta instance add` under their own account, with
+`systemctl` and `tailscale` stood in (`VENDETTA_INSTANCE_BIN`, tests/people.py).
 
 ## Providers
 
@@ -797,25 +797,25 @@ What plugins declare to the worker about what a person connects: a git host they
 and the settings people's copies of them take. What the apps show of a provider is the
 plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui-providers.md); on a
 person's worker, the worker publishes what the admin gives them (`claude-login`,
-`git-proxy`, `services`, `shared-tools`) the same way, as plugin `muxscope`.
+`git-proxy`, `services`, `shared-tools`) the same way, as plugin `vendetta`.
 
 | Method | Caller | Result |
 |---|---|---|
 | `set_providers {providers: [{id, offers?, inherit?}]}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins); they end with its connection. `offers` are `git_host {hosts}` alone (1 to 8 host names; any other kind is refused). `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `instance add` and `update`. Public values only. |
 | `provider_inherits {}` | any | `{plugins: {NAME: {KEY: VALUE}}}`: what running plugins declare in `inherit`. |
-| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/muxscope-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
+| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/vendetta-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
 
 For providers with a `git_host` offer, the worker keeps `<state>/providers/gitconfig`,
 including each one's `gitconfig`, in this user's git config (`include.path`, once, while
 any exists), and the same in each machine's folder, which the machine sees at
-`/run/muxscope-providers` and its image's `/etc/gitconfig` includes.
+`/run/vendetta-providers` and its image's `/etc/gitconfig` includes.
 
 Over a link, the admin asks a person's worker `provider_summaries {}`: each `provider` node
 of their plugins' `connections` pages as `{id, name, icon, origin: "own", state: {status,
 account?}}` (`id` the contribution's), never a flow, an action, or a credential. Their `ui`
 events on the link make the admin read them again.
 
-`muxscope providers list|connect|disconnect|cancel|items` reads the `connections` and
+`vendetta providers list|connect|disconnect|cancel|items` reads the `connections` and
 `new_project` contributions and their pages and acts with `ui_call`: a provider node's
 action by its `id`, a secret flow's `submit` with `context.secret`, a source's list with
 `context.query`.
@@ -829,7 +829,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 
 | Method | Caller | Result |
 |---|---|---|
-| `ui_set_contributions {contributions, on_demand?}` | supervised plugins (any but one named `muxscope`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
+| `ui_set_contributions {contributions, on_demand?}` | supervised plugins (any but one named `vendetta`, the worker's own) | Replaces this plugin's contributions (at most 16): `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`, known fields only, ids unique. `on_demand`: up to 8 page id prefixes it builds on request; `fresh`: those of them built again each time a page is read whole. |
 | `ui_set_page {page, title, root, nodes}` | supervised plugins | Replaces one page (at most 8 per plugin): at most 4,000 nodes of 16 KiB, 2 MiB in all, keys of 1 to 200 bytes, each node with a `kind`, every `children`, `footer`, and `trailing` key a node, every `on` well formed. When it changed, its `rev` rises and the patch is kept. |
 | `ui_remove_page {page}` | supervised plugins | Removes it. |
 | `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id. |
@@ -840,7 +840,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
 | `agent_place {id}` | supervised plugins | `{top, branch}`: the listed agent's work tree and branch, from `rev-parse` in its working directory; a machine's agent's, read by its machine. Claims to check, not paths to open. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
-| `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `muxscope diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
+| `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `vendetta diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
 
 Everything a plugin published ends with its connection. Events: `ui {plugin}` (topic
 `ui`) when its contributions or a page changed, `ui_call {call, plugin}` (topic
@@ -849,10 +849,10 @@ Everything a plugin published ends with its connection. Events: `ui {plugin}` (t
 
 ## Services
 
-Methods a supervised plugin serves for the rest of Muxscope: the worker itself, other
+Methods a supervised plugin serves for the rest of Vendetta: the worker itself, other
 plugins, the owner, and agents call them through the worker. The worker checks
 who may call each method from the kernel's peer, never a request field, and carries the
-call to the plugin. Types are `muxscope-protocol`'s `services` module.
+call to the plugin. Types are `vendetta-protocol`'s `services` module.
 
 | Method | Caller | Result |
 |---|---|---|
@@ -918,7 +918,7 @@ it calls them as itself.
 
 ### Speech
 
-The `muxscope-speech` plugin serves `speech`, which supervised plugins call
+The `vendetta-speech` plugin serves `speech`, which supervised plugins call
 (`service_call {service: "speech", method, args}`); its settings are
 `[plugins.speech]`'s `transcription` and `narration` tables. It declares `offer` always,
 `transcribe` only with transcription, and the `narrate_*` methods only with narration, so a
@@ -962,7 +962,7 @@ right before submitting: `{eligible: false}` ends the run `suppressed`, and an e
 it. Schedules with `master` are listed and changed only for the owner and
 supervised plugins.
 
-The scheduler starts each run's prompt with the line `[muxscope-schedule ID]` (when the
+The scheduler starts each run's prompt with the line `[vendetta-schedule ID]` (when the
 id is 1–256 ASCII letters, digits, and `-_:.`). `read_agent_messages` and
 `read_agent_progress` mark the replies of the turn it starts with `schedule_run: ID`, read
 from the agent's input record, never from its own text. A plugin that wants to hold back or acknowledge such replies serves, on any
@@ -981,7 +981,7 @@ plugin's name, then `-`, starts the schedule id.
 One plugin may serve the `tasks` service: the owner's tasks for the chooser (**`p`**, **`C`**,
 project headers), the `overview`, the apps, messaging's Master messages, and the HUD. Clients
 find it in `services {}` and show no tasks while nothing serves it. It declares `events:
-["tasks"]` and raises `tasks` whenever its tasks change. Types are `muxscope-protocol`'s
+["tasks"]` and raises `tasks` whenever its tasks change. Types are `vendetta-protocol`'s
 `tasks` module.
 
 | Method | Callers | Result |
@@ -1000,7 +1000,7 @@ read, which clients note but never show.
 A task: `{id, hash, title, details?, status, priority?, project_ids, scheduled?, deadline?,
 snoozed_until?, next_reminder?, reminder_times?, created_at?, updated_at?}`. `status` is
 `open`, `in_progress`, `blocked`, `done`, or `canceled`; `priority` `low`, `normal`,
-`high`, or `urgent`. `project_ids` are Muxscope project names; a task without one is
+`high`, or `urgent`. `project_ids` are Vendetta project names; a task without one is
 personal. Times are RFC 3339. `scheduled` and `deadline` are `{zone, instant, local}`, an
 exact moment with `local` the same moment in `zone`'s offset, or `{zone, date,
 sort_instant}`, a whole day (`YYYY-MM-DD`) with `sort_instant` its start for `scheduled`
@@ -1021,7 +1021,7 @@ and the hub's own operations as the `personal-hub` service:
 
 | Method | Callers | Result |
 |---|---|---|
-| `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `muxscope service call personal-hub METHOD` runs them. |
+| `snapshot`, `mutate`, `resolve`, `validate_reminder` | `master` | The hub operation of the same name (`validate_reminder` is `validate-reminder`) with `args` as its JSON request, as `vendetta service call personal-hub METHOD` runs them. |
 | `context`, `record_change` | `any` | The same, for project knowledge only. |
 | `run_status`, `run_receipt` | `plugin` | A reminder's [run](#plugin-schedules); `eligible` is the hub's `validate-reminder`, and a receipt is passed to the hub. Captures' runs are untracked. |
 | `guard {kind, key}` | `any` | `{eligible}`: the scheduler's question before a reminder or capture prompts the Master. |
@@ -1032,7 +1032,7 @@ settled. A run whose outcome is uncertain stays blocked, never replayed.
 
 ## Claude proxy
 
-The plugin that proxies (its manifest's `proxies`, [plugins](plugins.md#roles); Muxscope
+The plugin that proxies (its manifest's `proxies`, [plugins](plugins.md#roles); Vendetta
 ships `claude-proxy`) serves the admin's Claude login to each target (a machine, an
 instance's host Claude, an instance's machine) on a Unix socket of its own, and with
 `[plugins.claude-proxy.git]` the admin's git login on another beside it
@@ -1040,9 +1040,9 @@ instance's host Claude, an instance's machine) on a Unix socket of its own, and 
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/muxscope-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
-| `proxy_sync {}` | any | Publishes `proxy`, so the plugin rereads its targets now; `muxscope machine` calls it before a machine starts. `{}`. |
-| `claude_target {machine}` | any, on a person's worker (`muxscope machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
+| `proxy_sync {}` | any | Publishes `proxy`, so the plugin rereads its targets now; `vendetta machine` calls it before a machine starts. `{}`. |
+| `claude_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
@@ -1062,13 +1062,13 @@ shared until the admin picks it for a person, for everyone (current and future p
 or for the admin's own container projects (`_machines`). The `claude-proxy` plugin
 reads them as the admin and keeps, in each [target](#claude-proxy)'s folder, a Claude
 plugin the target's Claude loads (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the
-picked skills copied and one `muxscope mcp-bridge SOCKET` entry per picked server, whose
+picked skills copied and one `vendetta mcp-bridge SOCKET` entry per picked server, whose
 socket (`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A
 server's command, arguments, environment, URL, and headers never leave the plugin.
 
 | Method | Callers | Result |
 |---|---|---|
-| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/muxscope/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
+| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
 | `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
 | `share_picker {name}` | the admin's owner callers | One person's (or `_machines`') picker, which the Claude proxy draws on the People screen: `{name, state: {status, detail}, actions: ["reload"]?, items: [{id, title, subtitle, status, detail, everyone, reload, actions}]}`, each item's `actions` its switch (`share`/`unshare`) and everyone's (`share_all`/`unshare_all`). |
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
@@ -1096,7 +1096,7 @@ changed server definition needs no reload: the bridge connects again and tells C
 
 ## Tailscale
 
-The plugin that exposes (its manifest's `exposes`, [plugins](plugins.md#roles); Muxscope
+The plugin that exposes (its manifest's `exposes`, [plugins](plugins.md#roles); Vendetta
 ships `tailscale`) serves each target (the admin's app endpoint, each instance's) by port
 and at its own name ([plugins](plugins.md#tailscale)). The worker
 moves a target's address in use to its name once the name answers, and back to its port
@@ -1109,7 +1109,7 @@ config; the endpoint's plugin asks for it with `app_address`.
 | `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `instance add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. |
-| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `muxscope page link` and `instance add` read it. |
+| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `instance add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.

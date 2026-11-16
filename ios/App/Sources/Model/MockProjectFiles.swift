@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 #if DEBUG
@@ -10,7 +10,7 @@ import UIKit
 extension MockSocket {
     static let shopFolder = "/home/me/projects/shop"
 
-    /// Chats of agents shop's muxscope.toml declares, by their id in it.
+    /// Chats of agents shop's vendetta.toml declares, by their id in it.
     static let declaredChats: [String: String] = ["t-store": "lead"]
 
     /// Every project file, as `project_files` lists them: shop's trusted, its
@@ -73,12 +73,12 @@ extension MockSocket {
         else { return "No project file in \(args["folder"].string ?? "that folder")" }
         let folder = args["folder"].string ?? ""
         if action != "start_declared" && args["hash"] != file["hash"] {
-            return "changed: \(folder)'s muxscope.toml changed since it was shown; look at it again"
+            return "changed: \(folder)'s vendetta.toml changed since it was shown; look at it again"
         }
         if action == "approve_project_item" && file["state"] == "invalid" || action == "trust_project" && args["trusted"] == true
             && file["error"]?.string != nil
         {
-            return "\(folder)'s muxscope.toml doesn't check: \(file["error"]?.string ?? "")"
+            return "\(folder)'s vendetta.toml doesn't check: \(file["error"]?.string ?? "")"
         }
         var agents = file["agents"]?.array ?? []
         func set(_ id: String, _ state: String) {

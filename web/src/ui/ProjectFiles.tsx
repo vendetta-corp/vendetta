@@ -1,4 +1,4 @@
-// A project's muxscope.toml on its page: whether its folder is trusted, why it
+// A project's vendetta.toml on its page: whether its folder is trusted, why it
 // is invalid, what a trusted file added waiting for approval, and every agent it
 // declares, nested in its declared team, with Start where it is paused or failed.
 import { CalendarClock, Check, ChevronDown, FileCode2, Play, ShieldCheck } from "lucide-react";
@@ -46,7 +46,7 @@ export function approveConfirmation(file: ProjectFile, item: PendingItem): Confi
   return {
     title: `Approve ${item.id}?`,
     items: [pendingLine(item, file.agents)],
-    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/muxscope.toml since you trusted the folder. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/muxscope.toml since you trusted the folder. Approving adds it to the scheduler.`,
+    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the folder. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the folder. Approving adds it to the scheduler.`,
     confirm: "Approve",
     onConfirm: () => void store.approveProjectItem(file, item.kind, item.id),
   };
@@ -55,7 +55,7 @@ export function approveConfirmation(file: ProjectFile, item: PendingItem): Confi
 export function untrustConfirmation(file: ProjectFile): Confirmation {
   return {
     title: `Stop trusting ${shortPath(file.folder)}?`,
-    message: "Muxscope stops managing the file: its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.",
+    message: "Vendetta stops managing the file: its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.",
     confirm: "Untrust",
     danger: true,
     onConfirm: () => void store.trustProject(file, false),
@@ -110,13 +110,13 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
   const superseded = file.agents.filter((a) => a.state === "superseded");
   const where = shortPath(file.folder);
   return (
-    <section className={cx("project-group", "project-file", `is-${file.state}`, folded && "is-folded")} aria-label={`muxscope.toml in ${where}`}>
+    <section className={cx("project-group", "project-file", `is-${file.state}`, folded && "is-folded")} aria-label={`vendetta.toml in ${where}`}>
       <header className="project-file__head">
         <button
           type="button"
           className="icon-button project-file__fold"
           aria-expanded={!folded}
-          aria-label={folded ? `Show muxscope.toml in ${where}` : `Fold muxscope.toml in ${where}`}
+          aria-label={folded ? `Show vendetta.toml in ${where}` : `Fold vendetta.toml in ${where}`}
           onClick={() => store.setFileFolded(file.folder, !folded)}
         >
           <ChevronDown size={14} className={cx("project__chevron", folded && "is-folded")} aria-hidden />
@@ -124,7 +124,7 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
         <h2>
           <button type="button" className="project-file__about" aria-haspopup="dialog" title="About this file" onClick={() => setInfo(true)}>
             <FileCode2 size={14} aria-hidden />
-            <span className="project-file__name">muxscope.toml</span>
+            <span className="project-file__name">vendetta.toml</span>
             {!folded && (
               <span className="project-file__folder mono" title={file.folder}>
                 {where}
@@ -182,7 +182,7 @@ export function ProjectFileCard({ file, onConfirm }: { file: ProjectFile; onConf
 export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFile; onClose: () => void; onConfirm: (c: Confirmation) => void }) {
   const note = fileNote(file);
   return (
-    <Dialog title={`muxscope.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={<TrustActions file={file} onConfirm={onConfirm} />}>
+    <Dialog title={`vendetta.toml in ${shortPath(file.folder)}`} onClose={onClose} wide className="file-info" footer={<TrustActions file={file} onConfirm={onConfirm} />}>
       <RuledTable className="file-info__facts">
         <RuledRow label="Project">{file.project}</RuledRow>
         <RuledRow label="Folder" mono>

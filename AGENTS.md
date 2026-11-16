@@ -1,6 +1,6 @@
-# Working on Muxscope
+# Working on Vendetta
 
-Muxscope is a Linux Rust TUI for navigating terminal sessions, tabs, and panes
+Vendetta is a Linux Rust TUI for navigating terminal sessions, tabs, and panes
 with live Codex, omp, and Claude Code status. The chooser is a client of the
 user's worker: agent, schedule, task, and history actions go through its control
 socket, the same core methods the app and messaging use. Terminal hosts stay local
@@ -9,11 +9,11 @@ messaging is explicitly configured.
 
 ## Map
 
-- `src/`: the `muxscope` binary: worker, scheduler, and CLI. Each file starts with a `//!` line saying what it holds.
-- `apps/tui`: the chooser, binary `muxscope-tui`, run as `muxscope tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
+- `src/`: the `vendetta` binary: worker, scheduler, and CLI. Each file starts with a `//!` line saying what it holds.
+- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
-- `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `muxscope` skills (`skills/`), prompts, and units.
+- `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `vendetta` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the messaging plugin's app transport.
 - `docs/`: user docs; `docs/dev/`: area rules for flat `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
@@ -52,8 +52,8 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
   `host-tmux` plugin the worker supervises, like any host; its `socket` picks
   the one tmux server, and a process naming another tmux server uses no tmux host.
 
-- Agents learn what reaches the owner from the `muxscope` skill
-  (`integrations/skills/muxscope`), which Claude reads from its Mod's folder; the
+- Agents learn what reaches the owner from the `vendetta` skill
+  (`integrations/skills/vendetta`), which Claude reads from its Mod's folder; the
   Mod and the omp extension add one line pointing at it to each root session's
   system prompt, never a teammate's or task agent's.
 - Match status records to both PID and Linux process start time. Quiet output
@@ -61,7 +61,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 - Status hooks only observe events. The OMP/OpenCode native bridge may answer
   ordinary questions and deliver images through guarded provider APIs; only the owner
   makes approval decisions. Integration errors must not break the local provider UI;
-  never persist prompts, answers, messages, or tool arguments in Muxscope state
+  never persist prompts, answers, messages, or tool arguments in Vendetta state
   (notes between people aside: `docs/dev/people.md`).
 - Preserve other hooks, extensions, and existing config when installing.
 - The worker, scheduler, and plugins exit on any panic, including in background
@@ -93,8 +93,8 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 
 Keep changes focused and preserve unrelated user edits. Commit each meaningful
 change before starting the next independent change. Update `docs/`, the README where
-it says the same thing, and the example config when public behavior or defaults change. Update the `muxscope`,
-`muxscope-pages`, and `muxscope-alerts` skills when what an agent can send the owner,
+it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
+`vendetta-pages`, and `vendetta-alerts` skills when what an agent can send the owner,
 or how it reaches them, changes. Do not add compatibility shims or migrations unless
 requested.
 New rules go in the area's file (the table above), never here; a new area gets its own file and a row.

@@ -1,9 +1,9 @@
 //! Process-local overrides for managed native launches, never running agents.
 use anyhow::{Result, bail};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
+use vendetta_protocol::Provider;
 
 use crate::providers::LAUNCHABLE;
 
@@ -18,7 +18,7 @@ pub(crate) struct Harness {
     team: Choice,
 }
 
-pub use muxscope_protocol::rpc::launch::Choice;
+pub use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

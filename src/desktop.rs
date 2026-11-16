@@ -2,9 +2,9 @@
 //! Hyprland and macOS: bringing a window forward, and which window has focus.
 //! The core asks no desktop itself.
 use anyhow::{Context, Result};
-use muxscope_protocol::rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Duration};
+use vendetta_protocol::rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW};
 
 /// How long the desktop has to answer.
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -15,7 +15,7 @@ pub(crate) fn focus_window(pid: u32) -> Result<()> {
         ask(FOCUS_WINDOW, json!({ "pid": pid }))?;
         return Ok(());
     }
-    let worker = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "desktop")
+    let worker = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "desktop")
         .context("Bringing a window forward needs the worker")?;
     worker.call_timeout(
         FOCUS_WINDOW,

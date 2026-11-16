@@ -2,17 +2,17 @@
 //! then most recent, with a count of their states. A click opens one.
 use crate::section::{Color, Row, Section, Span, Text};
 use anyhow::{Result, ensure};
-use muxscope_protocol::{AgentInfo, Heartbeat, State};
-use muxscope_ui_common::{
-    icons::{Icon, IconSet, Rgb},
-    plugin::Feed,
-    rank::ranked,
-    team::{MANAGER_TAG, Roster},
-};
 use std::{
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
+};
+use vendetta_protocol::{AgentInfo, Heartbeat, State};
+use vendetta_ui_common::{
+    icons::{Icon, IconSet, Rgb},
+    plugin::Feed,
+    rank::ranked,
+    team::{MANAGER_TAG, Roster},
 };
 
 pub const TITLE: &str = "Agents";
@@ -52,7 +52,7 @@ pub fn feed() -> Result<Receiver<Agents>> {
                                     return Ok(());
                                 }
                             }
-                            Err(error) => eprintln!("muxscope-hud: {error:#}"),
+                            Err(error) => eprintln!("vendetta-hud: {error:#}"),
                         }
                     }
                 }
@@ -69,7 +69,7 @@ const MANAGER: Color = Color::hex(0xf5c2e7);
 const MEMBER: Color = Color::hex(0xb08ca8);
 
 /// An agent's name as the HUD shows it: its title, else its tab's name.
-fn shown_title<'a>(item: &'a muxscope_ui_common::rank::Ranked<'_>) -> &'a str {
+fn shown_title<'a>(item: &'a vendetta_ui_common::rank::Ranked<'_>) -> &'a str {
     if item.agent.title.trim().is_empty() {
         &item.placement.window_name
     } else {
@@ -169,8 +169,8 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::{Placement, Provider};
-    use muxscope_ui_common::icons::Icons;
+    use vendetta_protocol::{Placement, Provider};
+    use vendetta_ui_common::icons::Icons;
 
     fn agent(pid: u32, state: State, title: &str) -> AgentInfo {
         AgentInfo {
@@ -179,7 +179,7 @@ mod tests {
             state,
             pid,
             process_key: format!("boot:claude:{pid}:1"),
-            project: "muxscope".into(),
+            project: "vendetta".into(),
             pane: format!("%{pid}"),
             window: format!("@{pid}"),
             updated_ms: i64::from(pid),
@@ -190,7 +190,7 @@ mod tests {
             window_name: "Agents".into(),
             sessions: vec![Placement {
                 tmux_session_id: "$1".into(),
-                project: "muxscope".into(),
+                project: "vendetta".into(),
                 window_index: 0,
                 window_name: "Agents".into(),
             }],
@@ -232,7 +232,7 @@ mod tests {
             section.rows[0].text,
             Text::Spans(vec![Span::plain("Agents")])
         );
-        assert_eq!(section.rows[0].detail, Text::from("muxscope:0"));
+        assert_eq!(section.rows[0].detail, Text::from("vendetta:0"));
         assert_eq!(section.rows[0].agent.as_deref(), Some("boot:claude:2:1"));
         assert_eq!(
             section.rows[0].icons[1],

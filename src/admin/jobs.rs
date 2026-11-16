@@ -5,7 +5,6 @@
 //! a failed job is never retried on its own.
 
 use anyhow::{Context, Result};
-use muxscope_protocol::Event;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -17,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Event;
 
 const KEPT: usize = 32;
 /// The most output a job keeps, for its error.
@@ -113,7 +113,7 @@ pub fn begin(kind: Kind, instance: Option<&str>, target: &str, steps: &[&str]) -
     let job = Job {
         id: format!(
             "j-{}",
-            &muxscope_protocol::process::uuid()?.replace('-', "")[..12]
+            &vendetta_protocol::process::uuid()?.replace('-', "")[..12]
         ),
         kind,
         instance: instance.map(str::to_owned),
@@ -169,7 +169,7 @@ pub fn fail(id: &str, error: String) {
 }
 
 /// The worker's own program, as it runs, and its configuration.
-pub fn muxscope(arguments: &[&str]) -> Vec<OsString> {
+pub fn vendetta(arguments: &[&str]) -> Vec<OsString> {
     let mut argv: Vec<OsString> = vec!["/proc/self/exe".into()];
     if let Some(config) = crate::master_start::config_path() {
         argv.push("--config".into());

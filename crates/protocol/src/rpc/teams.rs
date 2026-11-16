@@ -14,7 +14,7 @@ impl Request for Teams {
     type Reply = Value;
 }
 
-/// A manager's team as `muxscope agent team` shows it.
+/// A manager's team as `vendetta agent team` shows it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Team {

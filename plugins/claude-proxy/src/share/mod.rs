@@ -209,7 +209,7 @@ impl Sharing {
                     served.error = None;
                 }
                 Err(error) => {
-                    eprintln!("muxscope-claude-proxy: {}: shared: {error:#}", spot.id);
+                    eprintln!("vendetta-claude-proxy: {}: shared: {error:#}", spot.id);
                     served.error = Some(format!("shared: {error:#}"));
                     return;
                 }
@@ -251,7 +251,7 @@ impl Sharing {
                     );
                 }
                 Err(error) => {
-                    eprintln!("muxscope-claude-proxy: {}: {name}: {error:#}", spot.id);
+                    eprintln!("vendetta-claude-proxy: {}: {name}: {error:#}", spot.id);
                     served.error = Some(format!("{name}: {error:#}"));
                 }
             }

@@ -6,9 +6,9 @@
 //! only for the owner: an agent's call is refused.
 
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Client;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, time::Instant};
+use vendetta_protocol::Client;
 
 pub const PLUGIN: &str = "claude-proxy";
 const PREFIX: &str = "share-";
@@ -66,7 +66,7 @@ impl People {
     pub fn refresh(&self, client: &Client) {
         for person in self.pages.keys() {
             if let Err(error) = self.publish(client, person) {
-                eprintln!("muxscope-claude-proxy: {person}'s picker: {error:#}");
+                eprintln!("vendetta-claude-proxy: {person}'s picker: {error:#}");
             }
         }
     }

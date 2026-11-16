@@ -14,7 +14,6 @@ use super::{
 };
 use crate::mcp_control::Control;
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -28,6 +27,7 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
+use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 /// What a peer may subscribe to.
 const TOPICS: [Topic; 7] = [
@@ -215,7 +215,7 @@ fn connect_within(path: &std::path::Path, wait: std::time::Duration) -> Result<U
     ensure!(connected == 0, std::io::Error::last_os_error());
     let stream = UnixStream::from(socket);
     // Only this account's workers are peers.
-    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
+    let (_, uid) = vendetta_protocol::process::peer(&stream)?;
     ensure!(
         uid == super::identity::current_uid(),
         "{} is not served by this account",
@@ -234,8 +234,8 @@ impl Listeners {
     pub fn sync(&self, peers: &Arc<Peers>, live: &Arc<Mutex<Admitted>>) -> Result<()> {
         let directory = peers.directory();
         let folder = directory.serving_folder();
-        muxscope_protocol::private_state_directory(&directory.links)?;
-        muxscope_protocol::private_state_directory(&folder)?;
+        vendetta_protocol::private_state_directory(&directory.links)?;
+        vendetta_protocol::private_state_directory(&folder)?;
         let mut serving = self.0.lock().unwrap();
         let wanted: HashSet<&str> = directory.people.iter().map(|p| p.name.as_str()).collect();
         serving.retain(|name, (path, stop)| {
@@ -284,7 +284,7 @@ fn accept(
         let Ok(stream) = stream else { continue };
         // This account's workers only, and the caller's slots before
         // anything is read.
-        let Ok((_, uid)) = muxscope_protocol::process::peer(&stream) else {
+        let Ok((_, uid)) = vendetta_protocol::process::peer(&stream) else {
             continue;
         };
         if uid != super::identity::current_uid() || !live.lock().unwrap().admit(name) {
@@ -370,14 +370,14 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
             error: Some(format!("{error:#}")),
         },
     };
-    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= muxscope_protocol::MAX_FRAME) {
+    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= vendetta_protocol::MAX_FRAME) {
         frame = Frame::Response {
             id,
             result: None,
             error: Some("Response exceeds the frame limit".into()),
         };
     }
-    muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
+    vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
 /// The person on the other end: whom the socket serves, when the hello
@@ -397,7 +397,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     let mut reader = BufReader::new(stream);
     let Some(Frame::Request { id, method, params }) =
-        muxscope_protocol::read_frame_within(&mut reader, MAX_FRAME)?
+        vendetta_protocol::read_frame_within(&mut reader, MAX_FRAME)?
     else {
         bail!("A link must start with a request");
     };
@@ -437,7 +437,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
         watched,
     };
     let result = (|| -> Result<()> {
-        while let Some(frame) = muxscope_protocol::read_frame_within(&mut reader, MAX_FRAME)? {
+        while let Some(frame) = vendetta_protocol::read_frame_within(&mut reader, MAX_FRAME)? {
             let Frame::Request { id, method, params } = frame else {
                 bail!("Links may only send requests");
             };
@@ -447,7 +447,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
                 session.call(&method, params)
             };
             if let Err(error) = &result
-                && muxscope_protocol::uncertain(error)
+                && vendetta_protocol::uncertain(error)
             {
                 bail!("{method} is uncertain: {error:#}");
             }
@@ -860,7 +860,7 @@ impl Session {
             .keys
             .iter()
             .find_map(|key| {
-                muxscope_protocol::machine_identity(key).map(|(name, _)| name.to_owned())
+                vendetta_protocol::machine_identity(key).map(|(name, _)| name.to_owned())
             })
             .context("share_none: not a machine's")?;
         let _slot = SLOTS.take(&machine, &self.person.name).context(
@@ -1074,7 +1074,7 @@ fn write_events(
         }
         seq += 1;
         let frame = Frame::Event { seq, event };
-        if muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
+        if vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
             break;
         }
     }
@@ -1086,13 +1086,13 @@ mod tests {
     use crate::peers::shares::Share;
 
     fn conversation(machine: &str, session: &str) -> String {
-        let inner = muxscope_protocol::serialized_key("conversation", &["claude", session]);
-        muxscope_protocol::machine_key(machine, &inner).unwrap()
+        let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
+        vendetta_protocol::machine_key(machine, &inner).unwrap()
     }
 
     #[test]
     fn a_listener_that_never_accepts_holds_no_connect() {
-        let folder = std::env::temp_dir().join(format!("muxscope-peer-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("vendetta-peer-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("bob.sock");
         let _listener = bind(&path).unwrap();
@@ -1211,7 +1211,7 @@ mod tests {
     #[test]
     fn a_peer_sees_only_what_is_shared_and_not_with_whom() {
         let a = conversation("groceries", "a");
-        let host = muxscope_protocol::serialized_key("conversation", &["claude", "m"]);
+        let host = vendetta_protocol::serialized_key("conversation", &["claude", "m"]);
         let mut shares = Shares::default();
         shares
             .add(Share {

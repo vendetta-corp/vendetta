@@ -9,7 +9,7 @@ topic, and other payload types are defined in
 
 Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
 client from `[plugins.messaging.app] web` (by default
-`~/.local/share/muxscope/web` when it holds `index.html`), so the page and its
+`~/.local/share/vendetta/web` when it holds `index.html`), so the page and its
 WebSocket share an origin. Only regular files inside that folder are served.
 `/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
 or without a web folder.
@@ -23,7 +23,7 @@ The first client frame must arrive within 10 seconds and is one of:
 | `{"type":"pair","code":"…","device_name":"…"}` | `{"type":"paired","device":"…","token":"…"}`, then a snapshot |
 | `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` then the missed events, or a `snapshot` |
 
-`muxscope messaging app pair` creates a single-use code valid for 10 minutes;
+`vendetta messaging app pair` creates a single-use code valid for 10 minutes;
 five wrong codes discard it. The token is shown once and stored by the server
 only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|"pairing"|"busy"}`
 and close. Ten failures in a minute make every new attempt wait. Revoked devices
@@ -117,7 +117,7 @@ Events (`type`):
   now). Clients show a small quiet marker on the chat's row and header ("Updating
   tools" where words are shown), never as a state of its own.
   `declared` `{folder,id,paused,failed?}`, only for an agent a project's
-  [`muxscope.toml`](project-file.md) declares: it always runs, a stop pauses it,
+  [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,
   and `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
   declared badge, and Start (`agents` `start_declared {folder,id}`) while paused or failed.
   `machine` `{name,state}`, only for an agent in a [project machine](machines.md),
@@ -174,13 +174,13 @@ terminal can answer), which the topic state shows.
 while `state` is `running`; `done` and `cancelled` end it. `anchor`, on the
 first message of each agent final reply, live and history copies alike, is
 what a reference link names that reply by (see [References](#references)).
-`refs` `[{link,topic?,anchor?}]` lists the `muxscope://conversation/…` links
+`refs` `[{link,topic?,anchor?}]` lists the `vendetta://conversation/…` links
 in the text, in order and without repeats: `link` as written, `topic` the app
 chat of that conversation when there is one, and `anchor` the reply it names.
 `origin` `{kind,name?,topic?}`, on an owner-side message (`from: "owner"`) the
 owner did not send, live and history copies alike, says who sent it in their
-place: `kind` `agent` (another agent's `muxscope agent send`), `worker`
-(Muxscope itself: a manager's brief and its team's updates), `plugin` (a plugin's
+place: `kind` `agent` (another agent's `vendetta agent send`), `worker`
+(Vendetta itself: a manager's brief and its team's updates), `plugin` (a plugin's
 `plugin_prompt`, `name` its label, such as "Changes"), `schedule`, or
 `dictation`, or `person` (another person a project share lets prompt, `name` their display
 name, `via` `{kind,name?}` what of theirs sent it: `app`, `terminal`, `agent` with its
@@ -191,7 +191,7 @@ back from the worker's sender line, which the text leaves out. Such a message is
 reply has. Clients show it as a compact card labeled with its sender, not the
 owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
 the owner's own messages. Clients show any `worker` one as Markdown, and a team
-update (text starting `Muxscope team update:`) one line per member: its title
+update (text starting `Vendetta team update:`) one line per member: its title
 linking to its chat, the event, the reply's link, and the quote, without the
 preamble, provider, project, or conversation key the manager's copy carries.
 Without `origin`, the owner sent it, or no one knows.
@@ -289,14 +289,14 @@ connected.
 
 `mentions` lists the agent chats (`{kind:"agent", id}`) and hub tasks
 (`{kind:"task", id}`) the text names as `@Name`. The server appends a
-"Muxscope references:" block telling the agent how to find each one the text
+"Vendetta references:" block telling the agent how to find each one the text
 still names; a queued message takes `mentions` the same way. A send also
 names its own photos: `{kind:"photo", id:"N"}` is `@Photo N`, its Nth
 attachment from 1, which must be a photo; the block calls it album member N
 when there are several attachments, as the agent receives them. The message keeps
 the block; clients show its text without it, each `@Name` it lists a link: an
 agent's to its chat as the [reference](#references) to its
-`conversation_key`, a task's to that task, a photo's (`muxscope://photo/N`) to
+`conversation_key`, a task's to that task, a photo's (`vendetta://photo/N`) to
 the message's own Nth attachment.
 
 Attachments are base64. Photos must be JPEG, PNG, or WebP up to 8 MiB; voice
@@ -511,18 +511,18 @@ The agent receives the owner's text, then a block, then the pictures as images
 ```
 Fix these.
 
-Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+Vendetta marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
 
 Video 1 intro.mp4
 - Sent from: /home/owner/site/out/intro.mp4
-- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/3f2a….mp4 (what the owner saw)
+- Pinned copy: /home/owner/.local/state/vendetta/notifications/media/3f2a….mp4 (what the owner saw)
 - 1920x1080, 0:12.480 (12480 ms)
 - Mark 1 at 0:03.200 (3200 ms); rectangle x 0.1000-0.4200, y 0.2000-0.5500 (pixels 192,216 to 806,594); image 1. Note: "Logo pops in too early"
 - Mark 2 from 0:05.000 to 0:07.500 (5000-7500 ms). Note: "Make this part slower"
 
 Photo 2 plot.png
 - Sent from: /home/owner/site/out/plot.png
-- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/9b1e….png (what the owner saw)
+- Pinned copy: /home/owner/.local/state/vendetta/notifications/media/9b1e….png (what the owner saw)
 - 1600x900
 - Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: "Label overlaps the axis"
   Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4800,0.2200
@@ -534,7 +534,7 @@ sample they mean; its copy is `(what the owner heard)` and its one line its leng
 ```
 Audio 3 whoosh-2.mp3
 - Sent from: /home/owner/film/sfx/whoosh-2.mp3
-- Pinned copy: /home/owner/.local/state/muxscope/notifications/media/0e9d….mp3 (what the owner heard)
+- Pinned copy: /home/owner/.local/state/vendetta/notifications/media/0e9d….mp3 (what the owner heard)
 - 0:01.850 (1850 ms)
 - Mark 4 at 0:00.420 (420 ms). Note: "Cut the attack here"
 - Mark 5 from 0:00.900 to 0:01.600 (900-1600 ms). Note: "Fade the tail"
@@ -549,7 +549,7 @@ block's first line says what a change means for each role it touches:
 ```
 - Track "Narration" (narration) intro.narration.srt
   Sent from: /home/owner/ads/out/intro.narration.srt
-  Pinned copy: /home/owner/.local/state/muxscope/notifications/media/5d1c….vtt (normalized WebVTT, what the owner saw)
+  Pinned copy: /home/owner/.local/state/vendetta/notifications/media/5d1c….vtt (normalized WebVTT, what the owner saw)
 - Mark 1: change narration cue 3 of "Narration" (intro.narration.srt), from 0:08.200 to 0:10.900 (8200-10900 ms).
   Current:   "Most people who hate Teslas have never even driven one."
   Suggested: "Most of them never drove one."
@@ -634,7 +634,7 @@ A `send` may instead carry `page_marks`, the owner's notes on lines of a plugin 
 The agent receives the owner's text, then:
 
 ```
-Muxscope page marks: the owner marked 2 places on pages. Act on each numbered note.
+Vendetta page marks: the owner marked 2 places on pages. Act on each numbered note.
 
 Mark 1 on "change c-7f3a r3 · src/auth.rs", new 42 to new 44
 - Page: diff change-c7f3a-r3 "h:2:0" lines 4-6
@@ -667,7 +667,7 @@ plugin serving tasks reports a change, so changes made elsewhere appear without 
 `task` `mutate` takes `{id?, expected_hash?, mutation_id, patch}`, the
 [`tasks` service](protocol.md#tasks)'s `task_mutate`: an edit names the task's current `hash` and conflicts if the
 task changed; a snooze sets `snoozed_until` alone and never moves a deadline.
-`project_ids` lists Muxscope project names (hub project IDs where the hub has
+`project_ids` lists Vendetta project names (hub project IDs where the hub has
 that project); a task without one is personal. `details` is plain text up to
 16 KiB; an empty string clears it.
 Reusing a `mutation_id` with the same change returns the first result.
@@ -686,7 +686,7 @@ starting from the newest one its runs started), `reuse_from` (a conversation key
 reply as its own `conversation`. Personal
 hub reminders are neither listed nor reachable. A `history` run whose conversation has an app chat carries
 that chat as `topic`. A schedule with `source` `{kind: "file", folder, id, agent?}` comes from a
-project's `muxscope.toml`: clients show it read-only; `update` and `delete` refuse it with
+project's `vendetta.toml`: clients show it read-only; `update` and `delete` refuse it with
 `read_only`, while `enable`, `disable`, and `run` work.
 
 `agents` actions `project_files` (every project file with its agents' states, as the core's
@@ -720,7 +720,7 @@ the sentence to show. A prompt sent in a chat that the worker refuses this way i
 
 Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
 or runs that command), `share_revoked`, `machine_busy`,
-`peer_unreachable` (the sharer's Muxscope cannot be reached), `peer_unsupported`,
+`peer_unreachable` (the sharer's Vendetta cannot be reached), `peer_unsupported`,
 `not_container`, `not_git` (offer "Make it a git repository", which sends the same
 request with `make_git: true`), and `admin_only`.
 
@@ -739,8 +739,8 @@ elsewhere), the worker's [instance methods](protocol.md#instances):
   service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
   say "Waiting for approval" while `waiting`, and `policy` as code.
 - `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, which
-  waits for their Muxscope to link and carries its first `pairing` (as `pair` gives it):
-  show it at once. A job done without one (their Muxscope was slow to start) offers `pair`.
+  waits for their Vendetta to link and carries its first `pairing` (as `pair` gives it):
+  show it at once. A job done without one (their Vendetta was slow to start) offers `pair`.
 - `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
   hand over, with the web address and that their phone needs tailnet access.
 - `update {name?}` → `{job}`.
@@ -779,7 +779,7 @@ A `machines {}` event says a project machine changed state (started, stopped, re
 linked again): read the container projects shown again.
 - `remove_plan {name, delete_folder?}` → `{plan, lines, warnings, folder, folder_optional,
   delete_folder}`, then `remove {plan}` → `{job}`. The container, its volumes, and its clone
-  always go, and its `folder` when Muxscope made it; for a folder the person brought
+  always go, and its `folder` when Vendetta made it; for a folder the person brought
   (`folder_optional`) offer "Also delete FOLDER", off by default, which plans again with
   `delete_folder: true`. Show `warnings` (also among the lines) plainly before Remove: work
   that would be lost ("3 changes and 2 commits in FOLDER aren't pushed anywhere and will be
@@ -1042,7 +1042,7 @@ what follows the `/`, `hint` the argument hint or `null`. The agent's own come
 first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
-from the app, `source: "muxscope"`: `/help`, `/agents`, `/status`, `/todo`,
+from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/todo`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
 `/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
 fetch it again after reconnecting.
@@ -1096,21 +1096,21 @@ of the 12 and replies `{}`. Clients reread the colours on `topic` events, after 
 colour change, and every minute.
 
 With `[plugins.ntfy] app_links = true`, an alert's tap target is
-`muxscope://conversation/HASH`, a [reference](#references) to the chat.
+`vendetta://conversation/HASH`, a [reference](#references) to the chat.
 
 ### References
 
 A reference link names an agent's chat or one final reply in it:
 
-- `muxscope://conversation/HASH`, the chat: `HASH` is the first 32 lowercase
+- `vendetta://conversation/HASH`, the chat: `HASH` is the first 32 lowercase
   hex digits of SHA-256 over the conversation's `conversation_key`.
-- `muxscope://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
+- `vendetta://conversation/HASH/reply/ANCHOR`, one final reply: `ANCHOR` is
   the first 16 lowercase hex digits of SHA-256 over `agent`, a newline, and
-  the reply's trimmed text as `muxscope agent messages` returns it.
+  the reply's trimmed text as `vendetta agent messages` returns it.
 - `<web base>/?conversation=HASH&reply=ANCHOR` (`reply` optional), the same in
   the web client, `<web base>` as for [pages](#pages).
 
-Agents write them as Markdown links, `[Login fix is done](muxscope://…)`, and
+Agents write them as Markdown links, `[Login fix is done](vendetta://…)`, and
 messages list them in `refs`. Tapping one, a client opens its `topic`, or
 without one the chat of the `history` entry whose `conversation_key` hashes to
 `HASH`. With an `ANCHOR`, it scrolls to the message whose `anchor` matches,
@@ -1124,8 +1124,8 @@ label as plain text.
 
 ### Pages
 
-Muxscope installs the `muxscope-pages` skill, which has agents write small
-self-contained HTML pages to `~/.local/state/muxscope/pages/` and link them at
+Vendetta installs the `vendetta-pages` skill, which has agents write small
+self-contained HTML pages to `~/.local/state/vendetta/pages/` and link them at
 the end of a reply. A final reply's links to `.html` files inside that folder
 (at most three, up to 2 MiB each, rechecked when sent) arrive as blobs with
 `mime: "text/html"` on the message; other transports keep the link. A
@@ -1138,7 +1138,7 @@ restarts or drops it from memory, until the file changes.
 A page's web link is `<web base>/?page=<name>`: `<web base>` is
 `[plugins.messaging.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
-`.html`, URL-encoded; `muxscope page link FILE` prints it. In a final reply, a
+`.html`, URL-encoded; `vendetta page link FILE` prints it. In a final reply, a
 web link with exactly that base, written as a Markdown link or bare, attaches
 its page as a `file://` link does, with the same limits. The web client opens
 such a link with `open`.
@@ -1146,15 +1146,15 @@ such a link with `open`.
 Clients render pages without network access or storage of their own, and give
 each page this script API:
 
-- `muxscope.send(text)` sends `text` to the chat's agent as the owner, as `send`
+- `vendetta.send(text)` sends `text` to the chat's agent as the owner, as `send`
   with `page` set to the page's blob ID; it works only within five seconds of
   the owner's tap or key press on the page, and resolves once the server
   accepts it. The chat shows the message with the page's title as its `page`;
   the agent gets it after a line naming the page and its file. The viewer
   shows what was sent and the agent's reply as it comes. The older
-  `webkit.messageHandlers.muxscope.postMessage({reply: text})` does the same.
-- `muxscope.state.load()` resolves to the page's saved JSON value, or `null`;
-  `muxscope.state.save(value)` replaces it, up to 256 KiB. The server keeps it
+  `webkit.messageHandlers.vendetta.postMessage({reply: text})` does the same.
+- `vendetta.state.load()` resolves to the page's saved JSON value, or `null`;
+  `vendetta.state.save(value)` replaces it, up to 256 KiB. The server keeps it
   beside the page as `<page>.state.json`, so the agent can read it and every
   device sees the same.
 
@@ -1172,16 +1172,16 @@ each page this script API:
 
 ### Alerts
 
-An agent sounds an alert with `muxscope alert TEXT [--in DURATION | --at TIME]
+An agent sounds an alert with `vendetta alert TEXT [--in DURATION | --at TIME]
 [--sound ping|chime|bell|alarm]`, now or up to a day ahead, or starts a
-countdown with `muxscope timer DURATION [TEXT]`, which is the same alert set
+countdown with `vendetta timer DURATION [TEXT]`, which is the same alert set
 `--in DURATION`. An alert due now is an agent message with that text and
 `alert` set, which counts as unread. One due ten seconds or more ahead is a
 timer: its chat gets the message at once with `timer` `running`, quietly, and
 unread from then on; when it is due, an `edit` sets `timer.state` `done` and
 `alert`. Either way, devices not in the foreground get a time-sensitive push
 with the alert's sound when it is due. The owner cancels a running timer with
-`timer {action:"cancel", id}` and the agent with `muxscope alert --cancel ID`;
+`timer {action:"cancel", id}` and the agent with `vendetta alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
 
 ### Live Activities
@@ -1189,8 +1189,8 @@ an `edit` then sets `cancelled`, and nothing sounds.
 With APNs set up, `features.live_activities` is `true` and the server shows Live
 Activities on iPhones through it (`apns-push-type: liveactivity`, topic the app's
 bundle identifier plus `.push-type.liveactivity`). Both kinds use the attributes type
-`MuxscopeActivity` with `{kind: "status"|"agent", key}`, `key` the activity's id and
-start (`ID@MS`); `content-state` is `muxscope_kit::live::Content`
+`VendettaActivity` with `{kind: "status"|"agent", key}`, `key` the activity's id and
+start (`ID@MS`); `content-state` is `vendetta_kit::live::Content`
 (`crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. The device
 sends `live {start?, activities: [{key, token?}], status, info}`, tokens in hex, once
 the snapshot, welcome, or `features` event says the server takes it, and whenever its

@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// Terminal snapshots asked of an agent, shown in a sheet and kept out of
 /// the chat.
@@ -40,7 +40,7 @@ extension AppModel {
                 return
             }
             try? await Task.sleep(nanoseconds: Self.inspectionTimeout)
-            self?.inspectionFailed(request.token, "No reply from Muxscope")
+            self?.inspectionFailed(request.token, "No reply from Vendetta")
         }
     }
 

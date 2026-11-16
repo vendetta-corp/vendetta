@@ -1,10 +1,10 @@
 //! Replays `fixtures/kit/subtitles.json`: tracks read, length hints, cue
 //! marks, and their checks as the iOS kit made them.
-use muxscope_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
-use muxscope_kit::subtitles::{self, Cue};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
+use vendetta_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
+use vendetta_kit::subtitles::{self, Cue};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/subtitles.json");

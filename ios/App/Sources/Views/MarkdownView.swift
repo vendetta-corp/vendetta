@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -255,7 +255,7 @@ final class RenderedMarkdown: @unchecked Sendable {
 /// parsed: in the background as messages arrive, and on every core at once
 /// for whatever a chat about to draw still lacks.
 enum Prerender {
-    private static let queue = DispatchQueue(label: "dev.gngeorgiev.muxscope.prerender", qos: .utility)
+    private static let queue = DispatchQueue(label: "dev.gngeorgiev.vendetta.prerender", qos: .utility)
 
     /// What a chat about to open shows of its newest messages, with thinking
     /// and as this device shows tool calls.

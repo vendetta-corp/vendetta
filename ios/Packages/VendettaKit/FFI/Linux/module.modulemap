@@ -1,0 +1,8 @@
+// Linux has no XCFrameworks: the kit's static library comes from
+// `ios/scripts/kit.sh linux`, found with `swift test -Xlinker -L<its folder>`.
+module VendettaKitFFI [system] {
+    header "../include/VendettaKitFFI.h"
+    header "../include/VendettaKitC.h"
+    link "vendetta_kit"
+    export *
+}

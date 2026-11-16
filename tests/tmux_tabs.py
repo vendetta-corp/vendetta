@@ -8,8 +8,8 @@ import subprocess
 import tempfile
 import time
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-SERVER = f'muxscope-tabs-{os.getpid()}'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+SERVER = f'vendetta-tabs-{os.getpid()}'
 OUTER = SERVER + '-capture'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE'):
@@ -56,7 +56,7 @@ def title_colors(ansi, title):
     raise AssertionError(f'Title missing from ANSI capture: {title}')
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-tabs-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-tabs-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     config = temp / 'config.toml'
@@ -99,7 +99,7 @@ while True:
         ordinary = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'Shell tab', '-P', '-F', '#{pane_id}', 'sleep', '300')
         tmux('new-session', '-d', '-s', 'linked', '-n', 'Linked shell', 'sleep', '300')
         tmux('link-window', '-s', first, '-t', 'linked:5')
-        hook_dir = temp / 'state/muxscope'
+        hook_dir = temp / 'state/vendetta'
         hook_dir.mkdir(parents=True)
 
         def record(pane, state, provider):
@@ -115,7 +115,7 @@ while True:
         record(first, 'running', 'codex')
         record(second, 'input', 'omp')
         wait_for(lambda: tmux('display-message', '-p', '-t', first, '#{pane_title}') == 'First task', 'OSC title missing')
-        fmt = '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+        fmt = '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'
         tmux('set-option', '-g', 'window-status-format', fmt)
         tmux('set-option', '-g', 'window-status-current-format', fmt)
         tmux('set-option', '-g', 'status-left', '')
@@ -128,7 +128,7 @@ while True:
             return tmux('capture-pane', '-ep' if ansi else '-p', '-t', capture, server=OUTER)
 
         def label(target):
-            return tmux('display-message', '-p', '-t', target, '#{@muxscope-tab-label}')
+            return tmux('display-message', '-p', '-t', target, '#{@vendetta-tab-label}')
 
         socket = tmux('display-message', '-p', '#{socket_path}')
         write_config()
@@ -146,7 +146,7 @@ while True:
 
         # A theme changes the foreground between the tab number and its text.
         # fg=default can restore the dark number color, especially on inactive tabs.
-        styled = '#[fg=#11111b,bg=#9399b2]#I#[fg=#cdd6f4,bg=#313244] #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+        styled = '#[fg=#11111b,bg=#9399b2]#I#[fg=#cdd6f4,bg=#313244] #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'
         current = styled.replace('#313244', '#45475a')
         tmux('set-option', '-g', 'window-status-format', styled)
         tmux('set-option', '-g', 'window-status-current-format', current)

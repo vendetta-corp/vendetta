@@ -6,8 +6,6 @@ use super::{
 use crate::backend::Backend;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_media::Image;
-use muxscope_protocol::{Deletion, DeletionState, Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -22,6 +20,8 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
+use vendetta_media::Image;
+use vendetta_protocol::{Deletion, DeletionState, Provider};
 
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
@@ -105,7 +105,7 @@ mod topics;
 mod voice;
 
 /// What a live agent is doing.
-type AgentState = muxscope_protocol::State;
+type AgentState = vendetta_protocol::State;
 
 /// A marked send being transcribed, kept so a restart says it was not sent.
 #[derive(Deserialize, Serialize)]
@@ -176,7 +176,7 @@ struct SpokenSend {
 }
 
 /// A `list_agents` entry, as every client reads it.
-type Agent = muxscope_protocol::AgentInfo;
+type Agent = vendetta_protocol::AgentInfo;
 
 /// Where a resume receipt says the conversation came back.
 enum Resumed {
@@ -216,14 +216,14 @@ struct Message {
     id: String,
     text: String,
     #[serde(default)]
-    images: Vec<muxscope_protocol::MessageImage>,
+    images: Vec<vendetta_protocol::MessageImage>,
     #[serde(default)]
     image_refs: Vec<String>,
     /// Why a machine could not load the images its agent's reply names.
     #[serde(default)]
     images_error: Option<String>,
     #[serde(default)]
-    final_reference: Option<muxscope_protocol::FinalReference>,
+    final_reference: Option<vendetta_protocol::FinalReference>,
     #[serde(default)]
     schedule_run: Option<String>,
 }
@@ -231,7 +231,7 @@ struct Message {
 #[derive(Deserialize)]
 struct QuestionState {
     id: String,
-    question: Option<muxscope_protocol::Question>,
+    question: Option<vendetta_protocol::Question>,
     images_supported: bool,
 }
 
@@ -622,7 +622,7 @@ struct Topic {
     #[serde(default)]
     latest_reply: Option<String>,
     #[serde(default)]
-    final_reference: Option<muxscope_protocol::FinalReference>,
+    final_reference: Option<vendetta_protocol::FinalReference>,
     /// Read from checkpoints written before read-aloud uploads were removed.
     /// It goes once every checkpoint, people's included, has been saved again.
     #[serde(default, rename = "speech_intent", skip_serializing)]
@@ -834,7 +834,7 @@ impl StateFile {
         ensure!(
             meta.is_file()
                 && meta.nlink() == 1
-                && meta.uid() == muxscope_protocol::process::uid()
+                && meta.uid() == vendetta_protocol::process::uid()
                 && meta.mode() & 0o077 == 0
                 && meta.len() <= MAX_STATE_BYTES,
             "Messaging state must be a private, owned, bounded regular file"
@@ -916,7 +916,7 @@ fn private_directory(path: &Path) -> Result<()> {
     ensure!(
         meta.is_dir()
             && !meta.file_type().is_symlink()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Messaging state directory must be private and owned by you, not a symlink"
     );
@@ -1081,7 +1081,7 @@ impl State {
         }
         for topic in &self.topics {
             ensure!(
-                muxscope_protocol::Provider::parse(&topic.provider).is_some()
+                vendetta_protocol::Provider::parse(&topic.provider).is_some()
                     && bounded(&topic.conversation_key, 8192)
                     && bounded(&topic.process_key, 8192)
                     && (topic.session_known || topic.conversation_key == topic.process_key)
@@ -1226,7 +1226,7 @@ impl State {
                         && bounded(session, 256)
                         && bounded(window, 256)
                         && bounded(pane, 256)
-                        && muxscope_protocol::key_provider(&topic.process_key)
+                        && vendetta_protocol::key_provider(&topic.process_key)
                             .is_some_and(Provider::resets_from_chat)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
@@ -1313,7 +1313,7 @@ pub(crate) struct Router {
     control: Backend,
     transport: Box<dyn Transport>,
     /// Shared with the threads that transcribe a marked send's recordings.
-    transcriber: Option<Arc<dyn muxscope_transcription::Transcriber>>,
+    transcriber: Option<Arc<dyn vendetta_transcription::Transcriber>>,
     /// Marked sends whose recordings are being transcribed, one per chat.
     spoken: Vec<SpokenSend>,
     /// Two recordings transcribed at once across all of them.
@@ -1350,7 +1350,7 @@ pub(crate) struct Router {
     /// first, as owner input does: their chat has yet to show its card.
     unannounced: HashSet<String>,
     live_text: HashMap<String, LiveText>,
-    progress_content: muxscope_protocol::ProgressContent,
+    progress_content: vendetta_protocol::ProgressContent,
     media: Cache,
     next_media_cleanup: Instant,
     status_cache: HashMap<String, StatusCache>,
@@ -1361,12 +1361,12 @@ pub(crate) struct Router {
     /// Retry buttons on voice failures, in memory only, newest last.
     voice_retries: Vec<VoiceRetry>,
     local_deletions: HashSet<String>,
-    sessions: muxscope_protocol::SessionSettings,
+    sessions: vendetta_protocol::SessionSettings,
     default_provider: Provider,
     /// What the session wizard offers; the worker's `launch_options` says.
     launch_providers: Vec<Provider>,
     /// The router thread's watch, beaten before each bounded operation.
-    heartbeat: Option<Arc<muxscope_protocol::Heartbeat>>,
+    heartbeat: Option<Arc<vendetta_protocol::Heartbeat>>,
     session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
     albums: Vec<album::Collection>,
@@ -1413,10 +1413,10 @@ impl Router {
         transport: Box<dyn Transport>,
         master_project: String,
         stop: Arc<AtomicBool>,
-        transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
+        transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) -> Result<Self> {
         ensure!(!stop.load(Ordering::Acquire), "Messaging router stopped");
-        let media_path = muxscope_protocol::media_folder(&path);
+        let media_path = vendetta_protocol::media_folder(&path);
         let (store, loaded) = StateFile::open(path)?;
         let media = Cache::new(media_path)?;
         let state = loaded.unwrap_or_else(|| State {
@@ -1488,7 +1488,7 @@ impl Router {
             unannounced: HashSet::new(),
             refused: None,
             live_text: HashMap::new(),
-            progress_content: muxscope_protocol::ProgressContent::default(),
+            progress_content: vendetta_protocol::ProgressContent::default(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),
             status_cache: HashMap::new(),
@@ -1498,7 +1498,7 @@ impl Router {
             delete_confirmations: HashMap::new(),
             voice_retries: Vec::new(),
             local_deletions: HashSet::new(),
-            sessions: muxscope_protocol::SessionSettings::default(),
+            sessions: vendetta_protocol::SessionSettings::default(),
             default_provider: Provider::Claude,
             launch_providers: vec![Provider::Omp, Provider::Claude],
             heartbeat: None,
@@ -1573,7 +1573,7 @@ impl Router {
         self.default_provider = provider;
     }
 
-    pub(crate) fn configure_progress(&mut self, content: muxscope_protocol::ProgressContent) {
+    pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
     }
 
@@ -1592,7 +1592,7 @@ impl Router {
                 listed["services"].as_array().is_some_and(|services| {
                     services
                         .iter()
-                        .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+                        .any(|service| service["name"] == vendetta_protocol::tasks::SERVICE)
                 })
             });
         self.tasks_served.set(Some((Instant::now(), served)));
@@ -1635,7 +1635,7 @@ impl Router {
     fn personal_footer(&self) -> super::StyledText {
         personal_projection(self.control.call(
             "service_call",
-            crate::app_server::tasks_call(muxscope_protocol::tasks::PROJECTION, json!({})),
+            crate::app_server::tasks_call(vendetta_protocol::tasks::PROJECTION, json!({})),
         ))
     }
 
@@ -1772,7 +1772,7 @@ impl Router {
 
     /// The router thread is making progress; it next waits on one bounded
     /// operation.
-    pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<muxscope_protocol::Heartbeat>) {
+    pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol::Heartbeat>) {
         self.heartbeat = Some(heartbeat);
     }
 
@@ -2304,7 +2304,7 @@ impl Router {
 // Optional presentation cleanup only: authorization comes from the real inbound
 // transcript association, never from assistant text or a quoted task.
 fn reminder_marker(text: &str) -> Option<(&str, &str)> {
-    muxscope_protocol::schedule_run::parse(text)
+    vendetta_protocol::schedule_run::parse(text)
 }
 
 fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a str {
@@ -2677,7 +2677,7 @@ fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
     {
         format!(
             "{symbol} {project} / {}",
-            muxscope_protocol::omp_title(title)
+            vendetta_protocol::omp_title(title)
         )
     } else {
         format!("{symbol} {body}")
@@ -2760,16 +2760,16 @@ impl Router {
         anchor: &str,
         parts: &mut Vec<super::Rendered>,
     ) -> Result<Vec<super::Attached>> {
-        use muxscope_media::video::{Linked, MAX_AUDIO, MAX_VIDEOS, Refusal};
+        use vendetta_media::video::{Linked, MAX_AUDIO, MAX_VIDEOS, Refusal};
         if !self.transport.takes_media() {
             return Ok(Vec::new());
         }
         let mut attached = Vec::new();
         let mut notes = Vec::new();
-        let mut references: Vec<_> = muxscope_media::video::media_references(text)
+        let mut references: Vec<_> = vendetta_media::video::media_references(text)
             .into_iter()
             .filter_map(|reference| {
-                let (kind, path) = muxscope_media::video::media_reference_path(&reference.target)?;
+                let (kind, path) = vendetta_media::video::media_reference_path(&reference.target)?;
                 Some((kind, path, reference.label))
             })
             .collect();
@@ -2789,7 +2789,7 @@ impl Router {
             );
             references.retain(|(kind, ..)| *kind != Linked::Audio);
         }
-        if count(Linked::Subtitles, &references) > muxscope_media::subtitles::MAX_LINKS {
+        if count(Linked::Subtitles, &references) > vendetta_media::subtitles::MAX_LINKS {
             notes.push(
                 "This reply links more than sixteen subtitle files; none were attached.".to_owned(),
             );
@@ -2893,7 +2893,7 @@ fn reply_images(message: &Message, agent: &Agent, local_root: Option<&Path>) -> 
     let mut images = Vec::new();
     for image in &message.images {
         ensure!(
-            image.data.len() <= muxscope_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
+            image.data.len() <= vendetta_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
             "Native image exceeds bounds"
         );
         let decoded = Image::from_bytes(STANDARD.decode(&image.data)?)?;

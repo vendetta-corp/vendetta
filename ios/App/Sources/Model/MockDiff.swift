@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 
@@ -487,7 +487,7 @@ extension MockSocket {
             nodes["head"] = ["kind": "header", "title": "Changes", "subtitle": "2 changes · 1 with open comments", "search": true,
                              "search_label": "Search changes"]
             nodes["row:\(diffChange)"] = [
-                "kind": "row", "title": .string(title), "project": ["name": "muxscope"],
+                "kind": "row", "title": .string(title), "project": ["name": "vendetta"],
                 "spans": [["text": "link-backoff", "faint": true], ["text": "Open", "tone": "accent"], ["text": .string("+\(add) −\(del)"), "mono": true],
                           ["text": "1 comment", "tone": "ask"], ["time": ago(12), "style": "age"]],
                 "search": [.string(title), "link-backoff"], "on": ["page": .string("change-\(diffChange)")],
@@ -513,7 +513,7 @@ extension MockSocket {
                 top.append("newer")
             }
             nodes["pr"] = ["kind": "button", "label": "PR #41", "icon": ["symbol": "git"], "style": "secondary",
-                           "on": ["url": "https://git.example.dev/muxscope/pulls/41"]]
+                           "on": ["url": "https://git.example.dev/vendetta/pulls/41"]]
             nodes["views"] = views(0)
             let item = { (path: String) in "change \(diffChange) · \(path)" }
             let keys = files(&nodes, page: page, branchFiles, branchThreads, item: item)
@@ -556,11 +556,11 @@ extension MockSocket {
             nodes["top"] = root(["head", "back"] + keys)
             return (commit.subject, nodes)
         case "work-\(diffChange)":
-            nodes["head"] = ["kind": "header", "title": .string(title), "subtitle": "Release lead · uncommitted in ~/projects/muxscope-wt/link-backoff"]
+            nodes["head"] = ["kind": "header", "title": .string(title), "subtitle": "Release lead · uncommitted in ~/projects/vendetta-wt/link-backoff"]
             nodes["views"] = views(2)
             nodes["uncommitted"] = [
                 "kind": "notice", "kicker": "Not committed yet", "tone": "ask",
-                "text": "Staged, unstaged, and untracked changes in ~/projects/muxscope-wt/link-backoff. They are never part of a revision or merged state; comments on them move to the commit that holds their line.",
+                "text": "Staged, unstaged, and untracked changes in ~/projects/vendetta-wt/link-backoff. They are never part of a revision or merged state; comments on them move to the commit that holds their line.",
             ]
             nodes["read"] = ["kind": "row", "kicker": "Read",
                              "spans": [["time": ago(2), "style": "age"], ["text": "again when you open this view or the agent's turn ends", "faint": true]]]

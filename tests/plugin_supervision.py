@@ -37,7 +37,7 @@ def children(pid):
 
 
 def plugin_of(worker, name='messaging'):
-    program = 'alert-log.py' if name == 'alert-log' else f'muxscope-{name}'
+    program = 'alert-log.py' if name == 'alert-log' else f'vendetta-{name}'
     for child in children(worker):
         try:
             if program.encode() in Path(f'/proc/{child}/cmdline').read_bytes():
@@ -49,11 +49,11 @@ def plugin_of(worker, name='messaging'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     for name in ('messaging', 'hud-kitty', 'host-tmux'):
-        assert (binary.parent / f'muxscope-{name}').is_file(), f'Build muxscope-{name} beside muxscope'
-    with tempfile.TemporaryDirectory(prefix='muxscope-plugin-supervision-', dir='/tmp') as temporary:
+        assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
+    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-supervision-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -61,12 +61,12 @@ def main():
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         socket = root / 'tmux.sock'
         example = root / 'alert-log.py'
         example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugins.md').read_text(), re.S).group(1))
         alerts = root / 'alerts.log'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.messaging]\n[plugins.hud-kitty]\n'
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n')
         command = [str(binary), '--socket', str(socket), 'notify']
@@ -88,13 +88,13 @@ def main():
                            timeout=20, check=True)
 
         def logged():
-            return alerts.read_text().count('Muxscope test') if alerts.exists() else 0
+            return alerts.read_text().count('Vendetta test') if alerts.exists() else 0
 
         worker = start()
         try:
             wait_for(running, 'Plugin did not report running')
             first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
-            print('PASS worker supervises muxscope-messaging, muxscope-hud-kitty, muxscope-host-tmux, and the documented example and reports their health')
+            print('PASS worker supervises vendetta-messaging, vendetta-hud-kitty, vendetta-host-tmux, and the documented example and reports their health')
 
             alert_test()
             wait_for(lambda: logged() == 1, 'The documented plugin did not log the alert')

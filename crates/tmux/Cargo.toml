@@ -1,8 +1,8 @@
 [package]
-name = "muxscope-tmux"
+name = "vendetta-tmux"
 version = "0.1.0"
 edition = "2024"
-description = "The tmux host Muxscope shows agents in"
+description = "The tmux host Vendetta shows agents in"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -10,8 +10,8 @@ libc.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-muxscope-host = { path = "../host" }
-muxscope-protocol = { path = "../protocol" }
+vendetta-host = { path = "../host" }
+vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -123,22 +123,22 @@ def get(address, url, headers=None, timeout=60):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    plugin = binary.parent / 'muxscope-messaging'
-    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
-    with tempfile.TemporaryDirectory(prefix='muxscope-media-link-', dir='/tmp') as temporary:
+    plugin = binary.parent / 'vendetta-messaging'
+    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    with tempfile.TemporaryDirectory(prefix='vendetta-media-link-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        env.pop('MUXSCOPE_CONFIG', None)
+        env.pop('VENDETTA_CONFIG', None)
         port = free_port()
         tmux = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')

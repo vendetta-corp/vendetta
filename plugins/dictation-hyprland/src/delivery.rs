@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use muxscope_dictation::frontend::Outcome;
 use serde::Deserialize;
+use vendetta_dictation::frontend::Outcome;
 
 use crate::settings::Settings;
 

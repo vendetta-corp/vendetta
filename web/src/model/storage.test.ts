@@ -17,9 +17,9 @@ describe("a choice kept in this browser", () => {
     });
     expect(readLocal("homeTab", "chats")).toBe("chats");
     writeLocal("homeTab", "projects");
-    expect(saved.get("muxscope.homeTab")).toBe('"projects"');
+    expect(saved.get("vendetta.homeTab")).toBe('"projects"');
     expect(readLocal("homeTab", "chats")).toBe("projects");
-    saved.set("muxscope.homeTab", "not json");
+    saved.set("vendetta.homeTab", "not json");
     expect(readLocal("homeTab", "chats")).toBe("chats");
   });
 

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Muxscope</string>
+	<string>Vendetta</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -37,10 +37,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.gngeorgiev.muxscope.pair</string>
+			<string>dev.gngeorgiev.vendetta.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>muxscope</string>
+				<string>vendetta</string>
 			</array>
 		</dict>
 	</array>

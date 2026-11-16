@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::history::Recorded as _;
-use muxscope_protocol::rpc::deletions::{
+use vendetta_protocol::rpc::deletions::{
     DeleteHistory, DeleteSelection, DeletionsTransition, PlanSelection, PlannedSelection,
 };
 
@@ -22,7 +22,7 @@ fn deletions_list(control: &mut Control, name: &str, arguments: Value) -> Result
     empty(&arguments)?;
     let requests = crate::lifecycle::list(&crate::lifecycle::directory())?
         .into_iter()
-        .map(|request| muxscope_protocol::Deletion {
+        .map(|request| vendetta_protocol::Deletion {
             process_exited: request.entry.process_exited(),
             provider: request.entry.provider,
             id: request.id,

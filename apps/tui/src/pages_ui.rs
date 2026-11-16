@@ -12,13 +12,6 @@ use crate::{
 };
 use chrono::Utc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use muxscope_kit::{
-    diffs::{self, Draft},
-    page_marks,
-    ui::{Filter, Page, Patch},
-};
-use muxscope_ui_common::icons::IconSet;
-use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
@@ -35,6 +28,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_kit::{
+    diffs::{self, Draft},
+    page_marks,
+    ui::{Filter, Page, Patch},
+};
+use vendetta_ui_common::icons::IconSet;
+use vendetta_ui_common::team;
 
 /// A card answered here stays hidden while the page still asks for its
 /// answers, this long at most.
@@ -64,7 +64,7 @@ pub(crate) enum Outcome {
     NewAgent(Option<String>),
     Schedules,
     Tasks,
-    /// A project in the tree, and its `muxscope.toml` when it waits on you.
+    /// A project in the tree, and its `vendetta.toml` when it waits on you.
     Project(String),
 }
 
@@ -2424,10 +2424,10 @@ fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (String, bool)
     match worker.call("send_message", json!({"id": id, "text": text})) {
         Ok(reply) if reply["submitted"] == true => Ok(()),
         Ok(reply) => {
-            let reason = serde_json::from_value::<muxscope_protocol::InputBlockReason>(
+            let reason = serde_json::from_value::<vendetta_protocol::InputBlockReason>(
                 reply["reason"].clone(),
             )
-            .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+            .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             Err((format!("Not sent: {}", reason.message()), true))
         }
         Err(error) => Err((
@@ -2445,7 +2445,7 @@ fn send_text(worker: &Worker, id: &str, text: &str) -> Result<(), (String, bool)
 /// nothing; a refusal sent nothing, and an unconfirmed interrupt is never
 /// sent again.
 fn interrupt(worker: &Worker, process: &str, pid: u32, title: &str) -> Result<String, String> {
-    use muxscope_protocol::InputBlockReason;
+    use vendetta_protocol::InputBlockReason;
     let refused = |reason: InputBlockReason| format!("Not interrupted: {}", reason.message());
     let listed = worker
         .call("list_agents", json!({}))
@@ -2494,7 +2494,7 @@ fn page_from(reply: Result<Value, String>, held: Option<&Page>) -> Result<Option
         for patch in patches {
             let patch: Patch =
                 serde_json::from_value(patch.clone()).map_err(|error| error.to_string())?;
-            muxscope_kit::ui::apply(&mut page, &patch);
+            vendetta_kit::ui::apply(&mut page, &patch);
         }
         if let Some(rev) = reply["rev"].as_u64() {
             page.rev = rev;
@@ -2517,7 +2517,7 @@ fn watch(
     stop: &AtomicBool,
     wake: Option<&mpsc::SyncSender<()>>,
 ) {
-    use muxscope_protocol::{Event, Topic};
+    use vendetta_protocol::{Event, Topic};
     let mut watcher: Option<crate::server::Server> = None;
     let mut held: Option<(Shown, Page)> = None;
     let (mut contributions, mut page, mut colors, mut teams) = (true, true, true, true);
@@ -2690,7 +2690,7 @@ fn chat_agent(worker: &Worker, topic: &str) -> Result<Entry, String> {
         .iter()
         .filter(|service| {
             list(&service["methods"]).iter().any(|method| {
-                method["name"] == muxscope_protocol::services::BOUND_TOPICS
+                method["name"] == vendetta_protocol::services::BOUND_TOPICS
                     && list(&method["callers"])
                         .iter()
                         .any(|caller| caller == "owner")
@@ -2710,7 +2710,7 @@ fn chat_agent(worker: &Worker, topic: &str) -> Result<Entry, String> {
         for service in &binders {
             let Ok(answer) = worker.call(
                 "service_call",
-                json!({"service": service, "method": muxscope_protocol::services::BOUND_TOPICS,
+                json!({"service": service, "method": vendetta_protocol::services::BOUND_TOPICS,
                     "args": {"conversation_key": conversation, "process_key": process}}),
             ) else {
                 continue;

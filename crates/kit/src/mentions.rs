@@ -117,7 +117,7 @@ pub fn note_heading(by: &str, mine: bool, mentions: &[(&str, bool)]) -> String {
 }
 
 /// A note's heading from its wire form.
-pub fn heading(note: &muxscope_app_wire::Note) -> String {
+pub fn heading(note: &vendetta_app_wire::Note) -> String {
     let mentions: Vec<(&str, bool)> = note
         .mentions
         .iter()
@@ -155,7 +155,7 @@ pub fn photo_reference(number: u32, attachments: usize) -> String {
     }
 }
 
-/// A message still on its way as Muxscope will have it: the text, then the
+/// A message still on its way as Vendetta will have it: the text, then the
 /// references block's lines for the photos it names, so they show as chips
 /// before the server's copy arrives.
 pub fn with_photo_references(text: &str, named: &[u32], attachments: usize) -> String {
@@ -222,7 +222,7 @@ pub fn photo_removed(text: &str, removed: u32) -> String {
 }
 
 /// How the server's references block starts, after the owner's text.
-const REFERENCES: &str = "\n\nMuxscope references:\n";
+const REFERENCES: &str = "\n\nVendetta references:\n";
 
 /// What a mention names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -243,8 +243,8 @@ pub struct Link {
     pub kind: LinkKind,
     /// The agent's conversation key, the task's ID, or the photo's number.
     pub id: String,
-    /// What it opens: `muxscope://conversation/HASH`, the reference link to
-    /// the agent's chat, `muxscope://task/ID`, or `muxscope://photo/N`, the
+    /// What it opens: `vendetta://conversation/HASH`, the reference link to
+    /// the agent's chat, `vendetta://task/ID`, or `vendetta://photo/N`, the
     /// message's own Nth attachment.
     pub link: String,
     /// Where the shown text has `@Name`, as UTF-16 start and end offsets.
@@ -295,7 +295,7 @@ fn block(text: &str) -> Option<(&str, Vec<(&str, Link)>)> {
             && reference.ends_with(PHOTO_REFERENCE)
         {
             photo_number(name).map(|_| (name, LinkKind::Photo, &name[PHOTO.len()..]))
-        } else if let Some((name, reference)) = line.split_once(": Muxscope agent") {
+        } else if let Some((name, reference)) = line.split_once(": Vendetta agent") {
             reference
                 .rsplit_once(", conversation_key ")
                 .map(|(_, key)| (name, LinkKind::Agent, key.trim()))
@@ -353,9 +353,9 @@ fn link_to(kind: LinkKind, id: &str) -> String {
         LinkKind::Agent => {
             let digest = sha2::Sha256::digest(id.as_bytes());
             let hash: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
-            format!("muxscope://conversation/{hash}")
+            format!("vendetta://conversation/{hash}")
         }
-        LinkKind::Photo => format!("muxscope://photo/{id}"),
+        LinkKind::Photo => format!("vendetta://photo/{id}"),
         LinkKind::Task => {
             let mut path = String::new();
             for byte in id.bytes() {
@@ -365,7 +365,7 @@ fn link_to(kind: LinkKind, id: &str) -> String {
                     path.push_str(&format!("%{byte:02X}"));
                 }
             }
-            format!("muxscope://task/{path}")
+            format!("vendetta://task/{path}")
         }
     }
 }
@@ -374,7 +374,7 @@ fn link_to(kind: LinkKind, id: &str) -> String {
 mod tests {
     use super::*;
 
-    const BLOCK: &str = "\n\nMuxscope references:\n";
+    const BLOCK: &str = "\n\nVendetta references:\n";
 
     #[test]
     fn photo_references_name_whole_numbers_of_photos_only() {
@@ -401,7 +401,7 @@ mod tests {
         let (visible, links) = shown(&album).unwrap();
         assert_eq!(
             (visible.as_str(), links[0].link.as_str()),
-            ("See @Photo 2", "muxscope://photo/2")
+            ("See @Photo 2", "vendetta://photo/2")
         );
         assert_eq!(
             with_photo_references("@Photo 1", &[1], 1),
@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn photo_lines_show_as_links_to_the_message_photos() {
         let text = format!(
-            "Circle on @Photo 2, like @Photo 1 and @Agent{BLOCK}- @Photo 1: album member 1, a photo attached to this message\n- @Photo 2: album member 2, a photo attached to this message\n- @Agent: Muxscope agent, conversation_key k"
+            "Circle on @Photo 2, like @Photo 1 and @Agent{BLOCK}- @Photo 1: album member 1, a photo attached to this message\n- @Photo 2: album member 2, a photo attached to this message\n- @Agent: Vendetta agent, conversation_key k"
         );
         let (visible, links) = shown(&text).unwrap();
         assert_eq!(visible, "Circle on @Photo 2, like @Photo 1 and @Agent");
@@ -442,8 +442,8 @@ mod tests {
         assert_eq!(
             photos,
             vec![
-                ("Photo 1", "1", "muxscope://photo/1", vec![[25, 33]]),
-                ("Photo 2", "2", "muxscope://photo/2", vec![[10, 18]]),
+                ("Photo 1", "1", "vendetta://photo/1", vec![[25, 33]]),
+                ("Photo 2", "2", "vendetta://photo/2", vec![[10, 18]]),
             ]
         );
         assert!(links.iter().any(|link| link.kind == LinkKind::Agent));

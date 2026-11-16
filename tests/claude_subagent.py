@@ -21,7 +21,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC SUBAGENT PROMPT about the owned fixture'
 TASK = 'SYNTHETIC SUBAGENT TASK for the owned fixture'
@@ -81,7 +81,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-subagent-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-subagent-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -103,7 +103,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -127,7 +127,7 @@ def main():
             return next((agent for agent in call('list_agents')['agents']
                          if agent['provider'] == 'claude' and agent['state'] == state), None)
 
-        agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'answer' in kinds, lambda: f'The subagent never reported into the turn:\n{screen()}\n{kinds}',

@@ -111,7 +111,7 @@ fn items() -> Vec<Item> {
             media: media[PHOTO].clone(),
             name: "plot.png".into(),
             sent_from: "/home/owner/projects/site/out/plot.png".into(),
-            pinned: format!("kept by Muxscope, not readable in your machine ({PHOTO})"),
+            pinned: format!("kept by Vendetta, not readable in your machine ({PHOTO})"),
             tracks: Vec::new(),
         },
     ]
@@ -121,7 +121,7 @@ fn items() -> Vec<Item> {
 fn renders_the_block_agents_read() {
     let block = render(&sample(), &items(), &[vec![1], vec![3]], &Voice::default());
     let expected = format!(
-            "Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+            "Vendetta marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
 
 Video 1 intro.mp4
 - Sent from: /home/owner/projects/site/out/intro.mp4
@@ -132,7 +132,7 @@ Video 1 intro.mp4
 
 Photo 2 plot.png
 - Sent from: /home/owner/projects/site/out/plot.png
-- Pinned copy: kept by Muxscope, not readable in your machine ({PHOTO})
+- Pinned copy: kept by Vendetta, not readable in your machine ({PHOTO})
 - 1600x900
 - Mark 3 highlight over x 0.2900-0.4900, y 0.0822-0.2378 (pixels 464,74 to 784,214); image 2. Note: \"Label overlaps the axis\"
   Highlight path (width 0.0200): 0.3000,0.1000 0.3200,0.1200 0.4100,0.1800 0.4800,0.2200",
@@ -161,7 +161,7 @@ fn spoken_notes_and_messages_render_and_read_back() {
     let lines: Vec<&str> = block.lines().collect();
     assert_eq!(
         lines[0],
-        "Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words."
+        "Vendetta marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words."
     );
     assert_eq!(
         lines[7],
@@ -554,7 +554,7 @@ fn reading_back_never_panics_on_any_text() {
     let hex = "0123456789abcdef0123456789abcde";
     for pinned in [
         format!("/state/media/{hex}é.mp4 (what the owner saw)"),
-        format!("kept by Muxscope, not readable in your machine (m-{hex}é)"),
+        format!("kept by Vendetta, not readable in your machine (m-{hex}é)"),
     ] {
         let block = format!(
             "{START}the owner marked 1 thing you sent.\n\nVideo 1 a.mp4\n- Pinned copy: {pinned}\n- 2x2, 0:00.010 (10 ms)\n- Mark 1 at 0:00.001 (1 ms). Note: \"n\""
@@ -725,7 +725,7 @@ fn audio_marks_are_times_named_by_their_file_and_read_back() {
     };
     let block = render(&marks, &items, &[], &voice);
     let expected = format!(
-            "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. Spoken notes and messages are transcriptions; read past misheard words.
+            "Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. Spoken notes and messages are transcriptions; read past misheard words.
 
 Audio 1 whoosh-2.mp3
 - Sent from: /home/owner/film/sfx/whoosh-2.mp3
@@ -953,7 +953,7 @@ fn cue_marks_say_which_change_on_which_track_and_read_back() {
     let narration = &tracks()[NARRATION_ID].pinned;
     let onscreen = &tracks()[ONSCREEN_ID].pinned;
     let expected = format!(
-            "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut. On-screen text cues are text drawn on the frames: change the text shown. Suggested: lines are the owner's exact wording. Spoken notes and messages are transcriptions; read past misheard words.
+            "Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. Narration cues are the voice-over's words: re-voice the lines that change and re-time the cut. On-screen text cues are text drawn on the frames: change the text shown. Suggested: lines are the owner's exact wording. Spoken notes and messages are transcriptions; read past misheard words.
 
 Video 1 intro.mp4
 - Sent from: /home/owner/projects/site/out/intro.mp4

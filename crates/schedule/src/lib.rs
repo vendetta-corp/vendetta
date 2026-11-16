@@ -40,7 +40,7 @@ pub struct Schedule {
     /// `{eligible: false}` suppresses the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<Guard>,
-    /// Declared in a project's `muxscope.toml`, which it is kept in step with.
+    /// Declared in a project's `vendetta.toml`, which it is kept in step with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
     /// Kept by this supervised plugin (`schedule_upsert`); its id begins
@@ -65,7 +65,7 @@ pub struct Guard {
 pub struct Source {
     /// `file`.
     pub kind: String,
-    /// The project folder whose `muxscope.toml` declares it.
+    /// The project folder whose `vendetta.toml` declares it.
     pub folder: String,
     /// Its id in the file.
     pub id: String,
@@ -92,7 +92,7 @@ impl Conversation {
         Self {
             provider: provider.into(),
             session_id: session_id.into(),
-            conversation_key: muxscope_protocol::conversation_key("", provider, 0, "", session_id),
+            conversation_key: vendetta_protocol::conversation_key("", provider, 0, "", session_id),
             session_file: None,
             since_ms,
         }

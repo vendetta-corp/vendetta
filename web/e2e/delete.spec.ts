@@ -12,8 +12,8 @@ async function shot(page: Page, name: string) {
   }
 }
 
-const MESSAGE = "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay.";
-const SEVERAL = "This deletes the chats and their history in Muxscope, with their Telegram topics and Discord channels. Files on disk stay.";
+const MESSAGE = "This deletes the chat and its history in Vendetta, with its Telegram topics and Discord channels. Files on disk stay.";
+const SEVERAL = "This deletes the chats and their history in Vendetta, with their Telegram topics and Discord channels. Files on disk stay.";
 const deletes = async () => (await fetch(`${MOCK}/deletes`)).json() as Promise<Record<string, unknown>[]>;
 
 /** Every chat message the page sends: none may be "/delete". */

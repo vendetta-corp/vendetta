@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 #if DEBUG
@@ -21,9 +21,9 @@ final class MockPlanner: @unchecked Sendable {
             ["id": "task-trip", "title": "Plan the team trip", "details": "- Flights for 13–17 Mar\n- Hotel near the venue\n- Book the museum tour", "status": "in_progress", "priority": "normal",
              "scheduled": ["instant": stamp(2 * day), "zone": "Europe/Athens"]],
             ["id": "task-dentist", "title": "Call the dentist", "status": "open", "priority": "normal"],
-            ["id": "task-standup", "title": "Write standup notes", "status": "open", "priority": "normal", "project_ids": ["muxscope"],
+            ["id": "task-standup", "title": "Write standup notes", "status": "open", "priority": "normal", "project_ids": ["vendetta"],
              "scheduled": ["instant": stamp(3600), "zone": "Europe/Athens"]],
-            ["id": "task-invoice", "title": "Send the October invoice", "status": "open", "priority": "high", "project_ids": ["muxscope"],
+            ["id": "task-invoice", "title": "Send the October invoice", "status": "open", "priority": "high", "project_ids": ["vendetta"],
              "deadline": ["instant": stamp(3 * 3600), "zone": "Europe/Athens"]],
         ]
     }()
@@ -33,17 +33,17 @@ final class MockPlanner: @unchecked Sendable {
          "recovery_needed": false,
          "last_outcome": ["status": "succeeded", "at_ms": .number((Date().timeIntervalSince1970 - 50_000) * 1000), "occurrence": "minute:1"]],
         ["schedule": ["id": "weekly-report", "cron": "30 8 * * 1", "enabled": true, "provider": "omp", "session_id": "01a0e7bf",
-                      "cwd": "/home/me/muxscope", "tmux_session": "muxscope", "prompt": "Summarize last week's commits"],
+                      "cwd": "/home/me/vendetta", "tmux_session": "vendetta", "prompt": "Summarize last week's commits"],
          "recovery_needed": true,
          "last_outcome": ["status": "uncertain", "at_ms": .number((Date().timeIntervalSince1970 - 90_000) * 1000), "occurrence": "minute:2"]],
         // On demand, prompting the same agent each run: Fix flaky tests, since a webhook run replaced a deleted one.
-        ["schedule": ["id": "flake-watch", "enabled": true, "reuse": true, "provider": "claude", "cwd": "/home/me/muxscope",
-                      "tmux_session": "muxscope", "prompt": "Rerun the flaky suite and say what changed"],
+        ["schedule": ["id": "flake-watch", "enabled": true, "reuse": true, "provider": "claude", "cwd": "/home/me/vendetta",
+                      "tmux_session": "vendetta", "prompt": "Rerun the flaky suite and say what changed"],
          "recovery_needed": false,
          "conversation": ["provider": "claude", "session_id": "s-running", "conversation_key": "conv-running",
                           "since_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000)],
          "last_outcome": ["status": "submitted", "at_ms": .number((Date().timeIntervalSince1970 - 3600) * 1000), "occurrence": "manual:4"]],
-        // Kept in step with shop's muxscope.toml: read-only but for pause and run now.
+        // Kept in step with shop's vendetta.toml: read-only but for pause and run now.
         ["schedule": ["id": "file-5a1c0ffee123-nightly-review", "cron": "0 3 * * *", "timezone": "Europe/Athens", "enabled": true,
                       "new": true, "provider": "claude", "cwd": "/home/me/projects/shop", "tmux_session": "shop",
                       "prompt": "Review yesterday's merges.",
@@ -58,10 +58,10 @@ final class MockPlanner: @unchecked Sendable {
     private var history: [JSON] = [
         ["id": "flake-watch", "occurrence": "webhook:ci-failed:run-7", "status": "submitted",
          "started_ms": .number((Date().timeIntervalSince1970 - 7200) * 1000), "finished_ms": .number((Date().timeIntervalSince1970 - 7190) * 1000),
-         "receipt": ["tmux_session": "muxscope", "replaced": ["session_id": "s-old", "reason": "deleted"]], "topic": "t-running"],
+         "receipt": ["tmux_session": "vendetta", "replaced": ["session_id": "s-old", "reason": "deleted"]], "topic": "t-running"],
         ["id": "flake-watch", "occurrence": "manual:4", "status": "submitted",
          "started_ms": .number((Date().timeIntervalSince1970 - 3600) * 1000), "finished_ms": .number((Date().timeIntervalSince1970 - 3590) * 1000),
-         "receipt": ["tmux_session": "muxscope"], "topic": "t-running"],
+         "receipt": ["tmux_session": "vendetta"], "topic": "t-running"],
     ]
 
     /// Why a create or update is refused, as the scheduler checks it: exactly
@@ -168,7 +168,7 @@ final class MockPlanner: @unchecked Sendable {
                     schedules.append(["schedule": .object(config), "recovery_needed": false])
                 }
             case "update" where readOnly, "delete" where readOnly:
-                error = "read_only: its project's muxscope.toml keeps it; edit the file"
+                error = "read_only: its project's vendetta.toml keeps it; edit the file"
             case "update":
                 if let index, case .object(var config) = args {
                     if let problem = invalid(config) {

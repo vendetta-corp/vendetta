@@ -61,8 +61,8 @@ pub(super) fn request(
                     .into_iter()
                     .filter(|person| {
                         person.name != me
-                            && muxscope_protocol::valid_person_name(&person.name)
-                            && muxscope_protocol::sharing::valid_display_name(&person.display_name)
+                            && vendetta_protocol::valid_person_name(&person.name)
+                            && vendetta_protocol::sharing::valid_display_name(&person.display_name)
                     })
                     .collect();
             Ok(json!({"topic": topic, "people": people}))

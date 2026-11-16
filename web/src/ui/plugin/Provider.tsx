@@ -80,7 +80,7 @@ export function ProviderElement({ plugin, page, k, provider }: { plugin: string;
               action === "disconnect"
                 ? setConfirm({
                     title: `Disconnect ${provider.name}?`,
-                    message: "Muxscope forgets this connection. Projects that use it stop reaching it until you connect again.",
+                    message: "Vendetta forgets this connection. Projects that use it stop reaching it until you connect again.",
                     confirm: "Disconnect",
                     danger: true,
                     onConfirm: () => void call("disconnect"),

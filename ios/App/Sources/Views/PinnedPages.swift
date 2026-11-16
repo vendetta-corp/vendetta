@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// The pages pinned to a chat, under its header, as Telegram shows pinned

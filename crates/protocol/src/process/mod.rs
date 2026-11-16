@@ -1,4 +1,4 @@
-//! What Muxscope learns about processes from the kernel: Linux's `/proc`,
+//! What Vendetta learns about processes from the kernel: Linux's `/proc`,
 //! or macOS's `proc_pidinfo` and `sysctl`. A process is identified by its
 //! pid and start time together, within one boot; a pid alone is never
 //! trusted.

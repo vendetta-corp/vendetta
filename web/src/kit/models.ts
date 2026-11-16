@@ -136,7 +136,7 @@ export interface Topic {
   machine?: AgentMachine;
   /** The project file that declares the agent: it always runs, a stop pauses it. */
   declared?: Declared;
-  /** Another person shares this chat: whose, with what role, and whether their Muxscope answers. */
+  /** Another person shares this chat: whose, with what role, and whether their Vendetta answers. */
   shared?: SharedFrom;
   /** Who this person shares the chat's project with. */
   shares?: ShareTo[];
@@ -154,7 +154,7 @@ const MACHINE_STATES: MachineState[] = ["running", "stopped", "unreachable", "un
 /**
  * An agent's project machine. A state this client does not know reads
  * unreachable, so the agent is never taken for the computer's own or for one
- * that takes input; a name Muxscope would never give is no machine.
+ * that takes input; a name Vendetta would never give is no machine.
  */
 export function parseMachine(value: unknown): AgentMachine | undefined {
   if (value === undefined || value === null) return undefined;
@@ -306,7 +306,7 @@ export interface MentionLink {
   kind: "agent" | "task" | "photo";
   /** The agent's conversation key, the task's ID, or the photo's place among the message's attachments. */
   id: string;
-  /** `muxscope://conversation/HASH` for an agent's chat, `muxscope://task/ID` for a task, `muxscope://photo/N` for the message's own photo. */
+  /** `vendetta://conversation/HASH` for an agent's chat, `vendetta://task/ID` for a task, `vendetta://photo/N` for the message's own photo. */
   link: string;
   at: [number, number][];
 }
@@ -371,7 +371,7 @@ export interface Message {
   timer?: Timer;
   /** On the first message of an agent's final reply: what a reference link names that reply by. */
   anchor?: string;
-  /** The `muxscope://conversation/…` links in the text, with the chat each names. */
+  /** The `vendetta://conversation/…` links in the text, with the chat each names. */
   refs?: Ref[];
   /** Who sent an owner-side message in the owner's place: never the owner's own, so no delivery or receipt. */
   origin?: Origin;

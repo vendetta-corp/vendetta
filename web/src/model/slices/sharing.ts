@@ -120,7 +120,7 @@ export class SharingSlice {
     const outcome = await this.request({ type: "claude_login" }, 20);
     if (outcome.kind === "done") {
       this.claudeLogin = parseClaudeLogin(outcome.value);
-      this.claudeLoginError = this.claudeLogin ? undefined : "Muxscope sent a status this app cannot read.";
+      this.claudeLoginError = this.claudeLogin ? undefined : "Vendetta sent a status this app cannot read.";
     } else {
       this.claudeLoginError = outcome.message;
     }
@@ -138,14 +138,14 @@ export class SharingSlice {
     const outcome = await this.sharing(kind, "remove_plan", args, busy);
     if (outcome.kind !== "done") return undefined;
     const plan = parsePlan(outcome.value);
-    if (!plan) this.showToast("Muxscope sent a plan this app cannot read. Nothing was removed.", true);
+    if (!plan) this.showToast("Vendetta sent a plan this app cannot read. Nothing was removed.", true);
     return plan;
   }
 
   /** A share change; the lists are reread after, whatever happened. */
   async changeShare(this: AppStore, action: "share" | "set_role" | "unshare" | "leave", args: Record<string, unknown>, success?: string): Promise<RequestOutcome> {
     if (action === "leave") {
-      // Leaving is this person's own doing: no "stopped sharing" toast for it, from here or from Muxscope.
+      // Leaving is this person's own doing: no "stopped sharing" toast for it, from here or from Vendetta.
       this.leaving.add(String(args.id));
       const by = this.state.shares?.received.find((r) => r.id === args.id)?.by;
       if (by) this.ended.push({ by, at: Date.now() });
@@ -157,14 +157,14 @@ export class SharingSlice {
 
   // MARK: Notes between people
 
-  /** Who else sees a shared chat, for its @ list: none when Muxscope refused, undefined when the reply was lost, to ask again. */
+  /** Who else sees a shared chat, for its @ list: none when Vendetta refused, undefined when the reply was lost, to ask again. */
   async notePeople(this: AppStore, topic: string): Promise<NotePerson[] | undefined> {
     const outcome = await this.call("notes", "people", { topic }, 20);
     if (outcome.kind === "uncertain") return undefined;
     return outcome.kind === "done" ? parseNotePeople(obj(outcome.value).people) : [];
   }
 
-  /** Writes a note to the chat's people; true once Muxscope took it. A refusal shows as other failed requests do. */
+  /** Writes a note to the chat's people; true once Vendetta took it. A refusal shows as other failed requests do. */
   async addNote(this: AppStore, topic: string, text: string, mentions: string[]): Promise<boolean> {
     const outcome = await this.call("notes", "add", { topic, text, mentions });
     if (outcome.kind === "done") return true;

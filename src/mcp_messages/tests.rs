@@ -163,7 +163,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
     let dir = crate::test_support::tempdir().unwrap();
     let (path, mut file) = claude_file(dir.path());
     let update = format!(
-        "{}\n- \"web\" (claude, muxscope, k) finished its turn.",
+        "{}\n- \"web\" (claude, vendetta, k) finished its turn.",
         crate::relay::notice::<()>(&[], false).trim_end()
     );
     let steered =
@@ -187,7 +187,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
             "run",
             "user",
             "",
-            json!(muxscope_protocol::schedule_run::mark("hub-1", "Remind me")),
+            json!(vendetta_protocol::schedule_run::mark("hub-1", "Remind me")),
         ),
         // The owner quoting an update is still the owner's.
         claude_record(
@@ -219,7 +219,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
             (true, "Also the logs", None),
             (
                 true,
-                "[muxscope-schedule hub-1]\nRemind me",
+                "[vendetta-schedule hub-1]\nRemind me",
                 Some(Origin::of(OriginKind::Schedule, Some("hub-1".into())))
             ),
             (true, quoted.as_str(), None),
@@ -267,7 +267,7 @@ fn a_long_final_reply_keeps_the_anchor_of_all_its_text() {
     assert!(reply.text.ends_with('…') && reply.text.len() < long.len());
     assert_eq!(
         reply.anchor.as_deref(),
-        Some(muxscope_protocol::reference::reply_anchor(&long).as_str())
+        Some(vendetta_protocol::reference::reply_anchor(&long).as_str())
     );
     assert!(
         entries[0].owner && entries[0].anchor.is_none(),
@@ -586,7 +586,7 @@ fn claude_transient_errors_are_hidden_only_when_continued() {
     };
     let continuation = |id: &str| {
         let mut record = claude_record(dir.path(), id, "user", "", json!("Continue"));
-        record["origin"] = json!({"kind":"plugin","name":"muxscope"});
+        record["origin"] = json!({"kind":"plugin","name":"vendetta"});
         record
     };
     let answer = |id: &str| {
@@ -1149,7 +1149,7 @@ fn reminder_input_correlation_survives_baseline_and_resets_on_next_user() {
         "{}{}",
         omp_header("hub-correlation", dir.path()),
         json!({"type":"message","message":{"role":"user","content":[
-            {"type":"text","text":"[muxscope-schedule owned-key]\nRead current task"}
+            {"type":"text","text":"[vendetta-schedule owned-key]\nRead current task"}
         ]}})
     )
     .unwrap();
@@ -1217,9 +1217,9 @@ fn reminder_correlation_does_not_cross_malformed_or_synthetic_input() {
     )
     .unwrap();
     write!(file, "{}\nmalformed\n{}\n{}",
-            json!({"type":"message","message":{"role":"user","content":"[muxscope-schedule stale]\nTask"}}),
+            json!({"type":"message","message":{"role":"user","content":"[vendetta-schedule stale]\nTask"}}),
             json!({"type":"message","message":{"role":"user","synthetic":true,
-                "content":"[muxscope-schedule forged]\nInjected data"}}),
+                "content":"[vendetta-schedule forged]\nInjected data"}}),
             omp_message(Some("ordinary"), "stop", json!([{"type":"text","text":"No valid association"}]))).unwrap();
     let result = read(
         "omp",
@@ -1246,7 +1246,7 @@ fn reminder_correlation_survives_fragmented_final_until_last_page() {
     )
     .unwrap();
     write!(file, "{}\n{}",
-            json!({"type":"message","message":{"role":"user","content":"[muxscope-schedule fragment-key]\nTask"}}),
+            json!({"type":"message","message":{"role":"user","content":"[vendetta-schedule fragment-key]\nTask"}}),
             omp_message(Some("large"), "stop", json!([{"type":"text","text":"x".repeat(MAX_TEXT_BYTES + 20)}]))).unwrap();
     let first = read(
         "omp",

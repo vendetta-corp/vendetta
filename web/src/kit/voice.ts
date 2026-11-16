@@ -1,5 +1,5 @@
 // Voice notes: how long one may be, what to say as it nears that, and the
-// owner's notes this browser keeps until Muxscope accepts them.
+// owner's notes this browser keeps until Vendetta accepts them.
 
 import { KIT } from "./constants";
 
@@ -21,11 +21,11 @@ export function timeLeft(elapsed: number, limit: number): number | undefined {
   return left <= TIME_LEFT_FROM ? Math.max(0, Math.ceil(left)) : undefined;
 }
 
-/** An owner's voice note kept on this device until Muxscope accepts it or the owner discards it. */
+/** An owner's voice note kept on this device until Vendetta accepts it or the owner discards it. */
 export interface KeptVoice {
   /** The send's client ID. */
   clientId: string;
-  /** Its message, once Muxscope has it. */
+  /** Its message, once Vendetta has it. */
   message?: string;
   /** Its attachments' blob IDs: `local-…` until the server names them. */
   blobs: string[];

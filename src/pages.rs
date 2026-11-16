@@ -1,11 +1,11 @@
-//! `muxscope page`: what agents run on the pages they write for the app.
+//! `vendetta page`: what agents run on the pages they write for the app.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
-    /// Report what would keep a page from working in the Muxscope app, one
+    /// Report what would keep a page from working in the Vendetta app, one
     /// fixable problem a line; with none, print its web link.
     Check {
         /// The page: an .html file in the pages folder.
@@ -28,7 +28,7 @@ pub(crate) fn command(command: Command) -> Result<()> {
                     println!("{}: {problem}", file.display());
                 }
                 bail!(
-                    "{} problem{} to fix; run muxscope page check again after fixing",
+                    "{} problem{} to fix; run vendetta page check again after fixing",
                     problems.len(),
                     if problems.len() == 1 { "" } else { "s" }
                 );
@@ -104,7 +104,7 @@ fn check(file: &Path, folder: &Path) -> Result<Vec<String>> {
             words(&lower, call),
             &format!(
                 "calls {what}, but the app blocks the network; reach the agent with \
-                 muxscope.send(text) and keep data with muxscope.state."
+                 vendetta.send(text) and keep data with vendetta.state."
             ),
         );
     }
@@ -112,8 +112,8 @@ fn check(file: &Path, folder: &Path) -> Result<Vec<String>> {
         report(
             words(&text, storage),
             &format!(
-                "uses {storage}, which the app does not keep; use await muxscope.state.load() \
-                 and muxscope.state.save(value) instead."
+                "uses {storage}, which the app does not keep; use await vendetta.state.load() \
+                 and vendetta.state.save(value) instead."
             ),
         );
     }
@@ -237,7 +237,7 @@ fn external(lower: &str) -> Vec<usize> {
 
 /// Where agents write pages.
 pub(crate) fn folder() -> PathBuf {
-    muxscope_protocol::state_directory().join("pages")
+    vendetta_protocol::state_directory().join("pages")
 }
 
 /// The app endpoint's address in use, as the worker knows it.
@@ -277,7 +277,7 @@ impl Page {
 
     /// The page's web link for `public_url`, else its `file://` URL and why.
     fn link(&self, public_url: Option<&str>) -> (String, Option<&'static str>) {
-        match public_url.and_then(|url| muxscope_protocol::page_link(url, &self.name)) {
+        match public_url.and_then(|url| vendetta_protocol::page_link(url, &self.name)) {
             Some(link) => (link, None),
             None => (
                 format!("file://{}", self.path.display()).replace(' ', "%20"),
@@ -297,7 +297,7 @@ mod tests {
 
     /// The starter template the pages skill gives agents.
     fn template() -> String {
-        let skill = include_str!("../integrations/skills/muxscope-pages/SKILL.md");
+        let skill = include_str!("../integrations/skills/vendetta-pages/SKILL.md");
         let start = skill.find("## Starter").unwrap();
         let html = &skill[start..];
         let html = &html[html.find("```html\n").unwrap() + 8..];

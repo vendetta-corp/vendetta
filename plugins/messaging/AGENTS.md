@@ -4,7 +4,7 @@ Rules for `plugins/messaging` (Telegram, Discord, routing, checkpoints, voice no
 
 ## Files
 
-- `plugins/messaging`: the `muxscope-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command. `src/router.rs` holds the router's state and loop; each owner input goes through `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent with its guards, guarded submission), and areas of the router sit in their own `#[path]` files beside it: `targets.rs` (discovery, the Master, the exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress and draining replies), `status.rs` (status cards and the dashboard), `voice.rs` (voice notes and marked sends), `topics.rs` (adopting, renaming, archiving, history), and `reset.rs` (/new, /delete, /stop, and confirmed deletions).
+- `plugins/messaging`: the `vendetta-messaging` plugin: platform-neutral routing/checkpoints, the Telegram and Discord adapters, and the offline `recovery` command. `src/router.rs` holds the router's state and loop; each owner input goes through `src/input.rs`'s stages in order (callbacks, slash commands, target conversation, exact agent with its guards, guarded submission), and areas of the router sit in their own `#[path]` files beside it: `targets.rs` (discovery, the Master, the exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress and draining replies), `status.rs` (status cards and the dashboard), `voice.rs` (voice notes and marked sends), `topics.rs` (adopting, renaming, archiving, history), and `reset.rs` (/new, /delete, /stop, and confirmed deletions).
 
 ## Behavior to preserve
 
@@ -48,7 +48,7 @@ Refusals for an open question show its card; state changes sync at once.
 ### Deletion and stop
 
 Agent/topic deletion is authorized by an owner-confirmed /delete in its bound
-topic, Muxscope deletion confirmed locally with the affected conversations and
+topic, Vendetta deletion confirmed locally with the affected conversations and
 Telegram topics listed, or `delete_agent`: an app's confirmed Delete or a
 manager's of its own member, never a kept agent or one working, asking, or
 awaiting approval; one SIGTERM once idle, confirmed exit, then that same path.

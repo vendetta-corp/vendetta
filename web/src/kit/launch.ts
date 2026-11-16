@@ -138,7 +138,7 @@ export function rankProjects<P extends ProjectSession>(projects: readonly P[], q
 
 /**
  * The projects a new agent can start in: the server's, then the person's own
- * container projects it does not list yet, as a fresh Muxscope has none of
+ * container projects it does not list yet, as a fresh Vendetta has none of
  * the first until an agent starts in one. One being made is not ready to.
  */
 export function launchProjects(
@@ -154,7 +154,7 @@ export function launchProjects(
   // A create job that is done made it, though the list a moment behind still says absent.
   const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.instance && j.target === name)?.state === "done";
   const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== masterProject);
-  // Projects others share with this person, agents or not, while their Muxscope is linked:
+  // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.
   const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");
   return [...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
@@ -168,7 +168,7 @@ export const launchKey = (p: LaunchProject) => p.group ?? p.name;
 
 /**
  * Where a new or resumed agent starts, for saying so: in a container project's
- * machine; in the project, for a person who uses Muxscope only through its apps;
+ * machine; in the project, for a person who uses Vendetta only through its apps;
  * or, for the admin's own projects, in the project's Agents window on the computer.
  */
 export type LaunchPlace = "machine" | "app" | "terminal";

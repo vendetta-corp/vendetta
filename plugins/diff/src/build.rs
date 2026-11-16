@@ -635,7 +635,7 @@ impl Plugin {
             }
             Err(error) => {
                 eprintln!(
-                    "muxscope-diff: reading {}: {error:#}",
+                    "vendetta-diff: reading {}: {error:#}",
                     change.repo.top.display()
                 );
                 None

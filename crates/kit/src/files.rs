@@ -1,10 +1,10 @@
-//! A project's `muxscope.toml` as both apps word it (docs/project-file.md):
+//! A project's `vendetta.toml` as both apps word it (docs/project-file.md):
 //! its state and what it needs from the owner, its agents, schedules, and
 //! what waits for approval, and cron timings in words. As the iOS kit did it.
-use muxscope_app_wire::{
+use serde::Serialize;
+use vendetta_app_wire::{
     DeclaredAgent, DeclaredState, FileSchedule, PendingItem, ProjectFile, ProjectFileState,
 };
-use serde::Serialize;
 
 pub fn file_state_label(state: ProjectFileState) -> &'static str {
     match state {
@@ -50,7 +50,7 @@ pub fn changed(message: &str) -> bool {
     message.starts_with("changed")
 }
 
-pub const CHANGED_MESSAGE: &str = "muxscope.toml changed since it was shown. Look at it again.";
+pub const CHANGED_MESSAGE: &str = "vendetta.toml changed since it was shown. Look at it again.";
 
 pub fn agent_title(agent: &DeclaredAgent) -> &str {
     agent
@@ -176,11 +176,11 @@ impl Need {
     pub fn spoken(self) -> &'static str {
         match self {
             Need::Trust => {
-                "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then"
+                "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then"
             }
-            Need::Invalid => "Its muxscope.toml does not check; nothing changed from it",
+            Need::Invalid => "Its vendetta.toml does not check; nothing changed from it",
             Need::Approval => {
-                "Its muxscope.toml added agents or schedules that wait for your approval"
+                "Its vendetta.toml added agents or schedules that wait for your approval"
             }
         }
     }
@@ -299,7 +299,7 @@ pub fn trust_summary(file: &ProjectFile) -> Vec<String> {
     agents.chain(schedules).collect()
 }
 
-pub const TRUST_NOTE: &str = "Trusting a folder lets its muxscope.toml start agents and run schedules on this machine. The file is edited in its repository, not here.";
+pub const TRUST_NOTE: &str = "Trusting a folder lets its vendetta.toml start agents and run schedules on this machine. The file is edited in its repository, not here.";
 
 const WEEKDAYS: [&str; 7] = [
     "Sundays",

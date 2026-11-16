@@ -96,7 +96,7 @@ export function ManagersDialog({ topic, onClose }: { topic: string; onClose: () 
         {others.map(row)}
         {!others.length && <p className="muted">{query.trim() ? "No agent matches." : "No other agent can manage it."}</p>}
       </div>
-      <p className="muted small">It shows beneath each of its managers, and each hears what it does. Muxscope tells the managers added and removed.</p>
+      <p className="muted small">It shows beneath each of its managers, and each hears what it does. Vendetta tells the managers added and removed.</p>
     </Dialog>
   );
 }

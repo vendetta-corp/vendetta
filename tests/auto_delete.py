@@ -20,9 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import teams  # noqa: E402
 
-os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
+os.environ.pop('VENDETTA_SESSION_PROFILE', None)
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 DAY = 24 * 60 * 60 * 1000
 HOUR = 60 * 60 * 1000
@@ -30,7 +30,7 @@ wait_for = teams.wait_for
 
 
 def key(kind, *values):
-    return 'muxscope:' + kind + ':v1' + ''.join(f'/{len(value.encode())}:{value}' for value in values)
+    return 'vendetta:' + kind + ':v1' + ''.join(f'/{len(value.encode())}:{value}' for value in values)
 
 
 def private(path, value):
@@ -41,11 +41,11 @@ def private(path, value):
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-autodelete-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-autodelete-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         history = hooks / 'history'
         history.mkdir(parents=True)
         hooks.chmod(0o700)

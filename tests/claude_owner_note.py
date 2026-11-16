@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Claude Code with the installed Mod lists the muxscope skill and carries its note.
+"""Claude Code with the installed Mod lists the vendetta skill and carries its note.
 
-Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR where `muxscope
+Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR where `vendetta
 install-claude` writes the Mod, and a synthetic loopback model that records
 the request for one typed prompt in the owned pane.
 """
@@ -16,11 +16,11 @@ import time
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC OWNER NOTE PROMPT'
 REPLY = 'SYNTHETIC OWNER NOTE REPLY'
-NOTE = 'Read the `muxscope` skill'
+NOTE = 'Read the `vendetta` skill'
 requests = []
 
 
@@ -34,7 +34,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-owner-note-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-owner-note-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     try:
@@ -52,7 +52,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
 
@@ -72,9 +72,9 @@ def main():
         request = next(item for item in reversed(requests) if PROMPT in json.dumps(item.get('messages')))
         system = json.dumps(request.get('system'))
         assert system.count(NOTE) == 1, f'The Mod\'s note is not in the system prompt once: {system[-600:]}'
-        listing = [line for line in json.dumps(request['messages']).split('\\n') if line.startswith('- muxscope:')]
-        assert listing, 'Claude does not list the muxscope skill'
-        print('PASS Claude lists the muxscope skill and its system prompt points at it once')
+        listing = [line for line in json.dumps(request['messages']).split('\\n') if line.startswith('- vendetta:')]
+        assert listing, 'Claude does not list the vendetta skill'
+        print('PASS Claude lists the vendetta skill and its system prompt points at it once')
     finally:
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()

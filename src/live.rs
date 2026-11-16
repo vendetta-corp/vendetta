@@ -1,15 +1,15 @@
 //! Live Activities agents and plugins publish: one per caller (an agent's
 //! conversation, a plugin, or the root chat for anything else), content from
-//! `muxscope_kit::live`, kept in the worker's memory only. Each change
+//! `vendetta_kit::live`, kept in the worker's memory only. Each change
 //! publishes a `live` event and `live` lists them; messaging shows them on
 //! the owner's iPhone. An activity ends when its caller ends it, when its
 //! agent is no longer listed, or after Apple's 8 hours.
 
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_kit::live::{self as kit, Content, Counter, Progress, Status, Timer, Tone, Update};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use vendetta_kit::live::{self as kit, Content, Counter, Progress, Status, Timer, Tone, Update};
 
 /// Activities showing at once, across every caller.
 pub(crate) const MAX_ACTIVE: usize = 4;
@@ -197,7 +197,7 @@ impl Live {
     }
 }
 
-// The command line: `muxscope live start|update|end`.
+// The command line: `vendetta live start|update|end`.
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -383,9 +383,9 @@ pub(crate) fn request(command: Command, now_ms: i64) -> Result<(&'static str, Va
 pub(crate) fn command(command: Command) -> Result<()> {
     let ending = matches!(command, Command::End { .. });
     let (method, params) = request(command, chrono::Utc::now().timestamp_millis())?;
-    let socket = muxscope_protocol::socket_path()?;
-    let reply = muxscope_protocol::Client::connect(&socket, "live")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")?
+    let socket = vendetta_protocol::socket_path()?;
+    let reply = vendetta_protocol::Client::connect(&socket, "live")
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")?
         .call(method, params)?;
     let chat = if reply["conversation_key"].is_string() {
         "this agent's"

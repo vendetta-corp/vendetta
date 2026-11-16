@@ -99,15 +99,15 @@ export function routePath(route: Route): string {
   }
 }
 
-/** Routes an app link names: `muxscope://<route>` as iOS takes them, the voice links, and items. */
+/** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
 const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "claude-login", "connections", "items", "overview", "voice", "shortcuts"]);
 
-/** This client's own address for a `muxscope://` link to one of its screens; nothing for any other link. */
+/** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
-  // A plugin's page: `muxscope://page/PLUGIN/PAGE`.
+  // A plugin's page: `vendetta://page/PLUGIN/PAGE`.
   const page = pageLink(href);
   if (page) return `#/${routePath({ kind: "plugin", ...page })}`;
-  const match = /^muxscope:\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(href.trim());
+  const match = /^vendetta:\/\/([^/?#]+)(\/[^?#]*)?$/i.exec(href.trim());
   if (!match || !LINK_ROUTES.has(match[1].toLowerCase())) return undefined;
   return `#/${match[1].toLowerCase()}${match[2] ?? ""}`;
 }
@@ -239,7 +239,7 @@ function currentPath(): NetworkPath {
   return { online: typeof navigator === "undefined" || navigator.onLine !== false, via: connection?.type ?? "" };
 }
 
-/** A send whose connection dropped before Muxscope confirmed it: shown failed, to send again by hand. */
+/** A send whose connection dropped before Vendetta confirmed it: shown failed, to send again by hand. */
 export const UNCONFIRMED = "Not confirmed";
 
 type Listener = () => void;
@@ -300,9 +300,9 @@ export class AppStore {
   historyLoading = false;
   /** Every project colour the server keeps, as `project_colors` last said. */
   projectColors?: Wire.ProjectColor[];
-  /** Every project's muxscope.toml, as the server last listed or pushed them. */
+  /** Every project's vendetta.toml, as the server last listed or pushed them. */
   projectFiles?: ProjectFile[];
-  /** Project file actions waiting on Muxscope, by `folder` or `folder agent:id`. */
+  /** Project file actions waiting on Vendetta, by `folder` or `folder agent:id`. */
   fileBusy: ReadonlySet<string> = new Set();
   colorsRead?: Promise<void>;
   colorsStale = false;
@@ -312,24 +312,24 @@ export class AppStore {
   resuming: ReadonlyMap<string, Resuming> = new Map();
   /** Agents started here whose chats have not appeared yet. */
   launches: Launch[] = [];
-  /** Chats being made ephemeral or no longer, until Muxscope answers. */
+  /** Chats being made ephemeral or no longer, until Vendetta answers. */
   ephemeraling: ReadonlySet<string> = new Set();
   /** The agents chosen on the chat list while selecting, in the order chosen; none while not selecting. */
   selection?: readonly string[];
-  /** Chats whose new names Muxscope has not confirmed yet. */
+  /** Chats whose new names Vendetta has not confirmed yet. */
   renaming: ReadonlySet<string> = new Set();
-  /** Chats whose agents are being stopped, until Muxscope answers. */
+  /** Chats whose agents are being stopped, until Vendetta answers. */
   stopping: ReadonlySet<string> = new Set();
-  /** Chats whose agents' turns are being interrupted, until Muxscope answers. */
+  /** Chats whose agents' turns are being interrupted, until Vendetta answers. */
   interrupting: ReadonlySet<string> = new Set();
   /**
    * Chats whose turn this device interrupted, with the newest message then: the
    * server adds nothing for an interrupt, so the chat marks it here until a newer message.
    */
   interrupted: ReadonlyMap<string, string> = new Map();
-  /** Chats whose agents are being muted or unmuted, until Muxscope answers. */
+  /** Chats whose agents are being muted or unmuted, until Vendetta answers. */
   muting: ReadonlySet<string> = new Set();
-  /** Chats, or history entries without one by conversation key, being kept or no longer, until Muxscope answers. */
+  /** Chats, or history entries without one by conversation key, being kept or no longer, until Vendetta answers. */
   keeping: ReadonlySet<string> = new Set();
   /** Chats and history entries being deleted, by chat or, without one, by conversation key. */
   deleting: ReadonlySet<string> = new Set();
@@ -361,9 +361,9 @@ export class AppStore {
   readonly marks: MarkStore = new MarkStore(this);
   /** The owner's videos and large files uploading before the message that names them. */
   readonly videoUploads = new VideoUploads({ send: (frame) => this.sendFrame(frame), online: () => this.isOnline });
-  /** How much of each message's uploads Muxscope holds, 0 to 1, by client ID, while they upload. */
+  /** How much of each message's uploads Vendetta holds, 0 to 1, by client ID, while they upload. */
   uploading: ReadonlyMap<string, number> = new Map();
-  /** How much of a new agent's uploads Muxscope holds, 0 to 1, while they upload. */
+  /** How much of a new agent's uploads Vendetta holds, 0 to 1, while they upload. */
   creatingUpload?: number;
   /** Videos' subtitle tracks and the caption chosen over each. */
   readonly subtitles = new Subtitles(async (id, fresh) => {
@@ -431,7 +431,7 @@ export class AppStore {
   /** The Claude login's status, as Settings last read it. */
   claudeLogin?: ClaudeLogin;
   claudeLoginError?: string;
-  /** Sharing and people requests waiting on Muxscope, by a key naming what they act on. */
+  /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
   uiBusy: ReadonlySet<string> = new Set();
@@ -454,11 +454,11 @@ export class AppStore {
   private session?: Session;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private requests = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout>; part?: (part: NarrationPart) => void }>();
-  /** Pages' sends waiting for Muxscope to take them, by client ID. */
+  /** Pages' sends waiting for Vendetta to take them, by client ID. */
   private pageSends = new Map<string, { resolve: (o: RequestOutcome) => void; timer: ReturnType<typeof setTimeout> }>();
   private blobWaiters = new Map<string, ((url: string | undefined) => void)[]>();
   private localUploads = new Map<string, Outgoing[]>();
-  /** The owner's voice notes kept in this browser until Muxscope accepts them, the newest 20 within 7 days. */
+  /** The owner's voice notes kept in this browser until Vendetta accepts them, the newest 20 within 7 days. */
   private kept: KeptVoice[] = [];
   /** Kept notes are read from storage; until then nothing is written over them. */
   private keptReady = false;
@@ -480,7 +480,7 @@ export class AppStore {
   sharesEvents = 0;
   /** Shares this person is leaving, whose going is theirs and needs no toast. */
   leaving = new Set<string>();
-  /** Share ends this app said, for 15 s, so Muxscope's own toast for one is dropped. */
+  /** Share ends this app said, for 15 s, so Vendetta's own toast for one is dropped. */
   ended: { by: string; at: number }[] = [];
   /** When the projects' colours were last read. */
   colorsAt = 0;
@@ -509,7 +509,7 @@ export class AppStore {
     void this.blobs.prune();
     persistence.load().then((saved) => {
       if (saved && this.state.epoch === "") {
-        // A send the page ended before Muxscope answered is no longer on its way:
+        // A send the page ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         this.state = chat.failUnconfirmed(saved)[0];
       }
@@ -587,7 +587,7 @@ export class AppStore {
     void this.openReferenced(reference);
   }
 
-  /** A `muxscope://conversation/…` link a message holds: the chat its `refs` give, else the one history names. */
+  /** A `vendetta://conversation/…` link a message holds: the chat its `refs` give, else the one history names. */
   openReference(link: string, refs?: Ref[]) {
     const reference = parseReference(link);
     if (reference) void this.openReferenced(reference, refTopic(refs, link));
@@ -658,13 +658,13 @@ export class AppStore {
       }
       if (!loaded) await new Promise((r) => setTimeout(r, 500));
     }
-    if (!loaded) return this.showToast("Couldn’t reach Muxscope to open that conversation", true);
+    if (!loaded) return this.showToast("Couldn’t reach Vendetta to open that conversation", true);
     this.history = loaded;
     this.historyError = undefined;
     this.changed();
     const entry = await match(loaded);
     if (entry) open(entry);
-    else this.showToast("That conversation is no longer in Muxscope’s history", true);
+    else this.showToast("That conversation is no longer in Vendetta’s history", true);
   }
 
   /** `#/voice` talks to Master from wherever you are; `#/voice/<topic>` opens that chat to talk there. */
@@ -850,8 +850,8 @@ export class AppStore {
     this.link = state;
     if (state.kind !== "online") {
       // Sends the old connection carried will hear nothing more: each waits as
-      // failed for the owner, cleared if Muxscope had it after all.
-      // An upload under way resumes from what Muxscope holds once a connection is back.
+      // failed for the owner, cleared if Vendetta had it after all.
+      // An upload under way resumes from what Vendetta holds once a connection is back.
       const [failed, unconfirmed] = chat.failUnconfirmed(this.state, [...this.uploading.keys()]);
       if (unconfirmed.length) {
         this.state = failed;
@@ -860,9 +860,9 @@ export class AppStore {
       }
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
-      for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied." });
-      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Muxscope replied; check the chat before sending again." });
-      // Uploads resume from what Muxscope holds once a connection is back.
+      for (const id of [...this.requests.keys()]) this.settle(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied." });
+      for (const id of [...this.pageSends.keys()]) this.settlePageSend(id, { kind: "uncertain", message: "The connection dropped before Vendetta replied; check the chat before sending again." });
+      // Uploads resume from what Vendetta holds once a connection is back.
       this.videoUploads.dropped();
     }
     if (state.kind === "online") {
@@ -912,7 +912,7 @@ export class AppStore {
     const what = frame?.type ? `a ${String(frame.type)} update` : "an update";
     const now = Date.now();
     if (now - this.startedOver < 60_000) {
-      this.showToast(`Couldn’t read ${what} from Muxscope: ${error instanceof Error ? error.message : String(error)}`, true);
+      this.showToast(`Couldn’t read ${what} from Vendetta: ${error instanceof Error ? error.message : String(error)}`, true);
       return;
     }
     this.startedOver = now;
@@ -927,7 +927,7 @@ export class AppStore {
 
   /** Drops the state held, here and in storage, and has the server send everything again. */
   private startOver(error: unknown) {
-    console.warn("Muxscope: starting over from the server's state", error);
+    console.warn("Vendetta: starting over from the server's state", error);
     void persistence.clear();
     this.state = chat.emptyState();
     this.changed();
@@ -967,11 +967,11 @@ export class AppStore {
         const ids = ((message.blobs as { id: string }[] | undefined) ?? []).map((b) => b.id);
         ids.forEach((id, index) => {
           if (!uploads[index]) return;
-          // An uploaded one streams from Muxscope like an agent's media.
+          // An uploaded one streams from Vendetta like an agent's media.
           if (!uploaded(uploads[index])) this.blobs.store(id, uploads[index].data, !!note);
           this.blobs.remove(`local-${client}-${index}`);
         });
-        // Muxscope has the message: its uploads are no longer needed.
+        // Vendetta has the message: its uploads are no longer needed.
         for (const a of uploads) if (a.upload) this.videoUploads.cancel(a.upload);
         this.localUploads.delete(client);
       }
@@ -1009,7 +1009,7 @@ export class AppStore {
         case "toast":
           // A share's end this app already said is not said twice.
           if (repeatsEnded(effect.text, this.endedRecently())) break;
-          // Muxscope may say it before its shares list arrives: held a moment, so this app's own goes alone.
+          // Vendetta may say it before its shares list arrives: held a moment, so this app's own goes alone.
           if (/ stopped sharing /.test(effect.text)) {
             const text = effect.text;
             setTimeout(() => !repeatsEnded(text, this.endedRecently()) && this.showToast(text), 1500);
@@ -1136,7 +1136,7 @@ export class AppStore {
   send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
-    // Its photo references show as chips while it goes, as Muxscope's copy will.
+    // Its photo references show as chips while it goes, as Vendetta's copy will.
     const clientId = this.stage(photoOutgoing(trimmed, mentions, attachments.length), topic, replyTo, attachments, page);
     (async () => {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
@@ -1196,7 +1196,7 @@ export class AppStore {
   /**
    * Sends a frame the owner wrote, checking a silent link first, and fails it
    * at once when it could not go: offline, it was not sent; a failed write may
-   * have reached Muxscope, so it is unconfirmed. Never sent again on its own.
+   * have reached Vendetta, so it is unconfirmed. Never sent again on its own.
    */
   async sendOwned(frame: Record<string, unknown>, clientId: string): Promise<SendDelivery> {
     const delivery: SendDelivery = (await this.session?.sendChecked(frame)) ?? "notSent";
@@ -1247,7 +1247,7 @@ export class AppStore {
 
   /**
    * Sends what a page asked to, as the owner, from that page. `accepted`
-   * settles once Muxscope took it or refused it; it is never resent.
+   * settles once Vendetta took it or refused it; it is never resent.
    */
   sendFromPage(topic: string | undefined, text: string, page: PageOrigin): { clientId?: string; accepted: Promise<RequestOutcome> } {
     let settle: (outcome: RequestOutcome) => void = () => {};
@@ -1257,7 +1257,7 @@ export class AppStore {
       settle({ kind: "failed", message: "Nothing to send" });
       return { accepted };
     }
-    const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Muxscope did not answer; check the chat before sending again." }), 30_000);
+    const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Vendetta did not answer; check the chat before sending again." }), 30_000);
     // An offline send fails before this is set; its outcome is already in the chat.
     const failed = chat.find(this.state, topic, `local-${clientId}`)?.delivery === "failed";
     this.pageSends.set(clientId, { resolve: settle, timer });
@@ -1267,7 +1267,7 @@ export class AppStore {
 
   /**
    * Sends the owner's marks on a plugin page to its chat, shown there at once
-   * with `shown`. Settles once Muxscope took or refused it; a refused or failed
+   * with `shown`. Settles once Vendetta took or refused it; a refused or failed
    * send leaves the chat, as its drafts stay on the page to send again.
    */
   sendPageMarks(topic: string, text: string, marks: Wire.PageMark[], shown: Wire.PageMarkShown[]): Promise<RequestOutcome> {
@@ -1277,7 +1277,7 @@ export class AppStore {
     this.scheduleSave();
     this.changed();
     const accepted = new Promise<RequestOutcome>((resolve) => {
-      const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Muxscope did not answer; check the chat before sending again." }), 30_000);
+      const timer = setTimeout(() => this.settlePageSend(clientId, { kind: "uncertain", message: "Vendetta did not answer; check the chat before sending again." }), 30_000);
       this.pageSends.set(clientId, { resolve, timer });
     });
     void this.sendOwned({ type: "send", client_id: clientId, topic, ...(trimmed ? { text: trimmed } : {}), page_marks: marks }, clientId);
@@ -1341,7 +1341,7 @@ export class AppStore {
     }
   }
 
-  /** A message's attachments, as this browser kept them, or else as Muxscope still holds them. */
+  /** A message's attachments, as this browser kept them, or else as Vendetta still holds them. */
   private async savedAttachments(message: Message): Promise<Outgoing[] | undefined> {
     const attachments: Outgoing[] = [];
     for (const blob of message.blobs) {
@@ -1350,7 +1350,7 @@ export class AppStore {
       // Read whole, so the copy this browser kept can go once it is sent again.
       if (data) data = new Blob([await data.arrayBuffer()], { type: data.type });
       else if (blob.id.startsWith("m-")) {
-        // What Muxscope keeps as media (a video, an uploaded file) comes from its URL, never through `fetch`.
+        // What Vendetta keeps as media (a video, an uploaded file) comes from its URL, never through `fetch`.
         const grant = await this.media.grant(blob.id);
         data = grant.kind === "url" ? await fetch(grant.url).then((r) => (r.ok ? r.blob() : undefined)).catch(() => undefined) : undefined;
       } else if (!blob.id.startsWith("local-")) {
@@ -1369,7 +1369,7 @@ export class AppStore {
     const current = chat.findLocal(this.state, message.clientId);
     if (current?.delivery !== "failed") return;
     this.state = chat.discard(this.state, message.clientId);
-    // Its uploads are no longer wanted: Muxscope drops what it holds of them.
+    // Its uploads are no longer wanted: Vendetta drops what it holds of them.
     for (const a of this.localUploads.get(message.clientId) ?? []) if (a.upload) this.videoUploads.cancel(a.upload);
     this.localUploads.delete(message.clientId);
     for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
@@ -1379,7 +1379,7 @@ export class AppStore {
     this.changed();
   }
 
-  /** The voice limit Muxscope last said, kept in this browser, which every recording reads at its start. */
+  /** The voice limit Vendetta last said, kept in this browser, which every recording reads at its start. */
   private rememberVoiceLimit() {
     const seconds = this.state.voiceMaxSeconds;
     if (seconds === undefined || seconds === this.voiceLimit) return;
@@ -1400,12 +1400,12 @@ export class AppStore {
     const note = this.kept.find((k) => k.clientId === clientId);
     if (!note) return;
     this.kept = this.kept.filter((k) => k !== note);
-    // Muxscope has it: its audio is a download like any other now, under the bound.
+    // Vendetta has it: its audio is a download like any other now, under the bound.
     for (const id of note.blobs) void this.blobs.unkeep(id);
     this.saveKept();
   }
 
-  /** Releases notes Muxscope accepted, or that have their transcription, as the chat now says. */
+  /** Releases notes Vendetta accepted, or that have their transcription, as the chat now says. */
   private reconcileKept() {
     for (const note of [...this.kept]) {
       if (!note.message) continue;
@@ -1449,7 +1449,7 @@ export class AppStore {
       this.inspectionFailed(request.token, "Offline");
       return;
     }
-    setTimeout(() => this.inspectionFailed(request.token, "No reply from Muxscope"), 15_000);
+    setTimeout(() => this.inspectionFailed(request.token, "No reply from Vendetta"), 15_000);
   }
 
   closeInspection() {
@@ -1781,7 +1781,7 @@ export class AppStore {
 
   private updateBadge() {
     const count = chat.totalUnread(this.state);
-    document.title = count ? `(${count}) Muxscope` : "Muxscope";
+    document.title = count ? `(${count}) Vendetta` : "Vendetta";
     const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     if (count) nav.setAppBadge?.(count).catch(() => {});
     else nav.clearAppBadge?.().catch(() => {});
@@ -1812,7 +1812,7 @@ export class AppStore {
     if (!notifies(message)) return;
     const body = chat.preview(this.state, message);
     const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
-    const n = new Notification(title, { body: body || "New message", tag: `muxscope-${message.topic ?? "root"}` });
+    const n = new Notification(title, { body: body || "New message", tag: `vendetta-${message.topic ?? "root"}` });
     n.onclick = () => {
       window.focus();
       this.show({ kind: "topic", topic: message.topic });
@@ -1828,7 +1828,7 @@ export class AppStore {
     // In the background the server's push shows it.
     if (this.pushEnabled && !this.foreground) return;
     if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
-      const n = new Notification(title, { body: message.text || "Alert", tag: `muxscope-alert-${message.id}`, requireInteraction: sound === "alarm" });
+      const n = new Notification(title, { body: message.text || "Alert", tag: `vendetta-alert-${message.id}`, requireInteraction: sound === "alarm" });
       n.onclick = () => {
         window.focus();
         this.show({ kind: "topic", topic: message.topic });
@@ -2004,7 +2004,7 @@ export class AppStore {
   private requestOnce(fields: Record<string, unknown>, timeout: number, part?: (part: NarrationPart) => void): Promise<RequestOutcome> {
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Muxscope did not reply in time." }), timeout * 1000);
+      const timer = setTimeout(() => this.settle(id, { kind: "uncertain", message: "Vendetta did not reply in time." }), timeout * 1000);
       this.requests.set(id, { resolve, timer, part });
       if (!this.sendFrame({ ...fields, request: id })) this.settle(id, { kind: "failed", message: "Offline. Nothing was sent." });
     });
@@ -2038,7 +2038,7 @@ export class AppStore {
 
   startVoiceMode(topic?: string) {
     // Without transcription nothing said reaches an agent.
-    if (!this.state.transcription) return this.showToast("Voice is off: Muxscope has no transcription set up.", true);
+    if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
     this.voiceMode?.end();
     const mode = new VoiceMode(
       topic,

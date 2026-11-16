@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 #if DEBUG

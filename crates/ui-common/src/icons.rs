@@ -1,7 +1,7 @@
-use muxscope_protocol::{Provider, State};
 use std::{collections::HashSet, process::Command};
+use vendetta_protocol::{Provider, State};
 
-pub use muxscope_protocol::Icons;
+pub use vendetta_protocol::Icons;
 
 /// A colour as red, green, and blue, which each client turns into its own;
 /// shown as `#RRGGBB`.
@@ -50,7 +50,7 @@ pub enum Icon {
     Stopped,
     /// A machine agent whose machine's link is down.
     Unreachable,
-    /// An agent a project's `muxscope.toml` declares.
+    /// An agent a project's `vendetta.toml` declares.
     Declared,
     /// A declared agent the owner paused.
     Paused,

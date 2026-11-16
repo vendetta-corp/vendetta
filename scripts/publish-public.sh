@@ -4,7 +4,7 @@
 #   scripts/publish-public.sh [--dry-run] [--rewrite] [--source REPO] [--ref REF] [--remote URL] [--state DIR]
 #
 # Every run clones REF (main) from REPO (this repository) and rewrites its whole history with
-# git filter-repo and the rules in the state directory (default ~/.local/share/muxscope-publish):
+# git filter-repo and the rules in the state directory (default ~/.local/share/vendetta-publish):
 #   replace.txt   --replace-text rules for file contents
 #   messages.txt  --replace-message rules for commit messages
 #   strip.txt     blob IDs to drop (--strip-blobs-with-ids)
@@ -25,8 +25,8 @@ dry=0
 rewrite=0
 source_repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 ref=main
-remote=https://github.com/gngeorgiev/muxscope.git
-state=${MUXSCOPE_PUBLISH_STATE:-$HOME/.local/share/muxscope-publish}
+remote=https://github.com/vendetta-corp/vendetta.git
+state=${VENDETTA_PUBLISH_STATE:-$HOME/.local/share/vendetta-publish}
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) dry=1 ;;

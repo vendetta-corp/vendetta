@@ -3,10 +3,10 @@
 //! words, and the owner's mark drafts as a `send` carries them. The chooser
 //! draws its diffs with these; the web's `kit/ui.ts` reads the same way.
 use crate::page_marks::{MAX_MARKS, MAX_NOTE, MAX_SPAN};
-use muxscope_app_wire::PageMark;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vendetta_app_wire::PageMark;
 
 /// A line of a `diff_hunk`: its index in the node's `lines`, its op (`' '`,
 /// `'+'`, `'-'`), its text, and its numbers on each side.

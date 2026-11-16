@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MuxscopeTests in isim, one test per process.
+"""VendettaTests in isim, one test per process.
 
 isim's runtime keeps what each AppModel allocates (1-1.5 GB) until its process ends, so the
 whole suite in one process outgrows any sane memory cap. This builds the shimmed app and its
@@ -9,8 +9,8 @@ sequence, and ends with a summary.
 
   isim-tests.py APP_DIR [--skip CLASS ...] [SELECTOR ...]
 
-APP_DIR is a shimmed copy of ios/ (isim_shim.py). A SELECTOR is MuxscopeTests/Class or
-MuxscopeTests/Class/testName; with none, every test in App/Tests runs. --skip leaves a class
+APP_DIR is a shimmed copy of ios/ (isim_shim.py). A SELECTOR is VendettaTests/Class or
+VendettaTests/Class/testName; with none, every test in App/Tests runs. --skip leaves a class
 out. Exits 1 when a test fails, crashes, or runs past ISIM_TEST_TIMEOUT (default 600 s);
 results land in APP_DIR/../isim-results.
 """
@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-BUNDLE = "MuxscopeTests"
+BUNDLE = "VendettaTests"
 ISIM = os.path.expanduser("~/.local/bin/isim")
 BIN = os.path.dirname(os.path.realpath(ISIM))
 RUNTIME = os.path.join(BIN, "isim-runtime")
@@ -54,11 +54,11 @@ def tests_in(folder):
 
 def build(app_dir, env):
     """Builds the app and its test bundle; a selector no test has runs none of them."""
-    cmd = [ISIM, "test", "-project", "Muxscope.xcodeproj", "-scheme", "Muxscope", f"-only-testing:{BUNDLE}/IsimBuildOnly"]
+    cmd = [ISIM, "test", "-project", "Vendetta.xcodeproj", "-scheme", "Vendetta", f"-only-testing:{BUNDLE}/IsimBuildOnly"]
     out = subprocess.run(cmd, cwd=app_dir, env=env, capture_output=True, text=True, errors="replace")
     lines = [l for l in out.stdout.splitlines() + out.stderr.splitlines() if not l.startswith("Fontconfig")]
     errors = [l for l in lines if " error:" in l or "command failed" in l]
-    host = os.path.join(app_dir, "build", "Muxscope.app")
+    host = os.path.join(app_dir, "build", "Vendetta.app")
     bundle = os.path.join(host, "PlugIns", f"{BUNDLE}.xctest")
     if errors or not os.path.isdir(bundle):
         sys.stdout.write("\n".join(errors[:40] or lines[-40:]) + "\n")
@@ -82,7 +82,7 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
         "ISIM_XCTEST_SKIP": "",
         "ISIM_XCTEST_JUNIT": os.path.join(results, f"{name}.junit.xml"),
     })
-    exe = os.path.join(host, "Muxscope")
+    exe = os.path.join(host, "Vendetta")
     cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={CAP}", RUNTIME, "--root", SDK, exe]
     log = os.path.join(results, f"{name}.log")
     start = time.monotonic()

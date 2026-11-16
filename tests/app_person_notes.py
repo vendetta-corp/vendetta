@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Notes between people in a shared chat, through the real messaging plugin.
 
-After cargo build --release --locked -p muxscope-messaging:
+After cargo build --release --locked -p vendetta-messaging:
     python3 tests/app_person_notes.py
-Runs the real muxscope-messaging plugin as a stand-in worker's supervised plugin
+Runs the real vendetta-messaging plugin as a stand-in worker's supervised plugin
 (tests/app_machine.py's), the worker this person's (Ana's), its one machine agent
 shared with Bob, and a push service on loopback that a WebCrypto browser key
 subscribes to (tests/web_push.py's). Checks that the app lists the chat's people
@@ -86,9 +86,9 @@ class Worker(StandIn):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
     plugin = parser.parse_args().binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-person-notes-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-person-notes-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -100,9 +100,9 @@ def main():
         config = root / 'config.toml'
         config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://box.example.invalid:{port}/v1"\n')
-        env['MUXSCOPE_CONFIG'] = str(config)
+        env['VENDETTA_CONFIG'] = str(config)
         worker = Worker(root / 'control.sock')
-        env['MUXSCOPE_CONTROL_SOCKET'] = str(worker.path)
+        env['VENDETTA_CONTROL_SOCKET'] = str(worker.path)
         service = PushService()
         log = (root / 'plugin.log').open('w')
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,

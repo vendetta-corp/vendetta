@@ -189,10 +189,10 @@ impl InputBlockReason {
                 "A pending question must be answered through its native dialog."
             }
             Self::NativeInspection => "The native question state could not be safely inspected.",
-            Self::NoTerminal => "This agent has no terminal that Muxscope can type into.",
+            Self::NoTerminal => "This agent has no terminal that Vendetta can type into.",
             Self::NotRunning => "The agent isn't working on a turn.",
             Self::Stopped => {
-                "Escape was pressed in this agent's terminal. Claude takes prompts from Muxscope again once something is typed there."
+                "Escape was pressed in this agent's terminal. Claude takes prompts from Vendetta again once something is typed there."
             }
         }
     }

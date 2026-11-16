@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import WebKit
 
@@ -338,9 +338,9 @@ private struct PanelDelivery: View {
 
 /// Renders a page offline: every network load is blocked and nothing is
 /// stored in the browser, so a page is only what the agent wrote. Its script
-/// gets `muxscope.send(text)` and `muxscope.state.load()`/`save(value)`,
-/// answered through the `muxscope` message handler; the older
-/// `webkit.messageHandlers.muxscope.postMessage({reply})` sends too. A
+/// gets `vendetta.send(text)` and `vendetta.state.load()`/`save(value)`,
+/// answered through the `vendetta` message handler; the older
+/// `webkit.messageHandlers.vendetta.postMessage({reply})` sends too. A
 /// script in its own world, out of the page's reach, reports the owner's taps
 /// and key presses, without which a page cannot send.
 struct PageWebView: UIViewRepresentable {
@@ -351,8 +351,8 @@ struct PageWebView: UIViewRepresentable {
     /// A message the page sent, by client ID, as it shows in the chat.
     var onSent: ((String) -> Void)? = nil
 
-    static let world = WKContentWorld.world(name: "muxscope")
-    static let gestureHandler = "muxscopeGesture"
+    static let world = WKContentWorld.world(name: "vendetta")
+    static let gestureHandler = "vendettaGesture"
 
     func makeCoordinator() -> Coordinator { Coordinator(bridge: PageBridge(model: nil, topic: topic, page: page)) }
 
@@ -363,7 +363,7 @@ struct PageWebView: UIViewRepresentable {
         content.addUserScript(WKUserScript(source: Self.api, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(
             WKUserScript(source: Self.gestures, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
-        content.add(context.coordinator, name: "muxscope")
+        content.add(context.coordinator, name: "vendetta")
         content.add(context.coordinator, contentWorld: Self.world, name: Self.gestureHandler)
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.isOpaque = false
@@ -376,7 +376,7 @@ struct PageWebView: UIViewRepresentable {
         coordinator.bridge.onSent = onSent
         coordinator.bridge.documentTitle = { [weak view] in view?.title }
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "muxscope-offline", encodedContentRuleList: Self.offline
+            forIdentifier: "vendetta-offline", encodedContentRuleList: Self.offline
         ) { list, _ in
             if let list { configuration.userContentController.add(list) }
             view.loadHTMLString(html, baseURL: nil)
@@ -400,12 +400,12 @@ struct PageWebView: UIViewRepresentable {
     /// Blocks every load that leaves the page.
     static let offline = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
 
-    /// The page's `muxscope` API, in the page's own world. Each call waits
+    /// The page's `vendetta` API, in the page's own world. Each call waits
     /// for the answer that names its ID.
     static let api = """
         (() => {
-          if (window.muxscope) return;
-          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.muxscope;
+          if (window.vendetta) return;
+          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vendetta;
           if (!handler) return;
           const pending = new Map();
           let next = 0;
@@ -413,19 +413,19 @@ struct PageWebView: UIViewRepresentable {
             const id = String(++next);
             pending.set(id, { resolve, reject });
             try {
-              handler.postMessage(Object.assign({ muxscope: kind, id }, fields));
+              handler.postMessage(Object.assign({ vendetta: kind, id }, fields));
             } catch (error) {
               pending.delete(id);
               reject(error);
             }
           });
-          Object.defineProperty(window, '__muxscopeSettle', {
+          Object.defineProperty(window, '__vendettaSettle', {
             value(answer) {
               const waiting = pending.get(answer.id);
               if (!waiting) return;
               pending.delete(answer.id);
               if (answer.ok) waiting.resolve(answer.value);
-              else waiting.reject(new Error(answer.message || 'Muxscope refused it'));
+              else waiting.reject(new Error(answer.message || 'Vendetta refused it'));
             },
           });
           const state = Object.freeze({
@@ -433,11 +433,11 @@ struct PageWebView: UIViewRepresentable {
             save(value) {
               let text;
               try { text = JSON.stringify(value); } catch (error) { return Promise.reject(error); }
-              if (text === undefined) return Promise.reject(new TypeError('muxscope.state.save takes a JSON value'));
+              if (text === undefined) return Promise.reject(new TypeError('vendetta.state.save takes a JSON value'));
               return call('save', { value: text });
             },
           });
-          Object.defineProperty(window, 'muxscope', {
+          Object.defineProperty(window, 'vendetta', {
             value: Object.freeze({ send: (text) => call('send', { text: String(text) }), state }),
             enumerable: true,
           });
@@ -456,7 +456,7 @@ struct PageWebView: UIViewRepresentable {
             const now = Date.now();
             if (now - last < 200) return;
             last = now;
-            window.webkit.messageHandlers.muxscopeGesture.postMessage(1);
+            window.webkit.messageHandlers.vendettaGesture.postMessage(1);
           };
           for (const type of ['pointerup', 'click', 'keydown'])
             window.addEventListener(type, report, { capture: true, passive: true });
@@ -484,7 +484,7 @@ struct PageWebView: UIViewRepresentable {
             Task { @MainActor [weak self] in
                 guard let self, let answer = await self.bridge.receive(body) else { return }
                 self.webView?.evaluateJavaScript(
-                    "window.__muxscopeSettle && window.__muxscopeSettle(\(answer.json.serialized()))", completionHandler: nil)
+                    "window.__vendettaSettle && window.__vendettaSettle(\(answer.json.serialized()))", completionHandler: nil)
             }
         }
 

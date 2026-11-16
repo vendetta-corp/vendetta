@@ -1,4 +1,4 @@
-"""People for tests: added by the real `muxscope instance add` under the test's
+"""People for tests: added by the real `vendetta instance add` under the test's
 own account, with only `systemctl` and `tailscale` stood in
 (tests/stand_in_instances.py).
 
@@ -52,20 +52,20 @@ class People:
             link = bin_dir / program
             if not link.exists():
                 link.symlink_to(HERE / 'stand_in_instances.py')
-        env['MUXSCOPE_INSTANCE_ROOT'] = str(self.base / 'root')
-        env['MUXSCOPE_INSTANCE_BIN'] = str(bin_dir)
+        env['VENDETTA_INSTANCE_ROOT'] = str(self.base / 'root')
+        env['VENDETTA_INSTANCE_BIN'] = str(bin_dir)
         self.env = env
         text = self.config.read_text() if self.config.exists() else ''
         if '[people]' not in text:
             self.config.write_text(text + '\n[people]\nmaster = false\n')
-        self.state = Path(env['XDG_STATE_HOME']) / 'muxscope'
+        self.state = Path(env['XDG_STATE_HOME']) / 'vendetta'
         self.runtime = Path(env['XDG_RUNTIME_DIR'])
 
     def root(self, name):
         return self.state / 'people' / name
 
     def config_of(self, name):
-        return self.root(name) / 'config/muxscope/config.toml'
+        return self.root(name) / 'config/vendetta/config.toml'
 
     def app_port(self, name):
         """The port `instance add` gave their app endpoint."""
@@ -74,17 +74,17 @@ class People:
         return int(listen.rsplit(':', 1)[1])
 
     def links(self):
-        return self.runtime / 'muxscope/links'
+        return self.runtime / 'vendetta/links'
 
     def env_of(self, name):
-        """The environment `muxscope person NAME` gives their worker: what a
+        """The environment `vendetta person NAME` gives their worker: what a
         client of their control socket uses."""
         root = self.root(name)
         env = dict(self.env, XDG_STATE_HOME=str(root / 'state'),
                    XDG_CONFIG_HOME=str(root / 'config'),
-                   XDG_RUNTIME_DIR=str(self.runtime / 'muxscope/people' / name))
-        env.pop('MUXSCOPE_CONTROL_SOCKET', None)
-        env.pop('MUXSCOPE_CONFIG', None)
+                   XDG_RUNTIME_DIR=str(self.runtime / 'vendetta/people' / name))
+        env.pop('VENDETTA_CONTROL_SOCKET', None)
+        env.pop('VENDETTA_CONFIG', None)
         return env
 
     def instance(self, *args, check=True, timeout=1200):
@@ -111,7 +111,7 @@ class People:
         return self.env_of(name)
 
     def restart(self, name):
-        units = [f'muxscope-person-{kind}@{name}.service' for kind in ('schedule', 'notify')]
+        units = [f'vendetta-person-{kind}@{name}.service' for kind in ('schedule', 'notify')]
         subprocess.run([str(self.base / 'bin/systemctl'), '--user', 'restart', *units],
                        env=self.env, check=True, timeout=120)
         self.wait_running(name)
@@ -127,7 +127,7 @@ class People:
             time.sleep(0.1)
 
     def log(self, name):
-        path = self.base / 'units' / f'muxscope-person-notify@{name}.service.log'
+        path = self.base / 'units' / f'vendetta-person-notify@{name}.service.log'
         return path.read_text(errors='replace') if path.exists() else ''
 
     def remove(self, name):
@@ -135,7 +135,7 @@ class People:
 
     def stop(self):
         """Every person's workers the stand-in started."""
-        os.environ['MUXSCOPE_INSTANCE_ROOT'] = self.env['MUXSCOPE_INSTANCE_ROOT']
+        os.environ['VENDETTA_INSTANCE_ROOT'] = self.env['VENDETTA_INSTANCE_ROOT']
         os.environ['XDG_CONFIG_HOME'] = self.env['XDG_CONFIG_HOME']
         stand_in = importlib.import_module('stand_in_instances')
         stand_in = importlib.reload(stand_in)

@@ -293,14 +293,14 @@ function changes(): Change[] {
     {
       id: "c7f3a",
       title: "Reconnect the app link with backoff",
-      project: "muxscope",
+      project: "vendetta",
       branch: "link-backoff",
       base: "main",
       behind: 12,
       topic: "t1",
       state: "open",
       updated: now - 12 * minute,
-      remote: "https://forge.example/acme/muxscope",
+      remote: "https://forge.example/acme/vendetta",
       pr: 412,
       revisions: [
         {
@@ -396,7 +396,7 @@ function changes(): Change[] {
         },
       ],
       work: {
-        path: "/home/owner/projects/muxscope-wt/link-backoff",
+        path: "/home/owner/projects/vendetta-wt/link-backoff",
         read: now - 3 * minute,
         files: [
           { path: LINK, status: "modified", tree: "staged", hunks: [WORK_LINK] },
@@ -433,14 +433,14 @@ function changes(): Change[] {
     {
       id: "c91be",
       title: "Keep the HUD card on screen after a resize",
-      project: "muxscope",
+      project: "vendetta",
       branch: "hud-resize",
       base: "main",
       behind: 0,
       topic: "t2",
       state: "open",
       updated: now - 55 * minute,
-      remote: "https://forge.example/acme/muxscope",
+      remote: "https://forge.example/acme/vendetta",
       revisions: [
         {
           n: 1,
@@ -470,7 +470,7 @@ function changes(): Change[] {
         },
       ],
       threads: [],
-      work: { path: "/home/owner/projects/muxscope-wt/hud-resize", read: now - 2 * minute, files: [], threads: [] },
+      work: { path: "/home/owner/projects/vendetta-wt/hud-resize", read: now - 2 * minute, files: [], threads: [] },
     },
     {
       id: "c4d20",

@@ -143,7 +143,7 @@ mod tests {
     #[test]
     #[ignore]
     fn hung_child() {
-        if std::env::var_os("MUXSCOPE_WATCHDOG_CHILD").is_none() {
+        if std::env::var_os("VENDETTA_WATCHDOG_CHILD").is_none() {
             return;
         }
         let beating = Heartbeat::new("beating", Duration::from_secs(60));
@@ -164,7 +164,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ])
-            .env("MUXSCOPE_WATCHDOG_CHILD", "1")
+            .env("VENDETTA_WATCHDOG_CHILD", "1")
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(HUNG));

@@ -2,9 +2,9 @@
 //! provider preselected, each provider's suggested models and efforts, what a
 //! manager's agents run with, and whether agents start in a terminal window of
 //! their own. The chooser keeps the last it read.
-use muxscope_app_wire::LaunchOptions;
-use muxscope_protocol::{Provider, rpc::launch::Choice};
 use std::sync::RwLock;
+use vendetta_app_wire::LaunchOptions;
+use vendetta_protocol::{Provider, rpc::launch::Choice};
 
 #[derive(Clone)]
 struct Options {
@@ -22,7 +22,7 @@ pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
     let terminal = value["terminal"] == true;
     let host = value["host"]
         .as_str()
-        .unwrap_or(muxscope_host::TMUX)
+        .unwrap_or(vendetta_host::TMUX)
         .to_owned();
     let launch: LaunchOptions = serde_json::from_value(value)?;
     set(&launch, terminal, host);
@@ -94,7 +94,7 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
             default_provider: Provider::Claude,
             providers: Vec::new(),
             terminal: false,
-            host: muxscope_host::TMUX.to_owned(),
+            host: vendetta_host::TMUX.to_owned(),
         }),
     }
 }
@@ -152,7 +152,7 @@ pub(crate) fn terminal() -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use muxscope_app_wire::{LaunchChoice, LaunchOptions, LaunchProvider};
+    use vendetta_app_wire::{LaunchChoice, LaunchOptions, LaunchProvider};
 
     /// The worker's options under its default config, for unit tests.
     pub(crate) fn defaults() {
@@ -185,7 +185,7 @@ pub(crate) mod tests {
                 ],
             },
             false,
-            muxscope_host::TMUX.to_owned(),
+            vendetta_host::TMUX.to_owned(),
         );
     }
 }

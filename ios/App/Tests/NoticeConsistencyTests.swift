@@ -1,7 +1,7 @@
-import MuxscopeKit
+import VendettaKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The home screen's bar counts what the Overview and the status Live Activity
 /// count, and a read or an answer removes the notifications it makes stale.

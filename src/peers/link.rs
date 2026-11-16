@@ -5,7 +5,6 @@
 
 use super::{Peers, identity::Person};
 use anyhow::{Result, bail};
-use muxscope_protocol::{Client, Event, Topic, peer_key};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -13,6 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Event, Topic, peer_key};
 
 /// Each listing refresh's calls take at most this long.
 const REFRESH_CALL: Duration = Duration::from_secs(10);
@@ -166,7 +166,7 @@ impl Link {
     }
 
     /// Connects again at once, cutting short a backoff, as when this
-    /// person's Muxscope has just been set up.
+    /// person's Vendetta has just been set up.
     pub fn retry_now(&self) {
         *self.retry.0.lock().unwrap() = true;
         self.retry.1.notify_all();
@@ -230,7 +230,7 @@ impl Link {
         let directory = peers.directory();
         self.connect(&directory.me.name).map_err(|_| {
             anyhow::anyhow!(
-                "peer_unreachable: {}'s Muxscope cannot be reached",
+                "peer_unreachable: {}'s Vendetta cannot be reached",
                 self.person.lock().unwrap().display_name
             )
         })
@@ -246,7 +246,7 @@ impl Link {
         self.connect(&directory.me.name).map_err(|state| {
             let _ = state;
             anyhow::anyhow!(
-                "peer_unreachable: {}'s Muxscope cannot be reached",
+                "peer_unreachable: {}'s Vendetta cannot be reached",
                 self.person.lock().unwrap().display_name,
             )
         })
@@ -261,7 +261,7 @@ impl OkOrRefused for Result<&Value, &anyhow::Error> {
     fn is_ok_or_refused(&self) -> bool {
         match self {
             Ok(_) => true,
-            Err(error) => !muxscope_protocol::uncertain(error),
+            Err(error) => !vendetta_protocol::uncertain(error),
         }
     }
 }
@@ -272,7 +272,7 @@ pub fn supervise(peers: Arc<Peers>) {
     let spawned = thread::Builder::new()
         .name("peer-links".into())
         .spawn(move || {
-            let heartbeat = muxscope_protocol::Heartbeat::new("Peer links", WATCH);
+            let heartbeat = vendetta_protocol::Heartbeat::new("Peer links", WATCH);
             let mut running: HashMap<String, thread::JoinHandle<()>> = HashMap::new();
             let mut reloaded = Instant::now();
             loop {
@@ -306,7 +306,7 @@ pub fn supervise(peers: Arc<Peers>) {
 
 /// One link's life, until its person leaves the directory.
 fn run(peers: &Arc<Peers>, link: &Arc<Link>) {
-    let heartbeat = muxscope_protocol::Heartbeat::new(format!("Peer link {}", link.name()), WATCH);
+    let heartbeat = vendetta_protocol::Heartbeat::new(format!("Peer link {}", link.name()), WATCH);
     let mut backoff = Duration::from_secs(1);
     loop {
         heartbeat.beat();
@@ -359,11 +359,11 @@ fn linked(
     peers: &Arc<Peers>,
     link: &Arc<Link>,
     client: &Client,
-    heartbeat: &muxscope_protocol::Heartbeat,
+    heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<()> {
     client.call_timeout(
         "subscribe",
-        serde_json::to_value(muxscope_protocol::Subscribe {
+        serde_json::to_value(vendetta_protocol::Subscribe {
             topics: vec![
                 Topic::Agents,
                 Topic::History,

@@ -1,4 +1,4 @@
-//! Shared vocabulary between the Muxscope core and its plugins.
+//! Shared vocabulary between the Vendetta core and its plugins.
 
 pub mod agent;
 mod client;
@@ -35,13 +35,13 @@ pub use agent::{
     AgentInfo, Declared, Machine, MachineState, Placement, ShareGiven, Shared, SharedState, State,
 };
 
-/// Marks a provider process Muxscope itself runs for a utility task, such as
+/// Marks a provider process Vendetta itself runs for a utility task, such as
 /// rewriting a reply for listening. Agent discovery skips such processes and
 /// their children.
-pub const INTERNAL_ENV: &str = "MUXSCOPE_INTERNAL";
-/// What the admin's proxy tells a target's `muxscope mcp-bridge` when a shared
+pub const INTERNAL_ENV: &str = "VENDETTA_INTERNAL";
+/// What the admin's proxy tells a target's `vendetta mcp-bridge` when a shared
 /// server would not start: `params: {server}`, never the cause.
-pub const MCP_START_FAILED: &str = "notifications/muxscope/start_failed";
+pub const MCP_START_FAILED: &str = "notifications/vendetta/start_failed";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;

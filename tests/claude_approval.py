@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The owner answers a real Claude Code permission dialog from Muxscope.
+"""The owner answers a real Claude Code permission dialog from Vendetta.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. The main loop asks to run a shell command, which
@@ -10,7 +10,7 @@ for the app's server, reads the dialog and answers it:
 - Approved, the call ends unrun and the model, told so, makes it again, which runs
   once without another dialog.
 
-A client the worker does not supervise, as an agent's `muxscope agent`, is refused.
+A client the worker does not supervise, as an agent's `vendetta agent`, is refused.
 """
 import json
 import os
@@ -25,7 +25,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 DECLINE_PROMPT = 'SYNTHETIC DECLINE PROMPT'
 APPROVE_PROMPT = 'SYNTHETIC APPROVE PROMPT'
@@ -44,7 +44,7 @@ import json, os, pathlib, socket, sys, threading, time
 directory = pathlib.Path(sys.argv[1])
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX)
-control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 reader = control.makefile("rb")
 sequence = 0
 def call(method, params=None):
@@ -83,7 +83,7 @@ def reply(text, request):
         answer = 'Synthetic approval fixture'
     elif 'toolu_owned_again' in text:
         answer = APPROVED_DONE
-    elif 'toolu_owned_approve' in text and 'approved this call from Muxscope' in text:
+    elif 'toolu_owned_approve' in text and 'approved this call from Vendetta' in text:
         # As told: the same call again, unchanged.
         tool = ('toolu_owned_again', 'Bash', APPROVE_CALL)
     elif 'toolu_owned_approve' in text:
@@ -101,7 +101,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-approval-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-approval-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -124,7 +124,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(worker_config),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(worker_config),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -159,7 +159,7 @@ def main():
             (approver / 'response.json').unlink()
             return response
 
-        agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         assert rpc.call('send_message', {'id': agent['id'], 'text': DECLINE_PROMPT}).get('submitted') is True
         wait(lambda: DIALOG in screen(), lambda: f'No permission dialog:\n{screen()}', timeout=60)
         agent = wait(lambda: state('approval'), lambda: f'The dialog did not read as an approval: {claude()}')
@@ -178,7 +178,7 @@ def main():
         wait(lambda: DECLINED_DONE in screen(), lambda: f'The declined turn did not end:\n{screen()}', timeout=60)
         assert DIALOG not in screen()
         assert not (project / 'owned-declined.txt').exists(), 'A declined call ran'
-        print('PASS a declined dialog closes from Muxscope and its call never runs; an unsupervised answer is refused')
+        print('PASS a declined dialog closes from Vendetta and its call never runs; an unsupervised answer is refused')
 
         agent = wait(lambda: state('idle'), lambda: f'The session did not read idle: {claude()}\n{screen()}')
         assert rpc.call('send_message', {'id': agent['id'], 'text': APPROVE_PROMPT}).get('submitted') is True
@@ -190,7 +190,7 @@ def main():
         runs = (project / 'owned-runs.txt').read_text().splitlines()
         assert (project / 'owned-approved.txt').exists() and runs == ['run'], runs
         assert DIALOG not in screen()
-        print('PASS an approved dialog closes from Muxscope; the same call, made again, runs once with no dialog')
+        print('PASS an approved dialog closes from Vendetta; the same call, made again, runs once with no dialog')
     finally:
         if rpc is not None:
             rpc.close()

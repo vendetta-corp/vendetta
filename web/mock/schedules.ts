@@ -69,7 +69,7 @@ export function handleSchedule(ws: any, frame: J) {
                 { id: args.id, occurrence: "webhook:deploy:run-7", status: "submitted", started_ms: now - 40 * 3_600_000, finished_ms: now - 40 * 3_600_000 + 2000, receipt: { action: "prompted", tmux_session: find()!.schedule.tmux_session } },
               ]
             : []),
-          { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: schedules.find((r) => r.schedule.id === args.id)?.schedule.tmux_session ?? "muxscope" }, topic: "t4" },
+          { id: args.id, occurrence: "minute:1", status: "succeeded", started_ms: now - 30 * 3_600_000, finished_ms: now - 30 * 3_600_000 + 4000, receipt: { tmux_session: schedules.find((r) => r.schedule.id === args.id)?.schedule.tmux_session ?? "vendetta" }, topic: "t4" },
           { id: args.id, occurrence: "manual-1", status: "failed", started_ms: now - 6 * 3_600_000, finished_ms: now - 6 * 3_600_000 + 2000, error: "The project session is gone" },
         ],
       });
@@ -79,7 +79,7 @@ export function handleSchedule(ws: any, frame: J) {
       const previous = find();
       if (frame.action === "create" && previous) return refuse("Schedule ID already exists");
       if (frame.action === "update" && !previous) return refuse("Schedule ID not found");
-      if (previous?.schedule.source) return refuse("read_only: its project's muxscope.toml declares it; edit the file");
+      if (previous?.schedule.source) return refuse("read_only: its project's vendetta.toml declares it; edit the file");
       if (String(args.id ?? "").startsWith("file-")) return refuse("Schedule IDs starting with file- are the project files'");
       const record = scheduleFrom(args, previous);
       if (typeof record === "string") return refuse(record);
@@ -102,7 +102,7 @@ export function handleSchedule(ws: any, frame: J) {
       return setTimeout(() => ok({ status: "submitted" }), 1500);
     }
     case "delete":
-      if (find()?.schedule.source) return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "read_only: its project's muxscope.toml declares it; edit the file" }));
+      if (find()?.schedule.source) return out(ws, JSON.stringify({ type: "schedule_result", request: frame.request, action: frame.action, ok: false, uncertain: false, message: "read_only: its project's vendetta.toml declares it; edit the file" }));
       setSchedules(schedules.filter((s) => s.schedule.id !== args.id));
       return ok();
     case "start":

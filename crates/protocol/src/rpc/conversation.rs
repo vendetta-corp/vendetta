@@ -23,7 +23,7 @@ pub struct Origin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
     /// What to call the sender: the sending agent's title, the schedule's ID,
-    /// what Muxscope sent ("Team update"), or a person's display name.
+    /// what Vendetta sent ("Team update"), or a person's display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// For a `person`: what of theirs sent it, as their worker says; shown,
@@ -57,9 +57,9 @@ pub enum ViaKind {
 pub enum OriginKind {
     /// The chooser, a supervised plugin for an owner message, an owner shell.
     Owner,
-    /// Another agent's `muxscope agent send`.
+    /// Another agent's `vendetta agent send`.
     Agent,
-    /// Muxscope itself: a manager's brief, team changes, the relay's updates.
+    /// Vendetta itself: a manager's brief, team changes, the relay's updates.
     Worker,
     Schedule,
     Dictation,

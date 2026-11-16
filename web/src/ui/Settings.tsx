@@ -20,7 +20,7 @@ export function Pairing() {
   const error = useApp((s) => s.pairingError);
   const link = useApp((s) => s.link);
   const here = sameOriginServer(location);
-  // Served from a Muxscope endpoint, the page is its own server: only the code is asked.
+  // Served from a Vendetta endpoint, the page is its own server: only the code is asked.
   const servedHere = location.protocol === "https:" || location.protocol === "http:";
   const [server, setServer] = useState("");
   const [code, setCode] = useState("");
@@ -31,7 +31,7 @@ export function Pairing() {
   }, [error]);
   const pair = (target: PairingLink | undefined) => {
     if (!target) {
-      store.pairingError = "That isn’t a Muxscope pairing code.";
+      store.pairingError = "That isn’t a Vendetta pairing code.";
       store.changed();
       return;
     }
@@ -39,7 +39,7 @@ export function Pairing() {
     store.pair(target.url, target.code, deviceName());
   };
   useEffect(() => {
-    // A pairing link opened in the browser (?pair=muxscope://pair?…) pairs at once, as on iOS.
+    // A pairing link opened in the browser (?pair=vendetta://pair?…) pairs at once, as on iOS.
     // The address drops it first, so a second render or a reload never spends the code again.
     const params = new URLSearchParams(location.search);
     const fromUrl = params.get("pair");
@@ -58,14 +58,14 @@ export function Pairing() {
       <div className="pairing__card">
         <h1>
           <Logo size={20} />
-          muxscope
+          vendetta
         </h1>
-        <h2 className="pairing__title">Pair with Muxscope</h2>
-        <p className="pairing__lead muted">Ask whoever set up Muxscope for you for a pairing link or code.</p>
-        {/* The command is for whoever runs Muxscope themselves, not the person they pair. */}
+        <h2 className="pairing__title">Pair with Vendetta</h2>
+        <p className="pairing__lead muted">Ask whoever set up Vendetta for you for a pairing link or code.</p>
+        {/* The command is for whoever runs Vendetta themselves, not the person they pair. */}
         <details className="pairing__self small muted">
           <summary>Set it up yourself</summary>
-          On the computer Muxscope runs on, run <code>muxscope messaging app pair</code> and paste the link it prints.
+          On the computer Vendetta runs on, run <code>vendetta messaging app pair</code> and paste the link it prints.
         </details>
         <form
           className="form"
@@ -81,7 +81,7 @@ export function Pairing() {
           {otherServer ? (
             <label className="field">
               <span className="field__label">Server</span>
-              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="Server, e.g. muxscope.tailnet.ts.net" spellCheck={false} autoComplete="url" inputMode="url" />
+              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="Server, e.g. vendetta.tailnet.ts.net" spellCheck={false} autoComplete="url" inputMode="url" />
             </label>
           ) : (
             <Button size="sm" variant="ghost" className="pairing__other" onClick={() => setOtherServer(true)}>
@@ -97,7 +97,7 @@ export function Pairing() {
             {error}
           </p>
         )}
-        <p className="muted small">The token is kept in this browser only. Revoke it on the server with <code>muxscope messaging app revoke</code>.</p>
+        <p className="muted small">The token is kept in this browser only. Revoke it on the server with <code>vendetta messaging app revoke</code>.</p>
       </div>
     </main>
   );
@@ -409,7 +409,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
               <Unlink size={18} aria-hidden />
               <div className="setting__text">
                 <strong>Unpair</strong>
-                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>muxscope messaging app revoke</code>.</span>
+                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>vendetta messaging app revoke</code>.</span>
               </div>
               <Button
                 variant="danger"

@@ -4,15 +4,15 @@
       "approval": {
         "tool": "Bash",
         "title": "List all call/request sites and topics",
-        "code": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
+        "code": "cd ~/projects/vendetta-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
         "reason": "This command could not be checked for dangerous rm operations: the shell may read it differently than it was parsed. This requires explicit approval."
       },
       "card": {
         "kind": "terminal",
         "tool": "Bash",
         "title": "List all call/request sites and topics",
-        "code": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
-        "code_folded": "cd ~/projects/muxscope-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |",
+        "code": "cd ~/projects/vendetta-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |\n  sort |\n  uniq -c",
+        "code_folded": "cd ~/projects/vendetta-wt/tui-split &&\nF=(src/ui.rs src/ui/*.rs)\nF=(${F:#*tests.rs})\nrg -U -o --no-filename 'call\\(\"[a-z_]+\"' \"${F[@]}\" |",
         "path": null,
         "diff": [],
         "diff_folded": 0,

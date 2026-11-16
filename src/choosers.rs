@@ -31,7 +31,7 @@ static SHOWN: Mutex<BTreeMap<u64, Record>> = Mutex::new(BTreeMap::new());
 pub(crate) fn show(connection: u64, pid: u32, client: Option<String>) -> Result<()> {
     let start = process_start(pid);
     ensure!(!start.is_empty(), "The chooser's process is gone");
-    let tty = muxscope_protocol::process::descriptor(pid, 0)
+    let tty = vendetta_protocol::process::descriptor(pid, 0)
         .filter(|tty| tty.starts_with("/dev/"))
         .context("A chooser shows on a terminal; this process has none")?;
     SHOWN.lock().unwrap().insert(
@@ -82,7 +82,7 @@ fn still_on_tty(record: &Record, tty: &str) -> bool {
     !record.start.is_empty()
         && process_start(record.pid) == record.start
         && record.tty == Path::new(tty)
-        && muxscope_protocol::process::descriptor(record.pid, 0)
+        && vendetta_protocol::process::descriptor(record.pid, 0)
             .is_some_and(|current| current == record.tty)
 }
 
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn a_chooser_must_still_run_on_its_terminal() {
-        let Some(tty) = muxscope_protocol::process::descriptor(std::process::id(), 0) else {
+        let Some(tty) = vendetta_protocol::process::descriptor(std::process::id(), 0) else {
             return;
         };
         let mut record = current_record(tty.clone());

@@ -17,7 +17,7 @@ export default defineConfig({
     colorScheme: "dark",
     permissions: ["microphone", "clipboard-read", "clipboard-write"],
     // The suite covers everything, so its pages start in Advanced; e2e/simple.spec.ts starts fresh, in Simple.
-    storageState: { cookies: [], origins: [{ origin: `http://localhost:${web}`, localStorage: [{ name: "muxscope.simple", value: "false" }] }] },
+    storageState: { cookies: [], origins: [{ origin: `http://localhost:${web}`, localStorage: [{ name: "vendetta.simple", value: "false" }] }] },
   },
   projects: [
     {
@@ -36,6 +36,6 @@ export default defineConfig({
   ],
   webServer: [
     { command: `bun mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },
-    { command: `bunx vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { MUXSCOPE_APP: `ws://127.0.0.1:${mock}` } },
+    { command: `bunx vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { VENDETTA_APP: `ws://127.0.0.1:${mock}` } },
   ],
 });

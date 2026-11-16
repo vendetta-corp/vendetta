@@ -1,7 +1,7 @@
 //! The rows an owned panel shows, and the renderer that runs inside it.
 use anyhow::Result;
-use muxscope_protocol::{AgentInfo, Provider, State};
-use muxscope_ui_common::{
+use vendetta_protocol::{AgentInfo, Provider, State};
+use vendetta_ui_common::{
     icons::{Icon, IconSet, Icons},
     process::process_start,
     rank::{Ranked, ranked},
@@ -124,7 +124,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
-        let (provider, muxscope_ui_common::icons::Rgb(red, green, blue)) =
+        let (provider, vendetta_ui_common::icons::Rgb(red, green, blue)) =
             icons.provider(row.provider);
         let provider_color = Color::Rgb(red, green, blue);
         let color = match row.state {
@@ -213,7 +213,7 @@ pub fn view(path: &Path, parent: u32, parent_start: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::Placement;
+    use vendetta_protocol::Placement;
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {

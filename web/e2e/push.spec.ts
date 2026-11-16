@@ -37,7 +37,7 @@ async function open(page: Page, context: BrowserContext, route: string) {
   await context.grantPermissions(["notifications"]);
   await context.addInitScript(standInPushService);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
@@ -90,7 +90,7 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
     }
     return [];
   });
-  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "muxscope-t1", data: { topic: "t1", message: "101" } }]);
+  expect(shown).toEqual([{ title: "Build", body: "Done.", tag: "vendetta-t1", data: { topic: "t1", message: "101" } }]);
 
   await worker.evaluate(async () => {
     const sw = self as unknown as ServiceWorkerGlobalScope;

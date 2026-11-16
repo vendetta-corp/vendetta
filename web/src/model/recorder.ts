@@ -20,7 +20,7 @@ class Tap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("muxscope-tap", Tap);
+registerProcessor("vendetta-tap", Tap);
 `;
 
 /** Compressed formats in the order a recording tries them, with the file name each is sent as. */
@@ -37,7 +37,7 @@ export function compressedFormat(supported: (mime: string) => boolean = (mime) =
 
 /**
  * Whether voice notes go compressed where the browser can record it, else WAV.
- * A browser may ask otherwise with `muxscope.voiceFormat` ("compressed" or
+ * A browser may ask otherwise with `vendetta.voiceFormat` ("compressed" or
  * "wav"), as the tests do.
  */
 export const SEND_COMPRESSED = true;
@@ -48,7 +48,7 @@ export function compressesVoice(): boolean {
   return chosen === "compressed" ? true : chosen === "wav" ? false : SEND_COMPRESSED;
 }
 
-/** The longest voice note Muxscope last said it takes, or the default until it has. */
+/** The longest voice note Vendetta last said it takes, or the default until it has. */
 export function voiceMaxSeconds(): number {
   return voiceLimit(readLocal<unknown>("voiceMaxSeconds", undefined));
 }
@@ -207,7 +207,7 @@ export class Recorder {
     // Without a compressed recording, the tap writes the WAV as it goes.
     this.wav = this.media ? undefined : new WavWriter(this.context.sampleRate / WAV_RATE);
     const source = this.context.createMediaStreamSource(this.stream);
-    this.node = new AudioWorkletNode(this.context, "muxscope-tap");
+    this.node = new AudioWorkletNode(this.context, "vendetta-tap");
     this.node.port.onmessage = (event: MessageEvent<Float32Array>) => {
       const chunk = event.data;
       this.wav?.push(chunk);

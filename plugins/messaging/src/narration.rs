@@ -1,9 +1,8 @@
 //! Reading agent replies aloud for the app with the speech service's voice
-//! (`muxscope-speech`, through the worker; for a person without one, the
+//! (`vendetta-speech`, through the worker; for a person without one, the
 //! admin's), piece by piece, so playback starts after the first sentences,
 //! after `[plugins.messaging.narration.rewrite]` rewrote them for listening.
 use anyhow::{Result, anyhow, bail, ensure};
-use muxscope_protocol::services::SPEECH;
 use serde::Deserialize;
 use std::{
     collections::VecDeque,
@@ -17,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_protocol::services::SPEECH;
 
 /// The most text one request may narrate.
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
@@ -255,7 +255,7 @@ impl Rewrite {
             // An empty private folder: no project files or instructions to pick up.
             .current_dir(&self.directory)
             // Never an agent: discovery skips processes carrying this marker.
-            .env(muxscope_protocol::INTERNAL_ENV, "1")
+            .env(vendetta_protocol::INTERNAL_ENV, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -408,7 +408,7 @@ const PIECE_TIME: Duration = Duration::from_secs(330);
 
 /// A service call through the worker.
 fn speech(
-    client: &muxscope_protocol::Client,
+    client: &vendetta_protocol::Client,
     method: &str,
     args: serde_json::Value,
     timeout: Duration,
@@ -424,7 +424,7 @@ fn speech(
 /// `narrate_piece` `max_chars`, while it offers a voice; none while no speech
 /// plugin runs.
 pub(crate) fn offered(control: &std::path::Path) -> Option<usize> {
-    let client = muxscope_protocol::Client::connect(control, "messaging").ok()?;
+    let client = vendetta_protocol::Client::connect(control, "messaging").ok()?;
     let offer = speech(&client, "offer", serde_json::json!({}), OFFER_TIME).ok();
     client.close();
     let offer = offer.filter(|offer| offer["narration"] == true)?;
@@ -466,7 +466,7 @@ struct ServiceVoice {
 
 impl Voice for ServiceVoice {
     fn start(&self, _stop: &AtomicBool) -> Result<Box<dyn Reading + '_>> {
-        let client = muxscope_protocol::Client::connect(&self.control, "messaging")?;
+        let client = vendetta_protocol::Client::connect(&self.control, "messaging")?;
         let started = speech(&client, "narrate_start", serde_json::json!({}), PIECE_TIME)?;
         let id = started["reading"]
             .as_str()
@@ -477,7 +477,7 @@ impl Voice for ServiceVoice {
 }
 
 struct ServiceReading {
-    client: muxscope_protocol::Client,
+    client: vendetta_protocol::Client,
     id: String,
 }
 
@@ -847,7 +847,7 @@ fn sentence_end(text: &str) -> Option<usize> {
 }
 
 /// What a reply sounds like read aloud, as both apps read it.
-pub(crate) use muxscope_kit::speakable::speakable;
+pub(crate) use vendetta_kit::speakable::speakable;
 
 #[cfg(test)]
 mod tests;

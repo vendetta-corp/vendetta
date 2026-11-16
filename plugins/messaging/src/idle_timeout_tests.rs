@@ -609,7 +609,7 @@ fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, 
             },
             name: "a.mp4".into(),
             sent_from: "/owned/a.mp4".into(),
-            pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+            pinned: format!("kept by Vendetta, not readable in your machine ({VIDEO})"),
             tracks: Vec::new(),
         }],
         pictures: Vec::new(),
@@ -791,7 +791,7 @@ fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() 
         .filter_map(|part| part["text"].as_str().map(str::to_owned))
         .collect();
     assert!(
-        sent.iter().any(|text| text.starts_with("Muxscope restarted while it transcribed")),
+        sent.iter().any(|text| text.starts_with("Vendetta restarted while it transcribed")),
         "{sent:?}"
     );
     assert!(sent.iter().any(|text| text.contains("1 unsent prompt(s)")), "{sent:?}");

@@ -6,7 +6,7 @@ notifications get none of it, nor anything from a muted agent with no manager,
 while an unmuted agent alerts as usual. A reply the manager already read is not
 relayed, and a manager that does not take a notice leaves its events to the
 owner. The manager's turn a notice starts is quiet unless it flags it, and a
-turn the owner starts is not. The CLI prints each agent's and reply's link, and `muxscope open LINK`
+turn the owner starts is not. The CLI prints each agent's and reply's link, and `vendetta open LINK`
 switches an owned tmux client to the agent. Nested: a muted sub-manager's member
 reaches the sub-manager only; the sub-manager's quiet turn reaches nobody, and
 its flagged turn reaches the manager above it. With a short `[teams] remind_after`
@@ -82,21 +82,21 @@ with open(temp / ("input-" + pane), "ab", buffering=0) as log:
         log.write(data)
 '''
 
-NOTICE = 'Muxscope team update'
+NOTICE = 'Vendetta team update'
 
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-relay-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-relay-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         config_home = temp / 'config'
-        (config_home / 'muxscope').mkdir(parents=True)
-        (config_home / 'muxscope/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
+        (config_home / 'vendetta').mkdir(parents=True)
+        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         sessions = temp / 'omp/sessions/work'
         sessions.mkdir(parents=True)
         bin_dir = temp / 'bin'
@@ -151,9 +151,9 @@ def main():
         def link(conversation, text=None):
             chat = hashlib.sha256(conversation.encode()).hexdigest()[:32]
             if text is None:
-                return f'muxscope://conversation/{chat}'
+                return f'vendetta://conversation/{chat}'
             anchor = hashlib.sha256(('agent\n' + text.strip()).encode()).hexdigest()[:16]
-            return f'muxscope://conversation/{chat}/reply/{anchor}'
+            return f'vendetta://conversation/{chat}/reply/{anchor}'
 
         try:
             fixtures = {name: start(name) for name in names}
@@ -226,14 +226,14 @@ def main():
             print('PASS muted members\' events reach their manager in one notice with links, '
                   'never the owner; a muted agent with no manager alerts nobody')
 
-            # The worker says Muxscope sent the brief and the notice, not the owner,
+            # The worker says Vendetta sent the brief and the notice, not the owner,
             # by their text's hash alone.
             prompts = [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['manager']]
             sent = {p['origin'].get('name') for p in prompts if p['origin']['kind'] == 'worker'}
             assert {'Manager brief', 'Team update'} <= sent, prompts
             assert all(len(p['text_hash']) == 64 and 'origin' in p for p in prompts), prompts
             assert 'RELAY_REPLY_ONE' not in json.dumps(prompts), prompts
-            print('PASS the brief and the team update are listed as sent by Muxscope, not the owner')
+            print('PASS the brief and the team update are listed as sent by Vendetta, not the owner')
 
             # A reply the manager read already is not relayed again.
             manager_pid = fixtures['manager'][1]
@@ -297,7 +297,7 @@ def main():
             assert quiet() is False
             wait_for(lambda: alerted('manager'), 'The flagged reply did not alert the owner')
             flagged_at = time.monotonic()
-            print('PASS a quiet turn the manager flags with muxscope agent notify alerts')
+            print('PASS a quiet turn the manager flags with vendetta agent notify alerts')
 
             # Outside a quiet turn, notify changes nothing; an owner's prompt is never quiet.
             (temp / f'run-{manager_pid}').write_text(json.dumps([str(BINARY), 'agent', 'notify']))
@@ -366,7 +366,7 @@ def main():
             assert any(entry['link'] == link(key['leaver']) for entry in history), history
             print('PASS list, team, history, and transcript print each agent\'s and reply\'s link')
 
-            # An owned client, which `muxscope open` switches to the linked agent.
+            # An owned client, which `vendetta open` switches to the linked agent.
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 160, 0, 0))
             viewer = subprocess.Popen([*tmux, 'attach', '-t', 'work:manager'], stdin=slave,
@@ -394,16 +394,16 @@ def main():
             assert opened.returncode == 0, opened
             wait_for(lambda: shown() == fixtures['asker'][0], lambda: f'Not opened: {shown()}')
             for target, error in (
-                ('muxscope://conversation/' + '0' * 32, 'No agent Muxscope knows'),
+                ('vendetta://conversation/' + '0' * 32, 'No agent Vendetta knows'),
                 (link(key['leaver']), 'has exited; resume it'),
-                ('https://example.com/', 'Not a Muxscope link'),
+                ('https://example.com/', 'Not a Vendetta link'),
             ):
                 refused = cli('--socket', socket, '--client', client, 'open', target)
                 assert refused.returncode != 0 and error in refused.stderr, (target, refused)
             assert shown() == fixtures['asker'][0], 'A refused link moved the client'
             viewer.terminate()
             viewer.wait(timeout=10)
-            print('PASS muxscope open switches a client to the linked live agent, and explains '
+            print('PASS vendetta open switches a client to the linked live agent, and explains '
                   'an exited, unknown, or foreign link')
 
             # Nested: sub, a muted member of the manager, manages deep.

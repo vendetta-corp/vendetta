@@ -18,7 +18,7 @@ export interface MediaResult {
 /** What `media` granted: a URL to stream from, or why not. */
 export type MediaGrant =
   | { kind: "url"; url: string; expires: number }
-  /** Removed from Muxscope's store: it never comes back. */
+  /** Removed from Vendetta's store: it never comes back. */
   | { kind: "gone"; message: string }
   | { kind: "refused"; message: string };
 

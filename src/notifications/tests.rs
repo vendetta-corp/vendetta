@@ -28,8 +28,8 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
 
 #[test]
 fn a_machine_sends_a_bounded_number_of_alerts() {
-    let inner = muxscope_protocol::process_key("b", "claude", 7, "9");
-    let machine = muxscope_protocol::machine_key("g", &inner).unwrap();
+    let inner = vendetta_protocol::process_key("b", "claude", 7, "9");
+    let machine = vendetta_protocol::machine_key("g", &inner).unwrap();
     let mut budget = MachineBudget::default();
     let now = Instant::now();
     for _ in 0..MACHINE_ALERTS_PER_MINUTE {
@@ -200,14 +200,14 @@ fn kinds(alerts: Vec<Observed>) -> Vec<(String, u8)> {
 
 #[test]
 fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
-    let boot = muxscope_ui_common::process::boot_id();
+    let boot = vendetta_ui_common::process::boot_id();
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
-    let gone = muxscope_protocol::process_key(boot, "claude", dead, "1");
+    let gone = vendetta_protocol::process_key(boot, "claude", dead, "1");
     let me = std::process::id();
     let alive =
-        muxscope_protocol::process_key(boot, "claude", me, &crate::codex::process_start(me));
+        vendetta_protocol::process_key(boot, "claude", me, &crate::codex::process_start(me));
     let mut transitions = Transitions::default();
     let now = Instant::now();
     transitions.observe(
@@ -383,14 +383,14 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     let notice = hud_notice(
         "claude",
         Activity::Completed,
-        ("✳ Fix the build", "muxscope", "%12"),
+        ("✳ Fix the build", "vendetta", "%12"),
         false,
         "## Done\n\n**Fixed** the `alert` path.\u{202e}\n- one",
     )
     .unwrap();
     assert_eq!(
         notice,
-        serde_json::json!({"agent": "Fix the build", "project": "muxscope",
+        serde_json::json!({"agent": "Fix the build", "project": "vendetta",
                 "pane": "%12", "provider": "Claude Code", "event": "finished",
                 "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
     );
@@ -507,7 +507,7 @@ fn app_links_name_the_conversation_by_hash_alone() {
     );
     assert_eq!(
         chat,
-        chat_link("muxscope:conversation:v1/5:codex/12:019a-session")
+        chat_link("vendetta:conversation:v1/5:codex/12:019a-session")
     );
     event.pid += 1;
     assert_eq!(

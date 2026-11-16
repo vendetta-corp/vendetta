@@ -5,9 +5,9 @@
 use crate::chat::{self, Chat, ChatChange, Effect};
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
-use muxscope_app_wire as wire;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+use vendetta_app_wire as wire;
 
 fn name<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
@@ -130,7 +130,7 @@ pub struct KitMessage {
 /// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
-/// MuxscopeKit's `Pack` reads it.
+/// VendettaKit's `Pack` reads it.
 struct Pack(Vec<u8>);
 
 impl Pack {

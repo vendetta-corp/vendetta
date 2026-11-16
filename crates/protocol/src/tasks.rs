@@ -52,7 +52,7 @@ pub struct Task {
     /// `low`, `normal`, `high`, or `urgent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
-    /// Muxscope project names; none makes the task personal.
+    /// Vendetta project names; none makes the task personal.
     #[serde(default)]
     pub project_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

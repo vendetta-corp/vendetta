@@ -1,5 +1,5 @@
 //! What the admin has to share with people: each capability a person can take
-//! through the admin (`muxscope instance --claude-login`, `--git`,
+//! through the admin (`vendetta instance --claude-login`, `--git`,
 //! `--services`) is available only while the admin's plugins offer it now: the
 //! Claude proxy's report (its login, and whether it serves git), and any
 //! service a plugin shares with people. Elsewhere than the worker, the worker
@@ -69,8 +69,8 @@ fn asked() -> Offered {
     static ASKED: Mutex<Option<Offered>> = Mutex::new(None);
     let mut asked = ASKED.lock().unwrap();
     *asked.get_or_insert_with(|| {
-        let answer = muxscope_protocol::socket_path()
-            .and_then(|socket| muxscope_protocol::Client::connect(&socket, "capabilities"))
+        let answer = vendetta_protocol::socket_path()
+            .and_then(|socket| vendetta_protocol::Client::connect(&socket, "capabilities"))
             .and_then(|client| {
                 client.call_timeout("capabilities", json!({}), Duration::from_secs(5))
             })

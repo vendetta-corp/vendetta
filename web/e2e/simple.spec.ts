@@ -15,7 +15,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();
@@ -39,7 +39,7 @@ for (const size of sizes) {
     test(`home is chats by project, nothing else (${size.name})`, async ({ page }) => {
       await open(page, "#/", ["/sharing?on"]);
       const home = page.locator(".sidebar");
-      await expect(home.getByRole("region", { name: "muxscope", exact: true })).toBeVisible();
+      await expect(home.getByRole("region", { name: "vendetta", exact: true })).toBeVisible();
       for (const gone of ["Chats", "History"]) await expect(home.getByRole("radio", { name: gone })).toHaveCount(0);
       await expect(home.getByRole("radiogroup", { name: "Layout" })).toHaveCount(0);
       await expect(home.getByRole("button", { name: /Overview|Tasks|Schedules|Calendar/ })).toHaveCount(0);
@@ -254,7 +254,7 @@ for (const size of sizes) {
       await press(sheet.getByRole("button", { name: "Remove project" }));
       const remove = page.getByRole("dialog", { name: /Remove garden/ });
       await expect(remove.getByRole("alert").filter({ hasText: "aren't pushed anywhere and will be lost" }).first()).toBeVisible();
-      await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Muxscope made")).toBeVisible();
+      await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Vendetta made")).toBeVisible();
       await shot(page, "remove-lost");
       await press(remove.getByRole("button", { name: "Cancel" }));
     });

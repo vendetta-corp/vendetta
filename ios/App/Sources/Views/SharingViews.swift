@@ -1,10 +1,10 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 // MARK: Marks
 
 /// Another person shares this chat or project: two people and their name,
-/// dimmed while their Muxscope is not reachable.
+/// dimmed while their Vendetta is not reachable.
 struct SharedMark: View {
     var shared: WireSharedFrom?
     /// Without the name, where a row's project header already says it.
@@ -95,7 +95,7 @@ struct ShareSheet: View {
                         if model.people == nil {
                             Text("Loading people…").foregroundStyle(.secondary)
                         } else if people.isEmpty {
-                            Text(shared.isEmpty ? "Nobody else uses Muxscope on this computer." : "Everyone here has it already.")
+                            Text(shared.isEmpty ? "Nobody else uses Vendetta on this computer." : "Everyone here has it already.")
                                 .foregroundStyle(.secondary)
                         } else {
                             Picker("Person", selection: $person) {
@@ -354,7 +354,7 @@ struct MachinePanel: View {
     var instance: String?
     var project: String
     @State private var busy: String?
-    /// For a folder the person brought: whether it goes too; one Muxscope made always does.
+    /// For a folder the person brought: whether it goes too; one Vendetta made always does.
     @State private var deleteFolder = false
     @State private var plan: RemovalPlan?
     @State private var removeJob: String?
@@ -403,7 +403,7 @@ struct MachinePanel: View {
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
                         } else if !machine.image_current && machine.state != .absent {
-                            Label("Its image is older than this Muxscope's. Recreate it to rebuild after the update.", systemImage: "arrow.triangle.2.circlepath")
+                            Label("Its image is older than this Vendetta's. Recreate it to rebuild after the update.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
                         }
@@ -460,7 +460,7 @@ struct MachinePanel: View {
                             }
                         } else {
                             if machine.canFetch { action("Fetch Branches", "arrow.down.circle", "fetch") }
-                            action("Update Muxscope Inside", "arrow.up.circle", "update")
+                            action("Update Vendetta Inside", "arrow.up.circle", "update")
                             Button { confirmRecreate = true } label: { Label("Recreate…", systemImage: "arrow.triangle.2.circlepath") }
                                 .disabled(busy != nil)
                         }
@@ -561,7 +561,7 @@ struct MachinePanel: View {
                     Text(
                         machine?.state == .running
                             ? "It stops first, so its agents end; their conversations stay and resume in the new container."
-                            : "It starts again on Muxscope's current image, keeping its login, conversations, and clone.")
+                            : "It starts again on Vendetta's current image, keeping its login, conversations, and clone.")
                 }
             }
             .sheet(item: $plan) { plan in
@@ -650,7 +650,7 @@ struct MachinePanel: View {
         switch await model.sharing(.removeProjectPlan(instance: instance, name: project, deleteFolder: deleteFolder)) {
         case .done(let value):
             if let plan = RemovalPlan(value) { self.plan = plan } else {
-                model.toast = .init(text: "Muxscope sent a plan this app cannot read", isError: true)
+                model.toast = .init(text: "Vendetta sent a plan this app cannot read", isError: true)
             }
         case .refused(let message, _), .uncertain(let message):
             model.toast = .init(text: message, isError: true)
@@ -834,7 +834,7 @@ struct NewContainerProjectSheet: View {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("\(path) is not a git repository. Muxscope runs git init and commits what is there, once, so the machine can clone it.")
+                Text("\(path) is not a git repository. Vendetta runs git init and commits what is there, once, so the machine can clone it.")
             }
         }
     }
@@ -849,7 +849,7 @@ struct NewContainerProjectSheet: View {
                 }
                 .accessibilityIdentifier("container-instance")
             } footer: {
-                Text("As the admin, you can make one in anyone's Muxscope.")
+                Text("As the admin, you can make one in anyone's Vendetta.")
             }
         }
         if folder == nil && !model.simple {

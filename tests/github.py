@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The GitHub provider end to end, on a stand-in GitHub and owned state only.
 
-An owned worker on an owned tmux server supervises the real `muxscope-github`,
+An owned worker on an owned tmux server supervises the real `vendetta-github`,
 whose config points at a loopback stand-in for github.com, its API, and its
 git (`git http-backend` over owned bare repos behind a Basic check). Checks:
-its Connections page shows it not connected; `muxscope providers connect github`
+its Connections page shows it not connected; `vendetta providers connect github`
 prints the device code and address, and the stand-in's pending, slow-down,
 and approval end in "connected as" the account; the token is kept 0600 in the
 person's state alone; the worker's git plumbing includes the provider's
@@ -33,8 +33,8 @@ import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-PLUGIN = ROOT / 'target/release/muxscope-github'
+BINARY = ROOT / 'target/release/vendetta'
+PLUGIN = ROOT / 'target/release/vendetta-github'
 TOKEN = 'gho_SYNTHETIC' + 'x' * 30
 LOGIN = 'octotest'
 CODE = 'WDJB-MJHT'
@@ -178,7 +178,7 @@ git = "http://127.0.0.1:{port}"
 ''')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
-        env.update(XDG_STATE_HOME=str(stateroot), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config),
+        env.update(XDG_STATE_HOME=str(stateroot), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    GIT_CONFIG_GLOBAL=str(global_config), GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', 'gh',
@@ -225,18 +225,18 @@ git = "http://127.0.0.1:{port}"
             sources = [c for c in control.call('ui_contributions')['contributions'] if c['slot'] == 'new_project']
             assert [(c['plugin'], c['label']) for c in sources] == [('github', 'Copy from GitHub')], sources
             assert state['slowed'], 'slow_down was never sent'
-            stored = stateroot / 'muxscope/github/account.json'
+            stored = stateroot / 'vendetta/github/account.json'
             assert stat.S_IMODE(stored.stat().st_mode) == 0o600, oct(stored.stat().st_mode)
             assert json.loads(stored.read_text())['login'] == LOGIN
             listed = cli('list').stdout
             assert 'GitHub (github)  connected as octotest' in listed, listed
-            print('PASS muxscope providers connect github prints the code, and GitHub\'s approval connects it')
+            print('PASS vendetta providers connect github prints the code, and GitHub\'s approval connects it')
 
-            socket = stateroot / 'muxscope/providers/github/git.sock'
+            socket = stateroot / 'vendetta/providers/github/git.sock'
             wait(socket.exists, 'No git socket for the host', timeout=30)
-            root_include = (stateroot / 'muxscope/providers/gitconfig').read_text()
-            assert str(stateroot / 'muxscope/providers/github/gitconfig') in root_include, root_include
-            assert str(stateroot / 'muxscope/providers/gitconfig') in global_config.read_text(), global_config.read_text()
+            root_include = (stateroot / 'vendetta/providers/gitconfig').read_text()
+            assert str(stateroot / 'vendetta/providers/github/gitconfig') in root_include, root_include
+            assert str(stateroot / 'vendetta/providers/gitconfig') in global_config.read_text(), global_config.read_text()
             assert stat.S_IMODE(socket.stat().st_mode) == 0o600
             git_env = {**quiet, 'GIT_CONFIG_GLOBAL': str(global_config)}
 
@@ -249,11 +249,11 @@ git = "http://127.0.0.1:{port}"
             clone = root / 'clone'
             git('clone', '-q', f'https://github.com/{LOGIN}/app.git', str(clone))
             assert git('-C', str(clone), 'log', '--format=%s').stdout.strip() == 'first'
-            git('-C', str(clone), 'commit', '-q', '--allow-empty', '-m', 'from muxscope')
+            git('-C', str(clone), 'commit', '-q', '--allow-empty', '-m', 'from vendetta')
             git('-C', str(clone), 'push', '-q', 'origin', 'HEAD:main')
             pushed = subprocess.run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'main'], env=quiet,
                                     capture_output=True, text=True).stdout.strip()
-            assert pushed == 'from muxscope', pushed
+            assert pushed == 'from vendetta', pushed
             assert state['seen'] and all(s['ok'] and s['cookie'] is None for s in state['seen']), state['seen']
             print('PASS git clones and pushes github.com through the person\'s own token, by the worker\'s includes')
 

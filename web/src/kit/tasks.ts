@@ -63,7 +63,7 @@ export interface PersonalTask {
   deadline?: HubTime;
   snoozedUntil?: Date;
   nextReminder?: Date;
-  /** The Muxscope projects this task belongs to; none makes it personal. The first is where it groups. */
+  /** The Vendetta projects this task belongs to; none makes it personal. The first is where it groups. */
   projectIds: string[];
 }
 

@@ -1,14 +1,10 @@
-//! The speech service (`muxscope-speech`), through the Muxscope worker, for its
+//! The speech service (`vendetta-speech`), through the Vendetta worker, for its
 //! supervised plugins; for a person, the admin's where theirs has none. Each
 //! recording gets a connection of its own, so a long upload never holds up the
 //! caller's other calls, and a stop closes it, which cancels the call.
 use crate::{Audio, Transcriber, Transcript};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{
-    Client,
-    services::{MAX_DEADLINE, SPEECH},
-};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -19,6 +15,10 @@ use std::{
     },
     thread,
     time::Duration,
+};
+use vendetta_protocol::{
+    Client,
+    services::{MAX_DEADLINE, SPEECH},
 };
 
 /// Longer than any method's deadline, so the worker's answer arrives.
@@ -98,7 +98,7 @@ impl Worker {
         let offered = offer(&client);
         client.close();
         let (_, seconds) = offered?.context(
-            "Speech to text is not configured; set [plugins.speech.transcription] in the Muxscope config",
+            "Speech to text is not configured; set [plugins.speech.transcription] in the Vendetta config",
         )?;
         Ok(*self.max_seconds.get_or_init(|| seconds))
     }
@@ -141,7 +141,7 @@ impl Transcriber for Worker {
                 Ok(result) => {
                     let reply = result.map_err(|error| {
                         match error.to_string().starts_with("service_unknown") {
-                            true => anyhow!("Speech to text is not configured; set [plugins.speech.transcription] in the Muxscope config"),
+                            true => anyhow!("Speech to text is not configured; set [plugins.speech.transcription] in the Vendetta config"),
                             false => error,
                         }
                     })?;

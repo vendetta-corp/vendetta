@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { before, captionText, parseVtt, showing, trackTitle, tracks } from "./vtt";
 
-/** What Muxscope keeps for fixtures/media/tiny.narration.srt. */
+/** What Vendetta keeps for fixtures/media/tiny.narration.srt. */
 const narration = `WEBVTT
 
 1

@@ -1,5 +1,5 @@
 use super::*;
-use muxscope_kit::live::Summary;
+use vendetta_kit::live::Summary;
 
 const NOW: i64 = 1_800_000_000_000;
 const TOKEN: &str = "abababababababababababababababababababababababababababababababab";
@@ -200,7 +200,7 @@ fn payloads_follow_apples_live_activity_format() {
     let aps = &value["aps"];
     assert_eq!(aps["event"], "start");
     assert_eq!(aps["timestamp"], NOW / 1000);
-    assert_eq!(aps["attributes-type"], "MuxscopeActivity");
+    assert_eq!(aps["attributes-type"], "VendettaActivity");
     assert_eq!(
         aps["attributes"],
         json!({"kind": "status", "key": format!("status@{NOW}")})

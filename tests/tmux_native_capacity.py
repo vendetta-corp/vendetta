@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Isolated native placement capacity/failure atomicity; harmless executable, no model traffic.
 
-Run: python3 tests/tmux_native_capacity.py --binary target/release/muxscope
+Run: python3 tests/tmux_native_capacity.py --binary target/release/vendetta
 This checks native tmux geometry, not OMP scrolling (see tmux_native.py).
 """
 import argparse
@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=tmux_control.BINARY)
     args = parser.parse_args()
     tmux_control.BINARY = args.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='muxscope-native-capacity-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-native-capacity-') as temporary:
         root = Path(temporary)
         (root / 'bin').mkdir()
         launched = root / 'launched.jsonl'
@@ -104,7 +104,7 @@ def main():
                 assert record['literal'] == literal and record['unset'] == 'global-present', record
                 assert 'OWNED_SECRET_CANARY' not in tmux('display-message', '-p', '-t', record['pane'], '#{pane_start_command}'), \
                     'Captured secret environment leaked into pane_start_command'
-                metadata = json.loads(tmux('show-options', '-pqv', '-t', record['pane'], '@muxscope_launch'))
+                metadata = json.loads(tmux('show-options', '-pqv', '-t', record['pane'], '@vendetta_launch'))
                 assert metadata['pid'] == record['pid'] and metadata['start'] == record['start']
             tiny = create('no-room')
             wait_count(33)

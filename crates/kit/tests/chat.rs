@@ -1,9 +1,9 @@
 //! Replays the server-generated frame sequences in `fixtures/app` through the
 //! chat engine and checks the state they must leave, as both apps do.
-use muxscope_kit::chat::{Chat, Effect};
-use muxscope_kit::models::Sender;
 use serde_json::{Map, Value, json};
 use std::path::Path;
+use vendetta_kit::chat::{Chat, Effect};
+use vendetta_kit::models::Sender;
 
 fn projection(chat: &Chat) -> Value {
     let state = &chat.state;
@@ -128,7 +128,7 @@ fn server_fixtures_leave_the_state_ios_left() {
 
 #[test]
 fn the_engine_words_what_its_chats_show() {
-    use muxscope_kit::models::{AgentState, Message};
+    use vendetta_kit::models::{AgentState, Message};
     let mut chat = Chat::new();
     assert_eq!(chat.row_preview(Some("t1"), AgentState::Idle), None);
     let turn = json!({

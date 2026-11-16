@@ -9,7 +9,7 @@ impl Router {
     /// already running keeps the service it started with.
     pub(crate) fn offer_worker_transcription(
         &mut self,
-        transcriber: Option<Box<dyn muxscope_transcription::Transcriber>>,
+        transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) {
         if transcriber.is_some() == self.transcriber.is_some() {
             return;
@@ -55,7 +55,7 @@ impl Router {
                 "your voice note"
             };
             let why = format!(
-                "Muxscope is still transcribing {what}, and {} more messages already wait behind it. This one was not sent; send it again once that one went.",
+                "Vendetta is still transcribing {what}, and {} more messages already wait behind it. This one was not sent; send it again once that one went.",
                 crate::spoken::MAX_HELD
             );
             self.rejected_input(update, Refusal::VoiceFull, &why)?;
@@ -87,9 +87,9 @@ impl Router {
                 update,
                 Refusal::NoTranscriber,
                 if marked.is_some() {
-                    "Voice marks need [transcription] in the Muxscope config. Nothing was sent."
+                    "Voice marks need [transcription] in the Vendetta config. Nothing was sent."
                 } else {
-                    "Voice transcription is not configured. Set [transcription] in the Muxscope config before sending voice prompts."
+                    "Voice transcription is not configured. Set [transcription] in the Vendetta config before sending voice prompts."
                 },
             );
         };
@@ -148,7 +148,7 @@ impl Router {
             };
             // A marked send's voice was measured whole before it was accepted.
             let max_seconds = match kind {
-                ClipKind::Mark(_) => muxscope_transcription::MAX_AUDIO_SECONDS,
+                ClipKind::Mark(_) => vendetta_transcription::MAX_AUDIO_SECONDS,
                 ClipKind::Voice | ClipKind::Reply(_) => self.voice_max_seconds,
             };
             kinds.push(kind);
@@ -280,7 +280,7 @@ impl Router {
                 authorized: true,
                 ..Incoming::new(receipt.destination)
             };
-            self.refuse_settled(&update, Refusal::Restarted, "Muxscope restarted while it transcribed your message's voice. It was not sent; send it again.")?;
+            self.refuse_settled(&update, Refusal::Restarted, "Vendetta restarted while it transcribed your message's voice. It was not sent; send it again.")?;
         }
         Ok(())
     }
@@ -332,7 +332,7 @@ impl Router {
             .zip(&texts)
             .any(|(kind, said)| matches!(kind, ClipKind::Mark(_)) && said.cut)
         {
-            return self.refuse_settled(&update, Refusal::VoiceTooLong, "The voice in this marked message is longer than Muxscope transcribes in one send. Nothing was sent: record less, then send it again.");
+            return self.refuse_settled(&update, Refusal::VoiceTooLong, "The voice in this marked message is longer than Vendetta transcribes in one send. Nothing was sent: record less, then send it again.");
         }
         // Checked again as before, once the recordings are heard.
         let fresh = self.target(key, root);
@@ -365,7 +365,7 @@ impl Router {
             let (reason, why, retry) = match &fresh {
                 Err(_) => (
                     Refusal::Preflight,
-                    "Muxscope could not check the agent once your voice note was transcribed. The voice prompt was not submitted; Retry, or send it again.",
+                    "Vendetta could not check the agent once your voice note was transcribed. The voice prompt was not submitted; Retry, or send it again.",
                     true,
                 ),
                 Ok(_) if !identical => (

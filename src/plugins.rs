@@ -3,7 +3,6 @@
 //! its own table.
 use crate::{codex, config::Config, control_server::Supervision};
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::SOCKET_ENV;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -17,9 +16,10 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vendetta_protocol::SOCKET_ENV;
 
 /// Exported to plugins: the config file the worker itself loaded.
-const CONFIG_ENV: &str = "MUXSCOPE_CONFIG";
+const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 const FIRST_RESTART: Duration = Duration::from_secs(1);
 const LAST_RESTART: Duration = Duration::from_secs(60);
 /// A plugin that stayed up this long starts its backoff over.
@@ -28,20 +28,20 @@ const POLL: Duration = Duration::from_millis(100);
 /// Time for a plugin to finish in-flight work after stdin closes and SIGTERM.
 const SHUTDOWN: Duration = Duration::from_secs(20);
 
-/// The plugins that ship with Muxscope, found beside the core executable
+/// The plugins that ship with Vendetta, found beside the core executable
 /// without a configured command.
 pub(crate) const MESSAGING: &str = "messaging";
 /// Transcription and narration, served to plugins as the `speech` service.
 pub(crate) const SPEECH: &str = "speech";
 
-/// What the core must know of a plugin before it runs it: Muxscope's for the
+/// What the core must know of a plugin before it runs it: Vendetta's for the
 /// plugins it ships, the plugin's table's for any other (docs/plugins.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Manifest {
     /// It works on the host's terminals or desktop, or serves the admin
-    /// alone: a person's Muxscope never runs it.
+    /// alone: a person's Vendetta never runs it.
     pub host_only: bool,
-    /// It delivers alerts (`deliver_notifications`): `muxscope notify test`
+    /// It delivers alerts (`deliver_notifications`): `vendetta notify test`
     /// fails while it is enabled and not running.
     pub delivers_alerts: bool,
     /// It exposes the app endpoint and instances beyond this computer
@@ -50,7 +50,7 @@ pub(crate) struct Manifest {
     /// It lends the admin's Claude login, skills, and MCP servers to machines
     /// (`proxy_targets`, `proxy_report`, `share_items_report`).
     pub proxies: bool,
-    /// It serves the apps: a person's Muxscope sets its `app` table's `listen`
+    /// It serves the apps: a person's Vendetta sets its `app` table's `listen`
     /// and `public_url`, and its command with `app pair [--json]` prints a
     /// one-time pairing code, worker or not.
     pub serves_apps: bool,
@@ -63,7 +63,7 @@ pub(crate) struct Manifest {
     /// Inside a machine its commands register though the machine runs no such
     /// plugin: the machine's worker hands them to its host's plugin.
     pub host_commands: bool,
-    /// The `muxscope` commands a plugin Muxscope ships registers; any other's
+    /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::plugin_commands::Shipped],
 }
@@ -106,7 +106,7 @@ const SHIPPED: [(&str, Manifest); 17] = [
     ("dictation", HOST_ONLY),
     ("hud", HOST_ONLY),
     ("host-kitty", KEYS),
-    (muxscope_protocol::HOST_TMUX, KEYS),
+    (vendetta_protocol::HOST_TMUX, KEYS),
     ("shortcuts", KEYS),
     ("webhooks", HOST_ONLY),
     (
@@ -160,7 +160,7 @@ const SHIPPED: [(&str, Manifest); 17] = [
     ),
 ];
 
-/// The manifest of a plugin Muxscope ships.
+/// The manifest of a plugin Vendetta ships.
 fn shipped_manifest(name: &str) -> Option<Manifest> {
     SHIPPED
         .iter()
@@ -176,7 +176,7 @@ pub struct Plugin {
     pub command: Option<Vec<String>>,
     #[serde(default = "enabled")]
     pub enabled: bool,
-    /// The manifest of a plugin Muxscope does not ship.
+    /// The manifest of a plugin Vendetta does not ship.
     #[serde(default)]
     host_only: bool,
     #[serde(default)]
@@ -189,7 +189,7 @@ pub struct Plugin {
     serves_apps: bool,
     #[serde(default)]
     live_keys: bool,
-    /// The `muxscope` commands it registers.
+    /// The `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::plugin_commands::Declared>,
     #[serde(flatten)]
@@ -221,7 +221,7 @@ impl Plugin {
         })
     }
 
-    /// The argv for this plugin: configured, else `muxscope-<name>` beside the
+    /// The argv for this plugin: configured, else `vendetta-<name>` beside the
     /// running executable for built-in plugins.
     fn argv(&self, name: &str) -> Result<Vec<String>> {
         if let Some(command) = &self.command {
@@ -229,10 +229,10 @@ impl Plugin {
         }
         ensure!(
             shipped_manifest(name).is_some(),
-            "plugins.{name}.command is required for a plugin Muxscope does not ship"
+            "plugins.{name}.command is required for a plugin Vendetta does not ship"
         );
         Ok(vec![
-            sibling(&format!("muxscope-{name}"))?
+            sibling(&format!("vendetta-{name}"))?
                 .to_string_lossy()
                 .into_owned(),
         ])
@@ -256,15 +256,15 @@ pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String,
         .filter(|(name, plugin)| plugin.enabled && !plugin.manifest(name).commands_only)
 }
 
-/// An enabled plugin's `muxscope` commands, and the argv they start from.
+/// An enabled plugin's `vendetta` commands, and the argv they start from.
 pub(crate) struct WithCommands {
     pub name: String,
     pub argv: Vec<String>,
     pub commands: Vec<crate::plugin_commands::Declared>,
 }
 
-/// Every enabled plugin that registers `muxscope` commands, with its argv and
-/// the commands: Muxscope's own as it declares them, any
+/// Every enabled plugin that registers `vendetta` commands, with its argv and
+/// the commands: Vendetta's own as it declares them, any
 /// other's as its table does. A plugin that runs only commands is on unless
 /// its table turns it off.
 pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
@@ -322,7 +322,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
 }
 
 /// What prints a one-time pairing code for a new app device: the enabled
-/// plugin that `serves_apps`, with the config file Muxscope was given, then `app
+/// plugin that `serves_apps`, with the config file Vendetta was given, then `app
 /// pair`, and `--json` for `{code, qr, web_url, expires_ms}`.
 pub(crate) fn pairing(config: &Config, file: Option<&Path>, json: bool) -> Result<Vec<String>> {
     let (name, plugin) = enabled_plugins(config)
@@ -339,7 +339,7 @@ pub(crate) fn pairing(config: &Config, file: Option<&Path>, json: bool) -> Resul
     Ok(argv)
 }
 
-/// The plugin that serves the apps: the enabled one, else the one Muxscope ships.
+/// The plugin that serves the apps: the enabled one, else the one Vendetta ships.
 pub(crate) fn apps_plugin(config: &Config) -> &str {
     enabled_plugins(config)
         .find(|(name, plugin)| plugin.manifest(name).serves_apps)
@@ -376,12 +376,12 @@ pub fn validate(config: &Config) -> Result<()> {
         if plugin.enabled {
             ensure!(
                 plugin.command.is_some() || shipped,
-                "plugins.{name}.command is required for a plugin Muxscope does not ship"
+                "plugins.{name}.command is required for a plugin Vendetta does not ship"
             );
         }
         ensure!(
             !shipped || plugin.commands.is_empty(),
-            "plugins.{name}.commands: Muxscope declares its own plugins' commands"
+            "plugins.{name}.commands: Vendetta declares its own plugins' commands"
         );
         for command in &plugin.commands {
             ensure!(
@@ -415,13 +415,13 @@ pub fn validate(config: &Config) -> Result<()> {
                     || plugin.proxies
                     || plugin.serves_apps
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, serves_apps, and live_keys are Muxscope's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
-        // A person's Muxscope serves their apps and machines only: nothing that
+        // A person's Vendetta serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
         ensure!(
             config.person.is_none() || !plugin.enabled || !plugin.manifest(name).host_only,
-            "plugins.{name}: a person's Muxscope runs no {name}"
+            "plugins.{name}: a person's Vendetta runs no {name}"
         );
     }
     // Each role's targets and status are one plugin's, whole.
@@ -443,9 +443,9 @@ pub fn validate(config: &Config) -> Result<()> {
             holders[1]
         );
     }
-    if let Some(plugin) = config.plugins.get(muxscope_protocol::HOST_TMUX) {
+    if let Some(plugin) = config.plugins.get(vendetta_protocol::HOST_TMUX) {
         plugin
-            .settings::<muxscope_protocol::HostTmux>()
+            .settings::<vendetta_protocol::HostTmux>()
             .context("plugins.host-tmux.socket must be a path")?
             .validate()?;
     }
@@ -831,7 +831,7 @@ mod tests {
     #[test]
     fn plugin_tables_are_opaque_except_command_and_enabled() {
         let config = load(
-            "[plugins.host-tmux]\nsocket = '/tmp/muxscope-plugin-test.sock'\n\
+            "[plugins.host-tmux]\nsocket = '/tmp/vendetta-plugin-test.sock'\n\
              [plugins.messaging]\ntelegram = { owner_id = 1 }\nanything = [1, 2]\n\
              [plugins.other]\ncommand = ['other-plugin', '--flag']\nenabled = false\n",
         )
@@ -847,11 +847,11 @@ mod tests {
         );
         assert_eq!(
             config.tmux_socket(),
-            PathBuf::from("/tmp/muxscope-plugin-test.sock")
+            PathBuf::from("/tmp/vendetta-plugin-test.sock")
         );
         assert!(
             config.plugins["messaging"].argv("messaging").unwrap()[0]
-                .ends_with("muxscope-messaging")
+                .ends_with("vendetta-messaging")
         );
         assert_eq!(
             config.plugins["other"].argv("other").unwrap(),
@@ -869,18 +869,18 @@ mod tests {
             .unwrap()
         };
         let (before, after) = (raw("alt+s"), raw("alt+x"));
-        let host = shipped_manifest(muxscope_protocol::HOST_TMUX).unwrap();
+        let host = shipped_manifest(vendetta_protocol::HOST_TMUX).unwrap();
         assert!(host.live_keys && shipped_manifest("shortcuts").unwrap().live_keys);
         assert_eq!(
-            table(&before, muxscope_protocol::HOST_TMUX, host),
-            table(&after, muxscope_protocol::HOST_TMUX, host)
+            table(&before, vendetta_protocol::HOST_TMUX, host),
+            table(&after, vendetta_protocol::HOST_TMUX, host)
         );
         // Anything else in its table still restarts it; another plugin's keys are its settings.
         let moved: toml::Table =
             toml::from_str("[plugins.host-tmux]\nsocket = '/tmp/y.sock'\n").unwrap();
         assert_ne!(
-            table(&before, muxscope_protocol::HOST_TMUX, host),
-            table(&moved, muxscope_protocol::HOST_TMUX, host)
+            table(&before, vendetta_protocol::HOST_TMUX, host),
+            table(&moved, vendetta_protocol::HOST_TMUX, host)
         );
         assert_ne!(
             table(&before, "pager", Manifest::default()),
@@ -907,9 +907,9 @@ mod tests {
     }
 
     #[test]
-    fn manifests_keep_host_plugins_out_of_a_persons_muxscope() {
+    fn manifests_keep_host_plugins_out_of_a_persons_vendetta() {
         let person = "[person]\nname = 'ana'\nadmin = 'georgi'\nroot = '/tmp/people/ana'\nlinks = '/tmp/links'\n";
-        // Shipped plugins carry Muxscope's manifest, and no table changes it.
+        // Shipped plugins carry Vendetta's manifest, and no table changes it.
         let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.messaging]\n").unwrap();
         assert!(config.plugins["hud"].manifest("hud").host_only);
         assert!(config.plugins["ntfy"].manifest("ntfy").delivers_alerts);
@@ -969,7 +969,7 @@ mod tests {
     fn pairing_runs_the_plugin_that_pairs() {
         let shipped = load("[plugins.messaging]\n").unwrap();
         let argv = pairing(&shipped, Some(Path::new("/c.toml")), true).unwrap();
-        assert!(argv[0].ends_with("/muxscope-messaging"), "{argv:?}");
+        assert!(argv[0].ends_with("/vendetta-messaging"), "{argv:?}");
         assert_eq!(argv[1..], ["--config", "/c.toml", "app", "pair", "--json"]);
         let other = "[plugins.pairer]\ncommand = ['pairer', 'x']\nserves_apps = true\n";
         let Err(both) = load(&format!("{other}[plugins.messaging]\n")) else {
@@ -1011,7 +1011,7 @@ mod tests {
         let config = supervised_config(
             directory.path(),
             &format!(
-                "echo $$ > {0}.pid; echo \"$MUXSCOPE_CONTROL_SOCKET|$MUXSCOPE_CONFIG\" > {0}; cat >/dev/null",
+                "echo $$ > {0}.pid; echo \"$VENDETTA_CONTROL_SOCKET|$VENDETTA_CONFIG\" > {0}; cat >/dev/null",
                 record.display()
             ),
         );
@@ -1043,7 +1043,7 @@ mod tests {
         assert_eq!(supervisor.states()["fake"], "running");
         drop(supervisor);
         assert_eq!(supervision.plugin(pid), None);
-        assert!(!muxscope_protocol::process::alive(pid));
+        assert!(!vendetta_protocol::process::alive(pid));
     }
 
     #[test]
@@ -1201,6 +1201,6 @@ mod tests {
 
     #[test]
     fn a_replaced_executable_keeps_its_directory() {
-        assert!(sibling("muxscope-messaging").unwrap().is_absolute());
+        assert!(sibling("vendetta-messaging").unwrap().is_absolute());
     }
 }

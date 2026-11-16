@@ -20,7 +20,7 @@ import sys
 import urllib.error
 import urllib.request
 
-REPO = os.environ.get("REPO", "gngeorgiev/muxscope")
+REPO = os.environ.get("REPO", "gngeorgiev/vendetta")
 API = os.environ.get("FORGEJO_API", "https://git.example.com/api/v1")
 
 
@@ -60,7 +60,7 @@ def main():
                                  data=json.dumps({"data": json.dumps(value)}).encode(),
                                  headers={"Authorization": "token " + sys.stdin.read().strip(),
                                           "Content-Type": "application/json",
-                                          "User-Agent": "muxscope-signing-secret"})
+                                          "User-Agent": "vendetta-signing-secret"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             print(f"{secret}: HTTP {r.status}")

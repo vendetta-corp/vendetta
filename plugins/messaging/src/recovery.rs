@@ -91,7 +91,7 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
     for receipt in &topic.retired_operations {
         ensure!(
             crate::owner_chat(&state.platform)
-                && muxscope_protocol::Provider::parse(&receipt.provider).is_some()
+                && vendetta_protocol::Provider::parse(&receipt.provider).is_some()
                 && receipt.provider == topic.provider
                 && bounded(&receipt.conversation_key, 8192)
                 && bounded(&receipt.process_key, 8192)
@@ -219,7 +219,7 @@ fn operation(checkpoint: &str, revision: &str, topic: &Topic) -> Result<String> 
     // JSON tuple encoding is unambiguous; the full revision also binds every
     // surrounding claim, destination, cursor and previously retired receipt.
     Ok(self::revision(&serde_json::to_vec(&(
-        "muxscope-retirement-v1",
+        "vendetta-retirement-v1",
         checkpoint,
         revision,
         &topic.conversation_key,

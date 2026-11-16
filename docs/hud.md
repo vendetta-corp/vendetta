@@ -4,7 +4,7 @@
 
 ![A tmux status bar with agent titles and status icons in its tabs](images/tabs.png)
 
-These are [plugins](plugins.md) of the notification worker (`muxscope notify start`). They follow
+These are [plugins](plugins.md) of the notification worker (`vendetta notify start`). They follow
 the tmux server in `[plugins.host-tmux] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)
@@ -28,7 +28,7 @@ min_height = 24
 ```
 
 ```sh
-muxscope-hud-kitty start   # also: stop, toggle
+vendetta-hud-kitty start   # also: stop, toggle
 ```
 
 It stays on until you stop it. The plugin also offers `hud-kitty:toggle`, `start`, and
@@ -42,20 +42,20 @@ It stays on until you stop it. The plugin also offers `hud-kitty:toggle`, `start
 To start it automatically from tmux, add these hooks. Slot 100 keeps other hooks intact.
 
 ```tmux
-set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
-set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/muxscope-hud-kitty" start' }
+set-hook -g session-created[100] { run-shell -b '"$HOME/.local/bin/vendetta-hud-kitty" start' }
+set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/vendetta-hud-kitty" start' }
 ```
 
 It works only on a local Hyprland desktop: it places itself over the focused window
-when a terminal of Muxscope's hosts (tmux or Kitty) shows in it, and shows nothing over
+when a terminal of Vendetta's hosts (tmux or Kitty) shows in it, and shows nothing over
 other windows or on other desktops. It needs `kitten panel`.
-Enabling the plugin is not enough: run `muxscope-hud-kitty start` (or the hooks above)
+Enabling the plugin is not enough: run `vendetta-hud-kitty start` (or the hooks above)
 to show the panel. If you run several desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick
 one. Settings reload while it runs.
 
 ## Desktop HUD
 
-The desktop HUD runs on Hyprland and, through the Muxscope app, on macOS. Other Linux
+The desktop HUD runs on Hyprland and, through the Vendetta app, on macOS. Other Linux
 desktops are not supported. On Hyprland its colors come from Noctalia's theme
 (`~/.config/noctalia`) when there is one.
 
@@ -81,8 +81,8 @@ their headers, a card shows its rows while the pointer is over it, and **+** kee
 it open. Drag any header to move the whole column; it stays there across restarts,
 and a double click on a header returns it to the corner.
 
-On macOS, [the Muxscope app](../plugins/dictation-macos/README.md) draws the cards
-from the same settings: `muxscope-hud` serves them on a private socket, and the
+On macOS, [the Vendetta app](../plugins/dictation-macos/README.md) draws the cards
+from the same settings: `vendetta-hud` serves them on a private socket, and the
 app's dictation is the first card while it records, unless `sections` places it. An
 agent click opens it in the terminal used most recently, which the app brings forward
 for the shortcuts plugin.
@@ -132,8 +132,8 @@ the worker after enabling it. The to-do section lists unfinished tasks that are 
 snoozed and refreshes when the hub changes. To minimize from a key:
 
 ```lua
-hl.bind("SUPER + A", hl.dsp.exec_cmd("muxscope-hud toggle"))              -- every section
-hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("muxscope-hud toggle todo"))
+hl.bind("SUPER + A", hl.dsp.exec_cmd("vendetta-hud toggle"))              -- every section
+hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd("vendetta-hud toggle todo"))
 ```
 
 `minimize` and `restore` take a section too, and `reset` returns a dragged column
@@ -142,7 +142,7 @@ to the corner.
 ## Agent titles in tmux tabs
 
 With `tab_labels` in the [tmux host's](terminals.md#tmux) table, and the worker
-restarted, the tmux host publishes `@muxscope-tab-label` on each window that holds an
+restarted, the tmux host publishes `@vendetta-tab-label` on each window that holds an
 agent. The label has provider and status icons plus the title; several agents in one tab
 appear in pane order, and a window of managed agents reads `Agents`. It works over SSH
 and leaves window names untouched.
@@ -156,16 +156,16 @@ tab_label_width = 42   # title width in columns, 8–200
 Show the label in your window format:
 
 ```tmux
-set -g window-status-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
-set -g window-status-current-format '#I #{?@muxscope-tab-label,#{@muxscope-tab-label},#W}'
+set -g window-status-format '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'
+set -g window-status-current-format '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'
 ```
 
 [integrations/tmux-tabs.conf](../integrations/tmux-tabs.conf) has this setup. For
 Catppuccin, set its window text before loading the theme instead:
 
 ```tmux
-set -g @catppuccin_window_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
-set -g @catppuccin_window_current_text ' #{?@muxscope-tab-label,#{@muxscope-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
+set -g @catppuccin_window_text ' #{?@vendetta-tab-label,#{@vendetta-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
+set -g @catppuccin_window_current_text ' #{?@vendetta-tab-label,#{@vendetta-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
 ```
 
 Stopping the worker, or `tab_labels = false` and a worker restart, clears the labels.

@@ -1,6 +1,6 @@
 //! oh-my-pi: its built-ins, vendored from the release's
 //! `packages/coding-agent/src/slash-commands/builtin-registry.ts`, and the
-//! extension, prompt, and skill commands the Muxscope extension reads from
+//! extension, prompt, and skill commands the Vendetta extension reads from
 //! `pi.getCommands()`. Commands are typed into its terminal.
 //!
 //! The table is read from oh-my-pi 18.12.6. Built-ins a newer release adds are

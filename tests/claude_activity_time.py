@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An idle Claude Code session keeps its activity time when Muxscope is reinstalled
+"""An idle Claude Code session keeps its activity time when Vendetta is reinstalled
 and its worker restarted, as a deploy does, and when its bridge helper is killed;
 the records the replaced helpers left are removed.
 
@@ -25,7 +25,7 @@ from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 RELEASE = Path(__file__).resolve().parents[1] / 'target/release'
-BINARIES = ('muxscope', 'muxscope-host-tmux')
+BINARIES = ('vendetta', 'vendetta-host-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC PROMPT before the restart'
 
@@ -55,7 +55,7 @@ def main():
     binaries = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RELEASE
     for name in BINARIES:
         assert (binaries / name).is_file(), f'Build the release binaries first: {binaries / name}'
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-activity-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-activity-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -63,7 +63,7 @@ def main():
         bin_dir = root / 'bin'
         bin_dir.mkdir()
         install(binaries, bin_dir)
-        tmux_control.BINARY = bin_dir / 'muxscope'
+        tmux_control.BINARY = bin_dir / 'vendetta'
         config = root / 'claude-config'
         config.mkdir()
         (config / '.claude.json').write_text(json.dumps({
@@ -77,9 +77,9 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
-        subprocess.run([str(bin_dir / 'muxscope'), 'install-claude'], check=True, env=env, capture_output=True)
+        subprocess.run([str(bin_dir / 'vendetta'), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))
@@ -92,7 +92,7 @@ def main():
         screen = lambda: tmux('capture-pane', '-p', '-t', 'activity')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
         rpc = tmux_control.Worker(socket, env)
-        state = root / 'state/muxscope'
+        state = root / 'state/vendetta'
         records = lambda: sorted(state.glob('claude-native-*.json'))
         helpers = lambda: {int(path.name[:-5].split('-')[4]) for path in records()}
 
@@ -104,7 +104,7 @@ def main():
             agent = claude()
             return agent if agent and agent['state'] == 'idle' else None
 
-        agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = rpc.call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'SYNTHETIC REPLY BEFORE' in screen(), f'The prompt did not run:\n{screen()}', timeout=60)

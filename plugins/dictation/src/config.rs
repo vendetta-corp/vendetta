@@ -2,10 +2,10 @@
 //! the shared config, and the standalone file a session reads when it
 //! transcribes by itself.
 use anyhow::{Context, Result, ensure};
-use muxscope_dictation::Recording;
-use muxscope_ui_common::plugin::load_config;
 use serde::Deserialize;
 use std::path::Path;
+use vendetta_dictation::Recording;
+use vendetta_ui_common::plugin::load_config;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -95,7 +95,7 @@ impl Dictation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Standalone {
-    pub transcription: muxscope_transcription::Settings,
+    pub transcription: vendetta_transcription::Settings,
     #[serde(default)]
     pub recording: Recording,
 }
@@ -122,18 +122,18 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "[master]\nproject = 'muxscope-master'\n\
+            "[master]\nproject = 'vendetta-master'\n\
              [plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
-             [plugins.dictation.frontend]\ncommand = ['muxscope-dictation-hyprland']\n\
+             [plugins.dictation.frontend]\ncommand = ['vendetta-dictation-hyprland']\n\
              paste_delay_ms = 20\n[plugins.hud-kitty]\nmax_agents = 3\n",
         )
         .unwrap();
         let loaded = Dictation::load(Some(&path)).unwrap();
         assert_eq!(loaded.recording.max_seconds, 60);
         assert_eq!(loaded.delivery, Delivery::Agent);
-        assert_eq!(loaded.master, "muxscope-master");
+        assert_eq!(loaded.master, "vendetta-master");
         let frontend = loaded.frontend.unwrap();
-        assert_eq!(frontend.command, ["muxscope-dictation-hyprland"]);
+        assert_eq!(frontend.command, ["vendetta-dictation-hyprland"]);
         assert_eq!(frontend.settings["paste_delay_ms"].as_integer(), Some(20));
         std::fs::write(&path, "[plugins.dictation]\ndelivery = 'paste'\n").unwrap();
         assert_eq!(

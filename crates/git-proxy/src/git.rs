@@ -1,6 +1,6 @@
 //! The admin's git login for each target: git reaches the target's `git.sock`
-//! as a SOCKS5 proxy (`socks5h://localhost/PATH`), naming `muxscope-git:80`,
-//! then speaks plain HTTP to `http://muxscope-git/HOST/OWNER/REPO...`, which
+//! as a SOCKS5 proxy (`socks5h://localhost/PATH`), naming `vendetta-git:80`,
+//! then speaks plain HTTP to `http://vendetta-git/HOST/OWNER/REPO...`, which
 //! the target's `gitconfig` rewrites its HTTPS and SSH remotes to. Only git's
 //! smart-HTTP requests to a configured host go on, with the admin's token, to
 //! `https://HOST`; the token never reaches the target.
@@ -8,7 +8,6 @@
 use crate::http::{self as forward, Framing, Upstream};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
-use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -21,19 +20,20 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_credentials::TokenSource;
 
 pub const SOCKET: &str = "git.sock";
 pub const CONFIG: &str = "gitconfig";
 /// The name git asks the SOCKS proxy for. It never resolves, so a git that
 /// lost its proxy sends nothing anywhere.
-pub const PROXY_HOST: &str = "muxscope-git";
+pub const PROXY_HOST: &str = "vendetta-git";
 /// A failed token command is run again no sooner than this.
 const RETRY_FAILED: Duration = Duration::from_secs(30);
 /// A token the host refused is loaded again once it is this old, so a host
 /// that refuses every token runs the command at most this often.
 const RELOAD_REFUSED: Duration = Duration::from_secs(300);
 /// Tests only: seconds for [`RELOAD_REFUSED`], so a rotated token is seen soon.
-const RELOAD_TEST_ENV: &str = "MUXSCOPE_TEST_GIT_RELOAD_SECONDS";
+const RELOAD_TEST_ENV: &str = "VENDETTA_TEST_GIT_RELOAD_SECONDS";
 
 fn reload_refused() -> Duration {
     static RELOAD: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
@@ -182,7 +182,7 @@ impl Login {
             Err(error) => {
                 // The error names no output: `crates/credentials` keeps it private.
                 eprintln!(
-                    "muxscope-claude-proxy: git login unavailable for {}: {error:#}",
+                    "vendetta-claude-proxy: git login unavailable for {}: {error:#}",
                     self.host
                 );
                 state.failed_at = Some(Instant::now());
@@ -238,7 +238,7 @@ impl Credential for Configured {
 
     fn unavailable(&self, host: &str) -> String {
         format!(
-            "Muxscope: the owner's git login for {host} is unavailable; see muxscope claude-proxy status"
+            "Vendetta: the owner's git login for {host} is unavailable; see vendetta claude-proxy status"
         )
     }
 }
@@ -311,7 +311,7 @@ pub fn hosts(settings: Settings) -> Result<Vec<Host>> {
 /// proxy's name, which goes through `socket`.
 pub fn gitconfig(hosts: &[String], socket: &Path) -> String {
     let mut out = String::from(
-        "# Muxscope: git to these hosts goes through a login Muxscope holds, on this socket.\n",
+        "# Vendetta: git to these hosts goes through a login Vendetta holds, on this socket.\n",
     );
     for host in hosts {
         out.push_str(&format!(
@@ -326,7 +326,7 @@ pub fn gitconfig(hosts: &[String], socket: &Path) -> String {
 }
 
 /// What the client sent the SOCKS proxy, refused unless it is a no-auth
-/// CONNECT to `muxscope-git:80`.
+/// CONNECT to `vendetta-git:80`.
 fn socks(stream: &mut (impl Read + Write)) -> Result<()> {
     let mut greeting = [0u8; 2];
     stream.read_exact(&mut greeting)?;
@@ -529,7 +529,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
         let class = request.target.split('?').next().unwrap_or_default();
         let class: String = class.split('/').take(2).collect::<Vec<_>>().join("/");
         eprintln!(
-            "muxscope-claude-proxy: {} git refused {} {class}/... {status}",
+            "vendetta-claude-proxy: {} git refused {} {class}/... {status}",
             context.id, request.method
         );
         respond(reader.get_mut(), status, reason, message)
@@ -541,7 +541,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
                 &mut reader,
                 400,
                 "Bad Request",
-                "Muxscope's git proxy takes one Content-Length or chunked transfer encoding",
+                "Vendetta's git proxy takes one Content-Length or chunked transfer encoding",
             );
         }
     };
@@ -551,7 +551,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
             &mut reader,
             403,
             "Forbidden",
-            "Muxscope's git proxy forwards only git's clone, fetch, and push to the owner's git hosts",
+            "Vendetta's git proxy forwards only git's clone, fetch, and push to the owner's git hosts",
         );
     };
     let host = &context.hosts[route.host];
@@ -561,12 +561,12 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
             &mut reader,
             403,
             "Forbidden",
-            &format!("Muxscope's git proxy does not push to {}", host.name),
+            &format!("Vendetta's git proxy does not push to {}", host.name),
         );
     }
     let log = |status: u16, bytes: u64| {
         eprintln!(
-            "muxscope-claude-proxy: {} git {} {}/{} {} {status} {bytes}B {}ms",
+            "vendetta-claude-proxy: {} git {} {}/{} {} {status} {bytes}B {}ms",
             context.id,
             request.method,
             host.name,
@@ -590,7 +590,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
         Ok(upstream) => upstream,
         Err(error) => {
             eprintln!(
-                "muxscope-claude-proxy: {} git upstream {}: {error:#}",
+                "vendetta-claude-proxy: {} git upstream {}: {error:#}",
                 context.id, host.name
             );
             let _ = forward::discard(framing, &mut reader);
@@ -598,7 +598,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
                 reader.get_mut(),
                 502,
                 "Bad Gateway",
-                &format!("Muxscope's git proxy could not reach {}", host.name),
+                &format!("Vendetta's git proxy could not reach {}", host.name),
             )?;
             log(502, 0);
             return Ok(());
@@ -647,7 +647,7 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
             reader.get_mut(),
             403,
             "Forbidden",
-            &format!("Muxscope: {} refused the git login", host.name),
+            &format!("Vendetta: {} refused the git login", host.name),
         )?;
         log(401, 0);
         return Ok(());
@@ -752,7 +752,7 @@ mod tests {
         let input = vec![
             ("Authorization".into(), b"Basic Zm9vOmJhcg==".to_vec()),
             ("Cookie".into(), b"c".to_vec()),
-            ("Host".into(), b"muxscope-git".to_vec()),
+            ("Host".into(), b"vendetta-git".to_vec()),
             ("Expect".into(), b"100-continue".to_vec()),
             ("Transfer-Encoding".into(), b"chunked".to_vec()),
             ("Content-Encoding".into(), b"gzip".to_vec()),
@@ -848,11 +848,11 @@ mod tests {
     fn gitconfig_rewrites_each_hosts_remotes_to_the_socket() {
         let text = gitconfig(
             &["git.example.dev".into()],
-            Path::new("/run/muxscope-claude/git.sock"),
+            Path::new("/run/vendetta-claude/git.sock"),
         );
-        assert!(text.contains("[url \"http://muxscope-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = ssh://git@git.example.dev/\n\tinsteadOf = git@git.example.dev:\n"), "{text}");
+        assert!(text.contains("[url \"http://vendetta-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = ssh://git@git.example.dev/\n\tinsteadOf = git@git.example.dev:\n"), "{text}");
         assert!(
-            text.contains("[http \"http://muxscope-git/\"]\n\tproxy = \"socks5h://localhost/run/muxscope-claude/git.sock\"\n"),
+            text.contains("[http \"http://vendetta-git/\"]\n\tproxy = \"socks5h://localhost/run/vendetta-claude/git.sock\"\n"),
             "{text}"
         );
     }

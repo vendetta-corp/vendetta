@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 const MAX_UNITS: usize = 2000;
-pub(super) const SELECT_ID: &str = "muxscope:select";
+pub(super) const SELECT_ID: &str = "vendetta:select";
 
 fn units(text: &str) -> usize {
     text.encode_utf16().count()

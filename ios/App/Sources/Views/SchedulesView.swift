@@ -1,7 +1,7 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
-/// Muxscope's native schedules. Failed or uncertain runs block a schedule
+/// Vendetta's native schedules. Failed or uncertain runs block a schedule
 /// until the owner checks the agent and acknowledges; nothing is retried.
 /// Shown as a day agenda: what needs a check on top, then the coming runs by day.
 struct SchedulesView: View {
@@ -253,14 +253,14 @@ struct ScheduleRow: View {
     }
 }
 
-/// Marks a schedule a project's muxscope.toml keeps: read-only here.
+/// Marks a schedule a project's vendetta.toml keeps: read-only here.
 struct FileMark: View {
     var file: ScheduleSource?
 
     var body: some View {
         if file != nil {
-            TagLabel("muxscope.toml")
-                .accessibilityLabel("From muxscope.toml, read-only")
+            TagLabel("vendetta.toml")
+                .accessibilityLabel("From vendetta.toml, read-only")
                 .accessibilityIdentifier("file-mark")
         }
     }
@@ -450,7 +450,7 @@ struct ScheduleDetailView: View {
                 if let file = schedule.file {
                     SectionLabel(title: "Project file")
                     RuledTable {
-                        RuledRow("From", "muxscope.toml", mono: true)
+                        RuledRow("From", "vendetta.toml", mono: true)
                         RuledRow("Folder", file.folder, mono: true, divider: file.agent != nil)
                         if let agent = file.agent { RuledRow("Prompts", "Declared agent \(agent)", divider: false) }
                     }

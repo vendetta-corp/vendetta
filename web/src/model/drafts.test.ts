@@ -20,7 +20,7 @@ vi.mock("idb-keyval", () => {
 
 import { draftAttachments, draftAttachmentsLabel } from "./storage";
 
-const drafts = () => stores.get("muxscope-drafts") ?? new Map();
+const drafts = () => stores.get("vendetta-drafts") ?? new Map();
 const photo = (bytes: number) => ({ kind: "photo" as const, mime: "image/jpeg", data: new Blob([new Uint8Array(bytes)]), fileName: "a.jpg" });
 
 beforeEach(() => {

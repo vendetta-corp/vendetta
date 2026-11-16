@@ -6,10 +6,10 @@
 
 use super::Router;
 use crate::app_wire::Receipt;
-use muxscope_protocol::Destination;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use vendetta_protocol::Destination;
 
 /// Owner prompts followed at once; the oldest past this is forgotten.
 const MAX_TRACKED: usize = 256;
@@ -96,7 +96,7 @@ pub(crate) fn history_origin<'de, D: serde::Deserializer<'de>>(
 /// another person, or one of this person's own agents; `None` for this
 /// person's own prompt, which stays theirs.
 fn line_origin(
-    sender: muxscope_protocol::sharing::Sender,
+    sender: vendetta_protocol::sharing::Sender,
     me: Option<&str>,
 ) -> Option<crate::PromptOrigin> {
     use crate::app_wire::{OriginKind, OriginVia, OriginViaKind};
@@ -223,7 +223,7 @@ impl Router {
     }
 
     /// Marks the prompts in `entries` someone else sent in the owner's place
-    /// (another agent, Muxscope, a schedule, dictation), as the worker lists
+    /// (another agent, Vendetta, a schedule, dictation), as the worker lists
     /// them by conversation and the hash of their text. A prompt the worker
     /// no longer lists, or a failed read, stays the owner's.
     pub(super) fn label_prompts(
@@ -237,11 +237,11 @@ impl Router {
         // A shared conversation's prompts begin with the worker's sender
         // line: it names who sent each, and people never see it.
         let lined = entries.iter().any(|entry| {
-            entry.owner && muxscope_protocol::sharing::read_sender(&entry.text).is_some()
+            entry.owner && vendetta_protocol::sharing::read_sender(&entry.text).is_some()
         });
         let me = lined.then(|| self.my_display_name()).flatten();
         for entry in entries.iter_mut().filter(|entry| entry.owner) {
-            if let Some((sender, rest)) = muxscope_protocol::sharing::read_sender(&entry.text) {
+            if let Some((sender, rest)) = vendetta_protocol::sharing::read_sender(&entry.text) {
                 let rest = rest.to_owned();
                 entry.origin = line_origin(sender, me.as_deref());
                 entry.text = rest;
@@ -258,7 +258,7 @@ impl Router {
             return;
         };
         for entry in entries.iter_mut().filter(|entry| entry.owner) {
-            let hash = muxscope_protocol::reference::prompt_hash(&entry.text);
+            let hash = vendetta_protocol::reference::prompt_hash(&entry.text);
             // The newest first: the latest prompt with this text says who sent it.
             let found = listed.iter().find(|listed| {
                 listed.conversation_key == conversation_key && listed.text_hash == hash
@@ -296,7 +296,7 @@ impl Router {
 mod line_tests {
     use super::*;
     use crate::app_wire::{OriginKind, OriginViaKind};
-    use muxscope_protocol::sharing::{Sender, read_sender, with_sender};
+    use vendetta_protocol::sharing::{Sender, read_sender, with_sender};
 
     #[test]
     fn a_sender_line_names_another_person_or_one_of_this_persons_agents() {
@@ -327,6 +327,6 @@ mod line_tests {
             (OriginKind::Agent, Some("Shopper"))
         );
         // A lookalike line inside the text never reads as a sender.
-        assert!(read_sender("Buy milk\nMuxscope: from \"Ana\".").is_none());
+        assert!(read_sender("Buy milk\nVendetta: from \"Ana\".").is_none());
     }
 }

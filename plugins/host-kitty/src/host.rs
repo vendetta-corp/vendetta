@@ -4,11 +4,6 @@ use crate::{
     tree::{self, CHOOSER_VAR, OsWindow, PROJECT_VAR},
 };
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_host::{
-    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
-    Screen, Session, TerminalRef, Viewport, split_target, validate_session,
-};
-use muxscope_protocol::process::{process_start, server_identity};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -20,6 +15,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_host::{
+    Backend, Input, KeyPress, LaunchDestination, LaunchReceipt, Pane, Pin, Placement, Root, Scope,
+    Screen, Session, TerminalRef, Viewport, split_target, validate_session,
+};
+use vendetta_protocol::process::{process_start, server_identity};
 
 pub const KIND: &str = "kitty";
 const AGENTS_TAB: &str = "Agents";
@@ -817,8 +817,8 @@ impl Backend for Kitty {
         ];
         // A chooser's popup runs its finished command line; the kitten adds
         // only the viewport it opens in.
-        match muxscope_host::keys::ChooserView::of_action(action) {
-            Some(view) => args.extend(muxscope_host::keys::chooser_command(
+        match vendetta_host::keys::ChooserView::of_action(action) {
+            Some(view) => args.extend(vendetta_host::keys::chooser_command(
                 program, view, None, None,
             )),
             None => args.extend(program.iter().cloned()),
@@ -906,7 +906,7 @@ impl Backend for Kitty {
 /// What a launched agent must inherit from this worker rather than from
 /// whatever environment Kitty started with.
 fn passed_environment() -> Vec<String> {
-    ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "MUXSCOPE_CONFIG"]
+    ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "VENDETTA_CONFIG"]
         .iter()
         .filter_map(|name| Some(format!("{name}={}", std::env::var(name).ok()?)))
         .collect()

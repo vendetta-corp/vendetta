@@ -2,10 +2,10 @@
 """Voice for people through the admin, on owned workers and stand-ins only.
 
 The admin (the test's login name) runs an owned worker whose speech plugin
-(`muxscope-speech`) has a stand-in `[plugins.speech.transcription] command`
+(`vendetta-speech`) has a stand-in `[plugins.speech.transcription] command`
 and narration through a loopback stand-in voice service on a synthetic key.
 Ana's relay plugin calls the `speech` service as her plugins do. Ana and bea are people added by the real
-`muxscope instance add` under the same account (tests/people.py): ana has
+`vendetta instance add` under the same account (tests/people.py): ana has
 neither and takes the admin's services (`--services proxy`, the default), bea
 keeps her own (`--services own`). Ana's worker starts first; her connected app
 device gets voice once the admin is up, and loses it when the admin stops
@@ -45,8 +45,8 @@ from machines import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-MESSAGING = ROOT / 'target/release/muxscope-messaging'
+BINARY = ROOT / 'target/release/vendetta'
+MESSAGING = ROOT / 'target/release/vendetta-messaging'
 KEY = 'SYNTHETIC-elevenlabs-key-' + 'k' * 24
 VOICE = 'TestVoice123'
 HEARD = 'the admin heard ana'
@@ -112,21 +112,21 @@ def speak(owner, method, args=None, **kwargs):
 
 
 def main():
-    for binary in (BINARY, MESSAGING, BINARY.with_name('muxscope-speech')):
+    for binary in (BINARY, MESSAGING, BINARY.with_name('vendetta-speech')):
         assert binary.is_file(), f'Build the release binaries first: {binary}'
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-voice-'))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-voice-'))
     speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Speech)
     threading.Thread(target=speech.serve_forever, daemon=True).start()
     env = {key: value for key, value in os.environ.items()
-           if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')}
+           if key not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}
     runtime_dir = short_runtime('mxv-')
     home = scratch / 'admin'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
-    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     admin_config = scratch / 'admin.toml'
-    env['MUXSCOPE_CONFIG'] = str(admin_config)
+    env['VENDETTA_CONFIG'] = str(admin_config)
     tmux = runtime_dir / 'tmux.sock'
     relays = {'admin': runtime_dir / 'relay.sock', 'ana': runtime_dir / 'ana-relay.sock'}
     (scratch / 'relay.py').write_text(RELAY)
@@ -177,7 +177,7 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         ana_env = people.add('ana', 'Ana', extra=relay('ana'))
         people.add('bea', 'Bea', shares=('--services', 'own'))
         # What `instance add` wrote for ana: she takes everything from the admin.
-        shared = people.root('ana') / 'state/muxscope/shared.json'
+        shared = people.root('ana') / 'state/vendetta/shared.json'
         assert json.loads(shared.read_text())['services'] == 'proxy', shared.read_text()
         port = people.app_port('ana')
         ana = Owner(relays['ana'])

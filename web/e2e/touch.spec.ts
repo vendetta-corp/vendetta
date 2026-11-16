@@ -11,8 +11,8 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   await page.evaluate((prefs) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`muxscope.${k}`, v);
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`vendetta.${k}`, v);
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
@@ -238,7 +238,7 @@ test("a finger drags a pin by its grip to a new place", async ({ page }) => {
   const height = (await page.getByRole("dialog").locator(".pins__item").first().boundingBox())!.height;
   await swipe(page, from, 0, Math.round(height * 2.2));
   await expect(names).toHaveText(["Product photos", "Training coach", "Checkout copy"]);
-  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("muxscope.pins")))!).chats).toEqual(["t5", "t7", "t4"]);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("vendetta.pins")))!).chats).toEqual(["t5", "t7", "t4"]);
 });
 
 test("on a phone the Overview's lanes are pages a finger swipes between, the tab's underline following", async ({ page }) => {
@@ -282,7 +282,7 @@ test("the Master's history row offers no Keep when swiped, as its menu does not"
 
 test("pulling a project's page down rereads its history", async ({ page }) => {
   const history = sent(page, "agents");
-  await open(page, "#/project/muxscope");
+  await open(page, "#/project/vendetta");
   const body = page.locator(".screen__body", { has: page.locator(".project-page") });
   await expect(body).toBeVisible();
   await page.waitForTimeout(500);

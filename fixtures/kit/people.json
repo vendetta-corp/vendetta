@@ -3760,13 +3760,13 @@
    "peer": "Linked"
   },
   {
-   "a11y": "Shared by Georgi, Georgi's Muxscope is not reachable",
-   "composer": "Georgi's Muxscope is not reachable. What shows is the last it sent.",
+   "a11y": "Shared by Georgi, Georgi's Vendetta is not reachable",
+   "composer": "Georgi's Vendetta is not reachable. What shows is the last it sent.",
    "drives": false,
    "label": "Shared by Georgi",
    "linked": false,
    "manages": false,
-   "note": "Georgi's Muxscope is not reachable",
+   "note": "Georgi's Vendetta is not reachable",
    "peer": "Not reachable"
   }
  ],

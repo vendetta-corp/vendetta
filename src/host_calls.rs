@@ -1,5 +1,5 @@
 //! Inside a machine: plugin commands whose plugin runs on the host, such as
-//! `muxscope diff`. The machine's worker holds each call and announces it
+//! `vendetta diff`. The machine's worker holds each call and announces it
 //! (`host_call`); its host's link takes it (`host_take`), asks the host's
 //! plugin with the caller pinned to this machine, and answers (`host_reply`).
 //! Nothing here runs anything of the host's: the machine only waits.

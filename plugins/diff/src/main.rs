@@ -1,12 +1,10 @@
 //! Agents' committed work as changes the owner reads and marks in the apps
-//! (docs/dev/plans/diff-plugin.md): `muxscope diff` opens and keeps them,
+//! (docs/dev/plans/diff-plugin.md): `vendetta diff` opens and keeps them,
 //! the plugin follows each branch through its own mirror of the repo, and
 //! publishes the Changes page, each agent's and team's, and each change at
 //! each revision, built when a device opens it.
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
-use muxscope_protocol::{Client, Event, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -15,6 +13,8 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 mod build;
 mod cache;
@@ -51,12 +51,12 @@ const PLUGIN: &str = "diff";
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-diff",
+    name = "vendetta-diff",
     version,
-    about = "Agents' committed changes in the Muxscope apps; started by the notification worker"
+    about = "Agents' committed changes in the Vendetta apps; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -92,17 +92,17 @@ struct Plugins {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // `muxscope diff …` runs `muxscope-diff cli …`.
+    // `vendetta diff …` runs `vendetta-diff cli …`.
     if args.first().map(String::as_str) == Some("cli") {
         args.remove(0);
         if let Err(error) = cli::run(args) {
-            eprintln!("muxscope diff: {error:#}");
+            eprintln!("vendetta diff: {error:#}");
             std::process::exit(1);
         }
         return;
     }
     if let Err(error) = run() {
-        eprintln!("muxscope-diff: {error:#}");
+        eprintln!("vendetta-diff: {error:#}");
         std::process::exit(1);
     }
 }
@@ -239,13 +239,13 @@ impl Plugin {
             let before = change.revisions.len();
             match change.refresh(mirror, now) {
                 Ok(moved) => changed |= moved,
-                Err(error) => eprintln!("muxscope-diff: change {id}: {error:#}"),
+                Err(error) => eprintln!("vendetta-diff: change {id}: {error:#}"),
             }
             // A new revision: uncommitted comments whose line it holds move onto it.
             if self.store.changes[&id].revisions.len() > before {
                 match self.carry(&id) {
                     Ok(moved) => changed |= moved,
-                    Err(error) => eprintln!("muxscope-diff: carrying comments of {id}: {error:#}"),
+                    Err(error) => eprintln!("vendetta-diff: carrying comments of {id}: {error:#}"),
                 }
             }
         }
@@ -280,7 +280,7 @@ impl Plugin {
             self.stamps.insert(common.clone(), stamp);
             match self.refresh_repo(&common) {
                 Ok(moved) => changed |= moved,
-                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+                Err(error) => eprintln!("vendetta-diff: {}: {error:#}", common.display()),
             }
         }
         changed
@@ -291,7 +291,7 @@ impl Plugin {
         for common in self.watched() {
             match self.refresh_repo(&common) {
                 Ok(moved) => changed |= moved,
-                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+                Err(error) => eprintln!("vendetta-diff: {}: {error:#}", common.display()),
             }
         }
         changed
@@ -377,7 +377,7 @@ impl Plugin {
                 .collect();
             self.reread.extend(pages);
             if let Err(error) = self.turn_ended(&key) {
-                eprintln!("muxscope-diff: checking {key}'s branch: {error:#}");
+                eprintln!("vendetta-diff: checking {key}'s branch: {error:#}");
             }
         }
         Ok(())
@@ -387,13 +387,13 @@ impl Plugin {
     /// work tree must be inside that machine's clone, read from files alone;
     /// its pid is the container's, never read here.
     fn agent_place(&self, key: &str, live: &Live) -> Option<git::Place> {
-        if let Some((machine, _)) = muxscope_protocol::machine_identity(key) {
+        if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
             let said = self
                 .client
                 .call_timeout("agent_place", json!({"id": live.id}), CALL_TIME)
                 .ok()?;
             let top = PathBuf::from(said["top"].as_str()?);
-            let clone = muxscope_protocol::state_directory()
+            let clone = vendetta_protocol::state_directory()
                 .join("machines")
                 .join(machine)
                 .join(machine);
@@ -470,8 +470,8 @@ impl Plugin {
             return Ok(());
         }
         let text = format!(
-            "Muxscope: {} on branch {branch} {} in no change the owner can review. \
-             Open one with `muxscope diff open \"TITLE\"`, or `muxscope diff update` if they \
+            "Vendetta: {} on branch {branch} {} in no change the owner can review. \
+             Open one with `vendetta diff open \"TITLE\"`, or `vendetta diff update` if they \
              belong to your open change.",
             if uncovered == 1 {
                 "1 commit".to_owned()
@@ -487,7 +487,7 @@ impl Plugin {
         )?;
         // A refused prompt is tried again at its next turn's end.
         if sent["submitted"] == false || sent["rejected"] == true {
-            eprintln!("muxscope-diff: {key} was not told of its commits: {sent}");
+            eprintln!("vendetta-diff: {key} was not told of its commits: {sent}");
             return Ok(());
         }
         self.store.nudged.insert(nudged, tip);
@@ -807,7 +807,7 @@ impl Plugin {
         match (on_branch.as_slice(), mine.as_slice()) {
             ([one], _) => Ok(one.id.clone()),
             ([], [one]) => Ok(one.id.clone()),
-            ([], []) => bail!("You have no open change: open one with `muxscope diff open TITLE`"),
+            ([], []) => bail!("You have no open change: open one with `vendetta diff open TITLE`"),
             _ => bail!("You have several open changes: name one"),
         }
     }
@@ -821,11 +821,11 @@ impl Plugin {
             "revision": latest.map(|r| r.n), "commits": latest.map_or(0, |r| r.commits.len()),
             "add": latest.map_or(0, |r| r.add), "del": latest.map_or(0, |r| r.del),
             "open_comments": change.open_comments(), "owner": change.owner,
-            "link": format!("muxscope://page/{PLUGIN}/{}", pages::change_page(&change.id, None)),
+            "link": format!("vendetta://page/{PLUGIN}/{}", pages::change_page(&change.id, None)),
         })
     }
 
-    /// `muxscope diff …`.
+    /// `vendetta diff …`.
     fn command(&mut self, action: &str, args: &Value, caller: &Caller) -> Result<Value> {
         match action {
             "open" => self.open(args, caller),
@@ -1026,7 +1026,7 @@ impl Plugin {
                     && c.range.is_none()
             }) {
                 bail!(
-                    "{branch} already has your open change {} ({}): run `muxscope diff update`",
+                    "{branch} already has your open change {} ({}): run `vendetta diff update`",
                     open.id,
                     open.title
                 );
@@ -1090,7 +1090,7 @@ impl Plugin {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.diff.context("Configure [plugins.diff]")?;
@@ -1103,7 +1103,7 @@ fn run() -> Result<()> {
         Topic::UiCalls,
         Topic::Resync,
     ])?;
-    let root = muxscope_protocol::state_directory().join("diff");
+    let root = vendetta_protocol::state_directory().join("diff");
     let store = Store::load(&root.join("changes.json"))?;
     let mut plugin = Plugin {
         client,
@@ -1169,7 +1169,7 @@ fn run() -> Result<()> {
             match event {
                 Event::UiWanted { plugin: name, page } if name == PLUGIN => {
                     if let Err(error) = plugin.publish_wanted(&page) {
-                        eprintln!("muxscope-diff: page {page}: {error:#}");
+                        eprintln!("vendetta-diff: page {page}: {error:#}");
                     }
                 }
                 Event::UiCall { call, plugin: name } if name == PLUGIN => {
@@ -1199,14 +1199,14 @@ fn run() -> Result<()> {
         for key in keys {
             match plugin.read_comments(&key) {
                 Ok(added) => dirty |= added,
-                Err(error) => eprintln!("muxscope-diff: comments of {key}: {error:#}"),
+                Err(error) => eprintln!("vendetta-diff: comments of {key}: {error:#}"),
             }
         }
         // Moved refs, once a burst of moves settles: one fetch each.
         for common in plugin.watch.settled(REFS_SETTLE) {
             match plugin.refresh_repo(&common) {
                 Ok(moved) => dirty |= moved,
-                Err(error) => eprintln!("muxscope-diff: {}: {error:#}", common.display()),
+                Err(error) => eprintln!("vendetta-diff: {}: {error:#}", common.display()),
             }
             plugin.watch.watch(&plugin.watched());
         }

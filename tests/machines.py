@@ -2,7 +2,7 @@
 """Project machines end to end, on owned containers only.
 
 An owned host worker on an owned tmux server links an owned machine
-(`muxscope-test-*` container, volumes, and image) whose Claude talks to a
+(`vendetta-test-*` container, volumes, and image) whose Claude talks to a
 synthetic loopback model on the host through the owned worker's Claude proxy,
 on synthetic credentials; the image build checks the proxy's socket mode. Checks: discovery never lists the
 container's processes, launch puts the agent inside with one attach pane on the
@@ -15,7 +15,7 @@ A second machine, created while the worker runs, has its clone's origin on a
 stand-in git host (tests/git_proxy.py's) and pushes there from inside through
 the admin's git proxy, on a synthetic token.
 
-With --people (Podman), two people instead, added by the real `muxscope instance
+With --people (Podman), two people instead, added by the real `vendetta instance
 add` under the test's account (tests/people.py): each gets a Master in its own
 container project and a machine of the same name as the other's. Checked: their
 names and labels never meet, the limits, neither's worker acts on the other's
@@ -46,7 +46,7 @@ import owned_worker  # noqa: E402
 import people as people_fixture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 MODEL = Path(__file__).resolve().parent / 'machine_model.py'
 TOKEN = 'sk-ant-oat01-SYNTHETIC-machines-' + 'x' * 60
 GIT_TOKEN = 'SYNTHETIC-machines-git-token-' + 'y' * 30
@@ -55,10 +55,10 @@ GIT_TOKEN = 'SYNTHETIC-machines-git-token-' + 'y' * 30
 # test may call what only the owner's chooser and plugins may.
 RELAY = r'''
 import os, socket, sys, threading, tomllib, json
-with open(os.environ["MUXSCOPE_CONFIG"], "rb") as file:
+with open(os.environ["VENDETTA_CONFIG"], "rb") as file:
     path = tomllib.load(file)["plugins"]["relay"]["listen"]
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 control.sendall(b'{"type":"request","id":1,"method":"hello","params":{"plugin":"relay","protocol":1}}\n'); stream.readline()
 control.sendall(b'{"type":"request","id":2,"method":"report_health","params":{"state":"running"}}\n'); stream.readline()
@@ -75,7 +75,7 @@ def pipe(source, target):
 server = socket.socket(socket.AF_UNIX); server.bind(path); server.listen(8)
 while True:
     client, _ = server.accept()
-    upstream = socket.socket(socket.AF_UNIX); upstream.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+    upstream = socket.socket(socket.AF_UNIX); upstream.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
     threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
     threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
 '''
@@ -190,13 +190,13 @@ def git_fixture(scratch):
     forge = git_proxy.http.server.ThreadingHTTPServer(('127.0.0.1', 0), git_proxy.Forge)
     threading.Thread(target=forge.serve_forever, daemon=True).start()
     command = scratch / 'git-token'
-    command.write_text(f'#!/bin/sh\n[ "$MUXSCOPE_TEST_REASON" = machines ] || exit 4\necho {GIT_TOKEN}\n')
+    command.write_text(f'#!/bin/sh\n[ "$VENDETTA_TEST_REASON" = machines ] || exit 4\necho {GIT_TOKEN}\n')
     command.chmod(0o700)
     return forge, f'''
 [plugins.claude-proxy.git.hosts."{git_proxy.HOST}"]
 username = "owner"
 token = {{ command = ["{command}"] }}
-env = {{ MUXSCOPE_TEST_REASON = "machines" }}
+env = {{ VENDETTA_TEST_REASON = "machines" }}
 upstream = "http://127.0.0.1:{forge.server_address[1]}"
 '''
 
@@ -221,12 +221,12 @@ def main():
     if options.people:
         assert runtime == 'podman', 'people\'s machines are rootless Podman\'s'
         return people_main(options)
-    prefix = f'muxscope-test-{os.getpid()}-'
+    prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-machines-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-machines-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ)
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     # Unix socket paths are short; the runtime folder stays in /tmp.
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
@@ -269,7 +269,7 @@ claude_json = "{scratch / 'admin-claude.json'}"
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + share_table + git_table + github_table + f'''
 [machines]
 runtime = "{runtime}"
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -293,17 +293,17 @@ listen = "{relay_socket}"
              '--allow-empty', '-m', 'init'])
         built = run([*cli, 'image', 'build'], env=env, timeout=900)
         assert "Checked the Claude proxy's socket mode" in built.stdout, built.stdout[-2000:]
-        tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         print('PASS image build with its Claude proxy check, and machine create')
 
-        clone = scratch / 'state/muxscope/machines' / name / name
+        clone = scratch / 'state/vendetta/machines' / name / name
         inside = [runtime, 'exec', container]
-        wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name], check=False).returncode == 0,
+        wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name], check=False).returncode == 0,
              'the machine\'s tmux session')
         # Claude inside runs the proxy's socket mode and holds no login.
         environment = run([*inside, 'env']).stdout
-        for line in ('ANTHROPIC_UNIX_SOCKET=/run/muxscope-claude/claude.sock', 'ANTHROPIC_BASE_URL=http://localhost',
+        for line in ('ANTHROPIC_UNIX_SOCKET=/run/vendetta-claude/claude.sock', 'ANTHROPIC_BASE_URL=http://localhost',
                      'CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'):
             assert line in environment.splitlines(), (line, environment)
         assert TOKEN not in environment
@@ -337,7 +337,7 @@ listen = "{relay_socket}"
             wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
                  timeout=60)
             print('PASS changed instructions reach the running machine')
-            socket = scratch / 'state/muxscope/machines' / name / 'claude/claude.sock'
+            socket = scratch / 'state/vendetta/machines' / name / 'claude/claude.sock'
             wait(socket.exists, 'the Claude proxy\'s socket for the machine')
 
             receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
@@ -347,7 +347,7 @@ listen = "{relay_socket}"
                          'the machine agent to idle', timeout=120)
             assert agent['pid'] == 0 and agent['pane'] == '' and agent['sessions'] == [], agent
             assert agent['machine']['pid'] > 0 and agent['machine']['pane'].startswith('%'), agent
-            assert agent['process_key'].startswith(f'muxscope:machine:v1/{len(name)}:{name}/'), agent
+            assert agent['process_key'].startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), agent
             assert agent['project'] == name, agent
             # The container's processes never show as the host's own agents.
             assert all(a.get('machine') for a in owner.call('list_agents')['agents']
@@ -399,7 +399,7 @@ listen = "{relay_socket}"
             wait(proxied, 'the proxy to report the machine\'s requests')
             print('PASS the machine\'s Claude reaches the API only through the Claude proxy, with the admin\'s token')
 
-            # muxscope diff inside the machine: the agent's own command reaches the host's plugin.
+            # vendetta diff inside the machine: the agent's own command reaches the host's plugin.
             agent_git = [runtime, 'exec', '-u', 'agent', container, 'git', '-C', str(clone),
                          '-c', 'user.name=a', '-c', 'user.email=a@example.invalid', '-c', 'commit.gpgsign=false']
             run([*agent_git, 'checkout', '-q', '-b', 'machine-fix'])
@@ -415,7 +415,7 @@ listen = "{relay_socket}"
                                      and True)([a for a in machine_agents(client) if a['process_key'] == agent['process_key']]),
                             f'the agent to run {text}', timeout=120)
 
-            ran('run: muxscope diff open "Fix it in the machine"')
+            ran('run: vendetta diff open "Fix it in the machine"')
             changes = wait(lambda: [c for c in client.call('plugin_call', {'plugin': 'diff', 'action': 'list',
                                                                             'args': {'all': True}})['changes']
                                     if c['title'] == 'Fix it in the machine'], 'the machine agent\'s change')
@@ -428,7 +428,7 @@ listen = "{relay_socket}"
             assert not any(n.get('kind') == 'diff_file' for n in work['nodes'].values()), 'a machine\'s work tree was read'
             branch_page = client.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
             assert any(n.get('kind') == 'diff_file' and n['path'] == 'fix.txt' for n in branch_page['nodes'].values())
-            print('PASS muxscope diff inside a machine opens the agent\'s change on the host; its work tree stays unread')
+            print('PASS vendetta diff inside a machine opens the agent\'s change on the host; its work tree stays unread')
 
             # A turn ending on a branch whose commit is in no change: the agent is told, as Changes.
             run([*agent_git, 'checkout', '-q', '-b', 'machine-other'])
@@ -455,7 +455,7 @@ listen = "{relay_socket}"
             assert message['images'][0]['mime_type'] == 'image/png' and not message.get('image_refs'), message
             image = client.call('read_agent_file_image', {'id': handle, 'path': f'{clone}/plot.png'})
             assert image['image']['mime_type'] == 'image/png', image
-            pages = '/home/agent/.local/state/muxscope/pages'
+            pages = '/home/agent/.local/state/vendetta/pages'
             run([*inside, 'sh', '-c', f'mkdir -p {pages} && echo "<p>hi</p>" > {pages}/plan.html'])
             page = client.call('read_agent_page', {'id': handle, 'page': 'plan'})
             assert base64.b64decode(page['data']).startswith(b'<p>hi'), page
@@ -537,7 +537,7 @@ listen = "{relay_socket}"
             print('PASS a host agent cannot mute a machine\'s agents or claim an origin; its prompt is its own')
 
             # A frozen reporter never slows the host's listings; the link is replaced.
-            frozen = run([*inside, 'pgrep', '-f', 'muxscope machine-report']).stdout.split()[0]
+            frozen = run([*inside, 'pgrep', '-f', 'vendetta machine-report']).stdout.split()[0]
             run([*inside, 'kill', '-STOP', frozen])
             try:
                 deadline = time.monotonic() + 90
@@ -547,7 +547,7 @@ listen = "{relay_socket}"
                     owner.call('list_agents')
                     owner.call('list_history')
                     assert time.monotonic() - started < 3, 'a frozen machine slowed the host\'s listings'
-                    reporters = run([*inside, 'pgrep', '-f', 'muxscope machine-report'],
+                    reporters = run([*inside, 'pgrep', '-f', 'vendetta machine-report'],
                                     check=False).stdout.split()
                     if any(pid != frozen for pid in reporters) and \
                             owner.call('list_machines')['machines'][0]['state'] == 'running':
@@ -580,24 +580,24 @@ listen = "{relay_socket}"
 
             history = owner.call('list_history')['entries']
             ours = [e for e in history if e.get('machine')]
-            assert ours and all(e['process_key'].startswith('muxscope:machine:v1/') for e in ours), ours
+            assert ours and all(e['process_key'].startswith('vendetta:machine:v1/') for e in ours), ours
             print('PASS list_history entries of the machine carry wrapped keys and machine')
 
             # The reporter ends: the machine reads unreachable, then links again.
-            run(['pkill', '-f', f'exec --interactive {container} muxscope machine-report'], check=False)
+            run(['pkill', '-f', f'exec --interactive {container} vendetta machine-report'], check=False)
             wait(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running'
                  and machine_agents(owner), 'the link to come back', timeout=60)
             # The killed link's reporter saw its end of input and exited: one runs, the new link's.
-            wait(lambda: run([*inside, 'pgrep', '-c', '-f', 'muxscope machine-report'],
+            wait(lambda: run([*inside, 'pgrep', '-c', '-f', 'vendetta machine-report'],
                              check=False).stdout.strip() == '1'
                  and owner.call('list_machines')['machines'][0]['state'] == 'running',
                  'exactly one reporter inside', timeout=60)
             print('PASS a link that ends is restarted, and its reporter ended with it')
 
-            owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/muxscope', '/usr/local/bin/muxscope-host-tmux',
-                          '/usr/local/bin/muxscope-entrypoint', '/usr/local/bin/claude']).stdout.split()
+            owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/vendetta', '/usr/local/bin/vendetta-host-tmux',
+                          '/usr/local/bin/vendetta-entrypoint', '/usr/local/bin/claude']).stdout.split()
             assert owners == ['root'] * 4, owners
-            reporter = run([*inside, 'pgrep', '-f', 'muxscope machine-report']).stdout.split()[0]
+            reporter = run([*inside, 'pgrep', '-f', 'vendetta machine-report']).stdout.split()[0]
             injected = run([*inside, 'python3', '-c', f'''
 try:
     open("/proc/{reporter}/fd/0", "w")
@@ -614,19 +614,19 @@ except OSError as error:
 
             # The admin's own container projects get only what is picked for them.
             assert run([*inside, 'printenv', 'CLAUDE_CODE_PLUGIN_DIRS']).stdout.strip() == \
-                '/run/muxscope-claude/shared/plugin'
+                '/run/vendetta-claude/shared/plugin'
             wait(lambda: any(item['name'] == 'stand' for item in client.call('share_items')['mcp']),
                  'the plugin never listed the admin\'s servers')
-            assert run([*inside, 'test', '-e', '/run/muxscope-claude/shared/plugin/skills/machine-notes'],
+            assert run([*inside, 'test', '-e', '/run/vendetta-claude/shared/plugin/skills/machine-notes'],
                        check=False).returncode != 0, 'a skill reached the machine unpicked'
             for item in ('skill:machine-notes', 'mcp:stand'):
                 client.call('instance_share_item', {'name': '_machines', 'item': item, 'on': True})
-            wait(lambda: run([*inside, 'cat', '/run/muxscope-claude/shared/plugin/skills/machine-notes/SKILL.md'],
+            wait(lambda: run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/skills/machine-notes/SKILL.md'],
                              check=False).stdout.count('Notes for machines') == 1,
                  'the picked skill never reached the machine')
-            mcp = json.loads(run([*inside, 'cat', '/run/muxscope-claude/shared/plugin/.mcp.json']).stdout)
+            mcp = json.loads(run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/.mcp.json']).stdout)
             entry = mcp['mcpServers']['stand']
-            assert entry['command'] == '/usr/local/bin/muxscope' and entry['args'][0] == 'mcp-bridge', entry
+            assert entry['command'] == '/usr/local/bin/vendetta' and entry['args'][0] == 'mcp-bridge', entry
             wait(lambda: run([*inside, 'test', '-S', entry['args'][1]], check=False).returncode == 0,
                  'the bridge socket never reached the machine')
             lines = '\n'.join(json.dumps(message) for message in (
@@ -636,11 +636,11 @@ except OSError as error:
                 {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
                 {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'ping', 'arguments': {}}},
             )) + '\n'
-            called = subprocess.run([runtime, 'exec', '-i', container, 'timeout', '15', '/usr/local/bin/muxscope',
+            called = subprocess.run([runtime, 'exec', '-i', container, 'timeout', '15', '/usr/local/bin/vendetta',
                                      'mcp-bridge', entry['args'][1]], input=lines + '', capture_output=True,
                                     text=True, timeout=60)
             assert f'STAND-RESULT-ping-{SHARED_MARK}' in called.stdout, (called.stdout, called.stderr)
-            leaked = run([*inside, 'grep', '-rl', SHARED_MARK, '/run/muxscope-claude', '/home/agent'],
+            leaked = run([*inside, 'grep', '-rl', SHARED_MARK, '/run/vendetta-claude', '/home/agent'],
                          check=False).stdout
             assert not leaked.strip(), f'the admin\'s mark reached the machine: {leaked}'
             print('PASS a skill and a server picked for the admin\'s container projects reach the machine; '
@@ -658,8 +658,8 @@ config = json.loads(path.read_text()) if path.exists() else {}
 config.setdefault("mcpServers", {})["stand"] = {"command": "/bin/true"}
 path.write_text(json.dumps(config))
 '''])
-            shared_plugin = lambda: run([*inside, 'sh', '-c', 'ls /run/muxscope-claude/shared/plugin/skills; '
-                                         'cat /run/muxscope-claude/shared/plugin/.mcp.json'], check=False).stdout
+            shared_plugin = lambda: run([*inside, 'sh', '-c', 'ls /run/vendetta-claude/shared/plugin/skills; '
+                                         'cat /run/vendetta-claude/shared/plugin/.mcp.json'], check=False).stdout
             wait(lambda: 'machine-notes' not in shared_plugin() and '"stand"' not in shared_plugin(),
                  'the admin\'s skill and server stayed beside the machine\'s own', timeout=60, every=2)
             given = client.call('share_picker', {'name': '_machines'})
@@ -707,7 +707,7 @@ print(",".join(reached))
             # The admin's git proxy: a machine made now clones with its repo's
             # own remote as origin, and pushes there from inside.
             includes = run([*inside, 'git', 'config', '--system', '--get-all', 'include.path']).stdout
-            assert includes.split() == ['/run/muxscope-claude/gitconfig', '/run/muxscope-providers/gitconfig'], includes
+            assert includes.split() == ['/run/vendetta-claude/gitconfig', '/run/vendetta-providers/gitconfig'], includes
             bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
             quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
             run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)
@@ -720,7 +720,7 @@ print(",".join(reached))
             git_container = prefix + 'gitdemo'
             try:
                 run([*cli, 'create', 'gitdemo'], env=env, timeout=300)
-                git_clone = scratch / 'state/muxscope/machines/gitdemo/gitdemo'
+                git_clone = scratch / 'state/vendetta/machines/gitdemo/gitdemo'
                 git_inside = [runtime, 'exec', git_container]
                 assert run(['git', '-C', str(git_clone), 'config', 'remote.origin.url'],
                            env=quiet).stdout.strip() == origin
@@ -751,7 +751,7 @@ print(",".join(reached))
             github.state['approved'] = True
             connected = run([str(BINARY), 'providers', 'connect', 'github'], env=env, timeout=120)
             assert 'connected as octotest' in connected.stdout, connected.stdout
-            mounted = scratch / 'state/muxscope/machines' / name / 'providers/github/git.sock'
+            mounted = scratch / 'state/vendetta/machines' / name / 'providers/github/git.sock'
             wait(mounted.exists, 'the GitHub socket in the machine\'s folder', timeout=30)
             hub_remote = f'https://github.com/{github.LOGIN}/app.git'
             listed = run([*inside, 'git', 'ls-remote', hub_remote]).stdout
@@ -761,7 +761,7 @@ print(",".join(reached))
             run([*inside, *agent_git, 'push', '-q', hub_remote, 'HEAD:refs/heads/from-machine'])
             assert run(['git', '-C', str(hub_bare), 'log', '-1', '--format=%s', 'from-machine'],
                        env=quiet).stdout.strip() == 'to github'
-            inside_text = run([*inside, 'sh', '-c', 'env; cat /run/muxscope-providers/*/gitconfig']).stdout
+            inside_text = run([*inside, 'sh', '-c', 'env; cat /run/vendetta-providers/*/gitconfig']).stdout
             assert github.TOKEN not in inside_text, 'The GitHub token reached the machine'
             run([str(BINARY), 'providers', 'disconnect', 'github'], env=env)
             wait(lambda: not mounted.exists(), 'the GitHub socket to go', timeout=30)
@@ -796,7 +796,7 @@ print(",".join(reached))
             again = owner.call('focus_machine_agent', {'process_key': agent['process_key']})
             assert again['created'] and again['host_pane'] != focus['host_pane'], again
             clients = wait(lambda: (lambda lines: len(lines) == 1 and lines)(
-                run([*inside, 'tmux', '-L', 'muxscope', 'list-clients'], check=False).stdout.splitlines()),
+                run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.splitlines()),
                 'one machine tmux client', timeout=15)
             print('PASS a killed attach pane is reopened and its ghost client reaped')
 
@@ -817,7 +817,7 @@ print(",".join(reached))
                  'the resumed agent', timeout=120)
             print('PASS resume_agent starts the machine and its receipt has machine and process_key')
 
-            # `muxscope agent send` to the exited conversation of a stopped machine resumes it there, then sends once.
+            # `vendetta agent send` to the exited conversation of a stopped machine resumes it there, then sends once.
             wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
                              for a in machine_agents(owner)), 'the resumed agent to be idle', timeout=120)
             run([*cli, 'stop', name], env=env)
@@ -836,7 +836,7 @@ print(",".join(reached))
             wait(lambda: owners(), 'the CLI prompt in the resumed conversation', timeout=60)
             assert len(owners()) == 1, owners()
             resumed = {'process_key': again['process_key']}
-            print('PASS muxscope agent send resumes a stopped machine\'s conversation inside it and sends once')
+            print('PASS vendetta agent send resumes a stopped machine\'s conversation inside it and sends once')
 
             live = next(a for a in machine_agents(owner) if a['process_key'] == resumed['process_key'])
             closed = owner.call('close_agent', {'id': live['id']}, timeout=120)
@@ -888,9 +888,9 @@ print(",".join(reached))
         assert run([*inside, 'own-tool']).stdout.strip() == 'own-tool'
         print('PASS an agent\'s own skill, MCP server, and installed tool stay across recreate')
 
-        built = scratch / 'state/muxscope/machines/image.json'
+        built = scratch / 'state/vendetta/machines/image.json'
         real = built.read_text()
-        built.write_text(json.dumps({'tag': 'muxscope-test-machine:missing', 'id': 'none'}))
+        built.write_text(json.dumps({'tag': 'vendetta-test-machine:missing', 'id': 'none'}))
         failed = run([*cli, 'recreate', name, '--stop'], env=env, check=False)
         assert failed.returncode != 0 and 'gone' in failed.stderr, failed.stderr
         assert run([runtime, 'container', 'inspect', container], check=False).returncode == 0, \
@@ -900,7 +900,7 @@ print(",".join(reached))
 
         # An image an earlier install built reads stale, and refresh builds this install's.
         image_id = json.loads(real)['id']
-        built.write_text(json.dumps({'tag': 'muxscope-test-machine:0.0.0-000000', 'id': image_id}))
+        built.write_text(json.dumps({'tag': 'vendetta-test-machine:0.0.0-000000', 'id': image_id}))
         assert 'image stale' in run([*cli, 'status', name], env=env).stdout
         refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=900)
         assert json.loads(built.read_text())['tag'] == tag, built.read_text()
@@ -984,14 +984,14 @@ def people_main(options):
     runtime = 'podman'
     pid = os.getpid()
     ana, bo = f'test-a{pid % 100000}', f'test-b{pid % 100000}'
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-people-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-people-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ)
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     runtime_dir = people_fixture.short_runtime('mxpm-')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
-    (scratch / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
     tmux_socket = runtime_dir / 'tmux.sock'
     relay_socket = runtime_dir / 'relay.sock'
@@ -1001,9 +1001,9 @@ def people_main(options):
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
 [machines]
 runtime = "docker"
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
-prefix = "muxscope-test-{pid}-"
+prefix = "vendetta-test-{pid}-"
 memory = "1g"
 instructions = "Pull before you start."
 
@@ -1021,7 +1021,7 @@ public_url = "wss://test.ts.net:8743/v1"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
-    names = [f'muxscope.{person}.{machine}' for person in (ana, bo)
+    names = [f'vendetta.{person}.{machine}' for person in (ana, bo)
              for machine in ('master', 'demo', 'demo-aside')]
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
@@ -1037,8 +1037,8 @@ listen = "{relay_socket}"
         for person, shown in ((ana, 'Ana'), (bo, 'Bo')):
             envs[person] = people.add(person, shown)
         # The first add built people's image in Podman, apart from the admin's own.
-        tag = json.loads((scratch / 'state/muxscope/people/image.json').read_text())['tag']
-        assert not (scratch / 'state/muxscope/machines/image.json').exists(), 'the admin\'s image was built'
+        tag = json.loads((scratch / 'state/vendetta/people/image.json').read_text())['tag']
+        assert not (scratch / 'state/vendetta/machines/image.json').exists(), 'the admin\'s image was built'
         print('PASS two people added, each with their Master, on people\'s own image')
 
         def person(name, *args, check=True, timeout=600):
@@ -1062,12 +1062,12 @@ listen = "{relay_socket}"
         print('PASS the Master alone in its project, never shared')
 
         # Her Master off: stopped, its machine kept, her config without one.
-        config = people.root(ana) / 'config/muxscope/config.toml'
+        config = people.root(ana) / 'config/vendetta/config.toml'
         status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
         people.instance('update', '--master', 'off', '--', ana)
-        assert status(f'muxscope.{ana}.master') == 'exited', status(f'muxscope.{ana}.master')
+        assert status(f'vendetta.{ana}.master') == 'exited', status(f'vendetta.{ana}.master')
         assert '[master]\nkept = "master"\nproject = ""' in config.read_text(), config.read_text()
-        assert status(f'muxscope.{bo}.master') == 'running', 'his Master stopped too'
+        assert status(f'vendetta.{bo}.master') == 'running', 'his Master stopped too'
         # Kept for her Master, it is not hers to see or start agents in.
         control = owned_worker.Control(envs[ana])
         listed = [p['name'] for p in control.call('container_projects')['projects']]
@@ -1089,14 +1089,14 @@ listen = "{relay_socket}"
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
         for name in (ana, bo):
             for machine in ('master', 'demo'):
-                assert f'muxscope.{name}.{machine}' in listed, listed
+                assert f'vendetta.{name}.{machine}' in listed, listed
         for name in (ana, bo):
-            labels = json.loads(run([runtime, 'inspect', f'muxscope.{name}.demo', '--format',
+            labels = json.loads(run([runtime, 'inspect', f'vendetta.{name}.demo', '--format',
                                      '{{json .Config.Labels}}']).stdout)
-            assert labels['dev.muxscope.person'] == name and labels['dev.muxscope.machine'] == 'demo', labels
+            assert labels['dev.vendetta.person'] == name and labels['dev.vendetta.machine'] == 'demo', labels
         print('PASS one project name, a container of each person\'s own, labelled theirs')
 
-        limits = run([runtime, 'inspect', f'muxscope.{ana}.demo', '--format',
+        limits = run([runtime, 'inspect', f'vendetta.{ana}.demo', '--format',
                       '{{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}']).stdout.split()
         assert limits == ['1500000000', '512', str(1 << 30)], limits
         refused = person(ana, 'machine', 'project', 'add', 'third', '--new', check=False)
@@ -1106,19 +1106,19 @@ listen = "{relay_socket}"
         # Stopping hers leaves his running.
         state = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
         person(ana, 'machine', 'stop', 'demo')
-        assert state(f'muxscope.{ana}.demo') == 'exited' and state(f'muxscope.{bo}.demo') == 'running'
+        assert state(f'vendetta.{ana}.demo') == 'exited' and state(f'vendetta.{bo}.demo') == 'running'
         # A container in her machine's name but with his labels is never hers to act on.
-        bo_instance = labels['dev.muxscope.instance']
-        run([runtime, 'rename', f'muxscope.{ana}.demo', f'muxscope.{ana}.demo-aside'])
-        run([runtime, 'create', '--name', f'muxscope.{ana}.demo', '--label', 'dev.muxscope.machine=demo',
-             '--label', f'dev.muxscope.instance={bo_instance}', tag, 'true'])
+        bo_instance = labels['dev.vendetta.instance']
+        run([runtime, 'rename', f'vendetta.{ana}.demo', f'vendetta.{ana}.demo-aside'])
+        run([runtime, 'create', '--name', f'vendetta.{ana}.demo', '--label', 'dev.vendetta.machine=demo',
+             '--label', f'dev.vendetta.instance={bo_instance}', tag, 'true'])
         refused = person(ana, 'machine', 'start', 'demo', check=False)
-        assert refused.returncode != 0 and 'not made by this Muxscope' in refused.stderr, refused.stderr
-        assert state(f'muxscope.{ana}.demo') == 'created', 'she started a container not hers'
-        run([runtime, 'rm', '--force', f'muxscope.{ana}.demo'])
-        run([runtime, 'rename', f'muxscope.{ana}.demo-aside', f'muxscope.{ana}.demo'])
+        assert refused.returncode != 0 and 'not made by this Vendetta' in refused.stderr, refused.stderr
+        assert state(f'vendetta.{ana}.demo') == 'created', 'she started a container not hers'
+        run([runtime, 'rm', '--force', f'vendetta.{ana}.demo'])
+        run([runtime, 'rename', f'vendetta.{ana}.demo-aside', f'vendetta.{ana}.demo'])
         person(ana, 'machine', 'start', 'demo')
-        assert state(f'muxscope.{ana}.demo') == 'running' and state(f'muxscope.{bo}.demo') == 'running'
+        assert state(f'vendetta.{ana}.demo') == 'running' and state(f'vendetta.{bo}.demo') == 'running'
         print('PASS neither\'s worker acts on the other\'s container')
 
         # Inside ana's machine: her own target's socket, and nothing else.
@@ -1130,18 +1130,18 @@ listen = "{relay_socket}"
         paths += [str(owned_worker.control_socket(e)) for e in (env, envs[ana], envs[bo])]
         paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/machines/master/claude.sock')]
         assert len(paths) >= 9, paths
-        reached = json.loads(run([runtime, 'exec', f'muxscope.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+        reached = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
                                   json.dumps(paths)]).stdout)
         assert reached == [], f'reached from inside: {reached}'
-        mine = json.loads(run([runtime, 'exec', f'muxscope.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                               json.dumps(['/run/muxscope-claude/claude.sock'])]).stdout)
-        assert mine == ['/run/muxscope-claude/claude.sock'], mine
-        mounts = run([runtime, 'exec', f'muxscope.{ana}.demo', 'ls', '/run/muxscope-claude']).stdout.split()
+        mine = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
+                               json.dumps(['/run/vendetta-claude/claude.sock'])]).stdout)
+        assert mine == ['/run/vendetta-claude/claude.sock'], mine
+        mounts = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-claude']).stdout.split()
         assert 'claude.sock' in mounts, mounts
         print('PASS inside a machine: its own proxy socket only; no link, control, or other person\'s socket')
-        managed = run([runtime, 'exec', f'muxscope.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
+        managed = run([runtime, 'exec', f'vendetta.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
         assert managed == 'Pull before you start.\n', managed
-        assert run([runtime, 'exec', f'muxscope.{ana}.master', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
+        assert run([runtime, 'exec', f'vendetta.{ana}.master', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
                    check=False).returncode != 0, 'the Master got project instructions'
         print('PASS the admin\'s instructions reach a person\'s project machine, not their Master')
 
@@ -1150,7 +1150,7 @@ listen = "{relay_socket}"
             targets = {t['id']: t for t in owner.call('claude_login')['targets']}
             return (targets.get(target_id) or {}).get('requests', 0)
         before = (requests(f'instance:{ana}/machine:demo'), requests(f'instance:{bo}/machine:demo'))
-        run([runtime, 'exec', f'muxscope.{ana}.demo', 'sh', '-c',
+        run([runtime, 'exec', f'vendetta.{ana}.demo', 'sh', '-c',
              'claude -p ok --model claude-test >/dev/null 2>&1 || true'], timeout=240)
         wait(lambda: requests(f'instance:{ana}/machine:demo') > before[0], 'her request counted', timeout=60)
         assert requests(f'instance:{bo}/machine:demo') == before[1], 'counted against him'
@@ -1159,19 +1159,19 @@ listen = "{relay_socket}"
         # Removal takes only that person's; one keeps their state.
         people.remove(ana)
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
-        assert not any(n.startswith(f'muxscope.{ana}.') for n in listed), listed
-        assert f'muxscope.{bo}.demo' in listed, listed
+        assert not any(n.startswith(f'vendetta.{ana}.') for n in listed), listed
+        assert f'vendetta.{bo}.demo' in listed, listed
         volumes = run([runtime, 'volume', 'ls', '--format', '{{.Name}}']).stdout.split()
-        assert not any(v.startswith(f'muxscope.{ana}.') for v in volumes), volumes
+        assert not any(v.startswith(f'vendetta.{ana}.') for v in volumes), volumes
         assert not people.root(ana).exists(), 'her folder stayed'
-        assert state(f'muxscope.{bo}.demo') == 'running'
+        assert state(f'vendetta.{bo}.demo') == 'running'
         people.instance('remove', '--keep-state', '--confirm', bo, '--', bo)
         kept = people.root(bo).parent / '.removed' / f'{bo}-{time.strftime("%Y%m%d")}'
         exported = sorted(p.name for p in kept.with_name(kept.name + '.volumes').iterdir())
-        assert f'muxscope.{bo}.demo-claude.tar' in exported and len(exported) == 6, exported
-        assert (kept / 'config/muxscope/config.toml').is_file(), 'state not kept'
+        assert f'vendetta.{bo}.demo-claude.tar' in exported and len(exported) == 6, exported
+        assert (kept / 'config/vendetta/config.toml').is_file(), 'state not kept'
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
-        assert not any(n.startswith(f'muxscope.{bo}.') for n in listed), listed
+        assert not any(n.startswith(f'vendetta.{bo}.') for n in listed), listed
         print('PASS removal takes one person\'s machines and volumes; --keep-state exports them first')
     finally:
         stack.close()

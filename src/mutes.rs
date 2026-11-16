@@ -62,7 +62,7 @@ pub fn forget(mutes: &mut Mutes, gone: impl Fn(&str) -> bool) -> bool {
 }
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 /// When the saved mutes last changed, as far as the file tells.
@@ -96,8 +96,8 @@ pub fn update<T>(change: impl FnOnce(&mut Mutes) -> Result<T>) -> Result<T> {
 }
 
 fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Mutes) -> Result<T>) -> Result<T> {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, LOCK, true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, LOCK, true)?;
     lock.lock()?;
     let before = read(dir)?;
     let mut mutes = before.clone();
@@ -109,7 +109,7 @@ fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Mutes) -> Result<T>) -> Res
 }
 
 fn read(dir: &Path) -> Result<Mutes> {
-    let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
+    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -131,7 +131,7 @@ fn read(dir: &Path) -> Result<Mutes> {
 
 fn write(dir: &Path, mutes: &Mutes) -> Result<()> {
     let raw = serde_json::to_vec(mutes)?;
-    let temporary = dir.join(format!("{}.mutes.tmp", muxscope_protocol::process::uuid()?));
+    let temporary = dir.join(format!("{}.mutes.tmp", vendetta_protocol::process::uuid()?));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

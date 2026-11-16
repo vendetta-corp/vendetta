@@ -42,7 +42,7 @@ pub enum Outcome {
 }
 
 /// What the session shows, as the worker also offers it to displays.
-pub use muxscope_protocol::Dictation as Event;
+pub use vendetta_protocol::Dictation as Event;
 
 // No Debug: a delivery carries the transcript.
 #[derive(Deserialize, Serialize)]

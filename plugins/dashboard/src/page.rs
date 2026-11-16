@@ -59,12 +59,12 @@ fn list<'a>(overview: &'a Value, name: &str) -> &'a [Value] {
 /// A card's key: its conversation, live or ended, so it keeps its place as
 /// it changes lanes.
 fn key(agent: &Value) -> String {
-    muxscope_protocol::overview::lane_key(agent).to_owned()
+    vendetta_protocol::overview::lane_key(agent).to_owned()
 }
 
 /// The title the apps show: clean, else the provider's name.
 fn title(agent: &Value) -> String {
-    let clean = muxscope_app_wire::clean_title(text(&agent["title"]), None);
+    let clean = vendetta_app_wire::clean_title(text(&agent["title"]), None);
     if !clean.is_empty() {
         return clean;
     }
@@ -132,14 +132,14 @@ fn file_line(file: &Value) -> String {
     let error = file["error"].as_str().filter(|error| !error.is_empty());
     match (text(&file["state"]), error) {
         ("untrusted", Some(error)) => {
-            format!("muxscope.toml does not check; fix it before trusting its folder: {error}")
+            format!("vendetta.toml does not check; fix it before trusting its folder: {error}")
         }
-        ("untrusted", None) => "muxscope.toml waits for you to trust its folder".into(),
-        ("invalid", Some(error)) => format!("muxscope.toml is invalid: {error}"),
-        ("invalid", None) => "muxscope.toml is invalid".into(),
-        ("missing", _) => "muxscope.toml is missing; what it declared runs on".into(),
+        ("untrusted", None) => "vendetta.toml waits for you to trust its folder".into(),
+        ("invalid", Some(error)) => format!("vendetta.toml is invalid: {error}"),
+        ("invalid", None) => "vendetta.toml is invalid".into(),
+        ("missing", _) => "vendetta.toml is missing; what it declared runs on".into(),
         _ => format!(
-            "{pending} added to muxscope.toml wait{} for your approval",
+            "{pending} added to vendetta.toml wait{} for your approval",
             if pending == 1 { "s" } else { "" }
         ),
     }
@@ -171,7 +171,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
 
     // The lanes: each conversation once, in its first (live) lane, as the
     // status Live Activity counts them.
-    let shown = muxscope_protocol::overview::lanes(overview);
+    let shown = vendetta_protocol::overview::lanes(overview);
     let mut lanes = Vec::new();
     let mut counts = HashMap::new();
     let mut projects: Vec<(bool, String)> = Vec::new();
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(nodes["notice:schedule:weekly"]["text"], "weekly");
         assert_eq!(
             nodes["notice:file:/p/api"]["text"],
-            "muxscope.toml waits for you to trust its folder"
+            "vendetta.toml waits for you to trust its folder"
         );
         assert_eq!(
             nodes["coming"]["children"],

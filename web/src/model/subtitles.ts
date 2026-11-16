@@ -23,7 +23,7 @@ export class Subtitles {
   private listeners = new Set<() => void>();
   private kept = (() => {
     try {
-      return createStore("muxscope-subtitles", "tracks");
+      return createStore("vendetta-subtitles", "tracks");
     } catch {
       return undefined;
     }

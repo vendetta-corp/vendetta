@@ -1,4 +1,4 @@
-//! Project files (`muxscope.toml`) as the worker lists them (`project_files`):
+//! Project files (`vendetta.toml`) as the worker lists them (`project_files`):
 //! each file's state, its declared agents and schedules, and what waits for
 //! the owner's approval.
 use serde::{Deserialize, Serialize};

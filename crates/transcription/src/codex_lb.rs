@@ -2,9 +2,9 @@
 //! enrolled ChatGPT accounts; the local Codex credential is never read or sent.
 use crate::{http, long::Segmented};
 use anyhow::{Result, anyhow, ensure};
-use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{net::IpAddr, sync::atomic::AtomicBool, time::Instant};
+use vendetta_credentials::TokenSource;
 
 const MAX_KEY_BYTES: usize = 4 * 1024;
 const MAX_PROMPT_BYTES: usize = 4096;
@@ -206,7 +206,7 @@ mod tests {
             token: Some(TokenSource::Command {
                 command: vec!["cat".into(), key.to_str().unwrap().into()],
             }),
-            prompt: Some("Muxscope, tmux".into()),
+            prompt: Some("Vendetta, tmux".into()),
             ..settings(&format!("http://{address}/backend-api/transcribe"))
         })
         .unwrap();
@@ -224,7 +224,7 @@ mod tests {
         assert!(!lower.contains("chatgpt-account-id") && !lower.contains("originator"));
         assert_eq!(
             fields(&headers, &body, &wav),
-            [("prompt".to_owned(), "Muxscope, tmux".to_owned())]
+            [("prompt".to_owned(), "Vendetta, tmux".to_owned())]
         );
     }
 

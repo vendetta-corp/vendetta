@@ -7,10 +7,6 @@
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
 use crate::ui::Badge as _;
 use chrono::{DateTime, Datelike, Local, Utc};
-use muxscope_kit::ui::{Filter, Page, Visible};
-use muxscope_protocol::{Provider, State};
-use muxscope_ui_common::icons::{Icon, IconSet};
-use muxscope_ui_common::team;
 use ratatui::{
     prelude::*,
     widgets::{Paragraph, Widget},
@@ -20,6 +16,10 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
 };
+use vendetta_kit::ui::{Filter, Page, Visible};
+use vendetta_protocol::{Provider, State};
+use vendetta_ui_common::icons::{Icon, IconSet};
+use vendetta_ui_common::team;
 
 fn render(buf: &mut Buffer, widget: impl Widget, area: Rect) {
     widget.render(area.intersection(buf.area), buf);
@@ -354,7 +354,7 @@ pub(crate) struct View {
     /// The lazy files whose lines were asked for.
     pub loading: HashSet<String>,
     /// The owner's marks drafted on this page, numbered in order.
-    pub drafts: Vec<muxscope_kit::diffs::Draft>,
+    pub drafts: Vec<vendetta_kit::diffs::Draft>,
     /// A mark being picked: its node and the line it started on.
     pub marking: Option<(String, usize)>,
     /// Rises with each change the document's rows show.
@@ -411,7 +411,7 @@ impl View {
     }
 
     fn refilter(&mut self) {
-        self.visible = muxscope_kit::ui::visible(&self.page, &self.filter);
+        self.visible = vendetta_kit::ui::visible(&self.page, &self.filter);
         self.hidden = self.visible.hidden.iter().cloned().collect();
         self.changed();
     }
@@ -556,7 +556,7 @@ impl View {
             render(
                 buf,
                 Paragraph::new(Line::styled(
-                    "Update Muxscope to see this page.",
+                    "Update Vendetta to see this page.",
                     Style::default().fg(MUTED),
                 )),
                 area,

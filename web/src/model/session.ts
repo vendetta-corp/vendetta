@@ -32,7 +32,7 @@ export const LinkHealth = {
 /**
  * What became of one send written through `Session.sendChecked`: written to a
  * live connection, never left this browser, or a write that failed on the link,
- * which Muxscope may or may not have.
+ * which Vendetta may or may not have.
  */
 export type SendDelivery = "written" | "notSent" | "unconfirmed";
 
@@ -295,7 +295,7 @@ export class Session {
           known = this.options.known?.() ?? [];
         } catch (error) {
           // A state that cannot say what it holds asks for everything.
-          console.error("Muxscope: the messages held could not be listed", error);
+          console.error("Vendetta: the messages held could not be listed", error);
         }
         if (known.length) first.known = known;
       }
@@ -369,11 +369,11 @@ export class Session {
   }
 
   private frameError(error: unknown, frame?: Record<string, unknown>) {
-    console.error("Muxscope: a frame from the server could not be applied", frame?.type, error);
+    console.error("Vendetta: a frame from the server could not be applied", frame?.type, error);
     try {
       this.options.onFrameError?.(error, frame);
     } catch (again) {
-      console.error("Muxscope: handling that failure failed too", again);
+      console.error("Vendetta: handling that failure failed too", again);
     }
   }
 

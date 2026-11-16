@@ -1,15 +1,15 @@
 [package]
-name = "muxscope-host"
+name = "vendetta-host"
 version = "0.1.0"
 edition = "2024"
-description = "What a terminal or multiplexer provides to Muxscope"
+description = "What a terminal or multiplexer provides to Vendetta"
 license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-muxscope-protocol = { path = "../protocol" }
+vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
 tempfile.workspace = true

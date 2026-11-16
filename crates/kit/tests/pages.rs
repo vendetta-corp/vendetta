@@ -1,9 +1,9 @@
 //! Replays `fixtures/kit/pages.json`: what a page's viewer shows of the agent's
 //! replies to a message sent from it, as the iOS kit read them.
-use muxscope_kit::models::Format;
-use muxscope_kit::pages::{self, PageReply, ReplyFacts};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::models::Format;
+use vendetta_kit::pages::{self, PageReply, ReplyFacts};
 
 #[test]
 fn page_replies_read_as_on_ios() {

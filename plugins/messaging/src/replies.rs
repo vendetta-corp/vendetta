@@ -14,12 +14,12 @@ pub(crate) fn load(
     references: &[String],
     cwd: &Path,
     local_root: Option<&Path>,
-) -> Result<Vec<muxscope_media::Image>> {
+) -> Result<Vec<vendetta_media::Image>> {
     image_paths(references, cwd)?
         .into_iter()
         .map(|reference| match reference {
-            Reference::File(path) => muxscope_media::Image::read(&path),
-            Reference::Local(path) => muxscope_media::Image::read_scoped(
+            Reference::File(path) => vendetta_media::Image::read(&path),
+            Reference::Local(path) => vendetta_media::Image::read_scoped(
                 local_root
                     .ok_or_else(|| anyhow::anyhow!("Exact session artifact root is unavailable"))?,
                 &path,
@@ -39,29 +39,29 @@ pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
             cwd.is_absolute().then(|| cwd.join(path))
         }
     };
-    let images = muxscope_media::image_references(text)
+    let images = vendetta_media::image_references(text)
         .unwrap_or_default()
         .into_iter()
         .filter_map(
-            |target| match muxscope_media::image_reference_path(&target) {
+            |target| match vendetta_media::image_reference_path(&target) {
                 Ok(Some((false, path))) => resolve(path),
                 _ => None,
             },
         );
     // Past a kind's bound live delivery attaches none of that kind, so the
     // history copy takes none either.
-    use muxscope_media::video::Linked;
-    let linked: Vec<(Linked, PathBuf)> = muxscope_media::video::media_references(text)
+    use vendetta_media::video::Linked;
+    let linked: Vec<(Linked, PathBuf)> = vendetta_media::video::media_references(text)
         .into_iter()
-        .filter_map(|reference| muxscope_media::video::media_reference_path(&reference.target))
+        .filter_map(|reference| vendetta_media::video::media_reference_path(&reference.target))
         .collect();
     let over = |kind: Linked, bound: usize| {
         linked.iter().filter(|(found, _)| *found == kind).count() > bound
     };
     let refused: Vec<Linked> = [
-        (Linked::Video, muxscope_media::video::MAX_VIDEOS),
-        (Linked::Audio, muxscope_media::video::MAX_AUDIO),
-        (Linked::Subtitles, muxscope_media::subtitles::MAX_LINKS),
+        (Linked::Video, vendetta_media::video::MAX_VIDEOS),
+        (Linked::Audio, vendetta_media::video::MAX_AUDIO),
+        (Linked::Subtitles, vendetta_media::subtitles::MAX_LINKS),
     ]
     .into_iter()
     .filter(|(kind, bound)| over(*kind, *bound))
@@ -87,7 +87,7 @@ fn image_paths(references: &[String], cwd: &Path) -> Result<Vec<Reference>> {
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for target in references {
-        let Some((scoped, path)) = muxscope_media::image_reference_path(target)? else {
+        let Some((scoped, path)) = vendetta_media::image_reference_path(target)? else {
             continue;
         };
         let reference = if scoped {
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn resolves_extracted_references_without_reparsing_markdown() {
-        let references = muxscope_media::image_references(
+        let references = vendetta_media::image_references(
             "![plot](out/plot%20one.PNG) [same](/work/project/out/plot%20one.PNG)\n\
              ![absolute](file:///tmp/photo.webp) ![artifact](local://images/plot.png)",
         )

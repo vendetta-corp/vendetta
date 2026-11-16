@@ -5,13 +5,13 @@ use super::*;
 /// The owned worker passes its control socket to the plugin it supervises.
 pub(super) fn owned_backend() -> Backend {
     Backend::Client(Arc::new(
-        muxscope_protocol::Client::from_env("messaging").unwrap(),
+        vendetta_protocol::Client::from_env("messaging").unwrap(),
     ))
 }
 
 fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let get = |name| std::env::var(name).expect(name);
-    let socket = PathBuf::from(get("MUXSCOPE_LIFECYCLE_SOCKET"));
+    let socket = PathBuf::from(get("VENDETTA_LIFECYCLE_SOCKET"));
     let owned = socket.parent().unwrap().canonicalize().unwrap();
     assert_eq!(owned.parent(), Some(Path::new("/tmp")));
     assert!(
@@ -20,15 +20,15 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("muxscope-telegram-lifecycle-")
+            .starts_with("vendetta-telegram-lifecycle-")
     );
     let metadata = fs::symlink_metadata(&owned).unwrap();
     assert_eq!(metadata.mode() & 0o777, 0o700);
-    assert_eq!(metadata.uid(), muxscope_protocol::process::uid());
+    assert_eq!(metadata.uid(), vendetta_protocol::process::uid());
     let socket_metadata = fs::symlink_metadata(&socket).unwrap();
     assert!(!socket_metadata.file_type().is_symlink());
     assert_eq!(socket_metadata.uid(), metadata.uid());
-    let directory = owned.join("state/muxscope/notifications");
+    let directory = owned.join("state/vendetta/notifications");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -38,14 +38,14 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let stop = Arc::new(AtomicBool::new(false));
     let settings = super::super::TelegramSettings {
         owner_id: 42,
-        token: muxscope_credentials::TokenSource::Env {
+        token: vendetta_credentials::TokenSource::Env {
             env: "UNUSED_SYNTHETIC_LIFECYCLE_TOKEN".into(),
         },
     };
     let transport = super::super::telegram::Telegram::connect_for_test(
         &settings,
         stop.clone(),
-        &get("MUXSCOPE_LIFECYCLE_API"),
+        &get("VENDETTA_LIFECYCLE_API"),
         &format!("123:{}", "x".repeat(35)),
     )
     .unwrap();
@@ -53,10 +53,10 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let backend = owned_backend();
     // Voice notes go to the owned worker's loopback transcription service,
     // when the smoke configures one.
-    let control = PathBuf::from(get(muxscope_protocol::SOCKET_ENV));
-    let worker = muxscope_protocol::Client::connect(&control, "messaging").unwrap();
+    let control = PathBuf::from(get(vendetta_protocol::SOCKET_ENV));
+    let worker = vendetta_protocol::Client::connect(&control, "messaging").unwrap();
     let transcription =
-        muxscope_transcription::Worker::offered(&worker, control.clone(), "messaging").unwrap();
+        vendetta_transcription::Worker::offered(&worker, control.clone(), "messaging").unwrap();
     // As the plugin's main does: the worker asks which chats are bound.
     static SERVICE: std::sync::Once = std::sync::Once::new();
     SERVICE.call_once(|| crate::service::start(&control, None, directory.clone()).unwrap());
@@ -84,7 +84,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
 fn telegram_owned_lifecycle_smoke() {
     let (owned, mut router) = owned_router("");
     let ids: Vec<String> =
-        serde_json::from_str(&std::env::var("MUXSCOPE_LIFECYCLE_IDS").unwrap()).unwrap();
+        serde_json::from_str(&std::env::var("VENDETTA_LIFECYCLE_IDS").unwrap()).unwrap();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     assert!(router.state.topics.is_empty());
@@ -209,7 +209,7 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
 #[test]
 #[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
 fn telegram_owned_master_reset_smoke() {
-    let worker = std::env::var("MUXSCOPE_WORKER_RESET_SMOKE").as_deref() == Ok("1");
+    let worker = std::env::var("VENDETTA_WORKER_RESET_SMOKE").as_deref() == Ok("1");
     let (owned, mut router) = owned_router(if worker { "" } else { "owned-master" });
     let finish = if worker {
         "worker-reset-finish"

@@ -181,7 +181,7 @@ test("puts Interrupt first in an agent chat's menu, usable only mid-turn", async
   await expect(menu.getByRole("menuitem").first()).toHaveText("Interrupt");
   await expect(menu.getByRole("menuitem", { name: "Interrupt" })).toBeDisabled();
   await page.keyboard.press("Escape");
-  // Muxscope's own chat has no agent to interrupt.
+  // Vendetta's own chat has no agent to interrupt.
   await page.goto("/#/root");
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await expect(menu.getByRole("menuitem").first()).toHaveText("Voice mode");

@@ -422,8 +422,8 @@ impl Hub {
 }
 
 fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
-    muxscope_protocol::private_state_directory(directory)?;
-    let file = match muxscope_protocol::open_state_file(directory, TOPICS_FILE, false) {
+    vendetta_protocol::private_state_directory(directory)?;
+    let file = match vendetta_protocol::open_state_file(directory, TOPICS_FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -458,7 +458,7 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
 /// A picture the owner chose for a chat, already validated.
 pub(crate) enum Picture {
     Emoji(String),
-    Image(muxscope_media::Image),
+    Image(vendetta_media::Image),
 }
 
 /// An emoji for a chat's picture: trimmed, 1 to 32 bytes, without whitespace
@@ -478,12 +478,12 @@ pub(crate) fn avatar_emoji(text: &str) -> Result<String> {
 
 /// An image for a chat's picture: a JPEG, PNG, or WebP of the given type, at
 /// most 512 KiB and 1024 pixels a side.
-pub(crate) fn avatar_image(mime: &str, bytes: Vec<u8>) -> Result<muxscope_media::Image> {
+pub(crate) fn avatar_image(mime: &str, bytes: Vec<u8>) -> Result<vendetta_media::Image> {
     ensure!(
         bytes.len() <= MAX_AVATAR_BYTES,
         "A chat picture must be at most 512 KiB"
     );
-    let image = muxscope_media::Image::from_bytes(bytes)
+    let image = vendetta_media::Image::from_bytes(bytes)
         .context("A chat picture must be a JPEG, PNG, or WebP image")?;
     ensure!(
         image.mime() == mime,
@@ -526,7 +526,7 @@ fn store_avatar(directory: &Path, bytes: &[u8]) -> Result<String> {
     use sha2::Digest;
     let hash = hex(&sha2::Sha256::digest(bytes));
     let folder = directory.join(AVATARS);
-    muxscope_protocol::private_state_directory(&folder)?;
+    vendetta_protocol::private_state_directory(&folder)?;
     let temporary = folder.join(format!(".{hash}-{}.tmp", std::process::id()));
     let _ = fs::remove_file(&temporary);
     let result = (|| -> Result<()> {
@@ -909,12 +909,12 @@ impl State {
         let groups_before = self.wire_groups();
         for chat in chats {
             self.chats.insert(
-                muxscope_protocol::reference::conversation_hash(&chat.conversation_key),
+                vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
                 chat.topic.clone(),
             );
             if let Some(key) = chat.shared_key.as_ref().filter(|key| !key.is_empty()) {
                 self.chats.insert(
-                    muxscope_protocol::reference::conversation_hash(key),
+                    vendetta_protocol::reference::conversation_hash(key),
                     chat.topic.clone(),
                 );
             }
@@ -1025,7 +1025,7 @@ impl State {
             }),
             topic: origin.conversation_key.as_ref().and_then(|key| {
                 self.chats
-                    .get(&muxscope_protocol::reference::conversation_hash(key))
+                    .get(&vendetta_protocol::reference::conversation_hash(key))
                     .cloned()
             }),
             via: origin.via.clone(),
@@ -1035,7 +1035,7 @@ impl State {
     /// Points each reference at the app chat of its conversation.
     fn link_refs(&self, message: &mut wire::Message) {
         for reference in &mut message.refs {
-            reference.topic = muxscope_protocol::reference::parse(&reference.link)
+            reference.topic = vendetta_protocol::reference::parse(&reference.link)
                 .and_then(|parsed| self.chats.get(&parsed.hash))
                 .cloned();
         }
@@ -1333,7 +1333,7 @@ impl State {
             return None;
         }
         let file =
-            muxscope_protocol::open_state_file(&self.directory.join(AVATARS), name, false).ok()?;
+            vendetta_protocol::open_state_file(&self.directory.join(AVATARS), name, false).ok()?;
         let mut bytes = Vec::new();
         file.take(MAX_AVATAR_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
@@ -1341,7 +1341,7 @@ impl State {
         if bytes.len() > MAX_AVATAR_BYTES || hex(&sha2::Sha256::digest(&bytes)) != name {
             return None;
         }
-        let image = muxscope_media::Image::from_bytes(bytes).ok()?;
+        let image = vendetta_media::Image::from_bytes(bytes).ok()?;
         Some(Blob {
             mime: image.mime().into(),
             bytes: Arc::new(image.bytes().to_vec()),
@@ -2001,7 +2001,7 @@ pub(crate) struct App {
     /// Each reply video decided in this process, by chat, reply, and file.
     videos: HashMap<
         (Option<String>, String, PathBuf),
-        std::result::Result<wire::BlobRef, muxscope_media::video::Refusal>,
+        std::result::Result<wire::BlobRef, vendetta_media::video::Refusal>,
     >,
     /// Each reply subtitle file decided in this process, by chat, reply, and
     /// file: kept, or the line saying why not.
@@ -2161,17 +2161,17 @@ impl App {
     }
 }
 
-/// A reply anchor as `muxscope_protocol::reference` makes them.
+/// A reply anchor as `vendetta_protocol::reference` makes them.
 fn valid_anchor(anchor: &str) -> bool {
-    anchor.len() == muxscope_protocol::reference::ANCHOR_LEN
+    anchor.len() == vendetta_protocol::reference::ANCHOR_LEN
         && anchor
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Where agents save pages for the app, as Muxscope's page skill tells them.
+/// Where agents save pages for the app, as Vendetta's page skill tells them.
 pub(crate) fn pages_directory() -> PathBuf {
-    muxscope_protocol::state_directory().join("pages")
+    vendetta_protocol::state_directory().join("pages")
 }
 
 /// The most pages one reply carries, and the largest page.
@@ -2188,9 +2188,9 @@ pub(crate) fn page_links(text: &str, directory: &Path, public_url: Option<&str>)
     let Ok(root) = std::fs::canonicalize(directory) else {
         return Vec::new();
     };
-    let base = public_url.and_then(muxscope_protocol::web_base);
+    let base = public_url.and_then(vendetta_protocol::web_base);
     let web = |link: &str| {
-        let page = muxscope_protocol::linked_page(link, public_url?)?;
+        let page = vendetta_protocol::linked_page(link, public_url?)?;
         valid_page_name(&page).then(|| directory.join(format!("{page}.html")))
     };
     let mut targets = Vec::new();
@@ -2461,7 +2461,7 @@ pub(crate) fn load_page_state(directory: &Path, blob: &str) -> Result<Value> {
     };
     let metadata = file.metadata()?;
     ensure!(
-        metadata.is_file() && metadata.uid() == muxscope_protocol::process::uid(),
+        metadata.is_file() && metadata.uid() == vendetta_protocol::process::uid(),
         "The page's saved state cannot be read"
     );
     let mut raw = Vec::new();
@@ -2508,7 +2508,7 @@ pub(crate) fn save_page_state(directory: &Path, blob: &str, data: &Value) -> Res
 }
 
 /// The line before what the owner sent from a page: which page, and its file.
-const FROM_PAGE: &str = "Sent from the Muxscope page ";
+const FROM_PAGE: &str = "Sent from the Vendetta page ";
 
 fn page_prompt(title: &str, path: &Path, text: &str) -> String {
     format!(
@@ -2577,7 +2577,7 @@ fn content(payload: &Value) -> Result<Content> {
     };
     // Each response of a running turn shows as its own message.
     let responses = if format == TextFormat::Progress
-        && text.contains(['\u{2029}', muxscope_protocol::THINKING])
+        && text.contains(['\u{2029}', vendetta_protocol::THINKING])
     {
         wire::responses(&std::mem::take(&mut text))
     } else {
@@ -2659,7 +2659,7 @@ fn pushes(message: &wire::Message) -> bool {
 }
 
 /// A notice's title and subtitle: the chat as the apps title it, its project
-/// beneath; the root chat is Muxscope.
+/// beneath; the root chat is Vendetta.
 fn titled(state: &State, topic: Option<&str>) -> (String, Option<String>) {
     match topic.and_then(|id| state.topic(id)) {
         Some(meta) => {
@@ -2670,7 +2670,7 @@ fn titled(state: &State, topic: Option<&str>) -> (String, Option<String>) {
                 .map(|project| crate::project_label(project).into_owned());
             (state.wire_topic(meta).title, project)
         }
-        None => ("Muxscope".into(), None),
+        None => ("Vendetta".into(), None),
     }
 }
 
@@ -2778,7 +2778,7 @@ fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
 /// Split long Markdown at line boundaries, never inside a code fence.
 /// Transcript entries keep one ID across restarts, ordered by their time. Live
 /// IDs are a millisecond times 1000 plus a small count, so the upper half is free.
-/// What the owner wrote, from a prompt as Muxscope delivered it: without the
+/// What the owner wrote, from a prompt as Vendetta delivered it: without the
 /// reply context, file delivery notes, and album framing messaging adds.
 /// None when nothing of the owner's own text is left. Text sent from a page
 /// comes with the page's title.
@@ -2794,7 +2794,7 @@ fn owner_text(prompt: &str) -> Option<(String, Option<String>)> {
     let mut kept = Vec::new();
     for paragraph in prompt.split("\n\n") {
         let paragraph = paragraph.trim_matches('\n');
-        if paragraph.starts_with(muxscope_protocol::PHOTO_FILE_LEAD)
+        if paragraph.starts_with(vendetta_protocol::PHOTO_FILE_LEAD)
             || paragraph.starts_with("Messaging document delivered")
         {
             continue;
@@ -3414,9 +3414,9 @@ impl Transport for App {
         Ok(())
     }
 
-    fn download(&mut self, photo: &RemotePhoto) -> Result<muxscope_media::Image> {
+    fn download(&mut self, photo: &RemotePhoto) -> Result<vendetta_media::Image> {
         let bytes = self.blob(&photo.id)?;
-        muxscope_media::Image::from_bytes(bytes.to_vec())
+        vendetta_media::Image::from_bytes(bytes.to_vec())
     }
 
     fn download_document(&mut self, document: &RemoteDocument) -> Result<Vec<u8>> {
@@ -3435,15 +3435,15 @@ impl Transport for App {
             .context("The file is no longer kept")
     }
 
-    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio> {
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<vendetta_transcription::Audio> {
         let bytes = self.blob(&voice.id)?;
-        muxscope_transcription::Audio::from_bytes(bytes.to_vec())
+        vendetta_transcription::Audio::from_bytes(bytes.to_vec())
     }
 
     fn send_image(
         &mut self,
         destination: &Destination,
-        image: &muxscope_media::Image,
+        image: &vendetta_media::Image,
         caption: Option<&str>,
     ) -> Result<()> {
         let mut state = self.hub.lock();
@@ -3477,7 +3477,7 @@ impl Transport for App {
                     format!(
                         "Image {} was not attached: {}.",
                         name.as_deref().unwrap_or("from the reply"),
-                        muxscope_media::video::Refusal::Unkept
+                        vendetta_media::video::Refusal::Unkept
                     ),
                 );
                 message.format = TextFormat::Plain;
@@ -3520,10 +3520,10 @@ impl Transport for App {
         &mut self,
         destination: &Destination,
         anchor: &str,
-        kind: muxscope_media::video::Linked,
+        kind: vendetta_media::video::Linked,
         path: &Path,
-    ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
-        use muxscope_media::video::Refusal;
+    ) -> std::result::Result<wire::BlobRef, vendetta_media::video::Refusal> {
+        use vendetta_media::video::Refusal;
         let topic = Self::check(&self.hub.lock(), destination).map_err(|_| Refusal::Unreadable)?;
         // A reply's videos and audio are decided once, at its first render,
         // so every later attempt to deliver it renders the same parts.
@@ -3726,7 +3726,7 @@ impl Transport for App {
             {
                 continue;
             }
-            // Prompts Muxscope delivered show as the owner wrote them; a photo
+            // Prompts Vendetta delivered show as the owner wrote them; a photo
             // alone is already in the chat as the photo. One someone else
             // sent in the owner's place shows as it was sent.
             // A marked prompt reads back its marks; the text is what precedes them.
@@ -4078,11 +4078,11 @@ impl App {
         &self,
         topic: Option<&str>,
         anchor: &str,
-        kind: muxscope_media::video::Linked,
+        kind: vendetta_media::video::Linked,
         path: &Path,
-    ) -> std::result::Result<wire::BlobRef, muxscope_media::video::Refusal> {
+    ) -> std::result::Result<wire::BlobRef, vendetta_media::video::Refusal> {
         use crate::media_store::{Exported, Store};
-        use muxscope_media::video::Refusal;
+        use vendetta_media::video::Refusal;
         let directory = {
             let media = self.hub.media();
             match media.exported(topic, anchor, path) {
@@ -4172,7 +4172,7 @@ impl App {
         for (_, anchor, entry) in &replies {
             for path in &entry.files {
                 // Tracks go with their videos, below.
-                if muxscope_media::subtitles::is_subtitle(path)
+                if vendetta_media::subtitles::is_subtitle(path)
                     || self.hub.media().exported(topic, anchor, path).is_some()
                 {
                     continue;
@@ -4204,11 +4204,11 @@ impl App {
         // A reply's tracks, decided with its videos as a live delivery would.
         for (_, anchor, entry) in &replies {
             let labels: HashMap<String, String> =
-                muxscope_media::video::media_references(&entry.text)
+                vendetta_media::video::media_references(&entry.text)
                     .into_iter()
                     .filter_map(|reference| {
                         let (_, path) =
-                            muxscope_media::video::media_reference_path(&reference.target)?;
+                            vendetta_media::video::media_reference_path(&reference.target)?;
                         Some((
                             path.file_name()?.to_string_lossy().into_owned(),
                             reference.label,
@@ -4218,7 +4218,7 @@ impl App {
             let subtitles: Vec<(PathBuf, String)> = entry
                 .files
                 .iter()
-                .filter(|path| muxscope_media::subtitles::is_subtitle(path))
+                .filter(|path| vendetta_media::subtitles::is_subtitle(path))
                 .map(|path| {
                     let name = path
                         .file_name()
@@ -4231,8 +4231,8 @@ impl App {
                 .files
                 .iter()
                 .filter(|path| {
-                    muxscope_media::video::linked(path)
-                        == Some(muxscope_media::video::Linked::Video)
+                    vendetta_media::video::linked(path)
+                        == Some(vendetta_media::video::Linked::Video)
                 })
                 .map(|path| {
                     let kept = self
@@ -4307,7 +4307,7 @@ impl App {
         videos: &[(PathBuf, Option<u32>)],
         subtitles: &[(PathBuf, String)],
     ) -> Vec<String> {
-        use muxscope_media::subtitles::{self as subs, Matching};
+        use vendetta_media::subtitles::{self as subs, Matching};
         let stem = |path: &Path| {
             path.file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
@@ -4388,7 +4388,7 @@ impl App {
         name: &str,
         label: &str,
     ) -> std::result::Result<(), String> {
-        use muxscope_media::subtitles as subs;
+        use vendetta_media::subtitles as subs;
         let known = self.hub.media().tracks(topic, anchor, video);
         if known.iter().any(|track| track.file_name == name) {
             return Ok(());
@@ -4404,8 +4404,8 @@ impl App {
                 subs::MAX_TRACKS
             ));
         }
-        let unreadable = || muxscope_media::video::Refusal::Unreadable.to_string();
-        let (mut file, metadata) = muxscope_media::video::open(path).map_err(|_| unreadable())?;
+        let unreadable = || vendetta_media::video::Refusal::Unreadable.to_string();
+        let (mut file, metadata) = vendetta_media::video::open(path).map_err(|_| unreadable())?;
         if metadata.len() > subs::MAX_BYTES as u64 {
             return Err(subs::Refusal::TooLarge.to_string());
         }
@@ -4450,10 +4450,10 @@ impl App {
         let mut media = self.hub.media();
         let id = media
             .pin_track(&vtt, name, cues.len() as u32, topic)
-            .map_err(|_| muxscope_media::video::Refusal::Unkept.to_string())?;
+            .map_err(|_| vendetta_media::video::Refusal::Unkept.to_string())?;
         let sha = media
             .sha(&id)
-            .ok_or_else(|| muxscope_media::video::Refusal::Unkept.to_string())?;
+            .ok_or_else(|| vendetta_media::video::Refusal::Unkept.to_string())?;
         media
             .add_track(
                 topic,
@@ -4472,7 +4472,7 @@ impl App {
                     source: path.to_owned(),
                 },
             )
-            .map_err(|_| muxscope_media::video::Refusal::Unkept.to_string())
+            .map_err(|_| vendetta_media::video::Refusal::Unkept.to_string())
     }
 
     fn pin_history_file(
@@ -4482,12 +4482,12 @@ impl App {
         path: &Path,
     ) -> Option<wire::BlobRef> {
         use crate::media_store::Store;
-        let id = if let Some(kind) = muxscope_media::video::linked(path) {
+        let id = if let Some(kind) = vendetta_media::video::linked(path) {
             let directory = self.hub.media().directory().to_owned();
             let staged = Store::stage_media(&directory, path, kind).ok()?;
             self.hub.media().commit(staged, topic).ok()?
         } else {
-            let image = muxscope_media::Image::read(path).ok()?;
+            let image = vendetta_media::Image::read(path).ok()?;
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -4719,7 +4719,7 @@ impl Hub {
             use crate::spoken::{GRACE_SECONDS, SPOKEN_TOTAL_BYTES};
             ensure!(
                 self.transcription.load(Ordering::Relaxed),
-                "Voice marks need [transcription] in the Muxscope config"
+                "Voice marks need [transcription] in the Vendetta config"
             );
             let mut spoken = HashSet::new();
             let mut message = 0;
@@ -4749,13 +4749,13 @@ impl Hub {
                 "Spoken notes have no measured length"
             );
             let seconds: u32 = clips.iter().map(|clip| clip.duration.unwrap_or(0)).sum();
-            // Measuring stops just past what Muxscope transcribes of one recording.
+            // Measuring stops just past what Vendetta transcribes of one recording.
             ensure!(
                 clips.iter().all(|clip| clip
                     .duration
-                    .is_some_and(|seconds| seconds <= muxscope_transcription::MAX_AUDIO_SECONDS)),
-                "A spoken note runs past {}, more than Muxscope transcribes. Nothing was sent: record less, then send it again.",
-                crate::spoken::clock(muxscope_transcription::MAX_AUDIO_SECONDS)
+                    .is_some_and(|seconds| seconds <= vendetta_transcription::MAX_AUDIO_SECONDS)),
+                "A spoken note runs past {}, more than Vendetta transcribes. Nothing was sent: record less, then send it again.",
+                crate::spoken::clock(vendetta_transcription::MAX_AUDIO_SECONDS)
             );
             let limit = self.voice_max_seconds.load(Ordering::Relaxed);
             ensure!(
@@ -4795,11 +4795,11 @@ impl Hub {
                 .context("A cue mark names a track that video did not show")?;
             let cues = media
                 .read_track(&id)
-                .and_then(|text| muxscope_media::subtitles::read_normalized(&text).ok())
+                .and_then(|text| vendetta_media::subtitles::read_normalized(&text).ok())
                 .context("That subtitle track is no longer kept; it cannot be marked")?;
             let pinned = match media.path(&id) {
                 Some(path) if !machine => format!("{} {}", path.display(), marks::TRACK_COPY),
-                _ => format!("kept by Muxscope, not readable in your machine ({id})"),
+                _ => format!("kept by Vendetta, not readable in your machine ({id})"),
             };
             tracks.insert(
                 key,
@@ -4849,7 +4849,7 @@ impl Hub {
                     Some(path) if !machine => {
                         format!("{} {}", path.display(), marks::witnessed(known[id].kind))
                     }
-                    _ => format!("kept by Muxscope, not readable in your machine ({id})"),
+                    _ => format!("kept by Vendetta, not readable in your machine ({id})"),
                 };
                 marks::Item {
                     id: id.clone(),
@@ -4911,7 +4911,7 @@ impl Hub {
             return media.blob_ref(&id).context("The video was not kept");
         }
         if attachment.kind == AttachmentKind::Photo && pin {
-            let image = muxscope_media::Image::from_bytes(attachment.bytes)?;
+            let image = vendetta_media::Image::from_bytes(attachment.bytes)?;
             let mut media = self.media();
             let id = media.pin_image(&image, attachment.file_name, topic.as_deref(), true)?;
             return media.blob_ref(&id).context("The photo was not kept");
@@ -4975,7 +4975,7 @@ impl Hub {
                 .filter_map(|key| {
                     let topic = state
                         .chats
-                        .get(&muxscope_protocol::reference::conversation_hash(key))?;
+                        .get(&vendetta_protocol::reference::conversation_hash(key))?;
                     Some((key.clone(), topic.clone()))
                 })
                 .collect();
@@ -5412,7 +5412,7 @@ fn incoming(destination: Destination) -> crate::Incoming {
 /// A voice recording's length in whole seconds, rounded up, measured by
 /// decoding it within bounds.
 pub(crate) fn measure_voice(bytes: &[u8], stop: &AtomicBool) -> Result<u32> {
-    let audio = muxscope_transcription::Audio::from_bytes(bytes.to_vec())?;
+    let audio = vendetta_transcription::Audio::from_bytes(bytes.to_vec())?;
     let seconds = audio
         .seconds(stop, Instant::now() + Duration::from_secs(60))
         .context("The voice recording could not be measured")?;
@@ -5423,15 +5423,15 @@ pub(crate) fn validate_upload(kind: AttachmentKind, mime: &str, bytes: &[u8]) ->
     match kind {
         AttachmentKind::Photo => {
             ensure!(
-                bytes.len() <= muxscope_media::MAX_IMAGE_BYTES,
+                bytes.len() <= vendetta_media::MAX_IMAGE_BYTES,
                 "Photos must be at most 8 MiB"
             );
-            muxscope_media::Image::from_bytes(bytes.to_vec())
+            vendetta_media::Image::from_bytes(bytes.to_vec())
                 .map(|_| ())
                 .context("Photos must be JPEG, PNG, or WebP")
         }
         AttachmentKind::Voice => {
-            muxscope_transcription::Audio::from_bytes(bytes.to_vec()).map(|_| ())
+            vendetta_transcription::Audio::from_bytes(bytes.to_vec()).map(|_| ())
         }
         AttachmentKind::Video => bail!("A video is uploaded first"),
         AttachmentKind::Document => {

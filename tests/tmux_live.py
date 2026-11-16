@@ -23,11 +23,11 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--kitty", action="store_true", help="Check Kitty graphics passthrough and cleanup")
-parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/muxscope")
+parser.add_argument("--binary", type=Path, default=Path.home() / ".local/bin/vendetta")
 args = parser.parse_args()
 BINARY = args.binary
-TUI = BINARY.with_name('muxscope-tui')
-SESSION = f"codex-tui-muxscope-live-{os.getpid()}"
+TUI = BINARY.with_name('vendetta-tui')
+SESSION = f"codex-tui-vendetta-live-{os.getpid()}"
 # Provider badges in text and Nerd Font form, for whichever agents are live.
 BADGES = ("Codex", "pi", "Claude", "OpenCode", "Gemini", "Aider",
           "\uec81", "\ue22c", "\U0010eeee", "\uec82", "\uf121", "\uf005", "\uf0ad")
@@ -89,7 +89,7 @@ def current():
     return next((record.split("\x1f")[1] for record in records if record.split("\x1f")[0] == client_name), None)
 
 
-with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
+with tempfile.TemporaryDirectory(prefix="vendetta-live-") as temp:
     try:
         size = tmux("list-clients", "-F", "#{client_width} #{client_height}").splitlines()
         width, height = map(int, size[0].split()) if size else (160, 44)
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
         command = [str(TUI), "--socket", SOCKET, "--client", client_name, "--focus", "tree"]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
-        wait_for(lambda: "MUXSCOPE" in screen() and "AGENTS" in screen(), "installed default view did not render")
+        wait_for(lambda: "VENDETTA" in screen() and "AGENTS" in screen(), "installed default view did not render")
         snapshot = json.loads(subprocess.check_output([str(BINARY), "--socket", SOCKET, "snapshot"], text=True))
         agents = [agent for pane in snapshot for agent in pane["agents"]]
         if agents:
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-live-") as temp:
 
         fixture_script = Path(temp) / "fixture.py"
         fixture_script.write_text('''import sys, time
-sys.stdout.write("\\x1b]2;Muxscope live OSC title\\x07\\x1b[?1049h\\x1b[2J\\x1b[?25l")
+sys.stdout.write("\\x1b]2;Vendetta live OSC title\\x07\\x1b[?1049h\\x1b[2J\\x1b[?25l")
 for count in range(900):
     sys.stdout.write("\\x1b[78;1H\\x1b[1;38;2;10;200;30;48;2;17;34;51mANSI COLOR FIXTURE 界   ")
     sys.stdout.write(f"\\x1b[0m\\x1b[79;1HLIVE FRAME {count:04}\\x1b[80;1H")
@@ -231,7 +231,7 @@ for count in range(900):
         # Wider than any preview the client can show, so there is room to scroll.
         columns = max(200, width)
         tmux("resize-window", "-t", fixture, "-x", str(columns), "-y", "80")
-        wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Muxscope live OSC title",
+        wait_for(lambda: tmux("display-message", "-p", "-t", fixture, "#{pane_title}") == "Vendetta live OSC title",
                  "OSC title did not reach tmux")
         key("Escape")  # Clear filters; Esc returns to the configured view.
         # Our non-agent terminal fixture shows only in the All view.
@@ -274,7 +274,7 @@ for count in range(900):
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "preview-chooser",
                            str(TUI), "--socket", SOCKET, "--client", client_name, "--config", str(preview_config))
             tmux("switch-client", "-c", client_name, "-t", chooser)
-            wait_for(lambda: "MUXSCOPE" in screen(), "tree chooser did not render")
+            wait_for(lambda: "VENDETTA" in screen(), "tree chooser did not render")
             key("/")
             tmux("send-keys", "-t", chooser, "-l", "--", f"{SESSION} {fixture}")
             key("Enter")
@@ -285,7 +285,7 @@ for count in range(900):
         ansi = screen(True)
         assert "38;2;10;200;30" in ansi and "48;2;17;34;51" in ansi, "preview lost terminal colors"
         # Pane metadata refreshes separately from the faster terminal capture.
-        wait_for(lambda: f"{columns}×80" in screen() and "Muxscope live OSC title" in screen(),
+        wait_for(lambda: f"{columns}×80" in screen() and "Vendetta live OSC title" in screen(),
                  "preview dimensions or title did not refresh")
         before = screen()
         wait_for(lambda: screen() != before, "terminal mirror did not refresh")
@@ -307,7 +307,7 @@ for count in range(900):
 
         # History uses only an owned target and a temporary state directory.
         history_state = Path(temp) / "history-state"
-        history_dir = history_state / "muxscope/history"
+        history_dir = history_state / "vendetta/history"
         history_dir.mkdir(parents=True)
         history_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         server_stat = Path("/proc/" + history_server.rsplit(",", 1)[1] + "/stat").read_text()
@@ -330,7 +330,7 @@ for count in range(900):
         history_config = Path(temp) / "history-worker.toml"
         history_config.write_text(f"[plugins.host-tmux]\nsocket = {json.dumps(SOCKET)}\n")
         history_env = {**os.environ, "XDG_STATE_HOME": str(history_state)}
-        history_env.pop("MUXSCOPE_CONFIG", None)
+        history_env.pop("VENDETTA_CONFIG", None)
         with owned_worker.worker(BINARY, SOCKET, history_config, history_env, Path(temp) / "history-worker.log"):
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
                            "env", "XDG_STATE_HOME=" + str(history_state), str(TUI), "--socket", SOCKET, "--client", client_name)
@@ -350,14 +350,14 @@ for count in range(900):
             # Compact, one list over history: the tree's, or the projects view's projects
             # or one project's agents.
             wait_for(lambda: any(title in screen() for title in ("Sessions", "Projects", SESSION))
-                     and "History" in screen() and "MUXSCOPE" not in screen(), "live compact layout missing")
+                     and "History" in screen() and "VENDETTA" not in screen(), "live compact layout missing")
             assert "Preview" not in screen() and "/History live fixture" in screen()
             key("g")
             key("g")
             key("0")
             assert current() == chooser, "compact history hint opened before confirmation"
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
-            wait_for(lambda: "MUXSCOPE" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
+            wait_for(lambda: "VENDETTA" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
             key("Enter")
             wait_for(lambda: current() == fixture, "live history opened the wrong pane")
             print("PASS live history focus, search, jump confirmation, compact resizing, terminal preview, and exact target")
@@ -369,7 +369,7 @@ for count in range(900):
         command = [str(TUI), "--socket", SOCKET, "--client", client_name, "--config", str(jump_config)]
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "chooser", *command)
         tmux("switch-client", "-c", client_name, "-t", chooser)
-        wait_for(lambda: "MUXSCOPE" in screen(), "direct-jump chooser did not render")
+        wait_for(lambda: "VENDETTA" in screen(), "direct-jump chooser did not render")
         jump_panes = []
         for index in range(6):
             jump_target = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":",
@@ -416,7 +416,7 @@ for count in range(900):
         drain()
         wire.clear()
         raw(b"\x1bs")
-        wait_for(lambda: b"MUXSCOPE" in wire, "installed Alt+s popup failed")
+        wait_for(lambda: b"VENDETTA" in wire, "installed Alt+s popup failed")
         if args.kitty:
             wait_for(lambda: len(image_ids()) == 2, "popup swallowed a provider icon transmission")
         wire.clear()
@@ -459,7 +459,7 @@ for count in range(900):
         drain()
         wire.clear()
         raw(b"\x1bd")
-        wait_for(lambda: b"MUXSCOPE" in wire and b"Activity history" in wire, "installed Alt+d popup failed")
+        wait_for(lambda: b"VENDETTA" in wire and b"Activity history" in wire, "installed Alt+d popup failed")
         raw(b"g")  # History starts focused; switch to the tree for our non-agent fixture.
         wire.clear()
         raw(b"\x1b")

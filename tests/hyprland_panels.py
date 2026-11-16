@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hyprland HUD smoke: the real plugin under an owned worker.
 
-The worker supervises `muxscope-hud`, with the agents, to-do, and a
+The worker supervises `vendetta-hud`, with the agents, to-do, and a
 command section, on an owned state and runtime directory, tmux server, harmless
 fixture agents, a scripted Personal Hub, a scripted section program, and a
 scripted plugin that reports a dictation. The HUD appears on the current
@@ -11,7 +11,7 @@ the user's, is told apart by address. The column's dragged place is checked
 through the file a drop saves, without moving the pointer. The HUD also saves
 a picture of each card, kept with --snapshots.
 
-Run: python3 tests/hyprland_panels.py [--binary target/release/muxscope] [--snapshots DIR]
+Run: python3 tests/hyprland_panels.py [--binary target/release/vendetta] [--snapshots DIR]
 """
 import argparse
 import json
@@ -27,7 +27,7 @@ import time
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
-HUD = 'muxscope-hud'
+HUD = 'vendetta-hud'
 
 # A harmless idle "codex" whose status record says idle.
 AGENT = r'''
@@ -58,14 +58,14 @@ if sys.argv[-1] != 'snapshot':
     sys.exit(0)
 tasks = json.loads(open(sys.argv[0] + '.tasks.json').read())
 print(json.dumps({'complete': True, 'timezone': 'UTC', 'pending': [],
-                  'project_names': {'muxscope': 'Muxscope'}, 'tasks': tasks}))
+                  'project_names': {'vendetta': 'Vendetta'}, 'tasks': tasks}))
 '''
 
 # A command section: as many rows as its state file says.
 SECTION = r'''
 import json, os, pathlib, sys
 state = pathlib.Path(sys.argv[1])
-(state / 'name').write_text(os.environ['MUXSCOPE_HUD_SECTION'])
+(state / 'name').write_text(os.environ['VENDETTA_HUD_SECTION'])
 rows = int((state / 'rows').read_text())
 print(json.dumps({'icon': '◆', 'summary': [{'text': f'{rows} jobs', 'color': 'primary'}],
                   'rows': [{'icons': [{'text': '●', 'color': '#a6e3a1'}], 'text': f'job {n}',
@@ -78,7 +78,7 @@ DICTATION = r'''
 import json, os, pathlib, select, socket, sys
 state = pathlib.Path(sys.argv[1])
 connection = socket.socket(socket.AF_UNIX)
-connection.connect(os.environ['MUXSCOPE_CONTROL_SOCKET'])
+connection.connect(os.environ['VENDETTA_CONTROL_SOCKET'])
 stream = connection.makefile('rw')
 calls = 0
 def call(method, params):
@@ -108,7 +108,7 @@ TASKS = [
     {'id': '1', 'hash': 'a', 'title': 'Send the invoice', 'status': 'open', 'priority': 'urgent',
      'deadline': {'date': '2020-01-02', 'zone': 'UTC'}, 'project_ids': []},
     {'id': '2', 'hash': 'b', 'title': 'Review the Hyprland panels', 'status': 'in_progress',
-     'project_ids': ['muxscope']},
+     'project_ids': ['vendetta']},
     {'id': '3', 'hash': 'c', 'title': 'Archived', 'status': 'done', 'project_ids': []},
 ]
 
@@ -162,7 +162,7 @@ class Owned:
         runtime = os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
         display = os.environ.get('WAYLAND_DISPLAY', '')
         assert display and Path(runtime, display).exists(), 'Run inside a Hyprland session'
-        for name in ('state/muxscope', 'config/muxscope', 'cache', 'vault', 'snapshots', 'section',
+        for name in ('state/vendetta', 'config/vendetta', 'cache', 'vault', 'snapshots', 'section',
                      'dictation'):
             (root / name).mkdir(parents=True, mode=0o700)
         # The desktop's sockets, reached from an owned runtime directory that
@@ -177,7 +177,7 @@ class Owned:
         (root / 'section.py').write_text(SECTION)
         (root / 'section/rows').write_text('1')
         (root / 'dictation.py').write_text(DICTATION)
-        self.config = root / 'config/muxscope/config.toml'
+        self.config = root / 'config/vendetta/config.toml'
         self.config.write_text(f'''
 icons = "text"
 [plugins.host-tmux]
@@ -207,24 +207,24 @@ command = ["python3", {json.dumps(str(root / 'dictation.py'))}, {json.dumps(str(
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
                     'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache'),
                     'XDG_RUNTIME_DIR': str(owned_runtime),
-                    'MUXSCOPE_PANEL_SNAPSHOTS': str(root / 'snapshots')}
+                    'VENDETTA_PANEL_SNAPSHOTS': str(root / 'snapshots')}
         # Like a worker started with the session, before the desktop: the HUD
         # finds the live desktop's display itself.
-        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE',
+        for key in ('VENDETTA_CONFIG', 'VENDETTA_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE',
                     'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE'):
             self.env.pop(key, None)
         self.tmux = ['tmux', '-S', self.socket]
 
     def agent(self, session):
         subprocess.run(self.tmux + ['new-session', '-d', '-s', session, sys.executable,
-                                    str(self.root / 'agent.py'), str(self.root / 'state/muxscope')],
+                                    str(self.root / 'agent.py'), str(self.root / 'state/vendetta')],
                        env=self.env, check=True)
 
     def agents(self, binary):
-        """The projects of the agents the owned worker lists, through `muxscope agent list`."""
+        """The projects of the agents the owned worker lists, through `vendetta agent list`."""
         result = subprocess.run([str(binary), 'agent', 'list'], env=self.env, capture_output=True,
                                 text=True, timeout=20)
-        assert result.returncode == 0, f'muxscope agent list failed: {result.stderr[-2000:]}'
+        assert result.returncode == 0, f'vendetta agent list failed: {result.stderr[-2000:]}'
         return {agent['project'] for agent in json.loads(result.stdout)['agents']}
 
 
@@ -234,7 +234,7 @@ def smoke(owned, binary):
     assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
         'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
     before = set(layers(HUD))
-    hud_cli = binary.with_name('muxscope-hud')
+    hud_cli = binary.with_name('vendetta-hud')
     run = lambda *arguments: subprocess.run([str(hud_cli), *arguments], env=owned.env, check=True)
     owned.agent('first')
     with owned_worker.worker(binary, owned.socket, owned.config, owned.env, owned.root / 'worker.log'):
@@ -325,7 +325,7 @@ def smoke(owned, binary):
 
         # A drop saves the column's place, whichever header dragged it; a saved
         # place is what a drag leaves, and every card moves with it.
-        places = owned.root / 'state/muxscope/panels'
+        places = owned.root / 'state/vendetta/panels'
         places.mkdir(mode=0o700, exist_ok=True)
         place = places / f'{HUD}.stack.position.json'
         place.write_text(json.dumps({'right': 300, 'top': 400}))
@@ -442,12 +442,12 @@ def smoke(owned, binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     parser.add_argument('--snapshots', type=Path, help='Keep the pictures of the HUD\'s cards here')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    assert binary.with_name('muxscope-hud').exists(), 'Build muxscope-hud first'
-    with tempfile.TemporaryDirectory(prefix='muxscope-panels-') as directory, \
+    assert binary.with_name('vendetta-hud').exists(), 'Build vendetta-hud first'
+    with tempfile.TemporaryDirectory(prefix='vendetta-panels-') as directory, \
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
         owned = Owned(Path(directory), Path(runtime))
         try:

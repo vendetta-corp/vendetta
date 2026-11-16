@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-const SETTINGS_ENV: &str = "MUXSCOPE_DICTATION_SETTINGS";
+const SETTINGS_ENV: &str = "VENDETTA_DICTATION_SETTINGS";
 const MAX_WINDOW_CLASSES: usize = 128;
 const MAX_WINDOW_CLASS_BYTES: usize = 256;
 const MAX_COMMAND_BYTES: usize = 4_096;

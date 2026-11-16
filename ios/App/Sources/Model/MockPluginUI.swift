@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 
@@ -290,10 +290,10 @@ extension MockSocket {
             let pending = file["pending"].array?.count ?? 0
             let text: String =
                 switch file["state"].string {
-                case "untrusted": "muxscope.toml waits for you to trust its folder"
-                case "invalid": "muxscope.toml is invalid"
-                case "missing": "muxscope.toml is missing; what it declared runs on"
-                default: "\(pending) added to muxscope.toml wait\(pending == 1 ? "s" : "") for your approval"
+                case "untrusted": "vendetta.toml waits for you to trust its folder"
+                case "invalid": "vendetta.toml is invalid"
+                case "missing": "vendetta.toml is missing; what it declared runs on"
+                default: "\(pending) added to vendetta.toml wait\(pending == 1 ? "s" : "") for your approval"
                 }
             nodes[key] = [
                 "kind": "notice", "kicker": .string(name), "text": .string(text), "tone": file["state"] == "invalid" ? "alarm" : "ask",

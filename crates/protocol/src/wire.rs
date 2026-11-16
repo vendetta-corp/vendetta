@@ -12,7 +12,7 @@ pub const PROTOCOL: u32 = 1;
 /// (about 107 MiB) plus 64 bounded texts.
 pub const MAX_FRAME: usize = 160 * 1024 * 1024;
 /// Plugins launched by the worker receive the exact socket through this variable.
-pub const SOCKET_ENV: &str = "MUXSCOPE_CONTROL_SOCKET";
+pub const SOCKET_ENV: &str = "VENDETTA_CONTROL_SOCKET";
 
 /// One line on the control socket.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -265,7 +265,7 @@ pub fn socket_path_in(runtime: &std::path::Path, state: &std::path::Path) -> Pat
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     runtime
-        .join("muxscope/control")
+        .join("vendetta/control")
         .join(format!("{hash:016x}.sock"))
 }
 

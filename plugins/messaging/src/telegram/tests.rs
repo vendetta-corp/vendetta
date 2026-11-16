@@ -315,8 +315,8 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
 fn settings() -> TelegramSettings {
     TelegramSettings {
         owner_id: 42,
-        token: muxscope_credentials::TokenSource::Env {
-            env: "MUXSCOPE_TEST_TELEGRAM_TOKEN".to_owned(),
+        token: vendetta_credentials::TokenSource::Env {
+            env: "VENDETTA_TEST_TELEGRAM_TOKEN".to_owned(),
         },
     }
 }
@@ -366,7 +366,7 @@ fn core_events_cut_a_long_poll_short_and_its_reply_is_used_once() {
         let inbox = inbox.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(50));
-            inbox.push(muxscope_protocol::Event::Agents);
+            inbox.push(vendetta_protocol::Event::Agents);
         })
     };
     let started = Instant::now();
@@ -1747,7 +1747,7 @@ fn polling_accepts_native_owner_voice_without_interpreting_content() {
         .as_object_mut()
         .unwrap()
         .remove("file_size");
-    // Longer and larger than anything Muxscope transcribes or fetches:
+    // Longer and larger than anything Vendetta transcribes or fetches:
     // still received, for the router to cut or tell.
     let mut bounded = voice_message();
     bounded["voice"]["duration"] = json!(25 * 60);
@@ -2461,7 +2461,7 @@ fn image_uploads_use_binary_multipart_and_trusted_owner_topic_filename() {
         let image = Image::from_bytes(bytes.clone()).unwrap();
         let server = Server::new(vec![identity(), sent()]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
-        let caption = "muxscope-image\r\nA \"caption\"";
+        let caption = "vendetta-image\r\nA \"caption\"";
         bot.send_image(&destination(), &image, Some(caption))
             .unwrap();
         let raw: Vec<_> = server.raw_requests.try_iter().collect();

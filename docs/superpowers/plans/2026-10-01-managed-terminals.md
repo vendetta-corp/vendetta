@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Execute the owned slices below; the integration owner verifies and commits the complete feature.
 
-**Goal:** Launch Muxscope agents without adding windows to users' project sessions, while retaining project grouping, native terminal interaction, and durable conversation identity.
+**Goal:** Launch Vendetta agents without adding windows to users' project sessions, while retaining project grouping, native terminal interaction, and durable conversation identity.
 
 **Architecture:** Use one explicitly owned detached storage session on each existing tmux socket. Keep physical tmux IDs separate from an explicitly recorded managed project; never infer ownership from a name, cwd, or title. All launches and restores share the existing guarded tmux launch path.
 

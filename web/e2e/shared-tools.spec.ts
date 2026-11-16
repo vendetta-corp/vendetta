@@ -14,7 +14,7 @@ async function open(page: Page, route = "#/people", sharing = true) {
   await fetch(`${MOCK}/reset`);
   if (sharing) await fetch(`${MOCK}/sharing?on`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
@@ -210,7 +210,7 @@ test.describe("shared tools in Connections", () => {
     await open(page, "#/settings", false);
     // Connections lists it as a row that opens its own screen, as on iOS.
     await page.getByRole("region", { name: "Connections" }).getByRole("link", { name: /^Tools from Georgi/ }).click();
-    await expect(page).toHaveURL(/#\/items\/muxscope\/given-tools$/);
+    await expect(page).toHaveURL(/#\/items\/vendetta\/given-tools$/);
     const given = page.getByRole("main", { name: "Tools from Georgi" }).getByRole("group", { name: "Tools from Georgi", exact: true });
     await expect(given.getByText("On · 4 from Georgi")).toBeVisible();
     await expect(given.getByRole("listitem")).toHaveCount(4);

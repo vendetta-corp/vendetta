@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Personal Hub passes read the hub only when what it reads changed, and a
 reminder already made still fires on its second. An owned worker supervises the
-real `muxscope-personal-hub` plugin over a scripted hub (poll_seconds = 1) and a
+real `vendetta-personal-hub` plugin over a scripted hub (poll_seconds = 1) and a
 native Master; the owned scheduler runs the reminder."""
 import ctypes
 import json
@@ -32,7 +32,7 @@ def master(root):
     pid = os.getpid()
     session = root / 'master.jsonl'
     session.write_text(json.dumps({'type': 'session', 'id': 'master', 'cwd': str(root)}) + '\n')
-    atomic_json(root / 'state/muxscope' / f'{pid}.json', {
+    atomic_json(root / 'state/vendetta' / f'{pid}.json', {
         'provider': 'omp', 'pid': pid, 'process_start': process_start(pid),
         'session_id': 'master', 'session_file': str(session), 'state': 'idle',
         'detail': 'Hub poll fixture', 'updated_ms': int(time.time() * 1000),
@@ -46,10 +46,10 @@ def master(root):
 
 def main():
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_control.BINARY
-    assert binary.is_file(), f'Build muxscope first: {binary}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-hub-poll-') as temporary:
+    assert binary.is_file(), f'Build vendetta first: {binary}'
+    with tempfile.TemporaryDirectory(prefix='vendetta-hub-poll-') as temporary:
         root = Path(temporary)
-        (root / 'state/muxscope').mkdir(parents=True, mode=0o700)
+        (root / 'state/vendetta').mkdir(parents=True, mode=0o700)
         vault = root / 'vault'
         (vault / 'Tasks').mkdir(parents=True)
         (vault / 'Hub.yaml').write_text('reminders_enabled: true\n')
@@ -103,7 +103,7 @@ def main():
             control = Worker(socket, env, config=config)
             control.call('create_agent', {'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'})
             wait_for((root / 'master-ready').exists, 'native Master ready')
-            schedules = root / 'state/muxscope/schedules/state.json'
+            schedules = root / 'state/vendetta/schedules/state.json'
 
             def state():
                 return json.loads(schedules.read_text()) if schedules.exists() else {'records': [], 'history': []}

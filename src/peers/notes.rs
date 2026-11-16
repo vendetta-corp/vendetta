@@ -6,7 +6,6 @@
 //! own person, or the person a link's socket names, never what a caller says.
 
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::machine_identity;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use vendetta_protocol::machine_identity;
 
 const DIRECTORY: &str = "person-notes";
 /// The most notes a chat keeps; the oldest go first.
@@ -59,7 +59,7 @@ pub struct Member {
 static WRITING: Mutex<()> = Mutex::new(());
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory().join(DIRECTORY)
+    vendetta_protocol::state_directory().join(DIRECTORY)
 }
 
 fn file(dir: &Path, conversation_key: &str) -> PathBuf {
@@ -299,7 +299,7 @@ pub fn forget(conversation_key: &str) {
 
 fn publish(conversation_key: &str) {
     if let Some(peers) = super::peers() {
-        (peers.context.publish)(&muxscope_protocol::Event::PersonNotes {
+        (peers.context.publish)(&vendetta_protocol::Event::PersonNotes {
             conversation_key: conversation_key.to_owned(),
         });
     }

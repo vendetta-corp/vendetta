@@ -32,10 +32,10 @@ export function serverUrl(text: string): string | undefined {
   return url.toString();
 }
 
-/** `muxscope://pair?url=wss://…&code=…`, as printed by `muxscope messaging app pair`. */
+/** `vendetta://pair?url=wss://…&code=…`, as printed by `vendetta messaging app pair`. */
 export function parsePairingLink(text: string): PairingLink | undefined {
   const trimmed = text.trim();
-  const match = /^muxscope:\/\/pair\?(.*)$/.exec(trimmed);
+  const match = /^vendetta:\/\/pair\?(.*)$/.exec(trimmed);
   if (!match) return undefined;
   const params = new URLSearchParams(match[1]);
   return pairing(params.get("url") ?? "", params.get("code") ?? "");
@@ -93,7 +93,7 @@ export interface HistoryEntry {
   state: AgentState;
   updatedMs: number;
   exited: boolean;
-  /** Muxscope's identity for the conversation, which notification links hash. */
+  /** Vendetta's identity for the conversation, which notification links hash. */
   conversationKey: string;
   /** The app chat of this conversation, when it has one. */
   topic?: string;
@@ -212,7 +212,7 @@ export interface Launch {
   since: number;
   /** The chats there were when it started; a new one in its project is its own. */
   known: string[];
-  /** A manager, which Muxscope answers for only once it has its brief. */
+  /** A manager, which Vendetta answers for only once it has its brief. */
   manager?: true;
   /** When it stops showing without its chat, if not two minutes after `since`. */
   until?: number;

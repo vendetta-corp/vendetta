@@ -2,7 +2,7 @@
   <img src="docs/images/logo.svg" width="64" height="64" alt="">
 </p>
 
-<h1 align="center">Muxscope</h1>
+<h1 align="center">Vendetta</h1>
 
 <p align="center">
   <strong>See every coding agent you run. Answer the one that needs you, from anywhere.</strong>
@@ -26,18 +26,18 @@
 
 ![The overview dashboard in the web client: agents in lanes by what they need, with questions and approvals answered on their cards](docs/images/web-dashboard.png)
 
-Muxscope finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on
+Vendetta finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on
 your machine, whether they run in tmux or a plain terminal. It shows which are working
 and which are waiting, and jumps to any of them with one key. From there you can restore
 ended conversations, schedule prompts, and take the whole thing with you: every agent
 is also a chat in a browser, on your iPhone, or in Telegram and Discord.
 
 Your agents keep running on your machine, in their own terminals, with their own UIs.
-Muxscope never replaces them.
+Vendetta never replaces them.
 
 ## Why
 
-| Without Muxscope | With Muxscope |
+| Without Vendetta | With Vendetta |
 | --- | --- |
 | You cycle through panes looking for the agent that stopped to ask something. | One key shows every agent's state, and one more jumps to it. |
 | An agent sits on a question for an hour because you stepped away. | The question reaches your phone as buttons, and your answer goes to that exact process. |
@@ -54,13 +54,13 @@ Muxscope never replaces them.
 | [omp](https://omp.sh) | Extension | From its transcript | Yes | Yes |
 | [OpenCode](https://opencode.ai) | Plugin | Terminal snapshot | Yes | Yes |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Hooks | Terminal snapshot | No | Listed when you start it |
-| [Aider](https://aider.chat) 0.86.2 | The `muxscope-aider` launcher | Terminal snapshot | No | Listed when you start it |
+| [Aider](https://aider.chat) 0.86.2 | The `vendetta-aider` launcher | Terminal snapshot | No | Listed when you start it |
 
 ## What you get
 
 ### A chooser in your terminal
 
-Press Alt+s in tmux, or run `muxscope tui` anywhere. Your projects are on the left with how
+Press Alt+s in tmux, or run `vendetta tui` anywhere. Your projects are on the left with how
 many agents each has waiting, working, ready, and exited, and the selected project's
 agents, tabs, and panes beneath them; Enter goes into them. On the right are activity
 history, with exited conversations ready to restore, and a preview of the selected
@@ -110,7 +110,7 @@ Both talk to one private WebSocket that you publish yourself, for example on you
 tailnet, and pair each device once. [The apps](docs/apps.md)
 
 Someone else in the house can have their own, Master included, their agents in
-containers: `muxscope instance add NAME`. [People](docs/instances.md)
+containers: `vendetta instance add NAME`. [People](docs/instances.md)
 
 ### Telegram and Discord
 
@@ -144,8 +144,8 @@ such as the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](d
 
 ### A Master agent
 
-`muxscope agent` lets one trusted agent list the others, read them, assign them work,
-answer their questions, start and resume them, and, with `muxscope schedule`, manage
+`vendetta agent` lets one trusted agent list the others, read them, assign them work,
+answer their questions, start and resume them, and, with `vendetta schedule`, manage
 schedules. It has no shell, keystroke, or approval command. Talk to the Master from any
 client, by voice too. A **manager** is a Master for one project: select agents in the
 chooser, the web client, or the app and start one over them, and they show beneath it.
@@ -171,7 +171,7 @@ surface above unchanged. [Machines](docs/machines.md)
 
 ## Is it for you?
 
-**Muxscope fits if** you run several coding agents at once, you live in a terminal, you
+**Vendetta fits if** you run several coding agents at once, you live in a terminal, you
 want to answer them away from your desk, and you want it all on your own machine.
 
 **It isn't:**
@@ -189,36 +189,36 @@ You need Linux or macOS and a [Rust toolchain](https://rustup.rs). tmux is optio
 the Linux build needs a few [development libraries](docs/install.md).
 
 ```sh
-git clone https://git.example.com/gngeorgiev/muxscope.git
-cd muxscope
+git clone https://github.com/vendetta-corp/vendetta.git
+cd vendetta
 bash install.sh
-muxscope notify start   # the worker everything talks to
+vendetta notify start   # the worker everything talks to
 ```
 
-`install.sh` installs the binaries into `~/.local/bin`, so put that on your `PATH`, and
+`install.sh` installs the binaries into `~/.local/bin`, so put that on your `PATH`, adds `vt` as a short name for `vendetta`, and
 hooks up each provider it finds without touching your other settings. Restart any agents
 that are already running.
 
-**Open the chooser** by running `muxscope tui`, or with Alt+s in tmux, which the worker binds
+**Open the chooser** by running `vendetta tui`, or with Alt+s in tmux, which the worker binds
 for you. For the other shortcuts, Kitty, or both together, see [Terminals](docs/terminals.md).
 
 **Connect your phone or browser** by publishing the app port privately and pairing a
 device:
 
 ```toml
-# ~/.config/muxscope/config.toml
+# ~/.config/vendetta/config.toml
 [plugins.messaging.app]
 public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 ```
 
 ```sh
-muxscope notify stop && muxscope notify start
+vendetta notify stop && vendetta notify start
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-muxscope messaging app pair
+vendetta messaging app pair
 ```
 
 Then open `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code.
-`[plugins.tailscale]` serves it for you, and at `https://muxscope.your-tailnet.ts.net/`
+`[plugins.tailscale]` serves it for you, and at `https://vendetta.your-tailnet.ts.net/`
 once that name is approved ([plugins](docs/plugins.md#tailscale)).
 There is no App Store build of the iPhone app yet;
 [build it yourself](docs/apps.md#ios-app) on a Mac.
@@ -241,7 +241,7 @@ There is no App Store build of the iPhone app yet;
       ▼                   ▼                   ▼
   Chooser            Plugins it supervises    Master
   and overview       messaging ── Telegram    an agent you trust,
-  in your terminal   │            Discord     through muxscope agent
+  in your terminal   │            Discord     through vendetta agent
                      │            web, iPhone
                      tmux, Kitty, hud, dictation
 ```
@@ -259,12 +259,12 @@ There is no App Store build of the iPhone app yet;
 - **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
   once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
   Telegram, Discord, agents, the Master, and schedules never answer one.
-- **Agents Muxscope starts run in YOLO mode by default.** Tools are auto-approved, and
+- **Agents Vendetta starts run in YOLO mode by default.** Tools are auto-approved, and
   Codex runs without its sandbox. Use it only in projects you trust, or
   [change the arguments](docs/agents.md#launch-arguments). Agents you start by hand keep
   their own settings.
 - **Nothing uncertain is repeated.** If a prompt, launch, or deletion may or may not have
-  happened, Muxscope says so and leaves it. A failed schedule stays stopped until you check.
+  happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.
 - **Input goes to one exact process.** Each is pinned and revalidated, so a stale button
   can't reach a replacement agent. Terminal output is treated as untrusted.
 - **Nothing listens on the network by default.** The app port is on loopback until you
@@ -286,9 +286,9 @@ There is no App Store build of the iPhone app yet;
 | [Panels and tabs](docs/hud.md) | Desktop HUD, Kitty HUD, tmux tab labels, [custom sections](docs/hud-sections.md) |
 | [Notifications](docs/notifications.md) | HUD, desktop, and ntfy alerts, running the worker |
 | [Scheduling](docs/scheduling.md) | Cron and one-time prompts, targets, failures |
-| [Project file](docs/project-file.md) | `muxscope.toml`: always-running agents, teams, and schedules per project |
+| [Project file](docs/project-file.md) | `vendetta.toml`: always-running agents, teams, and schedules per project |
 | [Webhooks](docs/webhooks.md) | URLs that run a schedule, their secrets, exposing them |
-| [Master and agent control](docs/master.md) | `muxscope agent` and running a Master |
+| [Master and agent control](docs/master.md) | `vendetta agent` and running a Master |
 | [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |
 | [Tasks](docs/tasks.md) | Personal Hub and the task screens |
 | [Configuration](docs/configuration.md) | Settings, shortcuts, how status is detected |
@@ -321,7 +321,7 @@ chooser can reach over SSH.
 No. It is optional, and nothing else depends on it.
 
 **What happens if I message an agent while it's working?**
-It gets your message as a normal prompt, the same as typing it. Muxscope doesn't interrupt
+It gets your message as a normal prompt, the same as typing it. Vendetta doesn't interrupt
 the turn, and a refused message is never replayed later.
 
 ## Development
@@ -340,9 +340,9 @@ python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
 python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
 python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
 (cd web && bun install && bun run check && bun run test && bun run e2e)
-ios/scripts/kit-test.sh           # MuxscopeKit on Linux
-UPDATE_WIRE=1 cargo test -p muxscope-app-wire wire_types    # regenerate client types
-UPDATE_WIRE=1 cargo test -p muxscope-messaging fixtures     # and fixtures
+ios/scripts/kit-test.sh           # VendettaKit on Linux
+UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types    # regenerate client types
+UPDATE_WIRE=1 cargo test -p vendetta-messaging fixtures     # and fixtures
 ```
 
 The terminal tests run on isolated tmux servers and state directories with synthetic
@@ -358,6 +358,6 @@ Integration references: [Codex hooks](https://learn.chatgpt.com/docs/hooks),
 
 ## License
 
-[AGPL-3.0](LICENSE). Running a modified Muxscope as a network service means
+[AGPL-3.0](LICENSE). Running a modified Vendetta as a network service means
 publishing its source under the same license. For a commercial license without
 that requirement, contact the author.

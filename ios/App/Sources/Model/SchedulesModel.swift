@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// Schedules and personal tasks: reads and changes, each reread afterwards.
 extension AppModel {

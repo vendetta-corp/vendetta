@@ -7,10 +7,10 @@ use super::{Agent, Router};
 use crate::app_wire::Refusal;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_media::Image;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde_json::json;
 use std::{fmt, io::Write, ops::Range, os::unix::fs::OpenOptionsExt, path::Path};
+use vendetta_media::Image;
 
 /// The largest page a machine hands over, as the app's own pages.
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -62,20 +62,20 @@ pub(super) fn refused(error: &anyhow::Error) -> Option<&MachineRefused> {
 /// The conversation a final reference names, as this computer keys it: a
 /// machine's reference carries the machine's own key and the machine's name.
 /// Another person's reference carries their own key, wrapped here with their name.
-pub(super) fn final_conversation(reference: &muxscope_protocol::FinalReference) -> Option<String> {
+pub(super) fn final_conversation(reference: &vendetta_protocol::FinalReference) -> Option<String> {
     let own = match &reference.machine {
-        Some(name) => muxscope_protocol::machine_key(name, &reference.conversation)?,
+        Some(name) => vendetta_protocol::machine_key(name, &reference.conversation)?,
         None => reference.conversation.clone(),
     };
     match &reference.peer {
-        Some(person) => muxscope_protocol::peer_key(person, &own),
+        Some(person) => vendetta_protocol::peer_key(person, &own),
         None => Some(own),
     }
 }
 
 /// Whether a final reference belongs to this agent: the same conversation,
 /// session, and provider, and read through the same machine, or none.
-pub(super) fn final_belongs(reference: &muxscope_protocol::FinalReference, agent: &Agent) -> bool {
+pub(super) fn final_belongs(reference: &vendetta_protocol::FinalReference, agent: &Agent) -> bool {
     reference.provider == agent.provider
         && reference.session_id == agent.session_id
         && reference.machine.as_deref() == agent.machine.as_ref().map(|m| m.name.as_str())
@@ -322,7 +322,7 @@ impl Router {
         ensure!(reply["id"] == agent.id.as_str(), "Invalid photo response");
         let data = reply["image"]["data"].as_str().context("Missing photo")?;
         ensure!(
-            data.len() <= muxscope_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
+            data.len() <= vendetta_media::MAX_IMAGE_BYTES.div_ceil(3) * 4,
             "Photo exceeds bounds"
         );
         let image = Image::from_bytes(STANDARD.decode(data)?)?;
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn page_links_are_found_in_link_targets_and_bare_web_links_never_in_code() {
-        let text = "See [the plan](file:///home/a/.local/state/muxscope/pages/plan.html), \
+        let text = "See [the plan](file:///home/a/.local/state/vendetta/pages/plan.html), \
                     [web](https://host:8743/?page=my%20board) and https://x.ts.net/?page=list.\n\n\
                     `file:///p/skip.html` [site](https://example.com/page)\n\n\
                     ```\n[code](file:///p/code.html)\n```\n";
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(pages, ["plan", "my board", "list"]);
         assert_eq!(
             &text[found[0].target.clone()],
-            "file:///home/a/.local/state/muxscope/pages/plan.html"
+            "file:///home/a/.local/state/vendetta/pages/plan.html"
         );
         assert_eq!(
             &text[found[2].target.clone()],

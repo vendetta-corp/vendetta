@@ -5,12 +5,12 @@
 use super::{Agent, Router, chats::Flags};
 use crate::inbox::Inbox;
 use anyhow::Result;
-use muxscope_protocol::Event;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Event;
 
 #[derive(Default)]
 pub(super) struct Observed {

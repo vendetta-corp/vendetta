@@ -5,31 +5,31 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 ## Files
 
 - `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
-- `src/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `muxscope config check`/`reload`.
+- `src/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `vendetta config check`/`reload`.
 - `src/control_server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
 - `src/choosers.rs`: the full choosers that said they show (`chooser_shown`), until their connection ends, for `window_viewports` and the Master key (`chooser_focus_master`, then `focus_master` to the chooser).
 - `crates/ui-common`: what the worker, chooser, and plugins draw alike, tied to no terminal library: glyphs, ranking, team tags (worded by the kit), Hyprland access, runtime files, and the plugin feed.
-- `src/plugin_commands.rs`: the `muxscope` commands plugins register (`muxscope tui`, `muxscope messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
-- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, `live_keys`, which keeps a change to its `keys` table alone from restarting it, the `muxscope` commands it registers, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`, and `serves_apps`, whose `app` table holds a person's endpoint and whose command pairs their devices): `SHIPPED` for Muxscope's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
+- `src/plugin_commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
+- `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, `live_keys`, which keeps a change to its `keys` table alone from restarting it, the `vendetta` commands it registers, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`, and `serves_apps`, whose `app` table holds a person's endpoint and whose command pairs their devices): `SHIPPED` for Vendetta's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
 - `crates/protocol`: wire types, blocking client, and data shared by the core, plugins, and the chooser (providers, questions, keys, process identity, state directory, the pane tree, pane agents, history entries, deletion plans, project file listings).
 - `crates/schedule`: schedules as the scheduler keeps them, and their timing (cron, one-time instants, next runs, cron in words), for the scheduler and the chooser.
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `crates/credentials`: command/env token sources.
-- `src/plugin_ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`muxscope-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugin_calls.rs` is the call registry it shares with providers' calls.
-- `plugins/dashboard`: the `muxscope-dashboard` plugin: the apps' Overview page from `overview` and `teams` (`page.rs`).
+- `src/plugin_ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`vendetta-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugin_calls.rs` is the call registry it shares with providers' calls.
+- `plugins/dashboard`: the `vendetta-dashboard` plugin: the apps' Overview page from `overview` and `teams` (`page.rs`).
 - `src/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
   and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
   `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.
-- `plugins/ntfy`: the `muxscope-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `muxscope-credentials`, and reports each delivery (`notification_delivered`) so `muxscope notify test` fails with it.
-- `plugins/personal-hub`: the `muxscope-personal-hub` plugin: the Personal Hub as the `tasks` service (the
-  hub's snapshot normalized to `muxscope-protocol`'s `tasks` contract) and the `personal-hub` service
+- `plugins/ntfy`: the `vendetta-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `vendetta-credentials`, and reports each delivery (`notification_delivered`) so `vendetta notify test` fails with it.
+- `plugins/personal-hub`: the `vendetta-personal-hub` plugin: the Personal Hub as the `tasks` service (the
+  hub's snapshot normalized to `vendetta-protocol`'s `tasks` contract) and the `personal-hub` service
   (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
   captures as Master schedules with a `guard` (`hub.rs`: binding, reconciliation, delivery, acknowledgement,
   and `run_status`/`run_receipt` by schedule id), and `tasks` raised when the vault changes; `gate.rs` skips a pass, and reuses the projection, while what the hub
   reads is unchanged, for at most a minute, since each adapter call starts the hub's program. The core's part is
-  `src/schedule_dispatch.rs`'s `master`/`guard` and its `[muxscope-schedule ID]` run marker. The core and clients
+  `src/schedule_dispatch.rs`'s `master`/`guard` and its `[vendetta-schedule ID]` run marker. The core and clients
   name no task plugin: they find the `tasks` service in `services {}`.
 - `install.sh`: local binary, initial config, and integration installation.
 
@@ -46,7 +46,7 @@ section must add it there.
 
 Config reload changes also run `python3 tests/config_reload.py`, which edits the config of
 an owned worker running two scripted plugins: off and on, one table changed, an invalid
-edit, a burst of edits, `muxscope config reload`, and a socket change restarting the worker.
+edit, a burst of edits, `vendetta config reload`, and a socket change restarting the worker.
 
 Services, `raise_event`, or plugin schedule changes also run `python3 tests/services.py`, which has an
 owned worker supervise two scripted plugins: one serving a service and keeping schedules, one calling it,
@@ -55,18 +55,18 @@ plugin's end.
 
 ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
 the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
-server fails `muxscope notify test`, and no token in any log.
+server fails `vendetta notify test`, and no token in any log.
 Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
 service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled
-reminder still runs on its second, and `cargo test -p muxscope-personal-hub` for its reminders' reconciliation.
+reminder still runs on its second, and `cargo test -p vendetta-personal-hub` for its reminders' reconciliation.
 
 Plugin UI or dashboard plugin changes also run `python3 tests/plugin_ui.py`, which has an owned
 worker run the real messaging and dashboard plugins and a scripted one, and a paired device follow a
 fixture agent's card between lanes by patch, run a chat menu action, and see a plugin's end close its page.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
-supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
+supervises the real `vendetta-messaging` binary and the example in `docs/plugins.md` on
 owned state without credentials.
 
 Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and

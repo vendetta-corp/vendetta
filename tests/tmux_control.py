@@ -21,14 +21,14 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
-# An agent Muxscope launched with a profile runs tests with its own launch
+# An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
-os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
+os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
 DEFAULT_ARGS = {
     'codex': ['--dangerously-bypass-approvals-and-sandbox'],
@@ -47,13 +47,13 @@ def state_of(env):
 
 
 def ensure_tmux_host(socket, env, config=None):
-    """Muxscope reaches tmux only through the host a worker supervises, and
+    """Vendetta reaches tmux only through the host a worker supervises, and
     agents through that worker. Start an owned one serving `socket` for `env`'s
     state, with `config` (and the tmux table it needs), unless the test's own
     worker already answers."""
     state = env.get('XDG_STATE_HOME')
     assert state and Path(state).resolve() != (Path.home() / '.local/state').resolve(), \
-        'Isolate XDG_STATE_HOME before starting Muxscope'
+        'Isolate XDG_STATE_HOME before starting Vendetta'
     text = Path(config).read_text() if config is not None else ''
     if state_of(env) in TMUX_HOSTS:
         _, _, served, _, served_text, _ = TMUX_HOSTS[state_of(env)]
@@ -68,7 +68,7 @@ def ensure_tmux_host(socket, env, config=None):
                 return  # The test's own worker serves it.
             except OSError:
                 pass
-    directory = tempfile.mkdtemp(prefix='muxscope-tmux-host-')
+    directory = tempfile.mkdtemp(prefix='vendetta-tmux-host-')
     worker_config = Path(directory) / 'worker.toml'
     if config is not None and owned_worker.serves_tmux(config):
         worker_config.write_text(text)
@@ -174,13 +174,13 @@ def atomic_json(path, value):
 
 class Worker(owned_worker.Control):
     """A control connection to the owned worker serving the test's tmux server,
-    as `muxscope agent` reaches agents. The worker runs `config`, by default
-    the test's own `$XDG_CONFIG_HOME/muxscope/config.toml` when it has one."""
+    as `vendetta agent` reaches agents. The worker runs `config`, by default
+    the test's own `$XDG_CONFIG_HOME/vendetta/config.toml` when it has one."""
 
     def __init__(self, socket, env, drain=None, config=None):
         home = env.get('XDG_CONFIG_HOME')
         if config is None and home and Path(home).resolve() != (Path.home() / '.config').resolve():
-            default = Path(home) / 'muxscope/config.toml'
+            default = Path(home) / 'vendetta/config.toml'
             config = default if default.exists() else None
         ensure_tmux_host(socket, env, config)
         self.tmux = socket
@@ -198,20 +198,20 @@ class Worker(owned_worker.Control):
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
     env = {**os.environ, 'TERM': 'xterm-256color'}
-    for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'MUXSCOPE_NATIVE_FIXTURE'):
+    for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE'):
         env.pop(key, None)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 48, 180, 0, 0))
     client = None
     rpc = None
-    with tempfile.TemporaryDirectory(prefix='muxscope-control-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-control-') as temporary:
         temp = Path(temporary)
         config = temp / 'config.toml'
         config.write_text('')
         socket = str(temp / 'tmux.sock')
         prefix = ['tmux', '-S', socket]
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         history = hooks / 'history'
         history.mkdir(parents=True)
         hooks.chmod(0o700)
@@ -283,7 +283,7 @@ if provider == 'claude':
                             f'with open({str(launch_log)!r}, "a") as log:\n'
                             '    log.write(json.dumps(dict(provider=provider, argv=sys.argv[1:], cwd=os.getcwd(), '
                             'pid=os.getpid(), pane=os.environ["TMUX_PANE"], received=received, '
-                            'fixture_env=os.environ.get("MUXSCOPE_NATIVE_FIXTURE"), '
+                            'fixture_env=os.environ.get("VENDETTA_NATIVE_FIXTURE"), '
                             'opencode_permission=os.environ.get("OPENCODE_PERMISSION"))) + "\\n")\n'
                             'start = pathlib.Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]\n'
                             'hook = dict(provider=provider, pid=os.getpid(), process_start=start, '
@@ -414,16 +414,16 @@ while True:
             assert transport[-1] == socket, 'Managed terminal escaped the native server'
             actual_socket, name, index, owner = subprocess.check_output(transport + [
                 'display-message', '-p', '-t', result['target'],
-                '#{socket_path}\t#{session_name}\t#{window_index}\t#{@muxscope_agents}'],
+                '#{socket_path}\t#{session_name}\t#{window_index}\t#{@vendetta_agents}'],
                 env=env, text=True).strip().split('\t')
             assert actual_socket == socket and name == project and index == '0', result
-            metadata = json.loads(tmux('show-options', '-pqv', '-t', result['target'], '@muxscope_launch'))
+            metadata = json.loads(tmux('show-options', '-pqv', '-t', result['target'], '@vendetta_launch'))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             assert metadata['pid'] == int(tmux('display-message', '-p', '-t', result['target'], '#{pane_pid}'))
             assert metadata['start'] == process_start(metadata['pid'])
 
         def manual_windows(session='fixtures'):
-            return tmux('list-windows', '-t', session, '-f', '#{==:#{@muxscope_agents},}',
+            return tmux('list-windows', '-t', session, '-f', '#{==:#{@vendetta_agents},}',
                         '-F', '#{window_id}:#{window_name}:#{window_active}')
 
         def assert_managed_restore(result, launch, project):
@@ -1004,7 +1004,7 @@ while True:
             print('PASS archived native resume argv/cwd/target for every supported provider, no focus changes')
 
             # Each selected config gets its own worker. Omitted fields
-            # retain defaults; explicit empty fields clear only muxscope
+            # retain defaults; explicit empty fields clear only vendetta
             # overrides, never the inherited environment.
             rpc.close()
             literal_args = ['--fixture-option', 'two words', '$HOME; #{pane_id} | & *',
@@ -1016,9 +1016,9 @@ while True:
                 ('empty', [], {}),
                 ('args-empty', [], None),
                 ('env-empty', None, {}),
-                ('custom', literal_args, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
+                ('custom', literal_args, {'VENDETTA_NATIVE_FIXTURE': custom_env}),
                 ('args-only', literal_args, None),
-                ('env-only', None, {'MUXSCOPE_NATIVE_FIXTURE': custom_env}),
+                ('env-only', None, {'VENDETTA_NATIVE_FIXTURE': custom_env}),
             ]
             for case_index, (index, selected, mode, native_args, native_env) in enumerate(
                 (index, provider, mode, arguments, environment)
@@ -1037,7 +1037,7 @@ while True:
                 rpc = Worker(socket, env, drain, selected_config)
                 configured_panes = []
                 tmux('set-environment', '-g', 'OPENCODE_PERMISSION', inherited_permission)
-                tmux('set-environment', '-g', 'MUXSCOPE_NATIVE_FIXTURE', inherited_env)
+                tmux('set-environment', '-g', 'VENDETTA_NATIVE_FIXTURE', inherited_env)
                 try:
                     for provider in (selected, control):
                         count = len(launches())
@@ -1053,7 +1053,7 @@ while True:
                             native_args=native_args if provider == selected else None,
                             native_env=native_env if provider == selected else None,
                             inherited_permission=inherited_permission)
-                        expected_env = (native_env or {}).get('MUXSCOPE_NATIVE_FIXTURE', inherited_env)
+                        expected_env = (native_env or {}).get('VENDETTA_NATIVE_FIXTURE', inherited_env)
                         assert launch['fixture_env'] == (expected_env if provider == selected else inherited_env), launch
                         assert launch['cwd'] == str(workdir), launch
                         assert subprocess.check_output(physical_tmux(created) + ['display-message', '-p',
@@ -1095,14 +1095,14 @@ while True:
                     assert Path(launch['received']).read_bytes() == b'', 'configured resume replayed input'
                     call('resume_agent', {'id': entry['id']}, error=True)
                     assert len(launches()) == count + 1, 'configured resume was replayed'
-                    assert tmux('show-environment', '-g', 'MUXSCOPE_NATIVE_FIXTURE') == (
-                        'MUXSCOPE_NATIVE_FIXTURE=' + inherited_env), 'native env escaped into tmux'
+                    assert tmux('show-environment', '-g', 'VENDETTA_NATIVE_FIXTURE') == (
+                        'VENDETTA_NATIVE_FIXTURE=' + inherited_env), 'native env escaped into tmux'
                     assert tmux('show-environment', '-g', 'OPENCODE_PERMISSION') == (
                         'OPENCODE_PERMISSION=' + inherited_permission), 'permission env escaped into tmux'
                 finally:
                     rpc.close()
                     tmux('set-environment', '-gu', 'OPENCODE_PERMISSION')
-                    tmux('set-environment', '-gu', 'MUXSCOPE_NATIVE_FIXTURE')
+                    tmux('set-environment', '-gu', 'VENDETTA_NATIVE_FIXTURE')
                     for receipt in configured_panes:
                         subprocess.run(physical_tmux(receipt) + ['kill-pane', '-t', receipt['target']],
                                        env=env, check=True)
@@ -1226,7 +1226,7 @@ while True:
             assert automatic['tmux_session_id'] != placed['tmux_session_id']
             assert automatic['tmux_session_id'] == session_id, 'Managed agent did not join its real project'
             assert manual_windows(session_id) == preserved_windows
-            assert tmux('list-panes', '-s', '-t', session_id, '-f', '#{==:#{@muxscope_agents},}',
+            assert tmux('list-panes', '-s', '-t', session_id, '-f', '#{==:#{@vendetta_agents},}',
                         '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}') == preserved
             original_pane = tmux('display-message', '-p', '-t', session_id + ':', '#{pane_id}')
             wait_for(lambda: tmux('display-message', '-p', '-t', original_pane,
@@ -1248,7 +1248,7 @@ while True:
             wait_for(lambda: Path(launch['received']).exists(), 'Restored raw fixture was not ready')
             assert Path(launch['received']).read_bytes() == b'', 'Restore submitted unsolicited input'
             assert manual_windows(session_id) == preserved_windows, (preserved_windows, manual_windows(session_id))
-            assert tmux('list-panes', '-s', '-t', session_id, '-f', '#{==:#{@muxscope_agents},}',
+            assert tmux('list-panes', '-s', '-t', session_id, '-f', '#{==:#{@vendetta_agents},}',
                         '-F', '#{pane_id}:#{pane_pid}:#{window_id}:#{window_active}') == preserved
             assert tmux('display-message', '-p', '-t', original_pane, '#{pane_current_command}') == 'sh'
             count = len(launches())

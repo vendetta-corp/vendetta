@@ -194,7 +194,7 @@ impl ChooserView {
     pub fn title(self) -> &'static str {
         match self {
             Self::Overview => " Overview ",
-            Self::Tree | Self::History => " Muxscope ",
+            Self::Tree | Self::History => " Vendetta ",
         }
     }
 }
@@ -226,7 +226,7 @@ pub fn chooser_args(
     args
 }
 
-/// The chooser's argv from a `muxscope` argv: its `tui` command, after the
+/// The chooser's argv from a `vendetta` argv: its `tui` command, after the
 /// same arguments, such as `--config`, then [`chooser_args`].
 pub fn chooser_command(
     program: &[String],
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn the_choosers_command_line_comes_from_one_place() {
         let program = [
-            "/bin/muxscope".to_owned(),
+            "/bin/vendetta".to_owned(),
             "--config".to_owned(),
             "/c".to_owned(),
         ];
@@ -260,7 +260,7 @@ mod tests {
                 Some("/dev/pts/1")
             ),
             [
-                "/bin/muxscope",
+                "/bin/vendetta",
                 "--config",
                 "/c",
                 "tui",
@@ -274,7 +274,7 @@ mod tests {
         );
         assert_eq!(
             chooser_command(&program, ChooserView::Overview, None, None),
-            ["/bin/muxscope", "--config", "/c", "tui", "--overview"]
+            ["/bin/vendetta", "--config", "/c", "tui", "--overview"]
         );
         assert_eq!(
             chooser_args(ChooserView::Tree, None, None, Some("/c")),

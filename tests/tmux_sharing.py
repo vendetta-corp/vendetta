@@ -3,7 +3,7 @@
 
 The admin (the test's login name), an owned worker on an owned tmux server whose
 chooser runs in an owned client, and georgi, a person added by the real
-`muxscope instance add` (tests/people.py) whose worker is then stopped and
+`vendetta instance add` (tests/people.py) whose worker is then stopped and
 replaced by a scripted sharer: it serves the socket georgi's worker serves the
 admin on (`links/georgi/ADMIN.sock`) as a sharer's worker does, listing one
 project machine's agent and an ended conversation shared with the admin.
@@ -15,9 +15,9 @@ preview header; its screen through the link; refusals of what the sharer keeps,
 each a sentence, with nothing sent; a refusal from the sharer shown as its
 sentence, then a resume and a new agent sent to the sharer; the
 sender label on a prompt in the overview's card; a stopped machine; and the sharer's
-Muxscope going away. Nothing of the user's is touched.
+Vendetta going away. Nothing of the user's is touched.
 
-Usage: tests/tmux_sharing.py [--binary target/release/muxscope] [--keep]
+Usage: tests/tmux_sharing.py [--binary target/release/vendetta] [--keep]
 """
 import argparse
 import fcntl
@@ -55,8 +55,8 @@ def wait(predicate, what, timeout=60, every=.1):
 
 
 def key(kind, *values):
-    """A serialized key, as `muxscope-protocol` makes them."""
-    return f'muxscope:{kind}:v1' + ''.join(f'/{len(value)}:{value}' for value in values)
+    """A serialized key, as `vendetta-protocol` makes them."""
+    return f'vendetta:{kind}:v1' + ''.join(f'/{len(value)}:{value}' for value in values)
 
 
 class Sharer:
@@ -98,7 +98,7 @@ class Sharer:
                 'machine': self.machine(), 'share': self.share()}
 
     def ended(self):
-        return {'id': 'g-ended', 'boot': 'boot', 'server': 'muxscope-machine:groceries', 'pane': '',
+        return {'id': 'g-ended', 'boot': 'boot', 'server': 'vendetta-machine:groceries', 'pane': '',
                 'tmux_session': '', 'provider': 'claude', 'pid': 0, 'process_start': '1',
                 'session_id': 'ended', 'state': 'idle', 'updated_ms': 1, 'title': 'Old receipts',
                 'project': self.MACHINE, 'tab': '0: Agents', 'exited': True,
@@ -127,7 +127,7 @@ class Sharer:
                 agent = self.agent()
                 agent['peek'] = [
                     {'owner': False, 'response': False, 'text': 'Added eggs.', 'ts_ms': 1},
-                    {'owner': True, 'response': False, 'text': 'Muxscope: from "Carol". Buy milk too',
+                    {'owner': True, 'response': False, 'text': 'Vendetta: from "Carol". Buy milk too',
                      'ts_ms': 2},
                 ]
                 # Waiting for an answer, so the overview's side panel lists it.
@@ -187,7 +187,7 @@ class Sharer:
         threading.Thread(target=accept, daemon=True).start()
 
     def stop(self):
-        """georgi's Muxscope goes away: no socket, every link ended. A
+        """georgi's Vendetta goes away: no socket, every link ended. A
         listener closed while `accept` waits stays open; shut down, it ends."""
         try:
             self.listener.shutdown(sockets.SHUT_RDWR)
@@ -210,19 +210,19 @@ class Sharer:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     binary = options.binary.resolve()
     assert binary.is_file(), f'Build the release binaries first: {binary}'
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-tui-sharing-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-tui-sharing-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short_runtime('mxs-')
     env = dict(os.environ, TERM='xterm-256color')
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG', 'NO_COLOR'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG', 'NO_COLOR'):
         env.pop(variable, None)
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
-    (scratch / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
     tmux_socket = runtime_dir / 'tmux.sock'
     config = scratch / 'config.toml'
@@ -268,13 +268,13 @@ def main():
 
     def open_chooser(focus=None):
         command = ['env', f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}', f'XDG_RUNTIME_DIR={runtime_dir}',
-                   str(binary.with_name("muxscope-tui")), '--socket', str(tmux_socket), '--client', client_name,
+                   str(binary.with_name("vendetta-tui")), '--socket', str(tmux_socket), '--client', client_name,
                    '--config', str(chooser_config)]
         if focus:
             command += ['--focus', focus]
         state['chooser'] = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'chooser', *command)
         tmux('switch-client', '-c', client_name, '-t', state['chooser'])
-        shown(lambda s: 'MUXSCOPE' in s, 'the chooser to open')
+        shown(lambda s: 'VENDETTA' in s, 'the chooser to open')
 
     def close_chooser():
         if state['chooser'] and state['chooser'] in tmux('list-panes', '-a', '-F', '#{pane_id}').split():
@@ -318,7 +318,7 @@ def main():
         # scripted sharer answers the admin on the socket it served.
         people.add('georgi', 'Georgi')
         subprocess.run([str(people.base / 'bin/systemctl'), '--user', 'disable', '--now',
-                        'muxscope-person-schedule@georgi.service', 'muxscope-person-notify@georgi.service'],
+                        'vendetta-person-schedule@georgi.service', 'vendetta-person-notify@georgi.service'],
                        env=people.env, check=True, timeout=120)
         sharer.start()
         tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-n', 'home', '-x', '160', '-y', '45',
@@ -397,7 +397,7 @@ def main():
             # The overview labels a shared prompt with its sender.
             open_chooser()
             press('w')
-            shown(lambda s: 'Carol: Buy milk too' in s and 'Muxscope: from' not in s,
+            shown(lambda s: 'Carol: Buy milk too' in s and 'Vendetta: from' not in s,
                   'the overview to label the prompt with its sender')
             shown(lambda s: 'groceries' in s and 'Shopping list' in s,
                   "the dashboard's card to name the shared agent and its project")
@@ -417,11 +417,11 @@ def main():
             shown(lambda s: any(agent_row(line) and '⌁' in line for line in s.splitlines()),
                   'the unreachable icon on the shared agent', timeout=60)
             select_row(agent_row, 'the shared agent')
-            shown(lambda s: "Georgi's Muxscope is not reachable" in s, 'the preview to say the sharer is away')
+            shown(lambda s: "Georgi's Vendetta is not reachable" in s, 'the preview to say the sharer is away')
             press('g')
             select_row(lambda line: 'Old receipts' in line, 'the shared ended conversation')
             press('Enter')
-            shown(lambda s: "Georgi's Muxscope is not reachable." in s, 'resume to refuse while unreachable')
+            shown(lambda s: "Georgi's Vendetta is not reachable." in s, 'resume to refuse while unreachable')
             assert len(sharer.mutations('resume_agent')) == 2
             print('PASS the sharer gone, its agents are unreachable and refuse, sending nothing')
             close_chooser()

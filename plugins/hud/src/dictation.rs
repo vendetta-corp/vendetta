@@ -3,8 +3,6 @@
 //! moment after, longer when the recording was kept to send again. It shows,
 //! never controls: a shortcut or the cancel key ends the recording.
 use anyhow::{Result, ensure};
-use muxscope_protocol::{Client, Dictation, Heartbeat, Topic};
-use muxscope_ui_common::{icons::Icon, plugin::control_socket};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -13,6 +11,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Dictation, Heartbeat, Topic};
+use vendetta_ui_common::{icons::Icon, plugin::control_socket};
 
 pub const ID: &str = "dictation";
 pub const TITLE: &str = "Dictation";

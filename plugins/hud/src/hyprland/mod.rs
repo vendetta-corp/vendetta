@@ -10,16 +10,16 @@ use crate::{
     sources::Source,
 };
 use anyhow::Result;
-use muxscope_hyprland_ui::{
+use std::time::{Duration, Instant};
+use vendetta_hyprland_ui::{
     panel::{self, Level, Options, Panel},
     theme::Theme,
 };
-use muxscope_protocol::Heartbeat;
-use muxscope_ui_common::{
+use vendetta_protocol::Heartbeat;
+use vendetta_ui_common::{
     icons::IconSet,
     plugin::{terminating, watch_termination},
 };
-use std::time::{Duration, Instant};
 
 /// How long a failed click stays in its card's header.
 const NOTICE: Duration = Duration::from_secs(5);
@@ -27,7 +27,7 @@ const WATCHDOG: Duration = Duration::from_secs(120);
 
 /// Whether a Hyprland desktop runs for this session.
 pub fn running() -> bool {
-    muxscope_ui_common::hyprland::display().is_ok()
+    vendetta_ui_common::hyprland::display().is_ok()
 }
 
 pub fn serve(loaded: config::Loaded) -> Result<()> {

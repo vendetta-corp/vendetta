@@ -7,7 +7,7 @@
 //! With `[plugins.claude-proxy.git]`, each target also gets `git.sock`, the
 //! admin's git login for the configured hosts (`git.rs`), and the
 //! `gitconfig` that sends its git there.
-use muxscope_claude_proxy::{
+use vendetta_claude_proxy::{
     forward, git,
     listen::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
@@ -21,8 +21,6 @@ mod people;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use muxscope_protocol::{Client, Event, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -33,6 +31,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -56,12 +56,12 @@ const ACTIVE: u64 = 2 * 60 * 1000;
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-claude-proxy",
+    name = "vendetta-claude-proxy",
     version,
     about = "The admin's Claude login for machines and instances; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -142,7 +142,7 @@ struct Target {
     /// The admin's skills and MCP servers picked for it.
     #[serde(default)]
     shared: Picked,
-    /// The `muxscope` executable as its processes see it, which runs the
+    /// The `vendetta` executable as its processes see it, which runs the
     /// MCP bridge there; none means nothing is shared with it.
     #[serde(default)]
     bridge: Option<PathBuf>,
@@ -207,7 +207,7 @@ impl Live {
 }
 
 struct Shared {
-    upstream: muxscope_git_proxy::http::Upstream,
+    upstream: vendetta_git_proxy::http::Upstream,
     login: Arc<token::Login>,
     slots: Arc<Slots>,
     git_hosts: Arc<Vec<git::Host>>,
@@ -288,7 +288,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
                 quiet_error(&context.id, &error);
             }
         });
-        let busy = r#"{"type":"error","error":{"type":"overloaded_error","message":"Muxscope's Claude proxy has too many connections"}}"#;
+        let busy = r#"{"type":"error","error":{"type":"overloaded_error","message":"Vendetta's Claude proxy has too many connections"}}"#;
         match listen(&target.spot(), SOCKET, &shared.slots, Some(busy), handler) {
             Ok(listener) => live.claude = Some(listener),
             Err(error) => errors.push(format!("{error:#}")),
@@ -298,7 +298,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
     }
     if !errors.is_empty() {
         let text = errors.join("; ");
-        eprintln!("muxscope-claude-proxy: {}: {text}", target.id);
+        eprintln!("vendetta-claude-proxy: {}: {text}", target.id);
         live.error = Some(text);
     }
     live
@@ -369,7 +369,7 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login, git: bool) -> 
 
 /// `last_used_ms` per target id, kept across restarts.
 fn last_used_file() -> PathBuf {
-    muxscope_protocol::state_directory().join("claude-proxy.json")
+    vendetta_protocol::state_directory().join("claude-proxy.json")
 }
 
 fn read_last_used() -> BTreeMap<String, u64> {
@@ -398,14 +398,14 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-claude-proxy: {error:#}");
+        eprintln!("vendetta-claude-proxy: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let person = config.person.is_some();
@@ -415,14 +415,14 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));
     if person {
         client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("muxscope-claude-proxy: people use the admin's proxy; idle");
+        eprintln!("vendetta-claude-proxy: people use the admin's proxy; idle");
         while !terminating() && !client.closed() {
             heartbeat.beat();
             thread::sleep(Duration::from_secs(1));
         }
         return Ok(());
     }
-    let upstream = muxscope_git_proxy::http::Upstream::parse(
+    let upstream = vendetta_git_proxy::http::Upstream::parse(
         settings
             .upstream
             .as_deref()
@@ -453,7 +453,7 @@ fn run() -> Result<()> {
     let mut sharing = Sharing::new(
         &settings.share,
         &home,
-        &muxscope_protocol::state_directory(),
+        &vendetta_protocol::state_directory(),
     );
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People, Topic::UiCalls])?;
     client.call("report_health", json!({"state": "running"}))?;
@@ -476,7 +476,7 @@ fn run() -> Result<()> {
         match &event {
             Some(Event::UiWanted { plugin, page }) if plugin == people::PLUGIN => {
                 if let Err(error) = people.lock().unwrap().wanted(&client, page) {
-                    eprintln!("muxscope-claude-proxy: build {page}: {error:#}");
+                    eprintln!("vendetta-claude-proxy: build {page}: {error:#}");
                 }
                 continue;
             }
@@ -494,7 +494,7 @@ fn run() -> Result<()> {
                                 if let Err(error) = people.lock().unwrap().changed(&client, &person)
                                 {
                                     eprintln!(
-                                        "muxscope-claude-proxy: {person}'s picker: {error:#}"
+                                        "vendetta-claude-proxy: {person}'s picker: {error:#}"
                                     );
                                 }
                                 json!({"call": call, "result": result})
@@ -502,7 +502,7 @@ fn run() -> Result<()> {
                             Err(error) => json!({"call": call, "error": format!("{error:#}")}),
                         };
                         if let Err(error) = client.call("ui_reply", reply) {
-                            eprintln!("muxscope-claude-proxy: answer a call: {error:#}");
+                            eprintln!("vendetta-claude-proxy: answer a call: {error:#}");
                         }
                     })
                     .context("Start a call")?;
@@ -604,7 +604,7 @@ fn run() -> Result<()> {
             let key = format!("{used:?}");
             if key != saved {
                 if let Err(error) = write_last_used(&targets) {
-                    eprintln!("muxscope-claude-proxy: keep last use: {error:#}");
+                    eprintln!("vendetta-claude-proxy: keep last use: {error:#}");
                 }
                 saved = key;
             }
@@ -619,8 +619,8 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_claude_proxy::listen::{admitted, bind};
     use std::{os::unix::net::UnixStream, sync::atomic::AtomicUsize};
+    use vendetta_claude_proxy::listen::{admitted, bind};
 
     #[test]
     fn claude_is_found_on_path_else_where_its_installer_puts_it() {
@@ -690,7 +690,7 @@ mod tests {
             instance: None,
             machine: Some("m".into()),
             dir: directory.path().join("machines/m/claude"),
-            inside: "/run/muxscope-claude".into(),
+            inside: "/run/vendetta-claude".into(),
             claude: true,
             git: true,
             shared: Picked::default(),
@@ -723,7 +723,7 @@ mod tests {
     fn shared(git: &str) -> Arc<Shared> {
         let settings: git::Settings = toml::from_str(git).unwrap();
         Arc::new(Shared {
-            upstream: muxscope_git_proxy::http::Upstream::parse("http://127.0.0.1:1").unwrap(),
+            upstream: vendetta_git_proxy::http::Upstream::parse("http://127.0.0.1:1").unwrap(),
             login: Arc::new(token::Login::new(
                 "/nonexistent".into(),
                 "/bin/false".into(),
@@ -744,7 +744,7 @@ mod tests {
             instance: None,
             machine: Some("m".into()),
             dir: directory.path().join("m"),
-            inside: "/run/muxscope-claude".into(),
+            inside: "/run/vendetta-claude".into(),
             claude: true,
             git: true,
             shared: Picked::default(),
@@ -757,7 +757,7 @@ mod tests {
         assert!(live.complete(true));
         let config = std::fs::read_to_string(target.dir.join(git::CONFIG)).unwrap();
         assert!(
-            config.contains("socks5h://localhost/run/muxscope-claude/git.sock"),
+            config.contains("socks5h://localhost/run/vendetta-claude/git.sock"),
             "{config}"
         );
         let mode = |name: &str| {

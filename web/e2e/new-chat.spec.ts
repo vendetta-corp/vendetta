@@ -8,7 +8,7 @@ async function open(page: Page, route = "", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
@@ -60,7 +60,7 @@ for (const size of [
       await shot(page, `new-chat-empty-${size.name}`);
       // The project dropdown: the first project without conversations; another is picked from its list.
       const projectButton = screen(page).getByRole("button", { name: /^Project: / });
-      await expect(projectButton).toHaveAccessibleName("Project: muxscope");
+      await expect(projectButton).toHaveAccessibleName("Project: vendetta");
       await projectButton.click();
       await screen(page).getByRole("textbox", { name: "Find a project" }).fill("dot");
       await screen(page).getByRole("option", { name: /^dot/ }).click();
@@ -160,7 +160,7 @@ test("photos and files go with an agent's first message, an admin's project too;
   await screen(page).getByRole("button", { name: "Type: Agent" }).click();
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
-  await expect(screen(page).getByRole("button", { name: "Start in muxscope" })).toBeDisabled();
+  await expect(screen(page).getByRole("button", { name: "Start in vendetta" })).toBeDisabled();
   await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text alone: remove the attachments, or start an Agent.");
   await shot(page, "new-chat-manager-attachments");
   // An agent takes them, in the one create request.
@@ -168,11 +168,11 @@ test("photos and files go with an agent's first message, an admin's project too;
   await page.getByRole("menuitemradio", { name: /^Agent/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toBeVisible();
   await expect(screen(page).locator(".new-chat__refused")).toHaveCount(0);
-  await screen(page).getByRole("button", { name: "Start in muxscope" }).click();
+  await screen(page).getByRole("button", { name: "Start in vendetta" }).click();
   await expect(screen(page)).toHaveCount(0, { timeout: 10_000 });
   const [launch] = await launches();
   expect(launch).toMatchObject({
-    project: "muxscope",
+    project: "vendetta",
     prompt: "Crop these",
     attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" }), expect.objectContaining({ kind: "document", file_name: "notes.md" })],
   });

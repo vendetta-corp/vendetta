@@ -60,7 +60,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect to the socket named by `MUXSCOPE_CONTROL_SOCKET`.
+    /// Connect to the socket named by `VENDETTA_CONTROL_SOCKET`.
     pub fn from_env(plugin: &str) -> Result<Self> {
         let path = env::var_os(SOCKET_ENV)
             .map(PathBuf::from)
@@ -108,7 +108,7 @@ impl Client {
         let reader = {
             let shared = shared.clone();
             thread::Builder::new()
-                .name("muxscope-control".into())
+                .name("vendetta-control".into())
                 .spawn(move || read_loop(reader_stream, &shared, &events_tx, max_frame))?
         };
         let mut client = Self {

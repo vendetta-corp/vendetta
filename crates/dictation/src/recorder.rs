@@ -462,7 +462,7 @@ mod tests {
             24_000
         );
         assert_eq!(recording.len(), 50);
-        muxscope_transcription::Audio::from_bytes(wav(&[0; 480], 48_000).unwrap()).unwrap();
+        vendetta_transcription::Audio::from_bytes(wav(&[0; 480], 48_000).unwrap()).unwrap();
     }
 
     #[test]

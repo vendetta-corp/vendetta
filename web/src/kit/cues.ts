@@ -1,4 +1,4 @@
-// Cue edits into marks, the checks Muxscope makes before it takes them, and
+// Cue edits into marks, the checks Vendetta makes before it takes them, and
 // the rough length a new wording takes. The same as the iOS Kit's CueMarks.
 import * as kit from "./rust";
 import { type Cue, before, trackTitle } from "./vtt";
@@ -6,7 +6,7 @@ import type * as Wire from "./wire";
 
 export type CueEdit = Wire.CueEdit;
 
-/** A note's or wording's length as Muxscope counts it: Unicode scalars. */
+/** A note's or wording's length as Vendetta counts it: Unicode scalars. */
 export function scalars(text: string): number {
   let count = 0;
   for (const _ of text) count++;
@@ -16,7 +16,7 @@ export function scalars(text: string): number {
 export const MAX_NOTE = 1000;
 export const MAX_MARKS = 20;
 
-/** Wording as Muxscope compares it: each line trimmed, outer blank lines gone. */
+/** Wording as Vendetta compares it: each line trimmed, outer blank lines gone. */
 export function normalized(text: string): string {
   return kit.subtitleNormalized(text);
 }
@@ -69,7 +69,7 @@ export function cueProblem(mark: Wire.Mark, blob: Wire.BlobRef | undefined, cues
   return kit.subtitleCueProblem(JSON.stringify(mark), JSON.stringify(blob), cues && JSON.stringify(cues), spoken);
 }
 
-/** Across the send: one change, remove, or note per video, track and cue, and the size Muxscope takes. */
+/** Across the send: one change, remove, or note per video, track and cue, and the size Vendetta takes. */
 export function cueSendProblem(marks: Wire.Mark[], media: Wire.BlobRef[], cues: Record<string, Cue[]>): string | undefined {
   return kit.subtitleSendProblem(JSON.stringify(marks), JSON.stringify(media), JSON.stringify(cues));
 }
@@ -143,7 +143,7 @@ export function cueWords(mark: Wire.Mark, current: string | undefined): string |
 
 // MARK: The edit sheet
 
-/** A note cut to what Muxscope takes, by scalars. */
+/** A note cut to what Vendetta takes, by scalars. */
 export function fitted(note: string): string {
   return scalars(note) > MAX_NOTE ? [...note].slice(0, MAX_NOTE).join("") : note;
 }

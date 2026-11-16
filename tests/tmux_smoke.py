@@ -16,9 +16,9 @@ import time
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/muxscope"
-TUI = BINARY.with_name('muxscope-tui')
-SERVER = f"codex-tui-muxscope-smoke-{os.getpid()}"
+BINARY = ROOT / "target/release/vendetta"
+TUI = BINARY.with_name('vendetta-tui')
+SERVER = f"codex-tui-vendetta-smoke-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
 wire = bytearray()
@@ -88,7 +88,7 @@ def start(expanded=True, width=160, confirm_jumps=None, relative_jumps=False, ke
     # A popup leaves the client on its pane; a direct chooser is the client's pane.
     tmux("switch-client", "-c", client_name, "-t", origin_pane or chooser)
     tmux("resize-window", "-t", chooser, "-x", str(width), "-y", "44")
-    wait_for(lambda: ("MUXSCOPE" in screen() or compact == "always") and "chooser-home" in screen(),
+    wait_for(lambda: ("VENDETTA" in screen() or compact == "always") and "chooser-home" in screen(),
              "chooser did not render")
     wait_for(lambda: any(line.lstrip("│").startswith("›") and (origin_pane or "chooser-home") in line
                          for line in screen().splitlines()),
@@ -126,7 +126,7 @@ def selected_position(position):
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = host = None
-with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
+with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
     # Schedules and history are per user; keep the user's own out of the fixture.
     ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
     config = Path(temp) / "config.toml"
@@ -429,7 +429,7 @@ jump_digits = '1234567890'
         wire.clear()
         os.write(master, b"\x1bs")
         try:
-            wait_for(lambda: b"MUXSCOPE" in wire, "Alt+s popup did not open")
+            wait_for(lambda: b"VENDETTA" in wire, "Alt+s popup did not open")
         except AssertionError:
             import re
             print("OPEN OUTPUT:", re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", wire.decode(errors="replace"))[-3000:])

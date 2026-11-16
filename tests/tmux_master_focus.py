@@ -18,9 +18,9 @@ import hostless_control
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/muxscope"
-TUI = BINARY.with_name('muxscope-tui')
-SERVER = f"muxscope-master-focus-{os.getpid()}"
+BINARY = ROOT / "target/release/vendetta"
+TUI = BINARY.with_name('vendetta-tui')
+SERVER = f"vendetta-master-focus-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("TMUX_PANE", None)
@@ -81,7 +81,7 @@ def send(fd, value):
 
 
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
+with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
     temp = Path(temporary)
     # Keep history and runtime files independent of the user's chooser state.
     ENV["XDG_STATE_HOME"] = str(temp / "state")
@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
             # The Master agent's own tab row, not the project header or its selected shell.
             return any(line.startswith("│›") and "Codex" in line and " 1: " in line
                        for line in screen().splitlines())
-        wait_for(lambda: "MUXSCOPE" in screen() and selected("alpha"), "startup selection did not remain on alpha")
+        wait_for(lambda: "VENDETTA" in screen() and selected("alpha"), "startup selection did not remain on alpha")
         for prefix in [b"", b"g", b"/does-not-exist", b"f", b"x"]:
             send(first_fd, prefix)
             send(first_fd, b"\x1bA")
@@ -186,7 +186,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-master-focus-") as temporary:
         tmux("switch-client", "-c", first_client, "-t", "=alpha")
         wire.clear()
         send(first_fd, b"\x1bd")
-        wait_for(lambda: b"MUXSCOPE" in wire, "lowercase M-d did not open popup")
+        wait_for(lambda: b"VENDETTA" in wire, "lowercase M-d did not open popup")
         before = current(first_client)
         assert before.startswith("alpha:"), "lowercase M-d switched the client"
         wire.clear()

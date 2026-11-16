@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 #if DEBUG
@@ -209,7 +209,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             ["id": "1", "text": "Then run the full suite on CI"],
             // Queued with a mention: the queue shows the text, the agent gets the block.
             ["id": "2", "text": .string("Update the changelog with the retry fix, then tell @Deploy"
-                + "\n\nMuxscope references:\n- @Deploy: Muxscope agent in project muxscope (codex), conversation_key conv-deploy")],
+                + "\n\nVendetta references:\n- @Deploy: Vendetta agent in project vendetta (codex), conversation_key conv-deploy")],
         ]
     ]
     nonisolated(unsafe) static var queueId = 2
@@ -328,9 +328,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     ]
     /// The projects new agents start in, most recently used first.
     static let sessions: [(name: String, cwd: String)] = [
-        ("muxscope", "/home/me/projects/muxscope"), ("shop", "/home/me/projects/shop"),
+        ("vendetta", "/home/me/projects/vendetta"), ("shop", "/home/me/projects/shop"),
         ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
-        ("muxscope-wt", "/home/me/projects/muxscope-wt"), ("xdealer", "/home/me/work/xdealer"),
+        ("vendetta-wt", "/home/me/projects/vendetta-wt"), ("xdealer", "/home/me/work/xdealer"),
         ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
         ("aquarium", "/home/me/projects/aquarium"), ("conversations", "/home/me/projects/conversations"),
     ]
@@ -650,7 +650,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-rest"):
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.restPage.utf8).base64EncodedString())])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page"):
-            // A small interactive page, like the muxscope-pages skill writes.
+            // A small interactive page, like the vendetta-pages skill writes.
             let html = """
                 <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
                 <style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f4f4f6;--accent:#0a84ff}
@@ -790,7 +790,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 teamChoice(frame)
                 return
             case "projects":
-                // As the worker ranks them: most recently used first. A fresh Muxscope with
+                // As the worker ranks them: most recently used first. A fresh Vendetta with
                 // nothing in tmux (`-UITestNoProjects` or MUX_NO_PROJECTS) lists none.
                 let fresh = ProcessInfo.processInfo.arguments.contains("-UITestNoProjects")
                     || ProcessInfo.processInfo.environment["MUX_NO_PROJECTS"] != nil
@@ -829,7 +829,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 value = [:]
                 renamed = snapshot()["topics"].array?.first { $0["id"].string == topic }
             case "commands":
-                // As a Claude agent's live list, with Muxscope's own.
+                // As a Claude agent's live list, with Vendetta's own.
                 func command(_ name: String, _ description: String, _ hint: String? = nil, _ source: String = "builtin") -> JSON {
                     ["name": .string(name), "description": .string(description), "hint": hint.map(JSON.string) ?? .null,
                      "source": .string(source)]
@@ -847,10 +847,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     command("frontend-design", "Create distinctive, production-grade frontend interfaces", nil, "skill"),
                     command("marketing-skills:copywriting", "Write or improve marketing copy for any page", nil, "plugin"),
                     command("gateway:search", "Search the homelab gateway's tools", "<query>", "mcp"),
-                    command("queue", "Queue a prompt to send after this turn", "<prompt>", "muxscope"),
-                    command("transcribe", "Transcribe the voice note you reply to", nil, "muxscope"),
-                    command("mute", "Stop this agent notifying you, but for its alerts", nil, "muxscope"),
-                    command("unmute", "Let this agent notify you again", nil, "muxscope"),
+                    command("queue", "Queue a prompt to send after this turn", "<prompt>", "vendetta"),
+                    command("transcribe", "Transcribe the voice note you reply to", nil, "vendetta"),
+                    command("mute", "Stop this agent notifying you, but for its alerts", nil, "vendetta"),
+                    command("unmute", "Let this agent notify you again", nil, "vendetta"),
                 ]]
             case "stop":
                 // As the server: the agent exits and its chat says so; nothing is added to it.
@@ -1133,7 +1133,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         switch action {
         case "create":
             let project = args["project"].string ?? ""
-            let groups = ["muxscope": "g-mux", "shop": "g-shop", "muxscope-master": "g-master", "peak-coach": "g-coach"]
+            let groups = ["vendetta": "g-mux", "shop": "g-shop", "vendetta-master": "g-master", "peak-coach": "g-coach"]
             let manager = args["manager"] == true
             Self.lastCreate = args
             if let effort = args["effort"].string,

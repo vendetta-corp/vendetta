@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""ntfy alerts: an owned worker supervises the real muxscope-ntfy plugin against a
+"""ntfy alerts: an owned worker supervises the real vendetta-ntfy plugin against a
 loopback stand-in ntfy server. A test alert arrives with its title and token, a
-server that fails makes `muxscope notify test` fail, an alert due before the
+server that fails makes `vendetta notify test` fail, an alert due before the
 plugin started is never sent, and no log holds the token.
 
 Run after the release build: python3 tests/ntfy.py [--binary PATH].
@@ -32,10 +32,10 @@ def wait_for(predicate, message, timeout=30):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    assert binary.is_file() and (binary.parent / 'muxscope-ntfy').is_file(), \
+    assert binary.is_file() and (binary.parent / 'vendetta-ntfy').is_file(), \
         'Build the release binaries first'
     posts = []
     answer = {'status': 200}
@@ -61,15 +61,15 @@ def main():
 
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Ntfy)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    with tempfile.TemporaryDirectory(prefix='muxscope-ntfy-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-ntfy-') as temporary:
         temp = Path(temporary)
         for name in ('state', 'runtime', 'config'):
             (temp / name).mkdir(mode=0o700)
-        (temp / 'state/muxscope').mkdir(mode=0o700)
+        (temp / 'state/vendetta').mkdir(mode=0o700)
         env = {key: value for key, value in os.environ.items()
                if key not in ('TMUX', 'TMUX_PANE') and not key.lower().endswith('_proxy')}
         env.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
-                   XDG_CONFIG_HOME=str(temp / 'config'), MUXSCOPE_NTFY_ALLOW_LOCAL_HTTP='1',
+                   XDG_CONFIG_HOME=str(temp / 'config'), VENDETTA_NTFY_ALLOW_LOCAL_HTTP='1',
                    OWNED_NTFY_TOKEN=TOKEN)
         config = temp / 'config.toml'
         config.write_text(f'''[plugins.ntfy]
@@ -98,7 +98,7 @@ app_links = true
             assert post['path'] == '/owned-topic', post
             assert post['headers'].get('authorization') == f'Bearer {TOKEN}', post['headers'].keys()
             title = post['headers'].get('title', '').encode('latin-1').decode('utf-8')
-            assert title == 'Muxscope · Test notification', title
+            assert title == 'Vendetta · Test notification', title
             assert post['body'] == 'Notification delivery is working.', post
             assert 'click' not in post['headers'], 'a test alert names no chat'
             print('PASS a test alert reaches ntfy with its title and token')
@@ -150,7 +150,7 @@ app_links = true
 
         logged = log.read_text(errors='replace')
         assert TOKEN not in logged, 'the token reached the worker log'
-        assert 'muxscope-ntfy: delivery failed' in logged, logged[-2000:]
+        assert 'vendetta-ntfy: delivery failed' in logged, logged[-2000:]
         print('PASS no token in any log')
     server.shutdown()
     print('PASS ntfy')
@@ -159,7 +159,7 @@ app_links = true
 def plugins(temp):
     """The ntfy plugin processes the owned worker runs, by their state directory."""
     found = []
-    for pid in subprocess.run(['pgrep', '-x', 'muxscope-ntfy'], capture_output=True, text=True).stdout.split():
+    for pid in subprocess.run(['pgrep', '-x', 'vendetta-ntfy'], capture_output=True, text=True).stdout.split():
         try:
             if str(temp).encode() in Path(f'/proc/{pid}/environ').read_bytes():
                 found.append(pid)

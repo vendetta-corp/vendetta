@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs MuxscopeKit's tests on Linux: builds the Rust kit's Linux library, then
+# Runs VendettaKit's tests on Linux: builds the Rust kit's Linux library, then
 # `swift test` with the Swift at IOS_SWIFT, else ~/.local/share/swift-toolchains/swift-6.4.2,
 # else `swift` on PATH. Arguments go to `swift test`, such as `--filter FixtureTests`.
 # Exits 2 when no Swift is found.
@@ -20,4 +20,4 @@ if [ -d "$toolchains/compat" ]; then
 fi
 lib=$("$ios/scripts/kit.sh" linux)
 # The default build system starts its linker without LD_LIBRARY_PATH.
-exec swift test --build-system native --package-path "$ios/Packages/MuxscopeKit" -Xlinker -L"$lib" "$@"
+exec swift test --build-system native --package-path "$ios/Packages/VendettaKit" -Xlinker -L"$lib" "$@"

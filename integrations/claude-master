@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Run the native Claude Code master; Muxscope owns messaging.
+"""Run the native Claude Code master; Vendetta owns messaging.
 
 Usage: claude-master [--prompt-file PATH] [CLAUDE ARGS...]
 
-The working directory is the Master workspace (Muxscope's master.start.cwd).
+The working directory is the Master workspace (Vendetta's master.start.cwd).
 Unrecognized arguments, such as --dangerously-skip-permissions or --model,
 are passed to claude literally. --resume PATH_OR_ID selects an exact
 conversation; otherwise the newest allowed conversation in the workspace resumes.
-The Master runs with no MCP servers; it controls agents with `muxscope agent`.
+The Master runs with no MCP servers; it controls agents with `vendetta agent`.
 """
 import fcntl
 import json
@@ -19,7 +19,7 @@ import sys
 
 def conversation_key(session_id):
     parts = ('claude', session_id)
-    return 'muxscope:conversation:v1/' + '/'.join(
+    return 'vendetta:conversation:v1/' + '/'.join(
         f'{len(part.encode())}:{part}' for part in parts)
 
 
@@ -96,8 +96,8 @@ def option(arguments, name):
 def main():
     os.umask(0o077)
     home = Path.home()
-    data_dir = Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share'))) / 'muxscope'
-    config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'muxscope'
+    data_dir = Path(os.environ.get('XDG_DATA_HOME', str(home / '.local/share'))) / 'vendetta'
+    config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'vendetta'
     state_dir = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state')))
     extra, prompt_file = option(sys.argv[1:], '--prompt-file')
     extra, explicit = option(extra, '--resume')
@@ -113,7 +113,7 @@ def main():
         print('The dedicated master is already running.', file=sys.stderr)
         return 73
     resume = session_arguments(
-        home / '.claude/projects', workspace, state_dir / 'muxscope/notifications', explicit)
+        home / '.claude/projects', workspace, state_dir / 'vendetta/notifications', explicit)
     # No MCP servers: --strict-mcp-config without --mcp-config loads none.
     # Rebuild the system prompt on resume so prompt edits take effect.
     command = ['claude', '--strict-mcp-config',

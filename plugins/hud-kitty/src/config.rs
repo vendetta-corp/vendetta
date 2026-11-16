@@ -1,10 +1,10 @@
 //! The plugin reads the shared `config.toml`: the chooser's `icons`, the
 //! shared `[master]` socket, and its own `[plugins.hud-kitty]` table.
 use anyhow::{Result, ensure};
-use muxscope_protocol::HostTmux;
-use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use vendetta_protocol::HostTmux;
+use vendetta_ui_common::{icons::Icons, plugin::load_config};
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]

@@ -5,10 +5,10 @@ After cargo build --release --locked:
     python3 tests/sharing_app.py [--runtime docker|podman] [--keep]
 Two people on this computer: the admin (the test's login name, shown as
 Georgi), whose owned worker has its own state and tmux server, and ana, added by
-the real `muxscope instance add` under the same account with only `systemctl`
+the real `vendetta instance add` under the same account with only `systemctl`
 and `tailscale` stood in (tests/people.py). Each runs the real messaging
 plugin's app endpoint, with a device paired with each. The admin's worker links
-an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude
+an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it.
 
 Checks: the admin flag on the admin's device only; people for the share sheet, and
@@ -64,30 +64,30 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    plugin = BINARY.parent / 'muxscope-messaging'
+    plugin = BINARY.parent / 'vendetta-messaging'
     assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
     assert shutil.which('bun'), 'bun is needed for the stand-in browser'
     pid = os.getpid()
-    prefix = f'muxscope-test-{pid}-'
+    prefix = f'vendetta-test-{pid}-'
     name = 'groceries'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='mxsa-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='mxsa-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ)
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     runtime_dir = short_runtime('mxsa-')
     runtime_dirs = [runtime_dir]
     home = scratch / 'georgi'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
-    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     # Where the admin's config is read by default: `[instances] display_name`
     # is read from there, whatever the worker's --config says.
-    configs = {'georgi': home / 'config/muxscope/config.toml'}
+    configs = {'georgi': home / 'config/vendetta/config.toml'}
     configs['georgi'].parent.mkdir(parents=True)
-    env['MUXSCOPE_CONFIG'] = str(configs['georgi'])
+    env['VENDETTA_CONFIG'] = str(configs['georgi'])
     envs = {'georgi': env}
     tmux = runtime_dir / 'tmux.sock'
     ports = {'georgi': free_port()}
@@ -98,7 +98,7 @@ def main():
     configs['georgi'].write_text(owned_worker.tmux_table(tmux) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -126,11 +126,11 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=envs['georgi'], timeout=900)
-        tag = json.loads((scratch / 'georgi/state/muxscope/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'georgi/state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=envs['georgi'])
-        clone = scratch / 'georgi/state/muxscope/machines' / name / name
+        clone = scratch / 'georgi/state/vendetta/machines' / name / name
         inside = [runtime, 'exec', container]
-        wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
+        wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
         png = tiny_png()
         run([*inside, 'python3', '-c', f'open("{clone}/plot.png", "wb").write(bytes.fromhex("{png.hex()}"))'])
@@ -254,7 +254,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
                                           and (m.get('origin') or {}).get('kind') == 'person'), None),
                             'ana\'s prompt as a person card at georgi', timeout=120)
         assert card['origin']['name'] == 'Ana' and card['text'].strip() == 'hello from ana', card
-        assert 'Muxscope: from' not in card['text'], card
+        assert 'Vendetta: from' not in card['text'], card
         own = [m for m in ana.messages if m.get('topic') == topic and m['from'] == 'owner'
                and 'hello from ana' in m['text']]
         assert own and all(not m.get('origin') for m in own), own
@@ -277,7 +277,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
                       lambda m: any(b['mime'] == 'text/html' for b in m.get('blobs') or []))
         blob = next(b for b in paged['blobs'] if b['mime'] == 'text/html')
         assert b'shared plan' in base64.b64decode(ana.fetch(blob['id'])['data'])
-        pages = people.root('ana') / 'state/muxscope/pages'
+        pages = people.root('ana') / 'state/vendetta/pages'
         copied = pages / f'{ADMIN}--{name}--plan.html'
         assert copied.read_bytes().startswith(b'<p>shared plan'), copied
         assert copied.stat().st_mode & 0o777 == 0o600
@@ -301,7 +301,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
             'key': key}))
         notice = json.loads(opened['plaintext'])
         assert notice['topic'] == topic and 'SYNTHETIC REPLY' in notice['body'], notice
-        assert '\ue000' not in notice['title'] and 'Muxscope: from' not in notice['title'], notice
+        assert '\ue000' not in notice['title'] and 'Vendetta: from' not in notice['title'], notice
         print(f'PASS a shared chat\'s finished turn pushes ana\'s browser: {notice["title"]!r}')
 
         ended = request(georgi, 'shares', 'unshare', {'id': share_id})

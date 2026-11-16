@@ -1,8 +1,8 @@
 //! Replays `fixtures/kit/people.json`: jobs, people, machines, shares, and the
 //! Claude login as the iOS kit worded them.
-use muxscope_kit::{sharing, words};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::{sharing, words};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/people.json");

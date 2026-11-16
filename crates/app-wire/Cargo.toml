@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-app-wire"
+name = "vendetta-app-wire"
 version = "0.1.0"
 edition = "2024"
-description = "The Muxscope app protocol's wire types"
+description = "The Vendetta app protocol's wire types"
 license = "AGPL-3.0-only"
 
 [lib]
-name = "muxscope_app_wire"
+name = "vendetta_app_wire"
 
 [dependencies]
 serde.workspace = true

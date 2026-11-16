@@ -4,14 +4,14 @@ Rules for hosts (`crates/host`, `src/host.rs`, `crates/tmux`, `plugins/host-tmux
 
 ## Files
 
-- `crates/host`: `muxscope-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, a host's `keys` table and `Applied`, which keeps a host's bindings file in step with the config (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
+- `crates/host`: `vendetta-host`, what a terminal or multiplexer provides, in neutral terms: the pane model, `Backend`, viewports, a host's `keys` table and `Applied`, which keeps a host's bindings file in step with the config (`keys.rs`), and the socket protocol a host serves (`rpc.rs`).
 - `crates/host/src/client.rs`: `Hosts`, every host of this user behind `Backend`, found over their sockets, routing by the kind in a server identity and showing a pane through whichever viewport can. The worker and the chooser each build one with their own `Settings`: the default host kind, how to raise a desktop window, and, in unit tests, no discovery and an in-process tmux.
 - `src/host.rs`: the worker's `Hosts`, the client with `[launch] host` and the `Host` trait the core's launch rules run on. `Control` and schedule dispatch use only this. A launch with no place to follow goes to `[launch] host`.
-- `plugins/host-tmux`: the `muxscope-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`): it binds `[plugins.host-tmux.keys]` in that server, and `labels.rs` is its optional tab labels.
-- `plugins/host-kitty`: the `muxscope-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, `shortcuts.rs` keeps `[plugins.host-kitty.keys]` included from kitty.conf and reloaded, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
+- `plugins/host-tmux`: the `vendetta-host-tmux` plugin, tmux as a host for the worker's tmux server (`[plugins.host-tmux] socket`): it binds `[plugins.host-tmux.keys]` in that server, and `labels.rs` is its optional tab labels.
+- `plugins/host-kitty`: the `vendetta-host-kitty` plugin, Kitty as a host over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, `shortcuts.rs` keeps `[plugins.host-kitty.keys]` included from kitty.conf and reloaded, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
 - `docs/terminals.md`: the tmux, Kitty, and combined setups. `docs/hosts.md`: the host wire protocol, which changes with `rpc.rs`.
-- `crates/tmux`: the `muxscope-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
-- `plugins/shortcuts`: the `muxscope-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `muxscope:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Muxscope app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. It also serves the `desktop` service, `focus_window` and `focused_window`, which the core's `src/desktop.rs` calls and `src/mcp_control/desktop.rs` (`focus_agent`, `focus_window`, `window_viewports`) builds on, so no other process moves desktop focus. `src/shortcut.rs` is also `muxscope shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
+- `crates/tmux`: the `vendetta-tmux` crate, the tmux host: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
+- `plugins/shortcuts`: the `vendetta-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `vendetta:` actions come from `src/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Vendetta app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. It also serves the `desktop` service, `focus_window` and `focused_window`, which the core's `src/desktop.rs` calls and `src/mcp_control/desktop.rs` (`focus_agent`, `focus_window`, `window_viewports`) builds on, so no other process moves desktop focus. `src/shortcut.rs` is also `vendetta shortcut`, what a pressed key does where the owner is, or in one host with `--host`.
 
 ## Behavior to preserve
 
@@ -25,13 +25,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
   switches tabs to open. On Hyprland the shortcuts plugin binds the keys its config gives
   actions the worker and plugins offer by name, never a key an action's owner names,
   across the desktop, while the action is offered, held by a keepalive, so Hyprland drops them
-  if it dies, and bound again when Hyprland reloads. On macOS the Muxscope app holds them
+  if it dies, and bound again when Hyprland reloads. On macOS the Vendetta app holds them
   while connected and never runs an action itself; it tells the plugin the key and the app
   in front. A desktop key acts as the focused window would: a host's own key in its
   window, a multiplexer's binding in a terminal running it, else the chooser floating
   over the window. Tests give the shortcuts plugin a stand-in Hyprland
   (`tests/stand_in_hyprland.py`) or a stand-in Mac app, never the owner's desktop.
-  Each host binds Muxscope's keys from its own `keys` table and
+  Each host binds Vendetta's keys from its own `keys` table and
   binds them again when the table changes, with no restart: its file lives in the state
   directory, tmux's sourced into its server (again after the server restarts), Kitty's
   included from kitty.conf and reloaded by each running Kitty. A table that does not
@@ -41,10 +41,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   parser splits on the space in `tmux: client`), so its kitten reads the foreground
   group itself. A host restarting must not read as agents moving or ending.
 - tmux tab labels are opt-in through `[plugins.host-tmux] tab_labels`, independent
-  of the HUD or desktop. Publish only the owned per-window `@muxscope-tab-label`; preserve names,
+  of the HUD or desktop. Publish only the owned per-window `@vendetta-tab-label`; preserve names,
   automatic renaming, layouts, bindings, and theme formats. Clear labels when
   agents exit or monitoring stops. Dedupe linked panes; show multiple agents in
-  pane order. Keep title text literal and set Muxscope's text foreground explicitly
+  pane order. Keep title text literal and set Vendetta's text foreground explicitly
   after colored icons; preserve the theme's active/inactive backgrounds. tmux's
   default foreground can be a tab-number or separator color. Use the existing
   monitor, titles, and per-glyph font fallbacks.

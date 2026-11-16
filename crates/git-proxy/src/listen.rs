@@ -131,7 +131,7 @@ pub fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
 /// The uid and pid of a connection's peer, as the kernel recorded them.
 #[cfg(not(target_os = "linux"))]
 pub fn peer_uid(stream: &UnixStream) -> Option<(u32, i32)> {
-    let (pid, uid) = muxscope_protocol::process::peer(stream).ok()?;
+    let (pid, uid) = vendetta_protocol::process::peer(stream).ok()?;
     Some((uid, pid as i32))
 }
 
@@ -251,7 +251,7 @@ pub fn listen(
 pub fn quiet_error(id: &str, error: &anyhow::Error) {
     let text = format!("{error:#}");
     if !text.contains("timed out") && !text.contains("Resource temporarily unavailable") {
-        eprintln!("muxscope-claude-proxy: {id}: {text}");
+        eprintln!("vendetta-claude-proxy: {id}: {text}");
     }
 }
 
@@ -293,7 +293,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
                 continue;
             }
             Err(error) => {
-                eprintln!("muxscope-claude-proxy: {id} accept: {error}");
+                eprintln!("vendetta-claude-proxy: {id} accept: {error}");
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
@@ -304,7 +304,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
             if refused.swap(now, Ordering::Relaxed) + REFUSED_FOR <= now {
                 let (uid, pid) = peer.map_or((None, None), |(uid, pid)| (Some(uid), Some(pid)));
                 eprintln!(
-                    "muxscope-claude-proxy: {id} refused a connection from uid {uid:?} pid {pid:?}"
+                    "vendetta-claude-proxy: {id} refused a connection from uid {uid:?} pid {pid:?}"
                 );
             }
             continue;
@@ -338,7 +338,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
                 drop(slot);
             });
         if spawned.is_err() {
-            eprintln!("muxscope-claude-proxy: {id}: could not start a connection thread");
+            eprintln!("vendetta-claude-proxy: {id}: could not start a connection thread");
         }
     }
     let _ = std::fs::remove_file(path);

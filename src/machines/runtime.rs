@@ -44,7 +44,7 @@ pub fn image_uid(kind: Kind) -> (u32, u32) {
 
 /// The image's programs, by absolute path: root's, so nothing an agent
 /// wrote stands in for them in an exec from the host.
-pub const MUXSCOPE: &str = "/usr/local/bin/muxscope";
+pub const VENDETTA: &str = "/usr/local/bin/vendetta";
 pub const CLAUDE: &str = "/usr/local/bin/claude";
 pub const TMUX: &str = "/usr/bin/tmux";
 pub const GIT: &str = "/usr/bin/git";
@@ -77,8 +77,8 @@ fn status(text: &str) -> Status {
 
 const INSPECT_FORMAT: &str = concat!(
     "{{.Name}}\t{{.State.Status}}\t{{.Image}}\t",
-    "{{index .Config.Labels \"dev.muxscope.instance\"}}\t",
-    "{{index .Config.Labels \"dev.muxscope.machine\"}}"
+    "{{index .Config.Labels \"dev.vendetta.instance\"}}\t",
+    "{{index .Config.Labels \"dev.vendetta.machine\"}}"
 );
 
 /// One inspect line: the container's name (Docker writes it with a leading
@@ -270,7 +270,7 @@ impl Runtime {
                 "volume",
                 "inspect",
                 "--format",
-                "{{index .Labels \"dev.muxscope.instance\"}}\t{{index .Labels \"dev.muxscope.machine\"}}",
+                "{{index .Labels \"dev.vendetta.instance\"}}\t{{index .Labels \"dev.vendetta.machine\"}}",
                 volume,
             ]),
             DEADLINE,
@@ -375,7 +375,7 @@ impl Runtime {
                 super::INSTRUCTIONS_MOUNT
             ),
             format!("--workdir={clone}"),
-            format!("--env=MUXSCOPE_PROJECT_DIR={clone}"),
+            format!("--env=VENDETTA_PROJECT_DIR={clone}"),
             format!("--env={}={}", super::INSIDE_ENV, machine.name),
             // Git through the person's own providers (GitHub and the like).
             format!(
@@ -405,7 +405,7 @@ impl Runtime {
                     ]
                     .map(|name| format!("--env={name}=")),
                 );
-                arguments.push("--env=MUXSCOPE_CLAUDE_PROXY=own".into());
+                arguments.push("--env=VENDETTA_CLAUDE_PROXY=own".into());
             }
         }
         if let Some(cpus) = machine.cpus {
@@ -458,7 +458,7 @@ impl Runtime {
                     "/bin/sh".into(),
                     tag.into(),
                     "-c".into(),
-                    format!("{MUXSCOPE} claude-forward & sleep 1; exec {CLAUDE} -p ok"),
+                    format!("{VENDETTA} claude-forward & sleep 1; exec {CLAUDE} -p ok"),
                 ]);
             }
         }
@@ -471,7 +471,7 @@ impl Runtime {
             "exec",
             "--interactive",
             container,
-            MUXSCOPE,
+            VENDETTA,
             "machine-report",
         ])
     }
@@ -619,24 +619,24 @@ mod tests {
                 "run",
                 "--detach",
                 "--init",
-                "--name=muxscope-groceries",
-                "--hostname=muxscope-groceries",
+                "--name=vendetta-groceries",
+                "--hostname=vendetta-groceries",
                 "--restart=unless-stopped",
                 "--memory=1g",
                 "--security-opt=no-new-privileges",
-                "--label=dev.muxscope.machine=groceries",
-                "--label=dev.muxscope.instance=abc",
-                "--volume=muxscope-groceries-claude:/home/agent/.claude",
-                "--volume=muxscope-groceries-state:/home/agent/.local/state",
-                "--volume=muxscope-groceries-tools:/home/agent/.local/share",
+                "--label=dev.vendetta.machine=groceries",
+                "--label=dev.vendetta.instance=abc",
+                "--volume=vendetta-groceries-claude:/home/agent/.claude",
+                "--volume=vendetta-groceries-state:/home/agent/.local/state",
+                "--volume=vendetta-groceries-tools:/home/agent/.local/share",
                 "--volume=/state/machines/groceries/groceries:/state/machines/groceries/groceries",
                 "--volume=/state/machines/groceries/inbox:/state/machines/groceries/inbox:ro",
                 "--volume=/state/machines/groceries/instructions:/etc/claude-code:ro",
                 "--workdir=/state/machines/groceries/groceries",
-                "--env=MUXSCOPE_PROJECT_DIR=/state/machines/groceries/groceries",
-                "--env=MUXSCOPE_MACHINE=groceries",
-                "--volume=/state/machines/groceries/providers:/run/muxscope-providers:ro",
-                "--volume=/state/machines/groceries/claude:/run/muxscope-claude:ro",
+                "--env=VENDETTA_PROJECT_DIR=/state/machines/groceries/groceries",
+                "--env=VENDETTA_MACHINE=groceries",
+                "--volume=/state/machines/groceries/providers:/run/vendetta-providers:ro",
+                "--volume=/state/machines/groceries/claude:/run/vendetta-claude:ro",
                 "img:1",
             ]
         );
@@ -661,13 +661,13 @@ mod tests {
         let own = runtime(Kind::Docker).run_arguments(&machine, "img:1", "abc");
         assert!(
             !own.iter()
-                .any(|argument| argument.contains("muxscope-claude"))
+                .any(|argument| argument.contains("vendetta-claude"))
         );
         for blank in [
             "--env=ANTHROPIC_UNIX_SOCKET=",
             "--env=ANTHROPIC_BASE_URL=",
             "--env=CLAUDE_CODE_OAUTH_TOKEN=",
-            "--env=MUXSCOPE_CLAUDE_PROXY=own",
+            "--env=VENDETTA_CLAUDE_PROXY=own",
         ] {
             assert!(own.contains(&blank.to_owned()), "{blank}");
         }
@@ -686,7 +686,7 @@ mod tests {
                 "run",
                 "--rm",
                 "--network=none",
-                "--volume=/s/.check:/run/muxscope-claude:ro",
+                "--volume=/s/.check:/run/vendetta-claude:ro",
                 "--entrypoint",
                 "/usr/local/bin/claude",
                 "t:1",
@@ -715,13 +715,13 @@ mod tests {
     fn attach_and_reporter_commands() {
         let attach = runtime(Kind::Docker).attach_arguments("c", "%4:99", "groceries");
         assert_eq!(attach[..3], ["exec", "--interactive", "--tty"]);
-        assert!(attach.contains(&"--env=MUXSCOPE_ATTACH=%4:99".to_owned()));
+        assert!(attach.contains(&"--env=VENDETTA_ATTACH=%4:99".to_owned()));
         assert_eq!(
             attach[attach.len() - 6..],
             [
                 "/usr/bin/tmux",
                 "-L",
-                "muxscope",
+                "vendetta",
                 "attach-session",
                 "-t",
                 "groceries"
@@ -735,7 +735,7 @@ mod tests {
                 "exec",
                 "--interactive",
                 "c",
-                "/usr/local/bin/muxscope",
+                "/usr/local/bin/vendetta",
                 "machine-report"
             ]
         );

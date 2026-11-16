@@ -10,9 +10,6 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{
-    Caller, CallerKind, Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +29,9 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
+};
+use vendetta_protocol::{
+    Caller, CallerKind, Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome,
 };
 
 const QUEUE: usize = 256;
@@ -159,7 +159,7 @@ struct Hub {
     live: crate::live::Live,
     /// The actions for desktop-wide keys each plugin's connection offers, with
     /// its name; the worker's own under [`OWN_ACTIONS`].
-    actions: std::collections::BTreeMap<u64, (String, Vec<muxscope_protocol::Action>)>,
+    actions: std::collections::BTreeMap<u64, (String, Vec<vendetta_protocol::Action>)>,
     /// What plugins that show agents' replies have shown, so alerts follow it.
     shown: Shown,
     /// What became of the prompts each connection's `send_message` accepted.
@@ -252,13 +252,13 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) fn start(tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
-        let server = Self::bind(muxscope_protocol::socket_path()?, tmux_socket, supervision)?;
+        let server = Self::bind(vendetta_protocol::socket_path()?, tmux_socket, supervision)?;
         // The relay and schedules run here record their prompts with the rest.
         let prompts = server.hub.lock().unwrap().prompts.clone();
         prompts
             .lock()
             .unwrap()
-            .remember_in(muxscope_protocol::state_directory());
+            .remember_in(vendetta_protocol::state_directory());
         crate::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
         crate::services::install(server.publisher());
@@ -309,10 +309,10 @@ impl Server {
     }
 
     /// The worker's own actions for desktop-wide keys, listed before any plugin's.
-    pub(crate) fn offer_actions(&self, actions: Vec<muxscope_protocol::Action>) {
+    pub(crate) fn offer_actions(&self, actions: Vec<vendetta_protocol::Action>) {
         let mut hub = self.hub.lock().unwrap();
         hub.actions
-            .insert(OWN_ACTIONS, ("muxscope".into(), actions));
+            .insert(OWN_ACTIONS, ("vendetta".into(), actions));
         hub.publish(&Event::Actions);
     }
 
@@ -355,7 +355,7 @@ impl Server {
     }
 
     /// Tells the owner something from the worker itself: an alert, as
-    /// `muxscope alert` sounds, and a HUD notification.
+    /// `vendetta alert` sounds, and a HUD notification.
     pub(crate) fn owner_alert(&self) -> crate::project_reconcile::Alerter {
         let hub = self.hub.clone();
         Arc::new(move |title: &str, text: &str| {
@@ -488,12 +488,12 @@ fn private_directory(path: &Path) -> Result<()> {
 }
 
 fn current_uid() -> u32 {
-    muxscope_protocol::process::uid()
+    vendetta_protocol::process::uid()
 }
 
 /// The connected peer's pid and uid, as recorded by the kernel.
 fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
-    muxscope_protocol::process::peer(stream)
+    vendetta_protocol::process::peer(stream)
         .context("Control socket peer credentials are unavailable")
 }
 
@@ -566,14 +566,14 @@ fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
     };
     // An oversized reply is an ordinary error; dropping the connection would
     // make a read the caller can never complete look like a lost mutation.
-    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= muxscope_protocol::MAX_FRAME) {
+    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= vendetta_protocol::MAX_FRAME) {
         frame = Frame::Response {
             id,
             result: None,
             error: Some("Control response exceeds the frame limit".into()),
         };
     }
-    muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
+    vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
 fn serve(
@@ -586,7 +586,7 @@ fn serve(
 ) -> Result<()> {
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
     let mut reader = BufReader::new(stream);
-    let Some(Frame::Request { id, method, params }) = muxscope_protocol::read_frame(&mut reader)?
+    let Some(Frame::Request { id, method, params }) = vendetta_protocol::read_frame(&mut reader)?
     else {
         bail!("Control connection must start with a request");
     };
@@ -640,7 +640,7 @@ fn serve(
     let mut declared_services = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
-        while let Some(frame) = muxscope_protocol::read_frame(&mut reader)? {
+        while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
             let Frame::Request { id, method, params } = frame else {
                 bail!("Control clients may only send requests");
             };
@@ -676,7 +676,7 @@ fn serve(
                     crate::connections::set(connection, &plugin, &params["providers"])?;
                     declared_providers = true;
                     crate::connections::plumb(
-                        &muxscope_protocol::state_directory(),
+                        &vendetta_protocol::state_directory(),
                         &crate::connections::machines(),
                     );
                     Ok(json!({}))
@@ -899,8 +899,8 @@ fn serve(
                         let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                         let publish = |event: &Event| hub.lock().unwrap().publish(event);
                         let peer = writer.lock().unwrap().try_clone()?;
-                        let caller = muxscope_protocol::Caller {
-                            kind: muxscope_protocol::CallerKind::Plugin,
+                        let caller = vendetta_protocol::Caller {
+                            kind: vendetta_protocol::CallerKind::Plugin,
                             plugin: Some(plugin),
                             on_behalf: None,
                         };
@@ -1013,7 +1013,7 @@ fn serve(
                     );
                     Ok(crate::connections::targets(
                         provider,
-                        &muxscope_protocol::state_directory(),
+                        &vendetta_protocol::state_directory(),
                         &crate::connections::machines(),
                     ))
                 })(),
@@ -1078,7 +1078,7 @@ fn serve(
                 // not at its next pass, so the socket and gitconfig are there.
                 "proxy_sync" => {
                     crate::connections::plumb(
-                        &muxscope_protocol::state_directory(),
+                        &vendetta_protocol::state_directory(),
                         &crate::connections::machines(),
                     );
                     hub.lock().unwrap().publish(&Event::ProxyTargets);
@@ -1140,7 +1140,7 @@ fn serve(
                 }
                 // Any caller: it says only where the caller itself shows.
                 "chooser_shown" => (|| {
-                    let args: muxscope_protocol::rpc::desktop::ChooserShown =
+                    let args: vendetta_protocol::rpc::desktop::ChooserShown =
                         serde_json::from_value(params)?;
                     crate::choosers::show(connection, peer_pid, args.client)?;
                     hub.lock().unwrap().publish(&Event::Choosers);
@@ -1149,7 +1149,7 @@ fn serve(
                 // Any caller, as anyone may press the Master key: a chooser
                 // only selects its Master.
                 "chooser_focus_master" => (|| {
-                    let args: muxscope_protocol::rpc::desktop::ChooserFocusMaster =
+                    let args: vendetta_protocol::rpc::desktop::ChooserFocusMaster =
                         serde_json::from_value(params)?;
                     let chooser = crate::choosers::in_viewport(control.hosts(), &args.viewport)?;
                     if let Some(pid) = chooser {
@@ -1170,7 +1170,7 @@ fn serve(
             // ending after the call was written, is not answered: the client
             // sees the connection end, which it treats as uncertain.
             if let Err(error) = &result
-                && muxscope_protocol::uncertain(error)
+                && vendetta_protocol::uncertain(error)
             {
                 bail!("{method} is uncertain: {error:#}");
             }
@@ -1208,7 +1208,7 @@ fn serve(
     hub.deliverers.remove(&connection);
     if declared_providers && crate::connections::forget(connection) {
         crate::connections::plumb(
-            &muxscope_protocol::state_directory(),
+            &vendetta_protocol::state_directory(),
             &crate::connections::machines(),
         );
     }
@@ -1294,7 +1294,7 @@ fn owner_peer(pid: u32) -> bool {
         let Some((parent, name)) = processes.get(&current) else {
             break;
         };
-        let command_line = muxscope_protocol::process::command_line(current).unwrap_or_default();
+        let command_line = vendetta_protocol::process::command_line(current).unwrap_or_default();
         if crate::providers::detect::process_provider(name, &command_line).is_some() {
             return false;
         }
@@ -1374,7 +1374,7 @@ fn report_dictation(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ActionsRequest {
-    actions: Vec<muxscope_protocol::Action>,
+    actions: Vec<vendetta_protocol::Action>,
 }
 
 /// Where the worker's own actions live among the connections'.
@@ -1391,8 +1391,8 @@ fn set_actions(
     let plugin = plugin.context("set_actions is only available to supervised plugins")?;
     let request: ActionsRequest = serde_json::from_value(params)?;
     ensure!(
-        request.actions.len() <= muxscope_protocol::MAX_ACTIONS
-            && request.actions.iter().all(muxscope_protocol::Action::valid),
+        request.actions.len() <= vendetta_protocol::MAX_ACTIONS
+            && request.actions.iter().all(vendetta_protocol::Action::valid),
         "Name each action as namespace:action, with a command to run"
     );
     let mut hub = hub.lock().unwrap();
@@ -1461,7 +1461,7 @@ fn actions(hub: &Mutex<Hub>) -> Value {
     json!({"actions": listed})
 }
 
-/// A test alert, `muxscope notify test`'s: shown in the HUD, pushed by every
+/// A test alert, `vendetta notify test`'s: shown in the HUD, pushed by every
 /// plugin that delivers alerts, waiting up to [`crate::notifications::TEST_WAIT`]
 /// for each to say whether it delivered it. One that never says failed.
 fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
@@ -1477,9 +1477,9 @@ fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
             .values()
             .map(|plugin| (plugin.clone(), None))
             .collect();
-        let id = hub.notify(json!({"agent": "Muxscope", "project": "", "pane": "",
+        let id = hub.notify(json!({"agent": "Vendetta", "project": "", "pane": "",
             "provider": "", "event": "test", "text": "Notification delivery is working.",
-            "push": {"title": "Muxscope · Test notification",
+            "push": {"title": "Vendetta · Test notification",
                 "body": "Notification delivery is working.", "chat": null,
                 "expires_ms": expires_ms, "test": true}}));
         if let Some(id) = id {
@@ -1718,7 +1718,7 @@ fn write_events(events: &Receiver<Event>, writer: &Writer, overflowed: &AtomicBo
         }
         seq += 1;
         let frame = Frame::Event { seq, event };
-        if muxscope_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
+        if vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame).is_err() {
             break;
         }
     }
@@ -1771,7 +1771,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     // between ticks looks at transcripts alone.
     let mut swept: Option<Instant> = None;
     let heartbeat =
-        muxscope_protocol::Heartbeat::new("Control socket scan", Duration::from_secs(120));
+        vendetta_protocol::Heartbeat::new("Control socket scan", Duration::from_secs(120));
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
         let started = Instant::now();
@@ -2086,7 +2086,7 @@ fn scan_agents(
         ) else {
             continue;
         };
-        let Some(provider) = muxscope_protocol::Provider::parse(provider)
+        let Some(provider) = vendetta_protocol::Provider::parse(provider)
             .filter(|provider| provider.has_transcripts())
         else {
             continue;
@@ -2115,7 +2115,7 @@ fn scan_agents(
 
 fn transcript_path(
     process_key: &str,
-    provider: muxscope_protocol::Provider,
+    provider: vendetta_protocol::Provider,
     session_id: &str,
 ) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::mcp_control::process_identity(process_key)?;

@@ -29,11 +29,11 @@ struct ShareView: View {
                     Text("Send to")
                 } footer: {
                     if model.targets.master == nil && model.targets.recent.isEmpty {
-                        Text("Open Muxscope once and its chats show here.")
+                        Text("Open Vendetta once and its chats show here.")
                     }
                 }
             }
-            .navigationTitle("Muxscope")
+            .navigationTitle("Vendetta")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

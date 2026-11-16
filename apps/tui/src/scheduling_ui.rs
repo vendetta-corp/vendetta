@@ -6,9 +6,6 @@ use crate::{
 };
 use chrono::{DateTime, Local, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use muxscope_protocol::Provider;
-use muxscope_protocol::rpc::schedules as rpc;
-use muxscope_schedule::{self as scheduling, Record, Run, Schedule};
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
@@ -19,6 +16,9 @@ use std::{
     sync::mpsc,
     time::Instant,
 };
+use vendetta_protocol::Provider;
+use vendetta_protocol::rpc::schedules as rpc;
+use vendetta_schedule::{self as scheduling, Record, Run, Schedule};
 
 const FIELDS: [&str; 9] = [
     "Name",
@@ -134,7 +134,7 @@ impl Group {
 fn group(record: &Record, now: DateTime<Utc>) -> Group {
     if record.recovery_needed {
         Group::Attention
-    } else if muxscope_schedule::finished(record, now) {
+    } else if vendetta_schedule::finished(record, now) {
         Group::Finished
     } else if record.schedule.enabled {
         Group::Active
@@ -179,7 +179,7 @@ fn tool(command: Command, expected: Option<&Schedule>) -> anyhow::Result<(&'stat
 }
 
 /// A typed request as its method and arguments.
-fn typed<R: muxscope_protocol::rpc::Request>(request: R) -> anyhow::Result<(&'static str, Value)> {
+fn typed<R: vendetta_protocol::rpc::Request>(request: R) -> anyhow::Result<(&'static str, Value)> {
     Ok((R::METHOD, request.params()?))
 }
 
@@ -195,13 +195,13 @@ fn run_label(status: &str) -> (String, Color) {
     };
     match status {
         "" => ("Unknown".into(), color),
-        status => (muxscope_kit::schedules::run_label(status), color),
+        status => (vendetta_kit::schedules::run_label(status), color),
     }
 }
 
 /// A five-field cron in words, as the apps word it; an uncommon one as cron.
 pub(crate) fn cron_words(cron: &str) -> String {
-    match muxscope_kit::files::cron_words(cron) {
+    match vendetta_kit::files::cron_words(cron) {
         words if words == "On cron" => format!("cron {cron}"),
         words => words,
     }
@@ -316,7 +316,7 @@ impl Manager {
         let blank = if existing {
             let mut blank = fields.clone();
             blank[0].clear();
-            blank[1] = match seed.timezone.clone().or_else(muxscope_schedule::local_zone) {
+            blank[1] = match seed.timezone.clone().or_else(vendetta_schedule::local_zone) {
                 Some(zone) => format!("0 9 * * * {zone}"),
                 None => "0 9 * * *".into(),
             };
@@ -588,12 +588,12 @@ impl Manager {
     fn cycle(&mut self, backwards: bool) {
         match self.selected {
             2 => {
-                let reusable: Vec<Provider> = muxscope_protocol::LAUNCHABLE
+                let reusable: Vec<Provider> = vendetta_protocol::LAUNCHABLE
                     .into_iter()
                     .filter(|provider| provider.has_transcripts())
                     .collect();
                 let choices: &[Provider] = match self.fields[3].as_str() {
-                    "new" => &muxscope_protocol::LAUNCHABLE,
+                    "new" => &vendetta_protocol::LAUNCHABLE,
                     "reuse" => &reusable,
                     _ => &Provider::ALL,
                 };
@@ -674,7 +674,7 @@ impl Manager {
                 }
                 if record.schedule.enabled {
                     items.push(Item::new('p', "Pause", Act::Pause));
-                } else if !record.recovery_needed && !muxscope_schedule::completed(record) {
+                } else if !record.recovery_needed && !vendetta_schedule::completed(record) {
                     items.push(Item::new('p', "Enable", Act::Enable));
                 }
                 if !file {
@@ -1022,7 +1022,7 @@ impl Manager {
             match next {
                 Some(at) if at <= now => "at the worker's next check".into(),
                 Some(at) => when(at),
-                None if muxscope_schedule::completed(record) => "already ran".into(),
+                None if vendetta_schedule::completed(record) => "already ran".into(),
                 None if schedule.cron.is_none() && schedule.at.is_none() => {
                     "when run now, or by a webhook".into()
                 }
@@ -1562,13 +1562,13 @@ impl Manager {
     }
 }
 
-/// Marks a schedule a project's `muxscope.toml` declares.
+/// Marks a schedule a project's `vendetta.toml` declares.
 pub(crate) const FILE_MARK: &str = "≡";
 
 /// Where a file schedule comes from, and how to change it.
 pub(crate) fn file_note(source: &scheduling::Source) -> String {
     format!(
-        "From {}/muxscope.toml ({}): edit the file to change or remove it; pause and run now stay here.",
+        "From {}/vendetta.toml ({}): edit the file to change or remove it; pause and run now stay here.",
         source.folder.trim_end_matches('/'),
         source.id
     )
@@ -1593,7 +1593,7 @@ pub(crate) fn row_label(record: &Record) -> String {
         },
         if record.recovery_needed {
             "RECOVERY"
-        } else if muxscope_schedule::completed(record) {
+        } else if vendetta_schedule::completed(record) {
             "completed"
         } else if record.schedule.enabled {
             "enabled"

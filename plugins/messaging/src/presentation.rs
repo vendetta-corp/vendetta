@@ -69,7 +69,7 @@ pub(crate) struct DashboardHealth {
     pub available: bool,
 }
 
-pub(crate) const DASHBOARD_SELECT_ID: &str = "muxscope:dashboard";
+pub(crate) const DASHBOARD_SELECT_ID: &str = "vendetta:dashboard";
 const AGENTS_PER_PAGE: usize = 6;
 const PROJECTS_PER_PAGE: usize = 25;
 const MAX_PAGE: usize = 4095;
@@ -196,7 +196,7 @@ fn row(buttons: Vec<Value>) -> Value {
 fn panel(mut children: Vec<Value>, accent: Option<u32>, marker: &str) -> Rendered {
     children.push(components::text(marker));
     let mut rendered = components::message(vec![components::container(children, accent)]);
-    rendered.payload["_muxscope_status"] = json!(true);
+    rendered.payload["_vendetta_status"] = json!(true);
     rendered
 }
 

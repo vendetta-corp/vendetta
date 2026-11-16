@@ -124,7 +124,7 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                     json!({"instance": args["instance"], "name": text("name")?,
                            "delete_folder": args["delete_folder"].as_bool().unwrap_or(false)}),
                 )),
-                // In the person's Muxscope whose plan it is, as remove_plan was.
+                // In the person's Vendetta whose plan it is, as remove_plan was.
                 "remove" => Ok((
                     "container_project_remove",
                     json!({"instance": args["instance"], "plan": plan()?}),
@@ -337,11 +337,11 @@ fn shares(shared: &Shared, value: &Value) -> Value {
 /// `claude_login` changes, and keeps the admin flag current.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
-    use muxscope_protocol::{Event, Topic};
+    use vendetta_protocol::{Event, Topic};
     thread::Builder::new()
         .name("app-sharing".into())
         .spawn(move || {
-            let mut events: Option<muxscope_protocol::Client> = None;
+            let mut events: Option<vendetta_protocol::Client> = None;
             let mut checked: Option<Instant> = None;
             // `people` not yet read on this connection: tried every second until it is.
             let mut people_due = true;
@@ -349,9 +349,9 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
             while !shared.stop.load(Ordering::Acquire) {
                 if events
                     .as_ref()
-                    .is_none_or(muxscope_protocol::Client::closed)
+                    .is_none_or(vendetta_protocol::Client::closed)
                 {
-                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
                         .and_then(|client| {
                             client.subscribe(&[
                                 Topic::People,
@@ -588,11 +588,11 @@ mod tests {
             json!({"jobs": [
                 {"id": "j-1", "kind": "instance_add", "target": "mira",
                  "steps": ["user", "home", "worker"],
-                 "labels": ["User", "Home", "Start their Muxscope"], "step_label": "Starting",
+                 "labels": ["User", "Home", "Start their Vendetta"], "step_label": "Starting",
                  "state": "running", "started_ms": 5},
                 {"id": "j-2", "kind": "instance_add", "target": "ana", "step": "worker",
-                 "steps": ["user", "worker"], "labels": ["User", "Start their Muxscope"],
-                 "step_label": "Start their Muxscope", "state": "done", "started_ms": 1,
+                 "steps": ["user", "worker"], "labels": ["User", "Start their Vendetta"],
+                 "step_label": "Start their Vendetta", "state": "done", "started_ms": 1,
                  "ended_ms": 4},
             ]})
         );
@@ -616,13 +616,13 @@ mod tests {
             listed["jobs"][0]["pairing"]["qr"],
             "https://w/#pair=ABCD-EFGH"
         );
-        // Their Muxscope did not link in time: no code, and the app offers a new one.
+        // Their Vendetta did not link in time: no code, and the app offers a new one.
         assert!(listed["jobs"][1].get("pairing").is_none());
         assert!(listed["jobs"][0].get("result").is_none());
     }
 
     #[test]
-    fn another_person_s_project_is_removed_and_finished_in_their_muxscope() {
+    fn another_person_s_project_is_removed_and_finished_in_their_vendetta() {
         let (method, args) = call(
             "projects",
             "remove",

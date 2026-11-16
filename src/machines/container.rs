@@ -1,6 +1,6 @@
 //! Container projects: making a project of this person's run in a machine, and
 //! ending that (docs/machines.md). Each step checks before it acts, so running
-//! the same request again after a failure finishes it; `muxscope machine
+//! the same request again after a failure finishes it; `vendetta machine
 //! project` prints each step as `== NAME: STEP`, which the worker's jobs read.
 
 use super::{
@@ -131,7 +131,7 @@ fn name_from_url(url: &str) -> Option<String> {
 
 /// The machine name a typed name folds to, refused only when nothing is left.
 fn fold(typed: &str) -> Result<String> {
-    muxscope_protocol::machine_name(typed).with_context(|| {
+    vendetta_protocol::machine_name(typed).with_context(|| {
         format!(
             "“{}” has no letters or digits a project name can use",
             typed.trim()
@@ -140,7 +140,7 @@ fn fold(typed: &str) -> Result<String> {
 }
 
 /// Checks a request and names what it makes. `remote` is the admin acting in
-/// this person's Muxscope, whose existing folder must be in this home.
+/// this person's Vendetta, whose existing folder must be in this home.
 pub fn resolve(
     config: Option<PathBuf>,
     source: Source,
@@ -228,7 +228,7 @@ pub fn resolve(
     };
     ensure!(
         !super::RESERVED.contains(&name.as_str()),
-        "{became} is one of Muxscope's own names there: pick another"
+        "{became} is one of Vendetta's own names there: pick another"
     );
     // A person's Master runs in its own container project; the admin's on the host.
     ensure!(
@@ -241,7 +241,7 @@ pub fn resolve(
     );
     if let Some(most) = config_loaded.machines.max_projects {
         // The machine kept for a Master that is off is the admin's to manage, not a slot.
-        let have = super::projects::read(&muxscope_protocol::state_directory())?
+        let have = super::projects::read(&vendetta_protocol::state_directory())?
             .keys()
             .filter(|project| **project != config_loaded.master.kept)
             .count();
@@ -259,7 +259,7 @@ pub fn resolve(
         },
     );
     super::validate(&settings, &config_loaded.master.project)?;
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let taken = || {
         if typed == name {
             format!("{name} is already a container project")
@@ -436,7 +436,7 @@ fn enable_restart(kind: Kind) -> Result<()> {
 /// Makes the project a container project, step by step.
 pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let name = &plan.name;
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     step(name, "config");
     let url = match &plan.source {
         Source::Clone { url, .. } => Some(url.clone()),
@@ -480,7 +480,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
 
 /// What a recorded project's create would be made again from, to finish it.
 pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
         .cloned()
@@ -491,7 +491,7 @@ pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
         Origin::Clone => Source::Clone {
             url: entry.url.with_context(|| {
                 format!(
-                    "{name} was cloned before Muxscope kept its URL: remove it and clone it again"
+                    "{name} was cloned before Vendetta kept its URL: remove it and clone it again"
                 )
             })?,
             name: Some(name.to_owned()),
@@ -502,7 +502,7 @@ pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
 
 /// Recorded projects whose create was cut off, with no machine yet.
 pub fn cut_off(config: Option<PathBuf>) -> Vec<String> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let Ok(projects) = projects::read(&state) else {
         return Vec::new();
     };
@@ -570,7 +570,7 @@ pub struct Removal {
     /// The project's own folder.
     pub folder: PathBuf,
     /// Whether the person chooses if the folder goes: only for a folder they
-    /// brought (`existing`); one Muxscope made always goes.
+    /// brought (`existing`); one Vendetta made always goes.
     pub folder_optional: bool,
     /// Whether this plan deletes the folder.
     pub delete_folder: bool,
@@ -579,9 +579,9 @@ pub struct Removal {
 /// The plan names its project, whether its folder goes, and a digest of the
 /// lines: removal goes ahead only while they are the same. The container,
 /// its volumes, and its clone always go; the folder too for a project
-/// Muxscope made, and for one the person brought only when they ask.
+/// Vendetta made, and for one the person brought only when they ask.
 pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Result<Removal> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
         .cloned()
@@ -641,7 +641,7 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         lines.push(format!("{who} no longer sees it: its share ends"));
     }
     lines.push(match (delete_folder, folder_optional) {
-        (true, false) => format!("Its folder {}, which Muxscope made", entry.repo.display()),
+        (true, false) => format!("Its folder {}, which Vendetta made", entry.repo.display()),
         (true, true) => format!("Your folder {}, as you asked", entry.repo.display()),
         (false, _) => format!("Your folder {} stays", entry.repo.display()),
     });
@@ -802,7 +802,7 @@ pub fn parse_plan(plan: &str) -> Result<(String, bool)> {
         bail!("Not a removal plan");
     };
     ensure!(
-        muxscope_protocol::valid_machine_name(name),
+        vendetta_protocol::valid_machine_name(name),
         "Not a removal plan"
     );
     Ok((name.to_owned(), folder == "1"))
@@ -826,9 +826,9 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         crate::peers::shares::update(|shares| Ok(shares.retain(|share| share.project != name)))?;
     if ended && let Some(peers) = crate::peers::peers() {
         for event in [
-            muxscope_protocol::Event::Shares,
-            muxscope_protocol::Event::Agents,
-            muxscope_protocol::Event::History,
+            vendetta_protocol::Event::Shares,
+            vendetta_protocol::Event::Agents,
+            vendetta_protocol::Event::History,
         ] {
             (peers.context.publish)(&event);
         }
@@ -840,7 +840,7 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         delete_folder_at(&current.folder)?;
     }
     step(&name, "forget");
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     projects::update(&state, |list| {
         list.remove(&name);
         Ok(())
@@ -872,7 +872,7 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
 /// The container projects with what the apps show of each; the one kept for
 /// a Master that is off only `with_kept`, as the admin asks.
 pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let shares = crate::peers::shares::current();
     let settings = super::settings(crate::master_start::config_path().map(ToOwned::to_owned))
         .unwrap_or_default();
@@ -933,7 +933,7 @@ mod tests {
     #[test]
     fn a_projects_conversations_are_its_machines_copied_history_once_each() {
         let state =
-            std::env::temp_dir().join(format!("muxscope-conversations-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vendetta-conversations-{}", std::process::id()));
         let mut settings = super::super::Settings::default();
         settings.projects.insert(
             "groceries".into(),

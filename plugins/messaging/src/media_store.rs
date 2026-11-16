@@ -18,7 +18,7 @@ use std::{
 };
 
 use crate::app_wire as wire;
-use muxscope_media::video::{self, Refusal};
+use vendetta_media::video::{self, Refusal};
 
 /// Blob IDs of pinned media start with this, then 32 hex digits of the hash.
 pub(crate) const PREFIX: &str = "m-";
@@ -204,7 +204,7 @@ fn hex(digest: &[u8]) -> String {
 
 impl Store {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
-        muxscope_protocol::private_state_directory(&directory)?;
+        vendetta_protocol::private_state_directory(&directory)?;
         let index = fs::read(directory.join(INDEX))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
@@ -364,7 +364,7 @@ impl Store {
             .ok()?;
         let metadata = file.metadata().ok()?;
         (metadata.is_file()
-            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.uid() == vendetta_protocol::process::uid()
             && metadata.len() == meta.size)
             .then(|| (file, meta.clone()))
     }
@@ -377,7 +377,7 @@ impl Store {
         }
         let mut bytes = Vec::with_capacity(meta.size as usize);
         Read::by_ref(&mut file)
-            .take(muxscope_media::MAX_IMAGE_BYTES as u64)
+            .take(vendetta_media::MAX_IMAGE_BYTES as u64)
             .read_to_end(&mut bytes)
             .ok()?;
         (bytes.len() as u64 == meta.size).then_some((bytes, meta))
@@ -386,7 +386,7 @@ impl Store {
     /// Keeps an image, or finds it kept, and notes the chat it shows in.
     pub(crate) fn pin_image(
         &mut self,
-        image: &muxscope_media::Image,
+        image: &vendetta_media::Image,
         name: Option<String>,
         topic: Option<&str>,
         owner: bool,
@@ -553,7 +553,7 @@ impl Store {
         }
         let mut text = String::new();
         Read::by_ref(&mut file)
-            .take(2 * muxscope_media::subtitles::MAX_BYTES as u64)
+            .take(2 * vendetta_media::subtitles::MAX_BYTES as u64)
             .read_to_string(&mut text)
             .ok()?;
         (text.len() as u64 == meta.size).then_some(text)
@@ -1042,7 +1042,7 @@ fn reference(sha: &str, meta: &Meta) -> wire::BlobRef {
 fn file_ok(path: &Path, size: u64) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| {
         metadata.is_file()
-            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.uid() == vendetta_protocol::process::uid()
             && metadata.len() == size
     })
 }
@@ -1069,7 +1069,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    pub(crate) fn png(width: u32, height: u32, shade: u8) -> muxscope_media::Image {
+    pub(crate) fn png(width: u32, height: u32, shade: u8) -> vendetta_media::Image {
         let mut bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut bytes, width, height);
@@ -1079,7 +1079,7 @@ mod tests {
                 .write_image_data(&vec![shade; (width * height) as usize])
                 .unwrap();
         }
-        muxscope_media::Image::from_bytes(bytes).unwrap()
+        vendetta_media::Image::from_bytes(bytes).unwrap()
     }
 
     fn fixture() -> PathBuf {
@@ -1114,7 +1114,7 @@ mod tests {
         let source = dir.path().join("intro.mp4");
         fs::copy(fixture(), &source).unwrap();
         let staged =
-            Store::stage_media(&root, &source, muxscope_media::video::Linked::Video).unwrap();
+            Store::stage_media(&root, &source, vendetta_media::video::Linked::Video).unwrap();
         let video = store.commit(staged, Some("7")).unwrap();
         let reference = store.blob_ref(&video).unwrap();
         assert_eq!(
@@ -1158,14 +1158,14 @@ mod tests {
         let text = dir.path().join("notes.mp4");
         fs::write(&text, b"not a video at all").unwrap();
         assert_eq!(
-            Store::stage_media(&root, &text, muxscope_media::video::Linked::Video).err(),
+            Store::stage_media(&root, &text, vendetta_media::video::Linked::Video).err(),
             Some(Refusal::Unsupported)
         );
         assert_eq!(
             Store::stage_media(
                 &root,
                 &dir.path().join("missing.mp4"),
-                muxscope_media::video::Linked::Video
+                vendetta_media::video::Linked::Video
             )
             .err(),
             Some(Refusal::Unreadable)

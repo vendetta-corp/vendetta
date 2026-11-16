@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import UIKit
 import UniformTypeIdentifiers
 
@@ -108,7 +108,7 @@ enum FilePreparation {
 /// converted to MP4, smaller when it is too large; else sent as a document.
 enum VideoPreparation {
     static let maxBytes = FilePreparation.maxBytes
-    /// Sample entry types, as Muxscope's probe reads them: H.264 and HEVC, and AAC in `mp4a`.
+    /// Sample entry types, as Vendetta's probe reads them: H.264 and HEVC, and AAC in `mp4a`.
     static let videoCodecs: Set<FourCharCode> = [code("avc1"), code("avc3"), code("hvc1"), code("hev1")]
     static let audioCodecs: Set<FourCharCode> = [code("mp4a")]
     /// A video track AVFoundation reads in a file that isn't MP4 or QuickTime.
@@ -270,7 +270,7 @@ enum VideoPreparation {
     }
 }
 
-/// An MP4 or QuickTime file's tracks, read from its boxes as Muxscope's
+/// An MP4 or QuickTime file's tracks, read from its boxes as Vendetta's
 /// probe reads them: each video and sound track's first sample entry type.
 enum MovieBoxes {
     /// The largest `moov` read.
@@ -296,7 +296,7 @@ enum MovieBoxes {
                 size = end - offset
             }
             guard size >= body, offset + size <= end else { return nil }
-            // `ftyp` comes first in every file Muxscope takes.
+            // `ftyp` comes first in every file Vendetta takes.
             if !sawType {
                 guard type == VideoPreparation.code("ftyp") else { return nil }
                 sawType = true
@@ -427,7 +427,7 @@ extension AppModel {
         return nil
     }
 
-    /// One file's upload, from what Muxscope holds of it; nil once complete.
+    /// One file's upload, from what Vendetta holds of it; nil once complete.
     func upload(_ attachment: OutgoingAttachment, progress: @MainActor (Int) -> Void) async -> String? {
         guard let id = attachment.upload, let url = attachment.file, let handle = try? FileHandle(forReadingFrom: url) else {
             return "Its file is no longer on this iPhone."
@@ -460,10 +460,10 @@ extension AppModel {
             let received = Int(current.received)
             progress(min(received, size))
             if current.complete == true { return nil }
-            guard received < size, Int(current.size) == size else { return "Muxscope didn't take the file." }
+            guard received < size, Int(current.size) == size else { return "Vendetta didn't take the file." }
             stalled = received == held ? stalled + 1 : 0
             held = received
-            if stalled >= 3 { return "Muxscope didn't take the file." }
+            if stalled >= 3 { return "Vendetta didn't take the file." }
             let length = min(current.chunk > 0 ? Int(current.chunk) : Self.chunkLimit, Self.chunkLimit, size - received)
             guard (try? handle.seek(toOffset: UInt64(received))) != nil, let piece = try? handle.read(upToCount: length),
                 piece.count == length
@@ -537,7 +537,7 @@ extension AppModel {
     }
 
     /// Lets go of uploads whose message was accepted, and of sends kept past
-    /// the day Muxscope keeps an upload.
+    /// the day Vendetta keeps an upload.
     func settleAcceptedUploads(now: Date = Date()) {
         var changed = false
         for (client, send) in uploadSends where uploadSends[client] != nil && uploadTasks[client] == nil {
@@ -553,8 +553,8 @@ extension AppModel {
         if changed { saveUploadSends() }
     }
 
-    /// An uploaded file's copy kept until Muxscope had it, taken as the copy
-    /// of the blob Muxscope named it: a video's for playing, a document's to open.
+    /// An uploaded file's copy kept until Vendetta had it, taken as the copy
+    /// of the blob Vendetta named it: a video's for playing, a document's to open.
     func adoptUploaded(_ local: String, as blob: Blob, video: Bool) {
         guard let url = blobs.url(local) else { return }
         if video {
@@ -576,7 +576,7 @@ extension AppModel {
                 guard (response as? HTTPURLResponse)?.statusCode ?? 200 == 200 else {
                     try? FileManager.default.removeItem(at: file)
                     dropGrant(blob.id)
-                    return .failure(.reason("Muxscope couldn't send the file. Try again."))
+                    return .failure(.reason("Vendetta couldn't send the file. Try again."))
                 }
                 let ext = blob.fileName.map { ($0 as NSString).pathExtension }
                 guard let kept = blobs.store(id: blob.id, file: file, mime: blob.mime, ext: ext, moving: true) else {

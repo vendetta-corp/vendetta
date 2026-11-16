@@ -2,8 +2,6 @@
 //! own title back, so a Kitty tab reads as itself once its agents end.
 use crate::{host::Kitty, rc};
 use anyhow::Result;
-use muxscope_protocol::{AgentInfo, Client, Event, Heartbeat, Topic};
-use muxscope_ui_common::plugin::terminating;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -11,6 +9,8 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
+use vendetta_protocol::{AgentInfo, Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::terminating;
 
 const WAIT: Duration = Duration::from_secs(5);
 const LONGEST: usize = 40;
@@ -90,7 +90,7 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<JoinHandle<()>> {
                     if terminating() {
                         return;
                     }
-                    eprintln!("muxscope-host-kitty: lost the worker");
+                    eprintln!("vendetta-host-kitty: lost the worker");
                     std::process::exit(1);
                 };
                 let wanted = labels(&agents);
@@ -116,7 +116,7 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<JoinHandle<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::{Provider, State};
+    use vendetta_protocol::{Provider, State};
 
     fn agent(pane: &str, window: &str, index: u32, title: &str) -> AgentInfo {
         AgentInfo {

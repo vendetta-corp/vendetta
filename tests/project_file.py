@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A project's muxscope.toml through an owned worker on an owned tmux server:
+"""A project's vendetta.toml through an owned worker on an owned tmux server:
 nothing runs until the owner trusts the folder, and an agent cannot trust it;
 declared agents start with their briefs, names, and team; a killed one is
 resumed in its own conversation; quick exits back off and a crash loop fails
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import RELAY, Owner  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 
 # A fake omp: a new conversation, or the one `--resume FILE` names, kept as
 # an omp session file; reports itself idle, logs its input, runs the argv a
@@ -144,15 +144,15 @@ def wait_for(predicate, message, timeout=60):
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-project-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-project-') as temporary:
         temp = Path(temporary).resolve()
         socket = temp / 'tmux.sock'
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         config_home = temp / 'config'
-        (config_home / 'muxscope').mkdir(parents=True)
+        (config_home / 'vendetta').mkdir(parents=True)
         sessions = temp / 'omp' / 'sessions'
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -171,16 +171,16 @@ exec '{fixture}' "$@"
         fake.chmod(0o755)
         shop = temp / 'shop'
         (shop / '.git').mkdir(parents=True)
-        (shop / 'muxscope.toml').write_text(FILE)
+        (shop / 'vendetta.toml').write_text(FILE)
         other = temp / 'other'
         other.mkdir()
         # A folder shown under a project of another name, its file naming none.
         studio = temp / 'studio'
         (studio / '.git').mkdir(parents=True)
-        (studio / 'muxscope.toml').write_text('[schedules.weekly]\ncron = "0 9 * * 1"\nprompt = "Go"\n')
+        (studio / 'vendetta.toml').write_text('[schedules.weekly]\ncron = "0 9 * * 1"\nprompt = "Go"\n')
         relay_socket = temp / 'relay.sock'
         (temp / 'relay.py').write_text(RELAY)
-        config = config_home / 'muxscope/config.toml'
+        config = config_home / 'vendetta/config.toml'
         config.write_text(owned_worker.tmux_table(socket) + f'''
 [harnesses]
 default = "omp"
@@ -191,9 +191,9 @@ listen = "{relay_socket}"
 ''')
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
-               'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'MUXSCOPE_TEST_FAST_RESTARTS': '1',
+               'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'VENDETTA_TEST_FAST_RESTARTS': '1',
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
-        for key in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE'):
+        for key in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
         tmux = ['tmux', '-S', str(socket)]
         subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
@@ -301,10 +301,10 @@ def run(temp, env, shop, sessions, socket, config, log):
 
     # Trusting takes the file as the owner was shown it.
     shown = ours()['hash']
-    (shop / 'muxscope.toml').write_text(FILE + '\n# edited after it was shown\n')
+    (shop / 'vendetta.toml').write_text(FILE + '\n# edited after it was shown\n')
     error = owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown}, error=True)
     assert 'changed' in error, error
-    (shop / 'muxscope.toml').write_text(FILE)
+    (shop / 'vendetta.toml').write_text(FILE)
     wait_for(lambda: ours()['hash'] == shown, 'The restored file was not read')
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': shown})
     print('PASS trusting refuses a file that changed since it was shown')
@@ -369,7 +369,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     print('PASS file schedules are read-only, but pause and run now')
 
     # The file changes them; the owner's pause stays.
-    (shop / 'muxscope.toml').write_text(FILE.replace('PING FROM FILE', 'PING CHANGED')
+    (shop / 'vendetta.toml').write_text(FILE.replace('PING FROM FILE', 'PING CHANGED')
                                         .split('[schedules.later]')[0])
     wait_for(lambda: (lambda s: set(s) == {'ping'} and s['ping']['schedule']['prompt'] == 'PING CHANGED')(
         file_schedules()), lambda: f'File schedules did not follow the file: {file_schedules()}')
@@ -377,9 +377,9 @@ def run(temp, env, shop, sessions, socket, config, log):
     print('PASS file schedules follow the file and keep the owner\'s pause')
 
     # What the trusted file adds waits for the owner's approval.
-    approved_file = (shop / 'muxscope.toml').read_text()
+    approved_file = (shop / 'vendetta.toml').read_text()
     count = len(starts())
-    (shop / 'muxscope.toml').write_text(approved_file + '''
+    (shop / 'vendetta.toml').write_text(approved_file + '''
 [agents.newbie]
 name = "Newbie"
 provider = "omp"
@@ -421,11 +421,11 @@ prompt = "EXTRA"
     print('PASS what a trusted file adds waits for the owner, who alone approves it')
 
     # An id removed and added back needs approval again.
-    (shop / 'muxscope.toml').write_text(approved_file)
+    (shop / 'vendetta.toml').write_text(approved_file)
     wait_for(lambda: 'newbie' not in agent_states() or agent_states()['newbie']['state'] == 'superseded',
              'Removing the approved agent did not supersede it')
     wait_for(lambda: 'extra' not in file_schedules(), 'Removing the schedule kept it')
-    (shop / 'muxscope.toml').write_text(approved_file + '''
+    (shop / 'vendetta.toml').write_text(approved_file + '''
 [agents.newbie]
 name = "Newbie"
 provider = "omp"
@@ -437,7 +437,7 @@ brief = "NEWBIE BRIEF"
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'newbie', 'hash': ours()['hash']})
     again = wait_for(lambda: declared('newbie'), 'The re-approved agent was not bound')
     assert again['conversation_key'] == newbie['conversation_key'], 'Re-approved, it did not take back its conversation'
-    (shop / 'muxscope.toml').write_text(approved_file)
+    (shop / 'vendetta.toml').write_text(approved_file)
     wait_for(lambda: declared('newbie') is None, 'Removing the agent again did not supersede it')
     print('PASS an id removed and added back needs approval again, then takes back its conversation')
 
@@ -454,8 +454,8 @@ brief = "NEWBIE BRIEF"
     print('PASS a killed declared agent is resumed in its own conversation')
 
     # An invalid file changes nothing.
-    valid = (shop / 'muxscope.toml').read_text()
-    (shop / 'muxscope.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    valid = (shop / 'vendetta.toml').read_text()
+    (shop / 'vendetta.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
     wait_for(lambda: ours()['state'] == 'invalid' and 'bogus' in (ours().get('error') or ''),
              lambda: f'The invalid file was not shown: {ours()}')
     assert set(file_schedules()) == {'ping'}
@@ -470,7 +470,7 @@ brief = "NEWBIE BRIEF"
     error = owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'broken',
                                                 'hash': invalid['hash']}, error=True)
     assert 'does not check' in error, error
-    (shop / 'muxscope.toml').write_text(valid)
+    (shop / 'vendetta.toml').write_text(valid)
     wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
     print('PASS an invalid file keeps agents and schedules as they were')
 
@@ -480,9 +480,9 @@ brief = "NEWBIE BRIEF"
     for gone in ('delete', 'empty'):
         count = len(starts())
         if gone == 'delete':
-            (shop / 'muxscope.toml').unlink()
+            (shop / 'vendetta.toml').unlink()
         else:
-            (shop / 'muxscope.toml').write_text('')
+            (shop / 'vendetta.toml').write_text('')
         wait_for(lambda: ours() and ours()['state'] == 'missing', lambda: f'A {gone} file is not shown missing: {ours()}')
         assert {a['id'] for a in ours()['agents'] if a['state'] != 'superseded'} == {'lead', 'helper', 'deep'}, ours()
         assert set(file_schedules()) == {'ping'}
@@ -492,7 +492,7 @@ brief = "NEWBIE BRIEF"
         after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('helper')),
                          f'A {gone} file stopped resuming', timeout=60)
         assert after['conversation_key'] == keys['helper']
-        (shop / 'muxscope.toml').write_text(valid)
+        (shop / 'vendetta.toml').write_text(valid)
         wait_for(lambda: ours()['state'] == 'trusted', 'The file coming back was not taken')
         time.sleep(3)
         assert all('--resume' in start['args'] for start in starts()[count:]), starts()[count:]
@@ -502,11 +502,11 @@ brief = "NEWBIE BRIEF"
     # An id leaving a valid file is superseded; back, it takes its conversation again.
     count = len(starts())
     deep_table = valid[valid.index('[agents.deep]'):valid.index('[schedules.ping]')]
-    (shop / 'muxscope.toml').write_text(valid.replace(deep_table, ''))
+    (shop / 'vendetta.toml').write_text(valid.replace(deep_table, ''))
     wait_for(lambda: (lambda states: states.get('deep', {}).get('state') == 'superseded')(agent_states()),
              lambda: f'Removing an id did not supersede it: {agent_states()}')
     assert declared('deep') is None and any(a['conversation_key'] == keys['deep'] for a in agents())
-    (shop / 'muxscope.toml').write_text(valid)
+    (shop / 'vendetta.toml').write_text(valid)
     wait_for(lambda: agent_states().get('deep', {}).get('state') == 'awaiting_approval',
              'The id back in the file did not wait for approval')
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
@@ -572,8 +572,8 @@ brief = "NEWBIE BRIEF"
     # A fresh start that may have launched is never repeated on its own.
     (temp / 'vanish').write_text('')
     count = len(starts())
-    current_file = (shop / 'muxscope.toml').read_text()
-    (shop / 'muxscope.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
+    current_file = (shop / 'vendetta.toml').read_text()
+    (shop / 'vendetta.toml').write_text(current_file + '\n[agents.flaky]\nprovider = "omp"\n')
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'awaiting_approval', 'flaky was not seen')
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'flaky', 'hash': ours()['hash']})
     wait_for(lambda: agent_states().get('flaky', {}).get('state') == 'failed',
@@ -584,7 +584,7 @@ brief = "NEWBIE BRIEF"
     time.sleep(5)
     assert (temp / 'vanished').read_text() == 'x', 'The uncertain start was repeated'
     (temp / 'vanish').unlink()
-    (shop / 'muxscope.toml').write_text(current_file)
+    (shop / 'vendetta.toml').write_text(current_file)
     print('PASS a start that may have launched fails as uncertain and is never repeated')
 
     # Deleting its conversation pauses it; its next start is fresh.
@@ -608,8 +608,8 @@ brief = "NEWBIE BRIEF"
     print('PASS deleting a declared agent\'s conversation pauses it, and its next start is fresh')
 
     # A worker started while the file is invalid resumes from what it recorded.
-    valid = (shop / 'muxscope.toml').read_text()
-    (shop / 'muxscope.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
+    valid = (shop / 'vendetta.toml').read_text()
+    (shop / 'vendetta.toml').write_text(valid + '\n[agents.broken]\nbogus = 1\n')
     wait_for(lambda: ours()['state'] == 'invalid', 'The invalid file was not seen')
     owner.close()
     subprocess.run([str(BINARY), '--socket', str(socket), '--config', str(config), 'notify', 'stop'],
@@ -626,7 +626,7 @@ brief = "NEWBIE BRIEF"
         after = wait_for(lambda: (lambda a: a and a['pid'] != before['pid'] and a)(declared('lead')),
                          'A worker started with an invalid file did not resume', timeout=90)
         assert after['conversation_key'] == before['conversation_key']
-        (shop / 'muxscope.toml').write_text(valid)
+        (shop / 'vendetta.toml').write_text(valid)
         wait_for(lambda: ours()['state'] == 'trusted', 'The fixed file was not taken')
         print('PASS a worker started while the file is invalid resumes from what it recorded')
         untrust(owner, folder, file_schedules, declared, agents, fresh)

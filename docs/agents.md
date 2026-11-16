@@ -1,8 +1,8 @@
 # Managed agents
 
-Agents started by Muxscope run in native panes inside one pinned **Agents** tab
+Agents started by Vendetta run in native panes inside one pinned **Agents** tab
 (window 0) per project, on your normal tmux server. Agents you start by hand stay
-where they are. Launches made through the chooser, `muxscope agent create`, schedules, Telegram,
+where they are. Launches made through the chooser, `vendetta agent create`, schedules, Telegram,
 and the Master all use the same launcher, unless you ask for a
 [terminal window](chooser.md#without-a-host) instead.
 
@@ -22,8 +22,8 @@ and the Master all use the same launcher, unless you ask for a
 - Closing the Agents tab or its session ends its agents. The tab closes itself
   when its last agent exits.
 
-Claude Code agents that Muxscope launches skip the workspace trust prompt for their
-git root, or for the directory itself outside a repository. Muxscope records
+Claude Code agents that Vendetta launches skip the workspace trust prompt for their
+git root, or for the directory itself outside a repository. Vendetta records
 Claude's own `hasTrustDialogAccepted` setting before launch. Claude started by hand
 still asks.
 
@@ -35,7 +35,7 @@ harness:
 
 ```toml
 [harnesses]
-default = "claude"   # preselected in the TUI, `muxscope agent create`, and Telegram
+default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
@@ -57,7 +57,7 @@ Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
 - Each launch saves its arguments and profile, and restoring that conversation
   reuses them.
 - Apart from the workspace trust above, provider safety checks and approval dialogs
-  still need you; Muxscope never answers them.
+  still need you; Vendetta never answers them.
 
 ## Idle timeout
 

@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The marks canvas keeps its zoom when the keyboard comes and goes, keeps
 /// its overlay's backing store bounded, and redraws only what drawing shows.

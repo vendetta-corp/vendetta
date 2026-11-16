@@ -16,7 +16,7 @@ pub struct HostTmux {
 }
 
 impl HostTmux {
-    /// The tmux server Muxscope uses, whether or not it is running.
+    /// The tmux server Vendetta uses, whether or not it is running.
     pub fn tmux_socket(&self) -> PathBuf {
         self.socket.clone().unwrap_or_else(default_tmux_socket)
     }

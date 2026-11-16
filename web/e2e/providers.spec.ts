@@ -14,8 +14,8 @@ async function open(page: Page, route = "#/settings", setup: string[] = [], simp
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
   await page.evaluate((simple) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    localStorage.setItem("muxscope.simple", String(simple));
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.simple", String(simple));
   }, simple);
   await page.goto("/" + route);
   await page.reload();
@@ -71,7 +71,7 @@ test.describe("connections", () => {
     await acme.getByRole("button", { name: "Disconnect" }).click();
     const ask = page.locator(".dialog--confirm");
     await expect(ask.getByRole("heading", { name: "Disconnect Acme Code?" })).toBeVisible();
-    await expect(ask.getByText("Muxscope forgets this connection. Projects that use it stop reaching it until you connect again.")).toBeVisible();
+    await expect(ask.getByText("Vendetta forgets this connection. Projects that use it stop reaching it until you connect again.")).toBeVisible();
     await ask.getByRole("button", { name: "Disconnect" }).click();
     await expect(acme.getByText("Not connected · Acme Code keeps its grant until you revoke it there")).toBeVisible();
     await expect(acme.getByRole("button", { name: "Connect" })).toBeVisible();
@@ -122,10 +122,10 @@ test.describe("connections", () => {
     await open(page);
     await expect(provider(page, "Lab")).toBeVisible();
     const pages = (type: string) => sent.filter((f) => f.type === type).map((f) => `${f.plugin}/${f.page}`);
-    expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab", "muxscope/models", "muxscope/given-tools"]));
+    expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab", "vendetta/models", "vendetta/given-tools"]));
     expect(pages("ui_close")).toEqual([]);
     await page.goto("/#/people");
-    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "muxscope/given-tools", "muxscope/models", "vault/vault", "weather/weather"]);
+    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "vendetta/given-tools", "vendetta/models", "vault/vault", "weather/weather"]);
   });
 
   test("Simple shows Connections too, without descriptions", async ({ page }) => {
@@ -227,6 +227,6 @@ test.describe("people", () => {
     // The switch is the page's node: a `ui_action`, never a People request.
     const frames = sent.map((s) => JSON.parse(s));
     expect(frames.find((f) => f.type === "people" && f.action === "share")).toBeUndefined();
-    expect(frames.find((f) => f.type === "ui_action")).toMatchObject({ plugin: "muxscope", page: "people-ana", node: "cap:services" });
+    expect(frames.find((f) => f.type === "ui_action")).toMatchObject({ plugin: "vendetta", page: "people-ana", node: "cap:services" });
   });
 });

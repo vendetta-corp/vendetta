@@ -1,4 +1,4 @@
-//! The Hyprland dictation frontend. The `muxscope-dictation` plugin starts it
+//! The Hyprland dictation frontend. The `vendetta-dictation` plugin starts it
 //! for each session: it captures the focused window and reports its process,
 //! and copies and pastes the transcript. The HUD shows the session; the
 //! shortcuts plugin binds dictation's keys.
@@ -7,19 +7,19 @@ mod settings;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use muxscope_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
 use settings::Settings;
 use std::{
     io::BufReader,
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
 };
+use vendetta_dictation::frontend::{Input, Intent, Outcome, Output, Request, receive, send};
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-dictation-hyprland",
+    name = "vendetta-dictation-hyprland",
     version,
-    about = "Hyprland frontend for muxscope-dictation; the plugin starts it for each session"
+    about = "Hyprland frontend for vendetta-dictation; the plugin starts it for each session"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -34,7 +34,7 @@ enum Command {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-dictation-hyprland: {error:#}");
+        eprintln!("vendetta-dictation-hyprland: {error:#}");
         std::process::exit(1);
     }
 }
@@ -141,7 +141,7 @@ fn deliver(
             });
         });
     worker
-        .inspect_err(|error| eprintln!("muxscope-dictation-hyprland: could not deliver: {error}"))
+        .inspect_err(|error| eprintln!("vendetta-dictation-hyprland: could not deliver: {error}"))
         .ok()
 }
 

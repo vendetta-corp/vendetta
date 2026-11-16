@@ -1,10 +1,14 @@
-//! `muxscope agent` and `muxscope service`: what an agent, or a person, uses
+//! `vendetta agent` and `vendetta service`: what an agent, or a person, uses
 //! to control other agents and call plugins' services. A client of the worker's control socket, like the
 //! chooser and the apps; the core performs every check.
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::rpc::{
+use serde_json::{Map, Value, json};
+use std::io::Read;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use vendetta_protocol::rpc::{
     Request,
     agents::{
         AgentCommands, AgentInfo, CloseAgent, Conversation, LaunchOptions, ListAgents, ListHistory,
@@ -20,16 +24,12 @@ use muxscope_protocol::rpc::{
         SetManagers, SetTeamChoice, Team,
     },
 };
-use muxscope_protocol::{Client, reference};
-use serde_json::{Map, Value, json};
-use std::io::Read;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use vendetta_protocol::{Client, reference};
 
-pub(crate) const ABOUT: &str = "Control other agents through the Muxscope worker";
+pub(crate) const ABOUT: &str = "Control other agents through the Vendetta worker";
 
 pub(crate) const LONG_ABOUT: &str = "\
-Control other agents through the Muxscope worker: list and read them, send
+Control other agents through the Vendetta worker: list and read them, send
 prompts, answer their questions, and launch, resume, interrupt, or stop them.
 A manager leads a team of agents: `team` lists it, and agents a manager
 creates join it, muted: what they finish or ask reaches the manager, which
@@ -190,7 +190,7 @@ pub(crate) enum Command {
         /// provider's, or for a manager's agent, [harnesses.PROVIDER] team's).
         #[arg(long)]
         model: Option<String>,
-        /// The provider's effort, such as high; `muxscope agent options` lists
+        /// The provider's effort, such as high; `vendetta agent options` lists
         /// each provider's (default: as --model).
         #[arg(long)]
         effort: Option<String>,
@@ -216,7 +216,7 @@ pub(crate) enum Command {
         #[arg(long, requires = "manager")]
         team_effort: Option<String>,
         /// In a container project another person shares with you as a
-        /// collaborator: their name, as `muxscope share people` lists it.
+        /// collaborator: their name, as `vendetta share people` lists it.
         #[arg(long, requires = "project", conflicts_with_all = ["manager", "placement", "profile"])]
         person: Option<String>,
         /// A first message for the new agent, sent once it takes input, which
@@ -327,7 +327,7 @@ pub(crate) enum Command {
     /// Resume an exited conversation by its conversation_key or process_key
     /// from `history`, in its project's Agents window.
     Resume { conversation: String },
-    /// Name a live or exited conversation everywhere Muxscope shows it; an
+    /// Name a live or exited conversation everywhere Vendetta shows it; an
     /// empty name removes it.
     Rename { agent: String, name: String },
     /// SIGTERM the exact agent process once, only with the owner's explicit
@@ -340,7 +340,7 @@ pub(crate) enum Command {
         guard_state: bool,
     },
     /// Delete a member of your team you no longer need, its task done: stops
-    /// it if live and idle, then deletes its conversation from Muxscope with
+    /// it if live and idle, then deletes its conversation from Vendetta with
     /// its chats and topics; its files stay. Refused for any other agent, a
     /// kept one, one working, asking, or waiting on an approval, or a
     /// sub-manager whose team still has members.
@@ -391,19 +391,19 @@ enum Scope {
 }
 
 fn worker() -> Result<Client> {
-    let socket = muxscope_protocol::socket_path()?;
+    let socket = vendetta_protocol::socket_path()?;
     Client::connect(&socket, "cli")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")
 }
 
-/// `muxscope agent`: prints the core's JSON reply. Exits 1 on an error or a
+/// `vendetta agent`: prints the core's JSON reply. Exits 1 on an error or a
 /// refusal, 2 when the outcome is uncertain.
 pub(crate) fn command(command: Command) -> Result<()> {
     let result = worker().and_then(|client| run(&client, command));
     finish(result)
 }
 
-/// `muxscope service`: the services plugins serve, through the worker.
+/// `vendetta service`: the services plugins serve, through the worker.
 pub(crate) fn service(command: ServiceCommand) -> Result<()> {
     let result = match command {
         ServiceCommand::List => worker().and_then(|client| client.call("services", json!({}))),
@@ -431,9 +431,9 @@ fn finish(result: Result<Value>) -> Result<()> {
             }
             Ok(())
         }
-        Err(error) if muxscope_protocol::uncertain(&error) => {
+        Err(error) if vendetta_protocol::uncertain(&error) => {
             eprintln!(
-                "muxscope: {error:#}\nThe outcome is uncertain: the worker may have acted. Inspect before trying again."
+                "vendetta: {error:#}\nThe outcome is uncertain: the worker may have acted. Inspect before trying again."
             );
             std::process::exit(2);
         }
@@ -908,10 +908,10 @@ fn resolve_entry(client: &Client, reference: &str, scope: Scope) -> Result<(Valu
         1 => Ok(found.remove(0)),
         0 => bail!(match scope {
             Scope::Live =>
-                "No live agent has that process_key or conversation_key; see `muxscope agent list`",
+                "No live agent has that process_key or conversation_key; see `vendetta agent list`",
             Scope::Conversation =>
-                "No live agent or recorded conversation has that key; see `muxscope agent history`",
-            Scope::Exited => "No exited conversation has that key; see `muxscope agent history`",
+                "No live agent or recorded conversation has that key; see `vendetta agent history`",
+            Scope::Exited => "No exited conversation has that key; see `vendetta agent history`",
         }),
         count => bail!("{count} agents have that key; name one by its process_key"),
     }
@@ -927,7 +927,7 @@ enum Target {
 fn live_or_exited(client: &Client, reference: &str) -> Result<Target> {
     match resolve(client, reference, Scope::Live) {
         Ok(id) => return Ok(Target::Live(id)),
-        Err(error) if muxscope_protocol::uncertain(&error) => return Err(error),
+        Err(error) if vendetta_protocol::uncertain(&error) => return Err(error),
         Err(_) => {}
     }
     ensure!(
@@ -945,7 +945,7 @@ fn live_or_exited(client: &Client, reference: &str) -> Result<Target> {
         .collect();
     match found.len() {
         0 => bail!(
-            "No live agent or exited conversation has that key; see `muxscope agent list` and `muxscope agent history`"
+            "No live agent or exited conversation has that key; see `vendetta agent list` and `vendetta agent history`"
         ),
         1 => Ok(Target::Exited(found.remove(0))),
         count => bail!("{count} conversations have that key; name one by its process_key"),
@@ -970,11 +970,11 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
     let provider = entry["provider"].clone();
     ensure!(
         entry["resumed"] != true,
-        "That conversation was already resumed; send to its new process (`muxscope agent list`)"
+        "That conversation was already resumed; send to its new process (`vendetta agent list`)"
     );
     let receipt = client.call("resume_agent", json!({ "id": id })).context(
         "Resuming the exited conversation failed; the message was not sent. \
-         Check `muxscope agent list` before trying again",
+         Check `vendetta agent list` before trying again",
     )?;
     let started = Instant::now();
     loop {
@@ -1016,7 +1016,7 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
         ensure!(
             started.elapsed() < deadline,
             "The conversation resumed but did not take input in time; the message was not sent. \
-             Send it again once `muxscope agent list` shows it ready"
+             Send it again once `vendetta agent list` shows it ready"
         );
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -1027,7 +1027,7 @@ fn resume_for_input(client: &Client, entry: &Value, deadline: Duration) -> Resul
 /// receipt names (its server and pane are the host's attach pane), a host
 /// one by its exact server and pane.
 fn resumed_by(receipt: &Value, key: &str, agent: &Value) -> bool {
-    match muxscope_protocol::machine_identity(key) {
+    match vendetta_protocol::machine_identity(key) {
         Some((machine, _)) => {
             receipt["machine"]["name"] == machine
                 && agent["machine"]["name"] == machine
@@ -1074,7 +1074,7 @@ fn conversation(client: &Client, reference: &str) -> Result<String> {
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => bail!(
-            "No live agent or recorded conversation has that key; see `muxscope agent history`"
+            "No live agent or recorded conversation has that key; see `vendetta agent history`"
         ),
         count => bail!("{count} conversations have that key; name one by its conversation_key"),
     }
@@ -1143,9 +1143,9 @@ mod tests {
     #[test]
     fn a_resumed_process_is_matched_as_the_app_matches_it() {
         // A machine's receipt names the host's attach pane: matched by machine and process.
-        let key = &muxscope_protocol::machine_key(
+        let key = &vendetta_protocol::machine_key(
             "test",
-            "muxscope:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000",
+            "vendetta:conversation:v1/6:claude/36:4b589e36-0000-4000-8000-000000000000",
         )
         .unwrap();
         let receipt = json!({"machine": {"name": "test"}, "process_key": "P2",
@@ -1169,15 +1169,15 @@ mod tests {
         let host = json!({"server_key": "S", "target": "$1:@2.%3"});
         let agent =
             json!({"server_key": "S", "tmux_session_id": "$1", "window": "@2", "pane": "%3"});
-        assert!(resumed_by(&host, "muxscope:conversation:v1/x", &agent));
+        assert!(resumed_by(&host, "vendetta:conversation:v1/x", &agent));
         let moved =
             json!({"server_key": "S", "tmux_session_id": "$1", "window": "@2", "pane": "%4"});
-        assert!(!resumed_by(&host, "muxscope:conversation:v1/x", &moved));
+        assert!(!resumed_by(&host, "vendetta:conversation:v1/x", &moved));
         let in_machine = json!({"machine": {"name": "test"}, "server_key": "S",
             "tmux_session_id": "$1", "window": "@2", "pane": "%3"});
         assert!(!resumed_by(
             &host,
-            "muxscope:conversation:v1/x",
+            "vendetta:conversation:v1/x",
             &in_machine
         ));
     }
@@ -1202,8 +1202,8 @@ mod tests {
 
     #[test]
     fn agents_and_final_replies_carry_their_links() {
-        let key = "muxscope:conversation:v1/5:codex/12:019a-session";
-        let chat = "muxscope://conversation/73d64dfaf18351a9d8f0051426613ff8";
+        let key = "vendetta:conversation:v1/5:codex/12:019a-session";
+        let chat = "vendetta://conversation/69c1a6c47d33a90d320fe46e4b2c9105";
         let mut listed = json!({"agents": [{"conversation_key": key}, {"conversation_key": ""}]});
         with_links(&mut listed, None);
         assert_eq!(listed["agents"][0]["link"], chat);

@@ -143,16 +143,16 @@ describe("a page's exchange with its agent", () => {
 });
 
 describe("a page's document", () => {
-  it("runs Muxscope's script first, offline, and never inside a <header>", () => {
+  it("runs Vendetta's script first, offline, and never inside a <header>", () => {
     const doc = pageDocument("<!doctype html><html><head><title>Log</title></head><body><header>Top</header><script>page()</script></body></html>", "tok-1");
     expect(doc.indexOf("Content-Security-Policy")).toBeLessThan(doc.indexOf("<title>"));
     expect(doc).toContain("default-src 'none'");
     expect(doc).toContain('"tok-1"');
-    expect(doc.indexOf("muxscopePage")).toBeLessThan(doc.indexOf("page()"));
+    expect(doc.indexOf("vendettaPage")).toBeLessThan(doc.indexOf("page()"));
     expect(doc).toContain("<header>Top</header>");
     const bare = pageDocument("<body><header>Top</header></body>", "tok-2");
-    expect(bare.indexOf("muxscopePage")).toBeGreaterThan(-1);
-    expect(bare.indexOf("muxscopePage")).toBeLessThan(bare.indexOf("<header>"));
+    expect(bare.indexOf("vendettaPage")).toBeGreaterThan(-1);
+    expect(bare.indexOf("vendettaPage")).toBeLessThan(bare.indexOf("<header>"));
     expect(pageDocument("<p>Hi</p>", "tok-3")).toMatch(/^<!doctype html><html><head><meta http-equiv="Content-Security-Policy"[^]*<body><p>Hi<\/p><\/body><\/html>$/);
   });
 
@@ -177,7 +177,7 @@ describe("page links", () => {
     expect(withoutPageLink("https://a.ts.net:8743/?page=log&pair=x#/topic/t1")).toBe("/?pair=x#/topic/t1");
     expect(withoutPageLink("https://a.ts.net:8743/?page=log#/")).toBe("/#/");
     expect(pageLinkTarget("https://arch.ts.net:8743/?page=2026-10-31-log")).toEqual({ name: "2026-10-31-log", web: true, origin: "https://arch.ts.net:8743" });
-    expect(pageLinkTarget("file:///home/me/.local/state/muxscope/pages/2026-10-31-log.html")).toEqual({ name: "2026-10-31-log", web: false });
+    expect(pageLinkTarget("file:///home/me/.local/state/vendetta/pages/2026-10-31-log.html")).toEqual({ name: "2026-10-31-log", web: false });
     expect(pageLinkTarget("file:///home/me/notes.txt")).toBeUndefined();
     expect(pageLinkTarget("https://example.com/docs")).toBeUndefined();
     expect(pageLinkTarget("mailto:me@example.com")).toBeUndefined();

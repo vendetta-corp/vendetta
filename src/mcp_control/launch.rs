@@ -1,7 +1,7 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
-use muxscope_protocol::rpc::launch::{CreateAgent, Placement};
+use vendetta_protocol::rpc::launch::{CreateAgent, Placement};
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
@@ -35,7 +35,7 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
         None => LaunchDestination::New { name: &project },
     };
     let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
-    let cwd_env = format!("MUXSCOPE_MASTER_CWD={cwd}");
+    let cwd_env = format!("VENDETTA_MASTER_CWD={cwd}");
     let mut command = Vec::with_capacity(settings.command.len() + 1);
     command.push(cwd_env.as_str());
     command.extend(settings.command.iter().map(String::as_str));
@@ -159,7 +159,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .images
         .iter()
         .map(|image| {
-            let decoded = muxscope_media::Image::from_bytes(base64::Engine::decode(
+            let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
                 &base64::engine::general_purpose::STANDARD,
                 &image.data,
             )?)?;
@@ -263,7 +263,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .master_receipt(&receipt.location())
         .map(|root| {
             process_key(
-                muxscope_ui_common::process::boot_id(),
+                vendetta_ui_common::process::boot_id(),
                 provider.as_str(),
                 root.pane_pid,
                 &root.pane_start,
@@ -440,7 +440,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let declared = if crate::project_file::is_declared(&conversation, &process) {
         ensure!(
             control.is_owner(),
-            "declared: its project's muxscope.toml runs it; the owner starts it from the chooser or the app (start_declared)"
+            "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)"
         );
         crate::project_file::claim_owner_resume(&[&conversation, &process])?
     } else {

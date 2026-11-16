@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn a_named_wake_counts_only_that_file() {
         let dir = crate::test_support::tempdir().unwrap();
-        let mut wake = Wake::named("muxscope.toml");
+        let mut wake = Wake::named("vendetta.toml");
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
         std::fs::write(dir.path().join("other.txt"), "x").unwrap();
         let now = Instant::now();
@@ -336,7 +336,7 @@ mod tests {
             !wake.sleep(now, now + Duration::from_millis(300)),
             "another file counted"
         );
-        std::fs::write(dir.path().join("muxscope.toml"), "x").unwrap();
+        std::fs::write(dir.path().join("vendetta.toml"), "x").unwrap();
         let now = Instant::now();
         assert!(
             wake.sleep(now, now + Duration::from_secs(5)),

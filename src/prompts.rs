@@ -6,13 +6,13 @@
 
 use crate::codex::Agent;
 use anyhow::Result;
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use vendetta_protocol::Provider;
 
 /// Waiting prompts kept; the oldest past this is forgotten.
 const MAX_WAITING: usize = 256;
@@ -36,7 +36,7 @@ pub(crate) enum Delivery {
     Dropped,
 }
 
-pub(crate) use muxscope_protocol::rpc::conversation::{Origin, OriginKind, Via};
+pub(crate) use vendetta_protocol::rpc::conversation::{Origin, OriginKind, Via};
 
 /// This worker's prompts, for the in-process controls that send them (the
 /// relay, briefs, schedules run from the worker) as its connections do.
@@ -70,14 +70,14 @@ pub(crate) fn activity() -> HashMap<String, (i64, bool)> {
 /// (the scheduler's runs), by its text's hash. Shown only: never retried.
 pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Origin) {
     let result = (|| -> Result<()> {
-        let client = muxscope_protocol::Client::connect(
-            &muxscope_protocol::socket_path()?,
-            "muxscope-prompts",
+        let client = vendetta_protocol::Client::connect(
+            &vendetta_protocol::socket_path()?,
+            "vendetta-prompts",
         )?;
         client.request_timeout(
-            &muxscope_protocol::rpc::conversation::RecordPrompt {
+            &vendetta_protocol::rpc::conversation::RecordPrompt {
                 conversation_key: conversation_key.to_owned(),
-                text_hash: muxscope_protocol::reference::prompt_hash(text),
+                text_hash: vendetta_protocol::reference::prompt_hash(text),
                 origin: origin.clone(),
             },
             std::time::Duration::from_secs(5),
@@ -222,7 +222,7 @@ impl Prompts {
                 .then_some(watch)
                 .flatten(),
             origin,
-            text_hash: muxscope_protocol::reference::prompt_hash(text),
+            text_hash: vendetta_protocol::reference::prompt_hash(text),
         });
         self.trim();
         id
@@ -508,7 +508,7 @@ fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
         title: String::new(),
         pid: target.pid,
         session_id: target.session_id.clone(),
-        state: muxscope_protocol::State::Unknown,
+        state: vendetta_protocol::State::Unknown,
         question_pending: false,
         detail: String::new(),
         updated_ms: 0,
@@ -572,7 +572,7 @@ pub(crate) fn save(prompts: &std::sync::Mutex<Prompts>) {
 }
 
 fn read_remembered(directory: &std::path::Path) -> Result<Vec<Remembered>> {
-    let file = match muxscope_protocol::open_state_file(directory, REMEMBERED_FILE, false) {
+    let file = match vendetta_protocol::open_state_file(directory, REMEMBERED_FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -595,11 +595,11 @@ fn read_remembered(directory: &std::path::Path) -> Result<Vec<Remembered>> {
 fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembered>) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    muxscope_protocol::private_state_directory(directory)?;
+    vendetta_protocol::private_state_directory(directory)?;
     let raw = serde_json::to_vec(remembered)?;
     let temporary = directory.join(format!(
         "{}.prompt-origins.tmp",
-        muxscope_protocol::process::uuid()?
+        vendetta_protocol::process::uuid()?
     ));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -653,8 +653,8 @@ fn user_text(provider: Provider, record: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::reference::prompt_hash;
     use std::io::Write;
+    use vendetta_protocol::reference::prompt_hash;
 
     fn target(pid: u32, start: &str, provider: Provider) -> Target {
         Target {
@@ -900,7 +900,7 @@ mod tests {
                 command: "a".repeat(32),
             }),
             Origin::of(OriginKind::Worker, Some("Team update".into())),
-            "  Muxscope team update\n",
+            "  Vendetta team update\n",
             1,
         );
         let untracked = prompts.track(
@@ -918,7 +918,7 @@ mod tests {
         );
         let recorded = prompts.record(
             "conversation".into(),
-            muxscope_protocol::reference::prompt_hash("Daily run"),
+            vendetta_protocol::reference::prompt_hash("Daily run"),
             Origin::of(OriginKind::Schedule, Some("daily-seo".into())),
             3,
         );
@@ -931,7 +931,7 @@ mod tests {
         assert_eq!(listed(&followed)["delivery"], "waiting");
         assert_eq!(
             listed(&followed)["text_hash"],
-            muxscope_protocol::reference::prompt_hash("Muxscope team update")
+            vendetta_protocol::reference::prompt_hash("Vendetta team update")
         );
         assert_eq!(
             listed(&untracked)["origin"],

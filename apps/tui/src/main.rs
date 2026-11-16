@@ -1,4 +1,4 @@
-//! `muxscope-tui`, run as `muxscope tui`: the chooser in the terminal. A client of the user's worker,
+//! `vendetta-tui`, run as `vendetta tui`: the chooser in the terminal. A client of the user's worker,
 //! through its control socket, and of the terminal hosts, through theirs.
 
 mod chooser_layout;
@@ -37,11 +37,11 @@ pub(crate) mod test_support {
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use muxscope_host::keys::{ChooserView, chooser_args};
 use std::path::{Path, PathBuf};
+use vendetta_host::keys::{ChooserView, chooser_args};
 
 #[derive(Parser)]
-#[command(version, about, bin_name = "muxscope tui")]
+#[command(version, about, bin_name = "vendetta tui")]
 struct Cli {
     /// The tmux server to show: the one this runs in, else the worker's.
     #[arg(long, global = true)]
@@ -49,7 +49,7 @@ struct Cli {
     /// Originating tmux client (set by the popup binding).
     #[arg(long, global = true)]
     client: Option<String>,
-    /// Override ~/.config/muxscope/config.toml.
+    /// Override ~/.config/vendetta/config.toml.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     /// Initially focus the tree (the projects, in the projects view) or activity history (overrides [tui] focus).
@@ -76,7 +76,7 @@ fn main() -> Result<()> {
         None if std::env::var_os("TMUX").is_none() => worker_tmux_socket(),
         None => None,
     };
-    let hosts = host::hosts(muxscope_host::client::resolve_socket(socket)?);
+    let hosts = host::hosts(vendetta_host::client::resolve_socket(socket)?);
     if let Some(Command::Popup) = cli.command {
         let client = cli.client.as_deref().context("popup requires --client")?;
         return popup(&hosts, client, &cli);
@@ -90,8 +90,8 @@ fn main() -> Result<()> {
 
 /// The tmux server the worker serves, when one runs.
 fn worker_tmux_socket() -> Option<PathBuf> {
-    let socket = muxscope_protocol::socket_path().ok()?;
-    let worker = muxscope_protocol::Client::connect(&socket, "chooser").ok()?;
+    let socket = vendetta_protocol::socket_path().ok()?;
+    let worker = vendetta_protocol::Client::connect(&socket, "chooser").ok()?;
     Some(worker.welcome().tmux_socket.clone())
 }
 

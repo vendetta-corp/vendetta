@@ -5,7 +5,7 @@ import UIKit
 /// Each chat's unsent attachments, kept on this device with its draft's text
 /// until the message goes or the owner removes them: one folder per chat
 /// under Application Support, with a list of what each file is. Nothing of it
-/// reaches Muxscope before the send.
+/// reaches Vendetta before the send.
 final class DraftAttachments: @unchecked Sendable {
     /// What one attachment is, beside its file.
     struct Entry: Codable, Equatable {
@@ -27,7 +27,7 @@ final class DraftAttachments: @unchecked Sendable {
 
     let directory: URL
     /// Writes in the order asked, so a send's clearing never meets a save made before it.
-    private let queue = DispatchQueue(label: "muxscope.draft-attachments")
+    private let queue = DispatchQueue(label: "vendetta.draft-attachments")
 
     init(directory: URL) {
         self.directory = directory

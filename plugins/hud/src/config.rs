@@ -2,9 +2,9 @@
 //! own `[plugins.hud]` table with its
 //! sections, top to bottom. The same table serves every desktop.
 use anyhow::{Result, ensure};
-use muxscope_ui_common::{icons::Icons, plugin::load_config};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
+use vendetta_ui_common::{icons::Icons, plugin::load_config};
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -202,7 +202,7 @@ impl Default for Todo {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
-    /// Names the card, for `toggle` and the program's MUXSCOPE_HUD_SECTION.
+    /// Names the card, for `toggle` and the program's VENDETTA_HUD_SECTION.
     pub name: String,
     /// An argv, never a shell line.
     pub command: Vec<String>,

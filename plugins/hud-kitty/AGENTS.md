@@ -4,7 +4,7 @@ Rules for `plugins/hud-kitty`.
 
 ## Files
 
-- `plugins/hud-kitty`: the `muxscope-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry over the focused Hyprland window, which terminals it holds and whether a chooser shows there from the worker's `window_viewports` (rechecked on `choosers`), the `view` renderer, and `toggle.rs`, its `start`, `stop`, and `toggle` commands and the `hud-kitty:` actions that run them.
+- `plugins/hud-kitty`: the `vendetta-hud-kitty` plugin: panel rows, running-first recency, Kitty panel lifecycle and geometry over the focused Hyprland window, which terminals it holds and whether a chooser shows there from the worker's `window_viewports` (rechecked on `choosers`), the `view` renderer, and `toggle.rs`, its `start`, `stop`, and `toggle` commands and the `hud-kitty:` actions that run them.
 
 ## Behavior to preserve
 

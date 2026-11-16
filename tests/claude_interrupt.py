@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Muxscope interrupts a Claude Code turn as Escape does, and the session goes on.
+"""Vendetta interrupts a Claude Code turn as Escape does, and the session goes on.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. One turn is interrupted while the model is still
 answering, one while its tool runs; an idle session refuses the interrupt, and
 the next prompt runs as usual. Then Escape typed in the session's own terminal
 stops a running tool: Claude drops prompts from Mods until someone types there,
-so Muxscope's next prompt is refused with that reason, and once a prompt is
-typed in the terminal, Muxscope's runs again. A prompt held when Escape stops
+so Vendetta's next prompt is refused with that reason, and once a prompt is
+typed in the terminal, Vendetta's runs again. A prompt held when Escape stops
 the tool joins its result and reads read; one held when Escape stops an answer
 reads dropped and never runs.
 """
@@ -26,7 +26,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 THINKING = 'SYNTHETIC SLOW ANSWER PROMPT for the owned fixture'
 WORKING = 'SYNTHETIC SLOW TOOL PROMPT for the owned fixture'
@@ -42,7 +42,7 @@ HELD = 'SYNTHETIC PROMPT held when the owner presses Escape'
 STREAMED = 'SYNTHETIC SLOW ANSWER PROMPT the owner stops with Escape'
 DROPPED = 'SYNTHETIC PROMPT held when Escape stops an answer'
 TYPED_REPLY = 'SYNTHETIC REPLY to the typed prompt'
-MARKER = f'muxscope-interrupt-{os.getpid()}'
+MARKER = f'vendetta-interrupt-{os.getpid()}'
 SLOW_TOOL = f'python3 -c "import time; time.sleep(120)" {MARKER}'
 # The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
@@ -113,7 +113,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-interrupt-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-interrupt-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -133,7 +133,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -156,7 +156,7 @@ def main():
             return next((agent for agent in call('list_agents')['agents']
                          if agent['provider'] == 'claude' and agent['state'] == state), None)
 
-        agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(lambda: claude('idle'), lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         refused = call('interrupt_agent', {'id': agent['id']})
         assert refused == {'id': agent['id'], 'interrupt_sent': False, 'rejected': True,
                            'reason': 'not_running'}, refused
@@ -194,7 +194,7 @@ def main():
         assert receipt.get('submitted') is True, receipt
         wait(slow_tool_running, lambda: f'The slow tool never started:\n{screen()}\n{kinds}', timeout=60)
         wait(lambda: claude('running'), lambda: f'Claude did not read running:\n{screen()}')
-        # A prompt Muxscope sent meanwhile is held for the tool's result.
+        # A prompt Vendetta sent meanwhile is held for the tool's result.
         held = call('send_message', {'id': agent['id'], 'text': HELD})
         assert held.get('submitted') is True and held.get('delivery') == 'waiting', held
         # The owner presses Escape in the session's own (owned) terminal.
@@ -221,9 +221,9 @@ def main():
         wait(lambda: TYPED_REPLY in screen(), lambda: f'The typed prompt did not run:\n{screen()}\n{kinds}', timeout=60)
         agent = wait(lambda: claude('idle'), lambda: f'After the typed prompt the session never read idle:\n{screen()}')
         receipt = call('send_message', {'id': agent['id'], 'text': LATER})
-        assert receipt.get('submitted') is True, f'After typing, Muxscope\'s prompt was refused: {receipt}\n{screen()}'
-        wait(lambda: LATER_REPLY in screen(), lambda: f'Muxscope\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
-        print('PASS after Escape in the terminal, Muxscope says Claude holds its prompts, and sends again once one is typed there')
+        assert receipt.get('submitted') is True, f'After typing, Vendetta\'s prompt was refused: {receipt}\n{screen()}'
+        wait(lambda: LATER_REPLY in screen(), lambda: f'Vendetta\'s prompt after typing did not run:\n{screen()}\n{kinds}', timeout=60)
+        print('PASS after Escape in the terminal, Vendetta says Claude holds its prompts, and sends again once one is typed there')
 
         # Escape while the model still answers: no tool result takes the held
         # prompt, and Claude refuses it as the turn ends.

@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// What a card asks of the screen: to confirm a stop or a resume.

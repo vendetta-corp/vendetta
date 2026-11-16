@@ -2,7 +2,7 @@
 """The Claude proxy end to end, on synthetic credentials and a stand-in API.
 
 An owned worker on an owned tmux server supervises the real
-`muxscope-claude-proxy`, whose config names a synthetic credentials file, a
+`vendetta-claude-proxy`, whose config names a synthetic credentials file, a
 stand-in `claude` that rewrites it as a refresh would, and a loopback stand-in
 upstream. A fixture container project is its one target. Checks: the
 socket and `claude_login`; the local hello, a refused path that never reaches
@@ -36,8 +36,8 @@ import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-PLUGIN = ROOT / 'target/release/muxscope-claude-proxy'
+BINARY = ROOT / 'target/release/vendetta'
+PLUGIN = ROOT / 'target/release/vendetta-claude-proxy'
 TOKENS = ['sk-ant-oat01-SYNTHETIC-first-' + 'a' * 40,
           'sk-ant-oat01-SYNTHETIC-refreshed-' + 'b' * 40,
           'sk-ant-oat01-SYNTHETIC-expired-' + 'c' * 40]
@@ -201,15 +201,15 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
 '''
         machine = f'''
 [machines]
-prefix = "muxscope-test-proxy-"
+prefix = "vendetta-test-proxy-"
 '''
         config.write_text(base + machine)
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
-        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), MUXSCOPE_CONFIG=str(config),
+        env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    DISABLE_AUTOUPDATER='1')
         owned_worker.container_projects(env, {'fixture': repo})
-        target = state / 'muxscope/machines/fixture/claude'
+        target = state / 'vendetta/machines/fixture/claude'
         socket = target / 'claude.sock'
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', 'proxy',

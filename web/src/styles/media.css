@@ -460,7 +460,7 @@ span.video-tile__glyph:has(> .spin) {
   fill: currentColor;
 }
 
-/* The owner's video before Muxscope has it, and how much of it has gone. */
+/* The owner's video before Vendetta has it, and how much of it has gone. */
 .video-tile--local {
   cursor: default;
   background: #000;

@@ -1,6 +1,6 @@
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A row decides who takes a tap: only one on the member tag's drawn bounds
 /// opens its manager, one just beside or below it opens the row's own chat.

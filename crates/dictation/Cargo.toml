@@ -1,5 +1,5 @@
 [package]
-name = "muxscope-dictation"
+name = "vendetta-dictation"
 version = "0.1.0"
 edition = "2024"
 description = "Desktop-neutral dictation: the microphone, one session, and the frontend protocol"
@@ -11,8 +11,8 @@ chrono.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-muxscope-protocol = { path = "../protocol" }
-muxscope-transcription = { path = "../transcription" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-transcription = { path = "../transcription" }
 
 [dev-dependencies]
 tempfile.workspace = true

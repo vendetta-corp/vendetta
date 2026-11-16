@@ -1,16 +1,16 @@
 # Chooser
 
-Rules for the chooser, `muxscope tui` (`apps/tui`, binary `muxscope-tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/choosers.rs`. `muxscope` with no command prints its help; the hosts' chooser, history, and overview keys run `muxscope tui`, their navigation keys other `muxscope` commands.
+Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and the core pieces it relies on: `src/navigation.rs`, `src/history.rs`, `src/choosers.rs`. `vendetta` with no command prints its help; the hosts' chooser, history, and overview keys run `vendetta tui`, their navigation keys other `vendetta` commands.
 
 ## Files
 
 - `apps/tui/src/ui.rs` and `apps/tui/src/ui/`: the chooser's state and tree; `event_loop.rs` (background reads, polling, capture, drawing, events), `keys.rs` (what keys, pastes, and clicks do), `rebuild.rs` (rows from what the worker lists), `draw.rs` (rendering), and `screen.rs`, the `Screen` trait the dialogs and the tasks and schedules screens implement.
 - `apps/tui/src/config.rs`: `[tui]`, the chooser's settings, with the shared `icons` and `[master]`; the worker ignores `[tui]`.
 - `apps/tui/src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
-- `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`muxscope-protocol`, `muxscope-schedule`, `muxscope-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
+- `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
 - The shared kit (`crates/kit`) words and orders what the apps also show: search folding, task order and labels (through `ui-common`'s task model), schedule run labels, and cron in words.
 - `apps/tui/src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
-- `apps/tui/src/host.rs`: the chooser's `muxscope_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
+- `apps/tui/src/host.rs`: the chooser's `vendetta_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `apps/tui/src/tasks_ui.rs` and `apps/tui/src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
 - `apps/tui/src/pages_ui.rs`: the overview (`w`, `--overview`): the home `nav` page (the dashboard's), other `nav` pages as tabs, through `ui_page` and `ui_call`; its cards open, message, answer, and hand the rest to the tree's flows.
@@ -82,7 +82,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   reuse old live tmux IDs. Include boot identity in live matching. Place gray
   archives at recorded project/window indices when empty or shell-only; a new
   non-shell process takes precedence, with the archive retained in history. The
-  projects view lists a project's muxscope.toml row, then its schedules, then its
+  projects view lists a project's vendetta.toml row, then its schedules, then its
   live agents most recently active first, then its other tabs in order, then its
   archives most recently active first; each row keeps the rows beneath it.
   Enter restores and `x` deletes archives in either view, including with the history

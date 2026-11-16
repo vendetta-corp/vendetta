@@ -1,13 +1,10 @@
 //! ntfy, supervised by the notification worker: each alert the worker says is
 //! due is posted to one ntfy topic, as private as `[notifications]` makes it.
-//! Each delivery is reported back to the worker, so `muxscope notify test`
+//! Each delivery is reported back to the worker, so `vendetta notify test`
 //! fails when ntfy does. Alerts are never replayed: one that expires, or that
 //! came while this plugin was down, is not sent.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use muxscope_credentials::TokenSource;
-use muxscope_protocol::{Client, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -22,6 +19,9 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vendetta_credentials::TokenSource;
+use vendetta_protocol::{Client, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 /// Alerts waiting for delivery; more are dropped.
 const QUEUE: usize = 32;
@@ -35,16 +35,16 @@ const MAX_BODY: usize = 4096;
 /// How long after a token that could not be read it is read again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
 /// Plain HTTP to a loopback server, for isolated tests only.
-const LOCAL_HTTP_ENV: &str = "MUXSCOPE_NTFY_ALLOW_LOCAL_HTTP";
+const LOCAL_HTTP_ENV: &str = "VENDETTA_NTFY_ALLOW_LOCAL_HTTP";
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-ntfy",
+    name = "vendetta-ntfy",
     version,
-    about = "Muxscope alerts pushed to an ntfy topic; started by the notification worker"
+    about = "Vendetta alerts pushed to an ntfy topic; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -63,7 +63,7 @@ struct Settings {
     /// The bearer token for a protected topic, from a command or the environment.
     #[serde(default)]
     token: Option<TokenSource>,
-    /// Tapping an alert opens its chat in the Muxscope app.
+    /// Tapping an alert opens its chat in the Vendetta app.
     #[serde(default)]
     app_links: bool,
 }
@@ -284,12 +284,12 @@ impl Ntfy {
                 Ok(token) if valid_token(&token) => self.token = Some(token),
                 Ok(_) => {
                     eprintln!(
-                        "muxscope-ntfy: plugins.ntfy.token must be a bearer token of at most 1024 token characters"
+                        "vendetta-ntfy: plugins.ntfy.token must be a bearer token of at most 1024 token characters"
                     );
                     self.failed = Some(Instant::now());
                 }
                 Err(error) => {
-                    eprintln!("muxscope-ntfy: plugins.ntfy.token: {error:#}");
+                    eprintln!("vendetta-ntfy: plugins.ntfy.token: {error:#}");
                     self.failed = Some(Instant::now());
                 }
             }
@@ -315,7 +315,7 @@ impl Ntfy {
             .as_deref()
             .filter(|chat| self.app_links && valid_chat(chat))
         {
-            request = request.header("Click", format!("muxscope://conversation/{chat}"));
+            request = request.header("Click", format!("vendetta://conversation/{chat}"));
         }
         if let Some(token) = token {
             request = request.header("Authorization", format!("Bearer {token}"));
@@ -373,7 +373,7 @@ fn deliveries(mut ntfy: Ntfy, queue: Receiver<(u64, Push)>, client: Arc<Client>)
             Ok(()) => failing = false,
             Err(failure) if !failing => {
                 eprintln!(
-                    "muxscope-ntfy: delivery failed: {failure}; further failures are silent until one succeeds"
+                    "vendetta-ntfy: delivery failed: {failure}; further failures are silent until one succeeds"
                 );
                 failing = true;
             }
@@ -401,14 +401,14 @@ fn read(client: &Client) -> Result<Vec<Notice>> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-ntfy: {error:#}");
+        eprintln!("vendetta-ntfy: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config
@@ -435,7 +435,7 @@ fn run() -> Result<()> {
         .name("ntfy-deliveries".into())
         .spawn(move || {
             if let Err(error) = deliveries(ntfy, queue, reporter) {
-                eprintln!("muxscope-ntfy: {error:#}");
+                eprintln!("vendetta-ntfy: {error:#}");
                 std::process::exit(1);
             }
         })?;
@@ -467,7 +467,7 @@ fn run() -> Result<()> {
                 Err(TrySendError::Full(_)) => {
                     if !warned {
                         eprintln!(
-                            "muxscope-ntfy: too many alerts waiting; one was dropped (further drops are silent)"
+                            "vendetta-ntfy: too many alerts waiting; one was dropped (further drops are silent)"
                         );
                         warned = true;
                     }
@@ -595,8 +595,8 @@ mod tests {
 
     fn push() -> Push {
         Push {
-            title: "Muxscope · Codex finished".into(),
-            body: "Open Muxscope to view the session.".into(),
+            title: "Vendetta · Codex finished".into(),
+            body: "Open Vendetta to view the session.".into(),
             chat: Some("0a".repeat(16)),
             expires_ms: now_ms() + 60_000,
         }
@@ -609,10 +609,10 @@ mod tests {
         assert_eq!(sent, Ok(()));
         let request = request.join().unwrap();
         assert!(request.starts_with("POST /topic "), "{request}");
-        assert!(request.contains("Muxscope · Codex finished"), "{request}");
+        assert!(request.contains("Vendetta · Codex finished"), "{request}");
         assert!(request.contains("Bearer tk_secret"), "{request}");
-        assert!(request.contains(&format!("muxscope://conversation/{}", "0a".repeat(16))));
-        assert!(request.ends_with("Open Muxscope to view the session."));
+        assert!(request.contains(&format!("vendetta://conversation/{}", "0a".repeat(16))));
+        assert!(request.ends_with("Open Vendetta to view the session."));
         let (url, request) = server(200);
         ntfy(url, false).post(&push(), None, ATTEMPT_LIMIT).unwrap();
         let request = request.join().unwrap().to_ascii_lowercase();

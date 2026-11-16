@@ -1,5 +1,5 @@
-//! `muxscope machine … --instance PERSON`: the admin's machine and container
-//! project commands in another person's Muxscope. They go through this
+//! `vendetta machine … --instance PERSON`: the admin's machine and container
+//! project commands in another person's Vendetta. They go through this
 //! worker, whose link has that person's worker carry them out as them; jobs
 //! there are followed here, step by step.
 
@@ -80,10 +80,10 @@ pub fn command(command: &Command) -> Option<Result<()>> {
     Some(call_and_follow(instance, method, args))
 }
 
-fn client() -> Result<muxscope_protocol::Client> {
-    let socket = muxscope_protocol::socket_path()?;
-    muxscope_protocol::Client::connect(&socket, "machine-cli")
-        .context("Your worker runs these for another person: start it with `muxscope notify start`")
+fn client() -> Result<vendetta_protocol::Client> {
+    let socket = vendetta_protocol::socket_path()?;
+    vendetta_protocol::Client::connect(&socket, "machine-cli")
+        .context("Your worker runs these for another person: start it with `vendetta notify start`")
 }
 
 fn with_instance(instance: &str, mut args: Value) -> Value {
@@ -104,7 +104,7 @@ fn call_and_follow(instance: &str, method: &str, args: Value) -> Result<()> {
 }
 
 /// Prints a job's steps as they come, as the command would there.
-fn follow(client: &muxscope_protocol::Client, job: &Value) -> Result<()> {
+fn follow(client: &vendetta_protocol::Client, job: &Value) -> Result<()> {
     let id = job["id"].as_str().context("A job without an id")?;
     let target = job["target"].as_str().unwrap_or_default().to_owned();
     let deadline = Instant::now() + Duration::from_secs(2 * 60 * 60);

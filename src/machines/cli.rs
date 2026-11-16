@@ -1,4 +1,4 @@
-//! `muxscope machine …`: building the image and creating, starting, stopping,
+//! `vendetta machine …`: building the image and creating, starting, stopping,
 //! and removing project machines, and moving branches in and out of their
 //! clones. The host never runs git inside a clone: it only fetches from one
 //! (upload-pack, which git keeps safe for untrusted repositories) and hands
@@ -32,14 +32,14 @@ pub enum Command {
     /// Start a stopped machine.
     Start {
         name: String,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
     /// Stop a machine; its agents end and resume later.
     Stop {
         name: String,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
@@ -49,7 +49,7 @@ pub enum Command {
         /// Stop it first if it runs.
         #[arg(long)]
         stop: bool,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
@@ -74,7 +74,7 @@ pub enum Command {
     /// Bring the machine's branches into your repo as refs/remotes/machine/*.
     Fetch {
         name: String,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
@@ -83,7 +83,7 @@ pub enum Command {
         name: String,
         /// The branch; your current one by default.
         reference: Option<String>,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
@@ -120,15 +120,15 @@ pub enum ProjectCommand {
         /// This machine's memory limit, as 512m or 2g.
         #[arg(long)]
         memory: Option<String>,
-        /// The admin acts in this Muxscope: an existing folder must be in this home.
+        /// The admin acts in this Vendetta: an existing folder must be in this home.
         #[arg(long, hide = true)]
         remote: bool,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
     /// Remove a container project: its container, volumes, and clone, and its
-    /// folder when Muxscope made it (new or cloned). The plan says first what
+    /// folder when Vendetta made it (new or cloned). The plan says first what
     /// would be lost.
     Remove {
         name: String,
@@ -144,13 +144,13 @@ pub enum ProjectCommand {
         /// Confirm without a terminal, as typing NAME would.
         #[arg(long, value_name = "NAME")]
         confirm: Option<String>,
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
     /// The container projects, as JSON.
     List {
-        /// In this person's Muxscope (the admin only), done there by their worker.
+        /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         instance: Option<String>,
     },
@@ -159,7 +159,7 @@ pub enum ProjectCommand {
 #[derive(clap::Subcommand)]
 pub enum ImageCommand {
     /// Pull CI's image of this install's commit, or with --local build it here
-    /// with this install's muxscope and muxscope-host-tmux.
+    /// with this install's vendetta and vendetta-host-tmux.
     Build {
         /// Build here instead of pulling: for an install of an unpushed commit
         /// or uncommitted changes, or a change to the image itself.
@@ -189,8 +189,8 @@ pub struct Built {
 /// The commit this install was built from and the hash of its image's sources
 /// (`integrations/machine/sources.sh`): `install.sh` sets them from a clean
 /// checkout. None for any other build.
-pub const REVISION: Option<&str> = option_env!("MUXSCOPE_REVISION");
-pub const SOURCES: Option<&str> = option_env!("MUXSCOPE_IMAGE_SOURCES");
+pub const REVISION: Option<&str> = option_env!("VENDETTA_REVISION");
+pub const SOURCES: Option<&str> = option_env!("VENDETTA_IMAGE_SOURCES");
 
 /// Where this worker's machines' image is recorded: the admin's own in
 /// `machines/image.json`; a person's, the admin's `people/image.json`.
@@ -218,7 +218,7 @@ pub struct Machines {
 impl Machines {
     pub fn load(config: Option<PathBuf>) -> Result<Self> {
         let settings = super::settings(config)?;
-        let state = muxscope_protocol::state_directory();
+        let state = vendetta_protocol::state_directory();
         Ok(Self {
             runtime: Runtime::new(&settings)?,
             instance: super::instance(&state),
@@ -237,7 +237,7 @@ impl Machines {
             settings.runtime_path = None;
         }
         settings.projects.clear();
-        let state = muxscope_protocol::state_directory();
+        let state = vendetta_protocol::state_directory();
         Ok(Self {
             runtime: Runtime::new(&settings)?,
             instance: super::instance(&state),
@@ -270,7 +270,7 @@ impl Machines {
         };
         ensure!(
             container.instance == self.instance && container.machine == machine.name,
-            "{} was not made by this Muxscope for machine {}; leaving it alone",
+            "{} was not made by this Vendetta for machine {}; leaving it alone",
             machine.container,
             machine.name
         );
@@ -281,10 +281,10 @@ impl Machines {
     fn image(&self) -> Result<Built> {
         let built = self
             .built()?
-            .context("No machine image yet: run muxscope machine image refresh")?;
+            .context("No machine image yet: run vendetta machine image refresh")?;
         ensure!(
             self.runtime.image_id(&built.tag)?.is_some(),
-            "The image {} is gone: run muxscope machine image refresh",
+            "The image {} is gone: run vendetta machine image refresh",
             built.tag
         );
         Ok(built)
@@ -399,7 +399,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             let plan = container::resolve(config.clone(), source, make_git, memory, remote)?;
             if let Some(name) = &name {
                 ensure!(
-                    muxscope_protocol::machine_name(name).as_deref() == Some(plan.name.as_str()),
+                    vendetta_protocol::machine_name(name).as_deref() == Some(plan.name.as_str()),
                     "{} is named {}: a container project takes its folder's name",
                     plan.repo.display(),
                     plan.name
@@ -476,7 +476,7 @@ fn running(context: &Machines, name: &str) -> Result<Machine> {
     let container = context.owned(&machine)?.context("No such machine")?;
     ensure!(
         container.status == Status::Running,
-        "{name} is not running: muxscope machine start {name}"
+        "{name} is not running: vendetta machine start {name}"
     );
     Ok(machine)
 }
@@ -503,16 +503,16 @@ fn context_files() -> Result<[(&'static str, Vec<u8>); 5]> {
             "integrations/machine/entrypoint.sh",
             ENTRYPOINT.as_bytes().to_vec(),
         ),
-        ("muxscope", std::fs::read(&executable)?),
+        ("vendetta", std::fs::read(&executable)?),
         (
-            "muxscope-host-tmux",
-            std::fs::read(bin.join("muxscope-host-tmux"))
-                .context("muxscope-host-tmux is not installed beside muxscope")?,
+            "vendetta-host-tmux",
+            std::fs::read(bin.join("vendetta-host-tmux"))
+                .context("vendetta-host-tmux is not installed beside vendetta")?,
         ),
         (
-            "muxscope-diff",
-            std::fs::read(bin.join("muxscope-diff"))
-                .context("muxscope-diff is not installed beside muxscope")?,
+            "vendetta-diff",
+            std::fs::read(bin.join("vendetta-diff"))
+                .context("vendetta-diff is not installed beside vendetta")?,
         ),
     ])
 }
@@ -551,8 +551,8 @@ fn install_hash() -> Result<String> {
     let bin = executable.parent().context("No install directory")?;
     let key = [
         executable.clone(),
-        bin.join("muxscope-host-tmux"),
-        bin.join("muxscope-diff"),
+        bin.join("vendetta-host-tmux"),
+        bin.join("vendetta-diff"),
     ]
     .iter()
     .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
@@ -663,7 +663,7 @@ fn refresh(context: &Machines) -> Result<()> {
             }
             _ => println!(
                 "{name} runs on an old image: recreate it once its agents are done \
-                 (muxscope machine recreate {name} --stop)"
+                 (vendetta machine recreate {name} --stop)"
             ),
         }
     }
@@ -695,9 +695,9 @@ pub fn obtain(context: &Machines, claude: Option<&str>) -> Result<()> {
 /// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Machines) -> Result<()> {
     if crate::person::is_person() {
-        bail!("image_unavailable: the admin gets people's machine image: muxscope instance update");
+        bail!("image_unavailable: the admin gets people's machine image: vendetta instance update");
     }
-    let local = "muxscope machine image build --local";
+    let local = "vendetta machine image build --local";
     let (Some(revision), Some(sources)) = (REVISION, SOURCES) else {
         bail!(
             "This install was not built from a commit (uncommitted changes, or not by install.sh), \
@@ -719,12 +719,12 @@ fn pull(context: &Machines) -> Result<()> {
         .image_label(&latest, "org.opencontainers.image.revision")?;
     let found_sources = context
         .runtime
-        .image_label(&latest, "dev.muxscope.sources")?;
+        .image_label(&latest, "dev.vendetta.sources")?;
     ensure!(
         found_sources == sources,
         "{latest} is commit {}, built from other sources than this install's commit {}: \
          CI builds after each push to main that changes them, so this commit is unpushed or \
-         CI is still building it. Run muxscope machine image refresh once CI is done, or \
+         CI is still building it. Run vendetta machine image refresh once CI is done, or \
          build it here with {local}",
         if found.is_empty() {
             "(none)".into()
@@ -764,7 +764,7 @@ fn build_context(directory: &Path) -> Result<String> {
 pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     if crate::person::is_person() {
         bail!(
-            "image_unavailable: the admin builds people's machine image: muxscope instance update"
+            "image_unavailable: the admin builds people's machine image: vendetta instance update"
         );
     }
     let directory = context
@@ -810,7 +810,7 @@ fn reject(context: &Machines, tag: &str) {
         .output(&strings(&["image", "rm", tag]), Duration::from_secs(60));
 }
 
-/// Checks that muxscope runs in the image and that its Claude reaches the
+/// Checks that vendetta runs in the image and that its Claude reaches the
 /// proxy; an image that fails is removed.
 fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
     let mode = context.settings.claude_proxy;
@@ -820,7 +820,7 @@ fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
             "run",
             "--rm",
             "--entrypoint",
-            super::runtime::MUXSCOPE,
+            super::runtime::VENDETTA,
             tag,
             "--version",
         ]),
@@ -829,7 +829,7 @@ fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
     if !check.status.success() {
         reject(context, tag);
         bail!(
-            "muxscope does not run in the image: {}",
+            "vendetta does not run in the image: {}",
             check.stderr.trim()
         );
     }
@@ -848,8 +848,8 @@ fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
     if let Err(error) = checked {
         reject(context, tag);
         bail!(
-            "Claude {} no longer works with Muxscope's Claude proxy in {} mode ({error:#}): \
-             build with muxscope machine image build --local --claude <the last version that worked>, \
+            "Claude {} no longer works with Vendetta's Claude proxy in {} mode ({error:#}): \
+             build with vendetta machine image build --local --claude <the last version that worked>, \
              or set [machines] claude_proxy = \"{}\"",
             claude.unwrap_or("(the image's default)"),
             mode.name(),
@@ -891,7 +891,7 @@ fn private_directory(path: &Path) -> Result<()> {
         .create(path)?;
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(
-        meta.is_dir() && meta.uid() == muxscope_protocol::process::uid(),
+        meta.is_dir() && meta.uid() == vendetta_protocol::process::uid(),
         "{} is not this user's own folder",
         path.display()
     );
@@ -952,7 +952,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     );
     ensure!(
         context.built()?.is_some(),
-        "No machine image yet: run muxscope machine image build"
+        "No machine image yet: run vendetta machine image build"
     );
     super::projects::directory(&context.state)?;
     private_directory(&machine.directory)?;
@@ -990,7 +990,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         );
     } else {
         println!(
-            "Created {}: muxscope machine login {} to sign Claude in",
+            "Created {}: vendetta machine login {} to sign Claude in",
             machine.name, machine.name
         );
     }
@@ -1056,8 +1056,8 @@ fn providers_ready(machine: &Machine) -> Result<()> {
     private_directory(&machine.directory)?;
     private_directory(&machine.directory.join("providers"))?;
     // Best effort: without a worker, git there simply has no providers.
-    let _ = muxscope_protocol::socket_path().and_then(|socket| {
-        muxscope_protocol::Client::connect(&socket, "machines")?
+    let _ = vendetta_protocol::socket_path().and_then(|socket| {
+        vendetta_protocol::Client::connect(&socket, "machines")?
             .call("proxy_sync", serde_json::json!({}))
     });
     Ok(())
@@ -1074,8 +1074,8 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
     if admin {
         // Best effort: without a worker, the proxy finds the target itself.
-        let _ = muxscope_protocol::socket_path().and_then(|socket| {
-            muxscope_protocol::Client::connect(&socket, "machines")?
+        let _ = vendetta_protocol::socket_path().and_then(|socket| {
+            vendetta_protocol::Client::connect(&socket, "machines")?
                 .call("proxy_sync", serde_json::json!({}))
         });
     }
@@ -1086,8 +1086,8 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
         // they were added: asked again for a while.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let asked = loop {
-            let asked = muxscope_protocol::socket_path().and_then(|socket| {
-                muxscope_protocol::Client::connect(&socket, "machines")?.call(
+            let asked = vendetta_protocol::socket_path().and_then(|socket| {
+                vendetta_protocol::Client::connect(&socket, "machines")?.call(
                     "claude_target",
                     serde_json::json!({ "machine": machine.name }),
                 )
@@ -1116,7 +1116,7 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
     if !crate::claude_proxy::prepare_machine(dir, admin, wait)? {
         eprintln!(
             "The Claude proxy has no socket for {} yet; its Claude waits for it. \
-             Is [plugins.claude-proxy] on? See muxscope claude-proxy status.",
+             Is [plugins.claude-proxy] on? See vendetta claude-proxy status.",
             machine.name
         );
     }
@@ -1137,7 +1137,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
     }
     ensure!(
         context.runtime.inspect(&machine.container)?.is_none(),
-        "{} already exists and is not this Muxscope's",
+        "{} already exists and is not this Vendetta's",
         machine.container
     );
     context.image()?;
@@ -1165,7 +1165,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
         match context.runtime.volume_owner(volume)? {
             Some((instance, owner)) => ensure!(
                 instance == context.instance && owner == machine.name,
-                "The volume {volume} was not made by this Muxscope for machine {}",
+                "The volume {volume} was not made by this Vendetta for machine {}",
                 machine.name
             ),
             None => {
@@ -1193,7 +1193,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
 pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
     let container = context.owned(machine)?.with_context(|| {
         format!(
-            "No machine {}: muxscope machine create {}",
+            "No machine {}: vendetta machine create {}",
             machine.name, machine.name
         )
     })?;
@@ -1360,7 +1360,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
         match unfetched(machine) {
             Ok(left) => ensure!(
                 left.is_empty() || force,
-                "Not fetched yet: {}. Run muxscope machine fetch {}, or pass --force",
+                "Not fetched yet: {}. Run vendetta machine fetch {}, or pass --force",
                 left.join(", "),
                 machine.name
             ),
@@ -1373,7 +1373,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
             if let Some((instance, owner)) = context.runtime.volume_owner(volume)? {
                 ensure!(
                     instance == context.instance && owner == machine.name,
-                    "The volume {volume} was not made by this Muxscope for machine {}; leaving everything alone",
+                    "The volume {volume} was not made by this Vendetta for machine {}; leaving everything alone",
                     machine.name
                 );
             }
@@ -1497,7 +1497,7 @@ mod tests {
 
     #[test]
     fn proxied_prefixes_are_the_gitconfigs_rewritten_remotes() {
-        let config = "# Muxscope\n[url \"http://muxscope-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = git@git.example.dev:\n[http \"http://muxscope-git/\"]\n\tproxy = \"socks5h://localhost/run/muxscope-claude/git.sock\"\n";
+        let config = "# Vendetta\n[url \"http://vendetta-git/git.example.dev/\"]\n\tinsteadOf = https://git.example.dev/\n\tinsteadOf = git@git.example.dev:\n[http \"http://vendetta-git/\"]\n\tproxy = \"socks5h://localhost/run/vendetta-claude/git.sock\"\n";
         assert_eq!(
             proxied_prefixes(config),
             ["https://git.example.dev/", "git@git.example.dev:"]
@@ -1564,7 +1564,7 @@ mod tests {
             built: PathBuf::from("/nonexistent/image.json"),
         };
         let pulled = Built {
-            tag: "muxscope-machine:aaaa".into(),
+            tag: "vendetta-machine:aaaa".into(),
             id: "sha256:1".into(),
             revision: Some("c1".into()),
             sources: Some("aaaa".into()),
@@ -1629,10 +1629,10 @@ mod tests {
                 .any(|line| line.contains("sudo"))
         );
         assert!(DOCKERFILE.contains("chmod ug-s"));
-        // Muxscope's and Claude's programs are root's, and nothing the agent
+        // Vendetta's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /muxscope /muxscope-host-tmux /muxscope-diff /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE
@@ -1642,8 +1642,8 @@ mod tests {
         assert!(
             !ENTRYPOINT
                 .lines()
-                .any(|line| line.trim_start().starts_with("muxscope "))
+                .any(|line| line.trim_start().starts_with("vendetta "))
         );
-        assert!(ENTRYPOINT.contains("MUXSCOPE_MACHINE"));
+        assert!(ENTRYPOINT.contains("VENDETTA_MACHINE"));
     }
 }

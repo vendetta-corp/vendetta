@@ -8,7 +8,7 @@ owned tmux server, where real OMP runs with an isolated configuration and an
 owned loopback model. The test pairs with the plugin's app endpoint and checks
 that muting through the CLI, the app's `mute` action, and `/mute` in the chat
 reach the chat and the worker; and that a reply longer than history keeps
-carries one anchor, live, in `muxscope agent messages` and `transcript`, and in
+carries one anchor, live, in `vendetta agent messages` and `transcript`, and in
 the history the restarted plugin shows.
 """
 import argparse
@@ -63,12 +63,12 @@ def text_of(message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)
-    plugin = binary.parent / 'muxscope-messaging'
-    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
+    plugin = binary.parent / 'vendetta-messaging'
+    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
     assert len(LONG_REPLY.encode()) > 40 * 1024
 
     class Model(http.server.BaseHTTPRequestHandler):
@@ -90,10 +90,10 @@ def main():
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-mute-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-mute-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
-        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'MUXSCOPE_CONFIG'):
+        for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):
             env.pop(key, None)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
                          'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
@@ -119,8 +119,8 @@ def main():
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), TERM='xterm-256color')
         port = free_port()
         tmux_socket = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
@@ -243,7 +243,7 @@ def main():
             # long reply's copy carries the same anchor.
             client.close()
             def plugin_pid():
-                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'muxscope-messag'],
+                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-messag'],
                                           capture_output=True, text=True).stdout.split()
                 assert len(children) <= 1, children
                 return int(children[0]) if children else None

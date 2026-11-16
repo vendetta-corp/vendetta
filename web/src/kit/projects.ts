@@ -20,11 +20,11 @@ export interface ProjectSummary {
   counts: Partial<Record<CountedState, number>>;
   /** Its exited conversations: exited chats, and history's exited conversations without a chat here. */
   exited: number;
-  /** Unread messages across its chats that are not muted, as Muxscope's own badge counts them. */
+  /** Unread messages across its chats that are not muted, as Vendetta's own badge counts them. */
   unread: number;
   /** Agents waiting on the owner: a question or an approval. */
   attention: number;
-  /** What its muxscope.toml needs from the owner: trust, a fix, or approving what it added. */
+  /** What its vendetta.toml needs from the owner: trust, a fix, or approving what it added. */
   fileNeed?: FileNeed;
 }
 
@@ -80,7 +80,7 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
     latest.set(entry.project, Math.max(latest.get(entry.project) ?? 0, entry.updatedMs));
   }
   const elsewhere = [...latest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => summarize(state, name, undefined, history));
-  // A project only its muxscope.toml names, such as one waiting for trust, comes last.
+  // A project only its vendetta.toml names, such as one waiting for trust, comes last.
   const shown = new Set([...known, ...latest.keys()]);
   const declaredOnly = [...new Set(files.map((f) => f.project))].filter((name) => !shown.has(name)).map((name) => summarize(state, name, undefined, history));
   return [...listed, ...elsewhere, ...declaredOnly].map((p) => {

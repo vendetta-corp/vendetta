@@ -1,0 +1,346 @@
+import Foundation
+import XCTest
+
+@testable import VendettaKit
+
+/// A scripted server: each connection gets the next list of replies, sent in
+/// response to the client's first frame.
+final class ScriptedFactory: SocketFactory, @unchecked Sendable {
+    let lock = NSLock()
+    var scripts: [[String]]
+    var connections: [ScriptedSocket] = []
+    var failures = 0
+
+    init(_ scripts: [[String]], failures: Int = 0) {
+        self.scripts = scripts
+        self.failures = failures
+    }
+
+    func connect(_ url: URL) async throws -> SocketConnection {
+        try lock.withLock {
+            if failures > 0 {
+                failures -= 1
+                throw SessionError(message: "offline")
+            }
+            let script = scripts.isEmpty ? [] : scripts.removeFirst()
+            let socket = ScriptedSocket(replies: script)
+            connections.append(socket)
+            return socket
+        }
+    }
+
+    /// What each connection sent, read under each socket's own lock.
+    var sent: [[String]] { lock.withLock { connections }.map(\.sentSoFar) }
+    var firstClosed: Bool { lock.withLock { connections.first }?.isClosed == true }
+}
+
+final class ScriptedSocket: SocketConnection, @unchecked Sendable {
+    let lock = NSLock()
+    var replies: [String]
+    var sent: [String] = []
+    var closed = false
+    var waiting: CheckedContinuation<String, Error>?
+
+    init(replies: [String]) { self.replies = replies }
+
+    var sentSoFar: [String] { lock.withLock { sent } }
+    var isClosed: Bool { lock.withLock { closed } }
+
+    func send(_ text: String) async throws {
+        lock.withLock { sent.append(text) }
+        deliver()
+    }
+
+    func deliver() {
+        let (continuation, reply): (CheckedContinuation<String, Error>?, String?) = lock.withLock {
+            guard let waiting, !sent.isEmpty, !replies.isEmpty else { return (nil, nil) }
+            self.waiting = nil
+            return (waiting, replies.removeFirst())
+        }
+        if let continuation, let reply { continuation.resume(returning: reply) }
+    }
+
+    func receive() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            let closed = lock.withLock { () -> Bool in
+                if self.closed { return true }
+                waiting = continuation
+                return false
+            }
+            if closed {
+                continuation.resume(throwing: SessionError(message: "closed"))
+            } else {
+                deliver()
+            }
+        }
+    }
+
+    func close() {
+        let waiting: CheckedContinuation<String, Error>? = lock.withLock {
+            closed = true
+            defer { self.waiting = nil }
+            return self.waiting
+        }
+        waiting?.resume(throwing: SessionError(message: "closed"))
+    }
+
+    /// Simulate the server dropping the connection.
+    func drop() { close() }
+
+    /// The server says something more, such as a pong.
+    func reply(_ text: String) {
+        lock.withLock { replies.append(text) }
+        deliver()
+    }
+}
+
+actor Recorder {
+    var frames: [JSON] = []
+    var states: [LinkState] = []
+    func frame(_ value: JSON) { frames.append(value) }
+    func state(_ value: LinkState) { states.append(value) }
+}
+
+func eventually(_ timeout: Double = 5, _ check: @escaping () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if await check() { return true }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    return false
+}
+
+final class SessionTests: XCTestCase {
+    let url = URL(string: "wss://example.invalid/v1")!
+
+    func testPairingThenResumeWithTheIssuedToken() async throws {
+        let factory = ScriptedFactory([
+            [#"{"type":"paired","device":"d1","token":"secret"}"#, #"{"type":"snapshot","epoch":"e","seq":3,"groups":[],"topics":[],"messages":[]}"#],
+            [#"{"type":"welcome","epoch":"e","seq":3}"#],
+        ])
+        let recorder = Recorder()
+        let session = Session(
+            factory: factory, url: url, credentials: .pairing(code: "CODE", deviceName: "Phone"),
+            pingInterval: 60, resume: { ("e", 3) }, known: { ["k1", "k2"] },
+            onFrame: { frame, _ in await recorder.frame(frame) }, onState: { await recorder.state($0) })
+        await session.start()
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        let first = try JSON.parse(factory.sent[0][0])
+        XCTAssertEqual(first["type"], "pair")
+        XCTAssertEqual(first["code"], "CODE")
+        factory.connections[0].drop()
+        let reconnected = await eventually { factory.sent.count == 2 && !factory.sent[1].isEmpty }
+        XCTAssertTrue(reconnected)
+        let hello = try JSON.parse(factory.sent[1][0])
+        XCTAssertEqual(hello["type"], "hello")
+        XCTAssertEqual(hello["token"], "secret")
+        // The content keys it holds, so a snapshot leaves out history it has.
+        XCTAssertEqual(hello["known"], ["k1", "k2"])
+        XCTAssertTrue(try JSON.parse(factory.sent[0][0])["known"].isNull)
+        XCTAssertEqual(hello["epoch"], "e")
+        XCTAssertEqual(hello["cursor"], "3")
+        await session.stop()
+    }
+
+    func testRefusedDevicesStopReconnecting() async {
+        let factory = ScriptedFactory([[#"{"type":"error","code":"unauthorized","message":"revoked"}"#]])
+        let recorder = Recorder()
+        let session = Session(
+            factory: factory, url: url, credentials: .token("old"), pingInterval: 60,
+            resume: { ("", 0) }, onFrame: { frame, _ in await recorder.frame(frame) }, onState: { await recorder.state($0) })
+        await session.start()
+        let refused = await eventually { await session.state == .refused(code: "unauthorized", message: "revoked") }
+        XCTAssertTrue(refused)
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(factory.sent.count, 1)
+    }
+
+    func testOfflineStartsRetryWithBackoffAndNudge() async {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]], failures: 2)
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let waiting = await eventually {
+            if case .waiting = await session.state { return true }
+            return false
+        }
+        XCTAssertTrue(waiting)
+        await session.nudge()
+        await session.nudge()
+        let online = await eventually(10) { await session.state == .online }
+        XCTAssertTrue(online)
+        await session.stop()
+    }
+
+    func testReconnectReplacesTheLinkWithoutWaiting() async throws {
+        let factory = ScriptedFactory([
+            [#"{"type":"welcome","epoch":"e","seq":4}"#],
+            [#"{"type":"welcome","epoch":"e","seq":4}"#],
+        ])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 4) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        await session.reconnect()
+        XCTAssertTrue(factory.firstClosed)
+        // Sooner than the shortest backoff, 0.4 s.
+        let replaced = await eventually(0.3) { factory.sent.count == 2 && !factory.sent[1].isEmpty }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(try JSON.parse(factory.sent[1][0])["cursor"], "4")
+        let online = await eventually { await session.state == .online }
+        XCTAssertTrue(online)
+        await session.stop()
+    }
+
+    func testResyncAsksForTheFullStateOnce() async throws {
+        let welcome = #"{"type":"welcome","epoch":"e","seq":4}"#
+        let factory = ScriptedFactory([[welcome], [welcome], [welcome]])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 4) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        await session.resync()
+        _ = await eventually { factory.sent.count == 2 && !factory.sent[1].isEmpty }
+        let hello = try JSON.parse(factory.sent[1][0])
+        XCTAssertEqual(hello["epoch"], "")
+        XCTAssertEqual(hello["cursor"], "0")
+        // Later connections resume as usual.
+        factory.connections[1].drop()
+        _ = await eventually(3) { factory.sent.count == 3 && !factory.sent[2].isEmpty }
+        XCTAssertEqual(try JSON.parse(factory.sent[2][0])["epoch"], "e")
+        await session.stop()
+    }
+
+    func testSendRequiresAnOnlineConnection() async throws {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
+        let offline = await session.send(["type": "ping"])
+        XCTAssertFalse(offline)
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        let sent = await session.send(["type": "read", "topic": "t1", "upto": "5"])
+        XCTAssertTrue(sent)
+        XCTAssertEqual(try JSON.parse(factory.sent[0].last!)["type"], "read")
+        await session.stop()
+    }
+
+    func testSilentLinksArePingedAndClosed() async {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 0.2,
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let pinged = await eventually { factory.sent.first?.contains(#"{"type":"ping"}"#) == true }
+        XCTAssertTrue(pinged)
+        let closed = await eventually { factory.firstClosed }
+        XCTAssertTrue(closed)
+        await session.stop()
+    }
+
+    // MARK: Checked sends
+
+    func online(_ factory: ScriptedFactory) async -> Session {
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        _ = await eventually { await session.state == .online }
+        return session
+    }
+
+    /// A link that spoke lately takes the send at once, with no ping.
+    func testAFreshLinkTakesASendAtOnce() async throws {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = await online(factory)
+        let delivery = await session.sendChecked(["type": "send", "client_id": "c1", "text": "hi"])
+        XCTAssertEqual(delivery, .written)
+        XCTAssertEqual(factory.sent[0].map { try? JSON.parse($0)["type"].string }, ["hello", "send"])
+        await session.stop()
+    }
+
+    /// A silent link is pinged first; a pong means it lives, and the send goes on it.
+    func testASilentLinkThatAnswersItsPingTakesTheSend() async throws {
+        let factory = ScriptedFactory([[#"{"type":"welcome","epoch":"e","seq":0}"#]])
+        let session = await online(factory)
+        let sending = Task { await session.sendChecked(["type": "send", "client_id": "c1", "text": "hi"], staleAfter: 0) }
+        let pinged = await eventually { factory.sent[0].contains(#"{"type":"ping"}"#) }
+        XCTAssertTrue(pinged)
+        factory.connections[0].reply(#"{"type":"pong"}"#)
+        let delivery = await sending.value
+        XCTAssertEqual(delivery, .written)
+        XCTAssertEqual(factory.connections.count, 1)
+        XCTAssertEqual(try JSON.parse(factory.sent[0].last!)["type"], "send")
+        await session.stop()
+    }
+
+    /// A silent link that does not answer is replaced at once, and the send
+    /// goes out once, on the fresh connection.
+    func testADeadLinkIsReplacedAndTheSendGoesOnTheNewOne() async throws {
+        let welcome = #"{"type":"welcome","epoch":"e","seq":0}"#
+        let factory = ScriptedFactory([[welcome], [welcome]])
+        let session = await online(factory)
+        let delivery = await session.sendChecked(
+            ["type": "send", "client_id": "c1", "text": "hi"], staleAfter: 0, pingWait: 0.3, reconnectWait: 3)
+        XCTAssertEqual(delivery, .written)
+        XCTAssertTrue(factory.firstClosed)
+        XCTAssertEqual(factory.connections.count, 2)
+        let sends = factory.sent.flatMap { $0 }.filter { (try? JSON.parse($0)["type"].string) == "send" }
+        XCTAssertEqual(sends.count, 1, "written once, never again on its own")
+        XCTAssertEqual(try JSON.parse(factory.sent[1].last!)["type"], "send")
+        await session.stop()
+    }
+
+    /// With no network the send fails fast as not sent, never written.
+    func testWithNoLinkTheSendFailsFastAsNotSent() async {
+        let factory = ScriptedFactory([], failures: 100)
+        let session = Session(
+            factory: factory, url: url, credentials: .token("t"), pingInterval: 60,
+            resume: { ("e", 0) }, onFrame: { _, _ in }, onState: { _ in })
+        await session.start()
+        let began = Date()
+        let delivery = await session.sendChecked(["type": "send", "client_id": "c1"], reconnectWait: 0.5)
+        XCTAssertEqual(delivery, .notSent)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+        XCTAssertTrue(factory.sent.allSatisfy(\.isEmpty))
+        await session.stop()
+    }
+}
+
+final class LinkHealthTests: XCTestCase {
+    /// A send checks the link once the server has been silent for 15 s.
+    func testASendChecksALinkSilentForFifteenSeconds() {
+        let now = Date()
+        XCTAssertFalse(LinkHealth.needsCheck(lastFrame: now.addingTimeInterval(-14), now: now))
+        XCTAssertTrue(LinkHealth.needsCheck(lastFrame: now.addingTimeInterval(-16), now: now))
+        XCTAssertEqual(LinkHealth.checkAfter, 15)
+    }
+
+    /// The network coming back or moving to other interfaces reconnects at
+    /// once; the first report, a path going away, or no change does not.
+    func testPathChangesThatReconnect() {
+        let wifi = NetworkPath(satisfied: true, interfaces: ["en0", "utun3"])
+        let cell = NetworkPath(satisfied: true, interfaces: ["pdp_ip0", "utun3"])
+        let none = NetworkPath(satisfied: false, interfaces: [])
+        XCTAssertFalse(wifi.reconnects(from: nil))
+        XCTAssertFalse(wifi.reconnects(from: wifi))
+        XCTAssertFalse(NetworkPath(satisfied: true, interfaces: ["utun3", "en0"]).reconnects(from: wifi), "same interfaces")
+        XCTAssertTrue(cell.reconnects(from: wifi))
+        XCTAssertFalse(none.reconnects(from: wifi))
+        XCTAssertTrue(wifi.reconnects(from: none))
+    }
+
+    /// A reset backoff starts again from its shortest wait.
+    func testAResetBackoffStartsFromTheShortestWait() {
+        var backoff = Backoff()
+        for _ in 0..<6 { _ = backoff.next(jitter: 1) }
+        XCTAssertEqual(backoff.next(jitter: 1), 30)
+        backoff.reset()
+        XCTAssertEqual(backoff.next(jitter: 1), 0.5)
+    }
+}

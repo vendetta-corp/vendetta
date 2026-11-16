@@ -24,7 +24,7 @@ let opened: { kv: Store; files: Store } | undefined;
 /** Opened on first use, and never where there is no IndexedDB. */
 function stores(): { kv: Store; files: Store } {
   if (typeof indexedDB === "undefined") throw new Error("No IndexedDB");
-  opened ??= { kv: createStore("muxscope-marks", "kv"), files: createStore("muxscope-mark-files", "files") };
+  opened ??= { kv: createStore("vendetta-marks", "kv"), files: createStore("vendetta-mark-files", "files") };
   return opened;
 }
 
@@ -134,7 +134,7 @@ export class MarkStore {
     this.releaseClips(draftClips(draft));
   }
 
-  /** Drafts whose chat is gone, once Muxscope has said which chats there are. */
+  /** Drafts whose chat is gone, once Vendetta has said which chats there are. */
   prune() {
     let changed = false;
     for (const [group, draft] of Object.entries(this.drafts)) {
@@ -276,7 +276,7 @@ export class MarkStore {
         }
         pictures.push({ data, numbers: picture.numbers });
       }
-      // A failed send never reached Muxscope: it is replaced. A refused one stays as it was.
+      // A failed send never reached Vendetta: it is replaced. A refused one stays as it was.
       const failed = message.delivery === "failed";
       const { pictures: _, ...rest } = send;
       if (!(await this.post(rest, pictures))) {

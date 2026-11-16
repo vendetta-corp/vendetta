@@ -16,9 +16,9 @@ use super::{
 use crate::mcp_control::Control;
 use crate::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{Event, machine_identity, peer_identity, peer_key};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+use vendetta_protocol::{Event, machine_identity, peer_identity, peer_key};
 
 /// What a handle for another person's agent or conversation names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -156,7 +156,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 fn person_notes(control: &mut Control, method: &str, args: &Value) -> Result<Value> {
     ensure!(
         control.supervised_caller(),
-        "{method} is for Muxscope's apps, not agents"
+        "{method} is for Vendetta's apps, not agents"
     );
     let key = text(args, "conversation_key");
     ensure!(!key.is_empty(), "Missing conversation_key");
@@ -191,7 +191,7 @@ fn link_of(peers: &Peers, person: &str) -> Result<Arc<Link>> {
         .with_context(|| format!("share_none: nobody called {person}"))?;
     ensure!(
         link.state() == State::Linked,
-        "peer_unreachable: {}'s Muxscope cannot be reached right now",
+        "peer_unreachable: {}'s Vendetta cannot be reached right now",
         link.snapshot().by
     );
     Ok(link)
@@ -692,8 +692,8 @@ mod tests {
     use super::*;
 
     fn conversation(session: &str) -> String {
-        let inner = muxscope_protocol::serialized_key("conversation", &["claude", session]);
-        muxscope_protocol::machine_key("groceries", &inner).unwrap()
+        let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);
+        vendetta_protocol::machine_key("groceries", &inner).unwrap()
     }
 
     #[test]

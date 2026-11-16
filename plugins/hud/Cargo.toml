@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-hud"
+name = "vendetta-hud"
 version = "0.1.0"
 edition = "2024"
-description = "Muxscope HUD plugin: a column of sections over every window, on each desktop"
+description = "Vendetta HUD plugin: a column of sections over every window, on each desktop"
 license = "AGPL-3.0-only"
 
 [[bin]]
-name = "muxscope-hud"
+name = "vendetta-hud"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,12 +19,12 @@ pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-muxscope-protocol = { path = "../../crates/protocol" }
-muxscope-ui-common = { path = "../../crates/ui-common" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4.workspace = true
-muxscope-hyprland-ui = { path = "../../crates/hyprland-ui" }
+vendetta-hyprland-ui = { path = "../../crates/hyprland-ui" }
 
 [dev-dependencies]
 tempfile.workspace = true

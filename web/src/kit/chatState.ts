@@ -241,7 +241,7 @@ export interface RequestResult {
   ok: boolean;
   value: unknown;
   message?: string;
-  /** The request reached Muxscope but nobody knows whether it took effect. */
+  /** The request reached Vendetta but nobody knows whether it took effect. */
   uncertain: boolean;
   /** The worker refused it for a project machine before anything reached it; `message` says why. */
   reason?: Wire.Refusal;
@@ -452,8 +452,8 @@ export function removeWhere(state: ChatState, topic: string | undefined, matches
 }
 
 /**
- * The owner's sends still waiting for Muxscope read as failed, "Not
- * confirmed": a dropped connection hears nothing more of them. Muxscope's
+ * The owner's sends still waiting for Vendetta read as failed, "Not
+ * confirmed": a dropped connection hears nothing more of them. Vendetta's
  * echo of one it had after all clears the failure. Sends still uploading
  * go on: their upload resumes on the next connection. With their client IDs.
  */
@@ -462,7 +462,7 @@ export function failUnconfirmed(state: ChatState, uploading: string[] = []): [Ch
   return [next, report.failed ?? []];
 }
 
-/** The owner's message a send placed in the chat, until Muxscope confirms it. */
+/** The owner's message a send placed in the chat, until Vendetta confirms it. */
 export function findLocal(state: ChatState, clientId: string): Message | undefined {
   for (const list of Object.values(state.messages)) {
     const found = list.find((m) => m.clientId === clientId && m.from === "owner");
@@ -951,7 +951,7 @@ export function search(state: ChatState, query: string, options: { topic?: strin
 }
 
 export function displayName(state: ChatState, topic?: string): string {
-  return (topic && state.topics[topic]?.title) || "Muxscope";
+  return (topic && state.topics[topic]?.title) || "Vendetta";
 }
 
 /**

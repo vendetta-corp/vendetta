@@ -2,12 +2,12 @@
 # A project machine's main process: its tmux and worker. Claude's settings are
 # seeded only where missing; the Mod is refreshed on every start.
 set -e
-: "${MUXSCOPE_MACHINE:?the machine name}"
-: "${MUXSCOPE_PROJECT_DIR:?the clone}"
+: "${VENDETTA_MACHINE:?the machine name}"
+: "${VENDETTA_PROJECT_DIR:?the clone}"
 mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-mkdir -p "$CLAUDE_CONFIG_DIR" ~/.config/muxscope
-socket="/tmp/tmux-$(id -u)/muxscope"
-cat > ~/.config/muxscope/config.toml <<CONFIG
+mkdir -p "$CLAUDE_CONFIG_DIR" ~/.config/vendetta
+socket="/tmp/tmux-$(id -u)/vendetta"
+cat > ~/.config/vendetta/config.toml <<CONFIG
 [plugins.host-tmux]
 socket = "$socket"
 CONFIG
@@ -31,18 +31,18 @@ merge("settings.json", {"permissions": {"defaultMode": "bypassPermissions"},
                         "skipDangerousModePermissionPrompt": True})
 merge(".claude.json", {"hasCompletedOnboarding": True, "hasSeenAutoDefaultNudge": True})
 PY
-/usr/local/bin/muxscope install-claude
+/usr/local/bin/vendetta install-claude
 # Claude's login is the admin's, through the proxy: a credentials file here
 # would be adopted on a 401, so none stays. A machine of an instance with its
 # own account ("own") keeps its /login.
-case "${MUXSCOPE_CLAUDE_PROXY:-socket}" in
+case "${VENDETTA_CLAUDE_PROXY:-socket}" in
     own) ;;
     token)
         rm -f "$CLAUDE_CONFIG_DIR/.credentials.json"
-        (while :; do /usr/local/bin/muxscope claude-forward; sleep 1; done) &
+        (while :; do /usr/local/bin/vendetta claude-forward; sleep 1; done) &
         ;;
     *) rm -f "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
 esac
-/usr/bin/tmux -L muxscope has-session -t "=$MUXSCOPE_MACHINE" 2>/dev/null \
-    || /usr/bin/tmux -L muxscope new-session -d -s "$MUXSCOPE_MACHINE" -c "$MUXSCOPE_PROJECT_DIR"
-exec /usr/local/bin/muxscope notify run
+/usr/bin/tmux -L vendetta has-session -t "=$VENDETTA_MACHINE" 2>/dev/null \
+    || /usr/bin/tmux -L vendetta new-session -d -s "$VENDETTA_MACHINE" -c "$VENDETTA_PROJECT_DIR"
+exec /usr/local/bin/vendetta notify run

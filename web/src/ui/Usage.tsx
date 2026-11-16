@@ -90,7 +90,7 @@ function Limit({ limit, now }: { limit: UsageLimit; now: number }) {
 
 function Details({ info, now }: { info: AgentInfo; now: number }) {
   if (!info.supported) {
-    return <p className="usage__unsupported">Muxscope can’t read usage for {providerName(info.provider)} agents yet.</p>;
+    return <p className="usage__unsupported">Vendetta can’t read usage for {providerName(info.provider)} agents yet.</p>;
   }
   const { model, context, session, limits, plan, credits } = info;
   const percent = context?.window ? percentOf(context.used, context.window) : undefined;

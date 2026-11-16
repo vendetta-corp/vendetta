@@ -1,6 +1,6 @@
 // The owner's marks on an agent's photos, videos, and audio files: drafts,
 // their numbering across one reply, the pictures that show them, and every
-// check Muxscope makes before it takes them (plugins/messaging/src/marks.rs).
+// check Vendetta makes before it takes them (plugins/messaging/src/marks.rs).
 import type { Blob, Message } from "./models";
 import { isGone } from "./media";
 import * as kit from "./rust";
@@ -72,22 +72,22 @@ export const STROKE_WIDTH = 0.035;
 
 export const isImage = (blob: Pick<Blob, "mime">) => blob.mime.startsWith("image/");
 export const isVideo = (blob: Pick<Blob, "mime">) => blob.mime.startsWith("video/");
-/** An agent's audio file Muxscope keeps, not a voice note or spoken reply. */
+/** An agent's audio file Vendetta keeps, not a voice note or spoken reply. */
 export const isAudioFile = (blob: Pick<Blob, "mime" | "id">) => blob.mime.startsWith("audio/") && blob.id.startsWith("m-");
 /** What marks can go on: a photo, a video, or an audio file. */
 export const isMarkable = (blob: Pick<Blob, "mime" | "id">) => kit.blobIsMarkable(blob.mime, blob.id);
 
-/** A note's length as Muxscope counts it: Unicode scalars, not characters. */
+/** A note's length as Vendetta counts it: Unicode scalars, not characters. */
 export function noteLength(note: string): number {
   return kit.markNoteLength(note);
 }
 
-/** A note cut to what Muxscope takes, by scalars. */
+/** A note cut to what Vendetta takes, by scalars. */
 export function fitted(note: string): string {
   return kit.markFitted(note);
 }
 
-/** As Muxscope refuses them: control characters (category Cc) but newline. Joiners and other format characters are fine. */
+/** As Vendetta refuses them: control characters (category Cc) but newline. Joiners and other format characters are fine. */
 export function hasControl(note: string): boolean {
   return kit.markHasControl(note);
 }
@@ -408,7 +408,7 @@ export function draftProblem(draft: MarkDraft, media: Blob[], cues: CueChecks | 
     if (isVideo(blob) || isAudioFile(blob)) {
       if (isAudioFile(blob) && mark.region) return `Mark ${n}: an audio mark is a time or a segment.`;
       if (!mark.time) return `Mark ${n} needs a time.`;
-      // Muxscope measures each video and sound; one it gave no length takes no time.
+      // Vendetta measures each video and sound; one it gave no length takes no time.
       const duration = blob.durationMs ?? 0;
       if ("at" in mark.time) {
         if (mark.time.at < 0 || mark.time.at > duration) return `Mark ${n} is past the video's end.`;
@@ -522,7 +522,7 @@ export function mediaItems(messages: readonly Message[]): MediaItem[] {
   return items;
 }
 
-/** Whether an item's message is one Muxscope has: an owner's message still sending can't be marked. */
+/** Whether an item's message is one Vendetta has: an owner's message still sending can't be marked. */
 export function canMark(item: MediaItem): boolean {
   return !!item.message && !item.message.startsWith("local-") && !isGone(item.blob);
 }

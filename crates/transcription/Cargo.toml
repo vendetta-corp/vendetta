@@ -1,8 +1,8 @@
 [package]
-name = "muxscope-transcription"
+name = "vendetta-transcription"
 version = "0.1.0"
 edition = "2024"
-description = "Speech-to-text backends shared by the Muxscope worker and dictation"
+description = "Speech-to-text backends shared by the Vendetta worker and dictation"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -12,9 +12,9 @@ base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
-muxscope-credentials = { path = "../credentials" }
-muxscope-http = { path = "../http" }
-muxscope-protocol = { path = "../protocol" }
+vendetta-credentials = { path = "../credentials" }
+vendetta-http = { path = "../http" }
+vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
 tempfile.workspace = true

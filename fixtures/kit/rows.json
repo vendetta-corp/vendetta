@@ -1,5 +1,5 @@
 {
- "about": "Chats and what each draws as rows (`muxscope_kit::rows::chat_rows`), as iOS's ChatView drew them: shown messages, rows of them, the status, question threads, interrupt marks, the working row, and the window. counts are how many rows messages from an index on draw. A turn's mark whose last response the device hides goes under the last shown at or before it.",
+ "about": "Chats and what each draws as rows (`vendetta_kit::rows::chat_rows`), as iOS's ChatView drew them: shown messages, rows of them, the status, question threads, interrupt marks, the working row, and the window. counts are how many rows messages from an index on draw. A turn's mark whose last response the device hides goes under the last shown at or before it.",
  "chats": [
   {"name": "albums", "about": "Photos sent one after another share an album; a caption, another sender, or a text between starts another.", "messages": [
    {"id":"1001","kind":"text","rev":0,"ts":1700000060000,"from":"owner","format":"plain","text":"Look at these"},

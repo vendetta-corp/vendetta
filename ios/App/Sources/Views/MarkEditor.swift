@@ -1,5 +1,5 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -638,7 +638,7 @@ struct MarkEditor: View {
         }
     }
 
-    /// Hold to speak a note, as in the message box; dimmed where Muxscope can't transcribe.
+    /// Hold to speak a note, as in the message box; dimmed where Vendetta can't transcribe.
     @ViewBuilder
     private func micButton(limit: Int, _ recorded: @escaping (OutgoingAttachment) -> Void) -> some View {
         if model.state.transcription {
@@ -658,7 +658,7 @@ struct MarkEditor: View {
         }
     }
 
-    static let noVoice = "Voice notes need transcription in Muxscope. Type the note instead."
+    static let noVoice = "Voice notes need transcription in Vendetta. Type the note instead."
 
     private func setVoice(_ clip: Blob?, on id: String) {
         guard var mark = draft.mark(id) else { return }
@@ -972,7 +972,7 @@ struct SendPanel: View {
     let recorder: VoiceRecorder
     @Binding var cancelling: Bool
     @Binding var slide: CGFloat
-    /// Muxscope can transcribe a spoken reply.
+    /// Vendetta can transcribe a spoken reply.
     var voice: Bool
     /// The seconds the send's recordings leave for the reply.
     var voiceLeft: Int

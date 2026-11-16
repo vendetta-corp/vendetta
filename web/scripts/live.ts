@@ -1,7 +1,7 @@
 // A read-only look at the web client against a live endpoint. Every frame that
 // could change anything (sends, presses, read markers, presence, queue, tasks,
 // schedule or agent changes, narration) is dropped before it leaves the page.
-//   MUXSCOPE_APP=ws://127.0.0.1:8743 bunx vite --port 5182 &
+//   VENDETTA_APP=ws://127.0.0.1:8743 bunx vite --port 5182 &
 //   bun scripts/live.ts --code PAIRCODE --out dir [--sizes 1920x1080] [routes…]
 import { chromium } from "@playwright/test";
 
@@ -50,7 +50,7 @@ for (const [width, height] of sizes) {
   });
   await page.goto(base);
   if (paired) {
-    await page.evaluate((t) => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: t })), paired);
+    await page.evaluate((t) => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: t })), paired);
     await page.reload();
   } else if (code) {
     await page.getByLabel("Pairing code").fill(code);

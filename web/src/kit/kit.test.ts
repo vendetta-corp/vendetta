@@ -27,7 +27,7 @@ const snapshot: Wire.Snapshot & { type: string } = {
   device: "d1",
   features: { personal_hub: true, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
   groups: [
-    { id: "g1", name: "muxscope" },
+    { id: "g1", name: "vendetta" },
     { id: "g2", name: "shop" },
   ],
   topics: [topic("t1", "tests", "running", "g1"), topic("t2", "docs", "approval", "g1"), topic("t3", "cart", "idle", "g2"), topic("tm", "Master", "idle", "g9", true)],
@@ -51,7 +51,7 @@ describe("chat state", () => {
     const state = loaded();
     const tree = chat.tree(state);
     expect(tree.master?.id).toBe("tm");
-    expect(tree.sections.map((s) => s.title)).toEqual(["shop", "muxscope"]);
+    expect(tree.sections.map((s) => s.title)).toEqual(["shop", "vendetta"]);
     expect(tree.sections[1].topics.map((t) => t.id)).toEqual(["t2", "t1"]);
     expect(chat.displayName(state, "t1")).toBe("tests");
     expect(state.personalHub).toBe(true);
@@ -64,7 +64,7 @@ describe("chat state", () => {
     state.topics.t1 = { ...state.topics.t1, state: "exited" };
     expect(chat.tree(state).sections.flatMap((s) => s.topics)).toHaveLength(3);
     const live = chat.tree(state, "", false);
-    expect(live.sections.map((s) => s.title)).toEqual(["muxscope"]);
+    expect(live.sections.map((s) => s.title)).toEqual(["vendetta"]);
     expect(live.sections[0].topics.map((t) => t.id)).toEqual(["t2"]);
     expect(live.master?.id).toBe("tm");
   });
@@ -185,18 +185,18 @@ describe("chat state", () => {
     expect(chat.discard(next, "c3").messages.t1.find((m) => m.clientId === "c3")).toBeUndefined();
   });
 
-  it("fails sends still unconfirmed, and lets Muxscope's echo or confirmation end that failure", () => {
+  it("fails sends still unconfirmed, and lets Vendetta's echo or confirmation end that failure", () => {
     let state = loaded();
     state = chat.addOutgoing(state, { clientId: "c4", topic: "t1", text: "", kind: "voice", blobs: [{ id: "local-c4-0", mime: "audio/wav", size: 10 }] });
     state = chat.addOutgoing(state, { clientId: "c5", topic: "t3", text: "later", kind: "text", blobs: [] });
     expect(chat.findLocal(state, "c4")?.blobs[0].id).toBe("local-c4-0");
-    // The connection dropped before Muxscope answered: both read as failed.
+    // The connection dropped before Vendetta answered: both read as failed.
     let failed: string[];
     [state, failed] = chat.failUnconfirmed(state);
     expect(failed.sort()).toEqual(["c4", "c5"]);
     expect([chat.findLocal(state, "c5")?.delivery, chat.findLocal(state, "c5")?.error]).toEqual(["failed", "Not confirmed"]);
     expect(chat.failUnconfirmed(state)[1]).toEqual([]);
-    // Muxscope had the first after all: its echo replaces the failed copy.
+    // Vendetta had the first after all: its echo replaces the failed copy.
     state = step(state, { type: "message", seq: 6, message: wire({ id: "600", topic: "t1", from: "owner", ts: 6000, kind: "voice", text: "", client_id: "c4" }) });
     const voice = state.messages.t1.filter((m) => m.clientId === "c4");
     expect(voice.map((m) => [m.id, m.delivery])).toEqual([["600", "queued"]]);
@@ -226,7 +226,7 @@ describe("chat state", () => {
       ...snapshot,
       epoch: "e2",
       seq: 1,
-      groups: [{ id: "g1", name: "muxscope" }],
+      groups: [{ id: "g1", name: "vendetta" }],
       topics: [topic("t1", "tests", "idle", "g1")],
       messages: [wire({ id: "900", topic: "t1", from: "agent", ts: 9000, text: "after restart" })],
     });
@@ -388,7 +388,7 @@ describe("messages", () => {
   });
 
   it("takes a pairing link or a code in one field, as iOS does", () => {
-    const link = "muxscope://pair?url=wss://a.example.ts.net/v1&code=ABCDE-FGHJK-LMNPQ-RSTUV";
+    const link = "vendetta://pair?url=wss://a.example.ts.net/v1&code=ABCDE-FGHJK-LMNPQ-RSTUV";
     expect(enteredPairing(link, "", undefined)).toEqual({ url: "wss://a.example.ts.net/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
     expect(enteredPairing(link, "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://a.example.ts.net/v1");
     expect(enteredPairing("abcde fghjk lmnpq rstuv", "b.example.ts.net", "wss://c.example.ts.net/v1")?.url).toBe("wss://b.example.ts.net/v1");
@@ -398,11 +398,11 @@ describe("messages", () => {
   });
 
   it("parses pairing links", () => {
-    expect(parsePairingLink("muxscope://pair?url=wss%3A%2F%2Farch.example.ts.net%3A8743%2Fv1&code=ABCDEFGHJKLMNPQRSTUV")).toEqual({
+    expect(parsePairingLink("vendetta://pair?url=wss%3A%2F%2Farch.example.ts.net%3A8743%2Fv1&code=ABCDEFGHJKLMNPQRSTUV")).toEqual({
       url: "wss://arch.example.ts.net:8743/v1",
       code: "ABCDEFGHJKLMNPQRSTUV",
     });
-    expect(parsePairingLink("muxscope://pair?url=ws%3A%2F%2Fplain&code=ABCDEFGHJKLMNPQRSTUV")).toBeUndefined();
+    expect(parsePairingLink("vendetta://pair?url=ws%3A%2F%2Fplain&code=ABCDEFGHJKLMNPQRSTUV")).toBeUndefined();
     expect(parsePairingLink("https://example.com")).toBeUndefined();
     expect(pairing("arch.example.ts.net:8743", "abcde-fghjk-lmnpq-rstuv")).toEqual({ url: "wss://arch.example.ts.net:8743/v1", code: "ABCDEFGHJKLMNPQRSTUV" });
   });
@@ -415,12 +415,12 @@ describe("messages", () => {
   });
 
   it("names a conversation the way notifications do", async () => {
-    const [entry] = parseHistory({ entries: [{ id: "h1", title: "Personal coach", provider: "claude", project: "", state: "exited", updated_ms: 0, topic: "t9", conversation_key: "muxscope:conversation:v1/6:claude/3:abc" }] });
-    expect(entry.conversationKey).toBe("muxscope:conversation:v1/6:claude/3:abc");
+    const [entry] = parseHistory({ entries: [{ id: "h1", title: "Personal coach", provider: "claude", project: "", state: "exited", updated_ms: 0, topic: "t9", conversation_key: "vendetta:conversation:v1/6:claude/3:abc" }] });
+    expect(entry.conversationKey).toBe("vendetta:conversation:v1/6:claude/3:abc");
     expect(entry.exited).toBe(true);
     const hash = await conversationHash(entry.conversationKey);
     expect(hash).toMatch(/^[0-9a-f]{32}$/);
-    expect(hash).toBe(await conversationHash("muxscope:conversation:v1/6:claude/3:abc"));
+    expect(hash).toBe(await conversationHash("vendetta:conversation:v1/6:claude/3:abc"));
   });
 });
 
@@ -551,8 +551,8 @@ describe("projects and mentions", () => {
   });
 
   it("groups tasks by project with personal first, and counts open ones", () => {
-    const list = { available: true, timezone: "UTC", pending: 0, tasks: [task("a", "Leads", ["xdealer"]), task("b", "Milk"), task("c", "Ship", ["muxscope"]), task("d", "Done", ["xdealer"], "done"), task("e", "Ads", ["xdealer"])] };
-    expect(grouped(list).map((g) => g.project)).toEqual([undefined, "muxscope", "xdealer"]);
+    const list = { available: true, timezone: "UTC", pending: 0, tasks: [task("a", "Leads", ["xdealer"]), task("b", "Milk"), task("c", "Ship", ["vendetta"]), task("d", "Done", ["xdealer"], "done"), task("e", "Ads", ["xdealer"])] };
+    expect(grouped(list).map((g) => g.project)).toEqual([undefined, "vendetta", "xdealer"]);
     expect(countIn(list, "xdealer")).toBe(2);
     expect(countIn(list, "dot")).toBe(0);
     const parsed = parseTaskList({ available: true, timezone: "UTC", tasks: [{ id: "x", hash: "h", title: "Call", project_ids: ["xdealer"] }] });
@@ -563,7 +563,7 @@ describe("projects and mentions", () => {
     const filed = task("t", "Taxes", ["xdealer"]);
     expect(changeDetails(filed, { title: "Taxes", projects: ["xdealer"] }).patch.project_ids).toBeUndefined();
     expect(changeDetails(filed, { title: "Taxes", projects: [] }).patch.project_ids).toEqual([]);
-    expect(changeDetails(undefined, { title: "New", projects: ["muxscope"] }).patch.project_ids).toEqual(["muxscope"]);
+    expect(changeDetails(undefined, { title: "New", projects: ["vendetta"] }).patch.project_ids).toEqual(["vendetta"]);
   });
 
   it("inserts mentions and lists the ones still named", () => {
@@ -648,7 +648,7 @@ describe("starting agents", () => {
     expect(chat.starting(shown, ["t3"])).toBe(shown);
     state = step(state, { type: "topic", seq: 6, topic: topic("t4", "migration", "starting", "g1") });
     state = step(state, { type: "topic", seq: 7, topic: topic("t5", "lint", "idle", "g1") });
-    expect(chat.tree(state).sections.find((s) => s.title === "muxscope")?.topics.map((t) => t.id)).toEqual(["t2", "t1", "t4", "t5"]);
+    expect(chat.tree(state).sections.find((s) => s.title === "vendetta")?.topics.map((t) => t.id)).toEqual(["t2", "t1", "t4", "t5"]);
   });
 
   it("stops reading a resume as starting once the server shows it live, or after a minute", () => {
@@ -733,7 +733,7 @@ describe("starting agents", () => {
     expect(placed.sections.map((s) => [s.title, s.topics.length, s.launches?.map((l) => l.id) ?? []])).toEqual([
       ["dot", 0, ["b"]],
       ["shop", 1, ["a"]],
-      ["muxscope", 2, []],
+      ["vendetta", 2, []],
     ]);
     expect(placed.master).toBe(tree.master);
   });

@@ -218,7 +218,7 @@ export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: 
       if (!alive) return;
       if ("choices" in result) {
         setChoices(result.choices);
-        if (!store.launchOptions) setError("Muxscope did not list the providers.");
+        if (!store.launchOptions) setError("Vendetta did not list the providers.");
       } else setError(result.error);
     });
     return () => {

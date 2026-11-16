@@ -21,10 +21,10 @@ import time
 
 import owned_worker
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
-PLUGIN = BINARY.with_name('muxscope-hud-kitty')
-SERVER = f'codex-tui-muxscope-hud-kitty-{os.getpid()}'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
+PLUGIN = BINARY.with_name('vendetta-hud-kitty')
+SERVER = f'codex-tui-vendetta-hud-kitty-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('TMUX_PANE', None)
@@ -78,7 +78,7 @@ def wait_for(fn, message, timeout=10):
 
 
 def popup_chooser():
-    """The chooser a popup runs: a muxscope-tui that is not the popup's launcher."""
+    """The chooser a popup runs: a vendetta-tui that is not the popup's launcher."""
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
             continue
@@ -95,10 +95,10 @@ def process_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-hud-kitty-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-hud-kitty-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'),
-               MUXSCOPE_TEST_DESKTOP=str(temp), WAYLAND_DISPLAY='test-only', HYPRLAND_INSTANCE_SIGNATURE='test-only')
+               VENDETTA_TEST_DESKTOP=str(temp), WAYLAND_DISPLAY='test-only', HYPRLAND_INSTANCE_SIGNATURE='test-only')
     desktop = temp / 'bin'
     desktop.mkdir()
     ENV['PATH'] = str(desktop) + os.pathsep + ENV['PATH']
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-hud-kitty-') as temporary:
 import json, os, pathlib, sys, time
 if '--help' in sys.argv:
     sys.exit(0)
-with (pathlib.Path(os.environ['MUXSCOPE_TEST_DESKTOP']) / 'kitten.jsonl').open('a') as f:
+with (pathlib.Path(os.environ['VENDETTA_TEST_DESKTOP']) / 'kitten.jsonl').open('a') as f:
     f.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:],
                        'instance': os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'),
                        'display': os.environ.get('WAYLAND_DISPLAY'),
@@ -186,7 +186,7 @@ while True:
         return [r for r in commands('panel') if Path(f'/proc/{r["pid"]}').exists()]
 
     def summary():
-        files = list((temp / 'runtime/muxscope/hud').glob('*.display.json'))
+        files = list((temp / 'runtime/vendetta/hud').glob('*.display.json'))
         return json.loads(files[0].read_text())['rows'] if files else []
 
     def options():
@@ -199,7 +199,7 @@ while True:
         tmux('split-window', '-d', '-t', first, 'sleep', '300')
         for target in (first, second, third):
             wait_for(lambda: any(word in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower() for word in ('running', 'waiting')), 'fixture did not initialize')
-        hook_dir = temp / 'state/muxscope'
+        hook_dir = temp / 'state/vendetta'
         hook_dir.mkdir(parents=True)
         now = int(time.time() * 1000)
         records = []
@@ -226,11 +226,11 @@ while True:
         original_options = options()
         before = tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_active}')
         subprocess.check_call([*command, 'start'], env=ENV)
-        worker_binary = temp / 'muxscope'
-        plugin_binary = temp / 'muxscope-hud-kitty'
+        worker_binary = temp / 'vendetta'
+        plugin_binary = temp / 'vendetta-hud-kitty'
         shutil.copy2(BINARY, worker_binary)
         # The worker reaches tmux through the host program installed beside it.
-        shutil.copy2(BINARY.with_name('muxscope-host-tmux'), temp / 'muxscope-host-tmux')
+        shutil.copy2(BINARY.with_name('vendetta-host-tmux'), temp / 'vendetta-host-tmux')
         shutil.copy2(PLUGIN, plugin_binary)
         worker_command = [str(worker_binary), *notify[1:]]
 
@@ -246,7 +246,7 @@ while True:
             for task in Path(f'/proc/{worker.pid}/task').glob('*/children'):
                 for child in task.read_text().split():
                     # Its program by name: this test's folder has the same prefix.
-                    if Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')[0].endswith(b'/muxscope-hud-kitty'):
+                    if Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')[0].endswith(b'/vendetta-hud-kitty'):
                         return int(child)
 
         worker = start_worker()
@@ -286,7 +286,7 @@ while True:
         control.close()
         assert sorted(offered) == ['hud-kitty:start', 'hud-kitty:stop', 'hud-kitty:toggle'], offered
         assert offered['hud-kitty:toggle']['run'][1:] == ['toggle'], offered
-        assert Path(offered['hud-kitty:toggle']['run'][0]).name == 'muxscope-hud-kitty', offered
+        assert Path(offered['hud-kitty:toggle']['run'][0]).name == 'vendetta-hud-kitty', offered
         toggle = [offered['hud-kitty:toggle']['run'][0], '--config', str(config), 'toggle']
         subprocess.check_call(toggle, env=ENV)
         wait_for(lambda: not panels(), 'the toggle action did not close the panel')
@@ -317,7 +317,7 @@ while True:
         # Replacing the installed binary must not break a long-lived worker's
         # next panel launch. Exercise the exact executable passed to Kitty.
         plugin = plugin_pid()
-        replacement = temp / 'muxscope-hud-kitty.new'
+        replacement = temp / 'vendetta-hud-kitty.new'
         shutil.copy2(PLUGIN, replacement)
         replacement.replace(plugin_binary)
         assert os.readlink(f'/proc/{plugin}/exe').endswith(' (deleted)')
@@ -335,7 +335,7 @@ while True:
         print('PASS panel relaunch after atomic executable replacement')
 
         # Exercise the real renderer in an owned ordinary pane, independent of desktop availability.
-        data = next((temp / 'runtime/muxscope/hud').glob('*.display.json'))
+        data = next((temp / 'runtime/vendetta/hud').glob('*.display.json'))
         view = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'hud-render-test', '-P', '-F', '#{pane_id}',
                     renderer, 'view', str(data), str(os.getpid()), process_start(os.getpid()))
         tmux('set-window-option', '-t', view, 'remain-on-exit', 'on')
@@ -352,7 +352,7 @@ while True:
 
         chooser = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'chooser-test', '-P', '-F', '#{pane_id}',
                        str(TUI), '--socket', socket, '--client', client_name, '--config', str(config))
-        wait_for(lambda: 'MUXSCOPE' in tmux('capture-pane', '-p', '-t', chooser), 'chooser did not render')
+        wait_for(lambda: 'VENDETTA' in tmux('capture-pane', '-p', '-t', chooser), 'chooser did not render')
 
         def history_rows():
             capture = tmux('capture-pane', '-p', '-t', chooser)

@@ -3,7 +3,7 @@
 //! a person's workers are the admin's own user units.
 //!
 //! Tests replace `systemctl` with a stand-in in the directory
-//! `MUXSCOPE_INSTANCE_BIN` names.
+//! `VENDETTA_INSTANCE_BIN` names.
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashSet;
@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// A person's two workers, as instances of the admin's template units.
-pub(crate) const UNITS: &[&str] = &["muxscope-person-schedule@", "muxscope-person-notify@"];
+pub(crate) const UNITS: &[&str] = &["vendetta-person-schedule@", "vendetta-person-notify@"];
 
 /// The units of `name`'s workers.
 pub(crate) fn units(name: &str) -> Vec<String> {
@@ -32,10 +32,10 @@ pub(crate) struct System {
 
 impl System {
     pub(crate) fn from_environment() -> Result<System> {
-        let bin = std::env::var_os("MUXSCOPE_INSTANCE_BIN").map(PathBuf::from);
+        let bin = std::env::var_os("VENDETTA_INSTANCE_BIN").map(PathBuf::from);
         ensure!(
             bin.as_ref().is_none_or(|bin| bin.is_absolute()),
-            "MUXSCOPE_INSTANCE_BIN must be absolute"
+            "VENDETTA_INSTANCE_BIN must be absolute"
         );
         Ok(System { bin })
     }
@@ -54,8 +54,8 @@ impl System {
                 command.arg("--user");
                 command
             }
-            Program::Muxscope => {
-                Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("muxscope")))
+            Program::Vendetta => {
+                Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vendetta")))
             }
             Program::Podman(ref path) => Command::new(path),
         }
@@ -132,8 +132,8 @@ impl System {
                 ensure!(poll(30, || endpoint_up(port)), "Gave up after 30 s: {wait}");
             }
             Wait::Tailnet { id, served } => {
-                let client = muxscope_protocol::Client::connect(
-                    &muxscope_protocol::socket_path()?,
+                let client = vendetta_protocol::Client::connect(
+                    &vendetta_protocol::socket_path()?,
                     "instance",
                 )
                 .context("The worker is not running")?;
@@ -220,8 +220,8 @@ pub(crate) fn endpoint_up(port: u16) -> bool {
 pub(crate) enum Program {
     /// `systemctl --user`: the admin's own user manager.
     Systemctl,
-    /// This `muxscope`.
-    Muxscope,
+    /// This `vendetta`.
+    Vendetta,
     /// The admin's Podman.
     Podman(PathBuf),
 }
@@ -230,7 +230,7 @@ impl Program {
     fn name(&self) -> &'static str {
         match self {
             Program::Systemctl => "systemctl",
-            Program::Muxscope => "muxscope",
+            Program::Vendetta => "vendetta",
             Program::Podman(_) => "podman",
         }
     }
@@ -262,12 +262,12 @@ impl Cmd {
         }
     }
 
-    /// `muxscope person NAME …`: a command as the person's Muxscope.
+    /// `vendetta person NAME …`: a command as the person's Vendetta.
     pub(crate) fn person<I: IntoIterator<Item = S>, S: Into<String>>(name: &str, args: I) -> Cmd {
         let mut all = vec!["person".to_owned(), name.to_owned()];
         all.extend(strings(args));
         Cmd::Run {
-            program: Program::Muxscope,
+            program: Program::Vendetta,
             args: all,
             tolerate: false,
         }
@@ -397,7 +397,7 @@ pub(crate) fn public_url(owner: Option<&str>, host: Option<&str>, port: u16) -> 
 
 /// The web client's address for a `public_url`.
 pub(crate) fn web_url(public_url: &str) -> String {
-    muxscope_protocol::web_base(public_url).unwrap_or_else(|| public_url.to_owned())
+    vendetta_protocol::web_base(public_url).unwrap_or_else(|| public_url.to_owned())
 }
 
 #[cfg(test)]
@@ -435,6 +435,6 @@ mod tests {
         let command = Cmd::systemctl(["start", "a b"]);
         assert_eq!(command.to_string(), "systemctl --user start 'a b'");
         let command = Cmd::person("ana", ["pair"]);
-        assert_eq!(command.to_string(), "muxscope person ana pair");
+        assert_eq!(command.to_string(), "vendetta person ana pair");
     }
 }

@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// A needs-you card answered in place: the message pressed, and when.

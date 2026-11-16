@@ -1,4 +1,4 @@
-// Reference links: `muxscope://conversation/HASH` names an agent's chat, and
+// Reference links: `vendetta://conversation/HASH` names an agent's chat, and
 // `…/reply/ANCHOR` one final reply in it. The web client's own form is
 // `?conversation=HASH&reply=ANCHOR`.
 import type { Message } from "./models";
@@ -12,11 +12,11 @@ export interface Reference {
   anchor?: string;
 }
 
-const LINK = /^muxscope:\/\/conversation\/([0-9a-f]{32})(?:\/reply\/([0-9a-f]{16}))?$/i;
+const LINK = /^vendetta:\/\/conversation\/([0-9a-f]{32})(?:\/reply\/([0-9a-f]{16}))?$/i;
 const HASH = /^[0-9a-f]{32}$/i;
 const ANCHOR = /^[0-9a-f]{16}$/i;
 
-/** What a `muxscope://conversation/…` link names; nothing for any other link. */
+/** What a `vendetta://conversation/…` link names; nothing for any other link. */
 export function parseReference(link: string): Reference | undefined {
   const match = LINK.exec(link.trim());
   if (!match) return undefined;

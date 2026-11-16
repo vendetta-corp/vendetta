@@ -30,7 +30,7 @@ type, Cancel (`cancel`, default "Cancel"), and each choice, which runs its own `
 The providers are on these slots. GitHub (`plugins/github`) contributes `github`
 (`connections`, page `github`) and, while connected, `github-source` (`new_project`, "Copy
 from GitHub"). On a person's worker, the worker publishes what the admin gives them as
-plugin `muxscope` (`src/connections.rs`): a `connections` contribution and page per thing
+plugin `vendetta` (`src/connections.rs`): a `connections` contribution and page per thing
 given, built again every 2 s and published only when changed. The Claude proxy contributes
 `shared-tools` (`people`) and builds `share-NAME`: a `header` with the picker's state,
 search, and Reload (`ask`); a `section` per kind with a `toggle_row` per skill or server
@@ -39,7 +39,7 @@ and its Everyone action (`ask`); it calls `instance_share_item` and `instance_re
 
 ## The worker's People switches
 
-On the admin's worker, plugin `muxscope` contributes `given` (`people`, "Takes from you",
+On the admin's worker, plugin `vendetta` contributes `given` (`people`, "Takes from you",
 `inline: true`, `{page: "people"}`) and builds `people-NAME` on request (empty for
 `_machines`): a `stack` of a `text` caption "Takes from you", a `toggle_row` per capability
 (`claude-login`, `git-proxy`, `services`, `master`: name, the description as `detail`, a

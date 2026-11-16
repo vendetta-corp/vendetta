@@ -4,14 +4,14 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 
 ## Files
 
-- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `muxscope providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
-- `plugins/github`: the `muxscope-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
+- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
+- `plugins/github`: the `vendetta-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
 - `src/peers/`: people and shares on this computer: `notes.rs` (notes between the people of a shared chat), `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
-  and `cli.rs` (`muxscope share`).
+  and `cli.rs` (`vendetta share`).
 - `src/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
   answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
   merging listings and the overview. Who may call what stays in each route.
@@ -23,11 +23,11 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
   `src/capabilities.rs`: what the admin has to share now, from the Claude proxy's report and
   the speech service's offer.
-- `src/person.rs`: a person's Muxscope under the admin's account: `[person]`, `[people]` limits,
-  the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `muxscope
-  person NAME …`, which the `muxscope-person-{schedule,notify}@NAME` units run.
-- `src/instances/`: `muxscope instance`, people: checked steps with no root (`system.rs` runs
-  `systemctl --user` and `muxscope person`), `instances.json`, and `setup.rs`, their
+- `src/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
+  the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `vendetta
+  person NAME …`, which the `vendetta-person-{schedule,notify}@NAME` units run.
+- `src/instances/`: `vendetta instance`, people: checked steps with no root (`system.rs` runs
+  `systemctl --user` and `vendetta person`), `instances.json`, and `setup.rs`, their
   folder and config as the admin writes them, with the settings the admin's plugins declare
   for people (`provider_inherits`). `docs/instances.md` is its guide.
 
@@ -35,11 +35,11 @@ Rules for people under the admin's account (`src/person.rs`, `src/instances/`), 
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- A person is a Muxscope under the admin's account: their workers are the admin's user units
-  (`muxscope-person-{schedule,notify}@NAME`) in `people/NAME`, their config the admin's (`[person]`;
+- A person is a Vendetta under the admin's account: their workers are the admin's user units
+  (`vendetta-person-{schedule,notify}@NAME`) in `people/NAME`, their config the admin's (`[person]`;
   `update` writes its tables again and keeps the rest), and nothing needs root. Their agents run
   only in their container projects, in the admin's rootless Podman as the image's user,
-  `muxscope.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
+  `vendetta.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
   project-file team, and host plugin of theirs is refused (`contained`). Workers link over one
   socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
   what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
@@ -69,7 +69,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   folder (0600, in memory, never logged; the admin's own agents could read it, which the owner
   accepts), and never reaches their worker's other callers, the link, the admin's worker, or
   another's container; there is no `instance` flag for it. The admin sees only its status and
-  account name. A call is never resent, and the CLI (`muxscope providers`) drives every
+  account name. A call is never resent, and the CLI (`vendetta providers`) drives every
   flow, agents included. What the admin shares with people (the Claude proxy's picker) only the
   owner changes: the plugin refuses an agent's `ui_call`.
 - Voice for people: the admin's worker transcribes and narrates only for people its registry gives
@@ -85,7 +85,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
-  or its machine. They are the one kind of message Muxscope keeps: the sharer's worker
+  or its machine. They are the one kind of message Vendetta keeps: the sharer's worker
   holds each chat's (`src/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
   logged) and removes them with the chat; only supervised plugins and a link's person,
   as its socket names them, read or write them. A mention of oneself does nothing.
@@ -93,12 +93,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
 ## Validation
 
 Sharing changes also run `python3 tests/sharing.py`, which has the admin's owned worker and two
-people added by `muxscope instance add` (`tests/people.py`) with an owned machine: shares, roles, the sender
+people added by `vendetta instance add` (`tests/people.py`) with an owned machine: shares, roles, the sender
 line, revocation, a link's raw caller, and the sharer's worker going away.
 Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
 owned worker against a scripted sharer on its link socket: the received project's row, a
 viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
-Instance changes also run `python3 tests/instances.py`, which drives every `muxscope instance`
+Instance changes also run `python3 tests/instances.py`, which drives every `vendetta instance`
 command with people's real workers under the test's account, against a stand-in `systemctl`
 (`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's), failing at
 several steps and rerunning, and the settings the admin's GitHub plugin gives people; never
@@ -108,7 +108,7 @@ People's machines also run `python3 tests/machines.py --runtime podman --people`
 neither acting on the other's container, nothing inside reaching another's or any link or
 control socket, Claude counted against its own target, and removal, one kept.
 Machine changes also run `python3 tests/machines.py`, which has an owned worker on an owned tmux
-server link an owned machine (`muxscope-test-*` container, volumes, and image) whose Claude talks
+server link an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude talks
 to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
 screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
 Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
@@ -120,7 +120,7 @@ scripted provider plugin: a declaration of a git host alone, its connections and
 contributions, a call with typed context reaching it, a timeout never resent, one call per node at a
 time, the CLI driving a secret flow from stdin and listing a source, and the plugin's end taking its UI. GitHub provider changes also run `python3 tests/github.py`, which has an owned
 worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
-connect by device code through `muxscope providers`, clone and push github.com through the person's own
+connect by device code through `vendetta providers`, clone and push github.com through the person's own
 token, repositories with a search, a refused token, disconnect, and no token in any log;
 `tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
 person's providers' state.

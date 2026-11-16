@@ -2,10 +2,10 @@
 //! `[master]` every client reads (`config.example.toml` shows every key).
 
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Provider;
-pub use muxscope_ui_common::icons::Icons;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use vendetta_protocol::Provider;
+pub use vendetta_ui_common::icons::Icons;
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -30,7 +30,7 @@ pub struct Config {
     pub icons: Icons,
     /// The shared `[master]`.
     #[serde(skip)]
-    pub master: muxscope_protocol::Master,
+    pub master: vendetta_protocol::Master,
 }
 
 impl Default for Config {
@@ -51,7 +51,7 @@ impl Default for Config {
             history: History::default(),
             compact: Compact::default(),
             icons: Icons::Auto,
-            master: muxscope_protocol::Master::default(),
+            master: vendetta_protocol::Master::default(),
         }
     }
 }
@@ -64,7 +64,7 @@ struct File {
     #[serde(default = "auto")]
     icons: Icons,
     #[serde(default)]
-    master: muxscope_protocol::Master,
+    master: vendetta_protocol::Master,
 }
 
 fn auto() -> Icons {
@@ -74,7 +74,7 @@ fn auto() -> Icons {
 impl Config {
     /// The config at `explicit`, else the default file, else the defaults.
     pub fn load(explicit: Option<PathBuf>) -> Result<Self> {
-        let (path, named) = muxscope_protocol::config_path(explicit);
+        let (path, named) = vendetta_protocol::config_path(explicit);
         if !named && !path.exists() {
             return Ok(Self::default());
         }
@@ -223,12 +223,12 @@ impl Default for Preview {
 pub struct History {
     pub enabled: bool,
     pub max_entries: usize,
-    pub events: Vec<muxscope_protocol::history::Activity>,
+    pub events: Vec<vendetta_protocol::history::Activity>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        use muxscope_protocol::history::Activity::*;
+        use vendetta_protocol::history::Activity::*;
         Self {
             enabled: true,
             max_entries: 200,

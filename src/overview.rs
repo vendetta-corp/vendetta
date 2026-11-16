@@ -90,7 +90,7 @@ pub(crate) fn build(
                 .or(entry["tab"].as_str())
                 .unwrap_or_default();
             let title = if entry["provider"] == "claude" {
-                muxscope_protocol::claude_title(title)
+                vendetta_protocol::claude_title(title)
             } else {
                 title.to_owned()
             };

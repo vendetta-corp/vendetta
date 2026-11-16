@@ -6,16 +6,16 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
-use muxscope_protocol::{Client, Event, Heartbeat, Topic};
-use muxscope_ui_common::{
-    icons::{Icon, IconSet},
-    plugin::control_socket,
-};
 use serde_json::{Value, json};
 use std::{
     sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
+};
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::{
+    icons::{Icon, IconSet},
+    plugin::control_socket,
 };
 
 pub const TITLE: &str = "To-do";
@@ -46,8 +46,8 @@ pub fn feed() -> Result<Receiver<Result<Snapshot, String>>> {
                     let snapshot = client
                         .call_timeout(
                             "service_call",
-                            json!({"service": muxscope_protocol::tasks::SERVICE,
-                                "method": muxscope_protocol::tasks::PROJECTION}),
+                            json!({"service": vendetta_protocol::tasks::SERVICE,
+                                "method": vendetta_protocol::tasks::PROJECTION}),
                             HUB,
                         )
                         .map_err(|error| format!("{error:#}"));
@@ -143,7 +143,7 @@ pub fn section(snapshot: &Snapshot, max: usize, now: DateTime<Utc>, icons: &Icon
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_ui_common::icons::Icons;
+    use vendetta_ui_common::icons::Icons;
 
     #[test]
     fn tasks_become_rows_and_errors_replace_them() {

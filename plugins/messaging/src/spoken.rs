@@ -14,7 +14,7 @@ use std::{
 };
 
 use anyhow::Result;
-use muxscope_transcription::{Audio, Transcriber};
+use vendetta_transcription::{Audio, Transcriber};
 
 /// How far past `[plugins.messaging.voice] max_seconds` a marked send's
 /// measured voice may run before it is refused: recorders stop a little late.
@@ -111,7 +111,7 @@ pub(crate) struct Job {
     subject: &'static str,
     labels: Vec<String>,
     transcripts: Vec<Option<Said>>,
-    receiver: Receiver<(usize, Result<muxscope_transcription::Transcript>)>,
+    receiver: Receiver<(usize, Result<vendetta_transcription::Transcript>)>,
     cancel: Arc<AtomicBool>,
     deadline: Instant,
 }

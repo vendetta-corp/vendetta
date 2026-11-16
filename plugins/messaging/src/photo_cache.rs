@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use muxscope_media::Image;
+use vendetta_media::Image;
 
 const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 /// Photos and documents, and an owner's videos beside them (1 GiB).
@@ -48,7 +48,7 @@ impl Cache {
         };
         let mut cache = Self {
             path,
-            owner: muxscope_protocol::process::uid(),
+            owner: vendetta_protocol::process::uid(),
         };
         cache.cleanup()?;
         Ok(cache)
@@ -89,7 +89,7 @@ impl Cache {
             .context("The file is no longer kept")?
             .len();
         ensure!(
-            size <= muxscope_media::video::MAX_VIDEO_BYTES,
+            size <= vendetta_media::video::MAX_VIDEO_BYTES,
             "File exceeds size limit"
         );
         let (prefix, extension) = if video {
@@ -217,7 +217,7 @@ impl Cache {
             Err(error) => return Err(error).context("Cannot safely open photo cache directory"),
         };
         let directory = Directory {
-            anchored: muxscope_protocol::process::anchored(&file)
+            anchored: vendetta_protocol::process::anchored(&file)
                 .context("Cannot anchor photo cache directory")?,
             file,
         };

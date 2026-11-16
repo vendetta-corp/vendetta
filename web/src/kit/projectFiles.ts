@@ -1,4 +1,4 @@
-// A project's muxscope.toml: whether its folder is trusted, the agents it
+// A project's vendetta.toml: whether its folder is trusted, the agents it
 // declares with their states, and what a trusted file added since, waiting for
 // the owner's approval (docs/project-file.md).
 import { MAX_TEAM_DEPTH } from "./chatState";

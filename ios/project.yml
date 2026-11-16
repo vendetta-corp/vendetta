@@ -1,4 +1,4 @@
-name: Muxscope
+name: Vendetta
 options:
   bundleIdPrefix: dev.gngeorgiev
   deploymentTarget:
@@ -13,28 +13,28 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 packages:
-  MuxscopeKit:
-    path: Packages/MuxscopeKit
+  VendettaKit:
+    path: Packages/VendettaKit
 targets:
-  Muxscope:
+  Vendetta:
     type: application
     platform: iOS
     sources:
       - App/Sources
       - App/Resources
     dependencies:
-      - package: MuxscopeKit
-        product: MuxscopeKit
-      - package: MuxscopeKit
+      - package: VendettaKit
+        product: VendettaKit
+      - package: VendettaKit
         product: ShareQueue
-      - package: MuxscopeKit
+      - package: VendettaKit
         product: LiveActivity
-      - target: MuxscopeShare
-      - target: MuxscopeWidgets
+      - target: VendettaShare
+      - target: VendettaWidgets
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Muxscope
+        CFBundleDisplayName: Vendetta
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
@@ -56,7 +56,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.gngeorgiev.muxscope.pair
             CFBundleURLSchemes:
-              - muxscope
+              - vendetta
         CFBundleDocumentTypes:
           - CFBundleTypeName: Video, photo, or PDF to send to an agent
             LSHandlerRank: Alternate
@@ -72,7 +72,7 @@ targets:
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
     entitlements:
-      path: App/Muxscope.entitlements
+      path: App/Vendetta.entitlements
       properties:
         aps-environment: development
         com.apple.security.application-groups:
@@ -85,20 +85,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
-  # Muxscope in the share sheet. Its App Group is `group.` and the app's bundle ID;
+  # Vendetta in the share sheet. Its App Group is `group.` and the app's bundle ID;
   # scripts/sign-ipa.sh signs it with its own profile.
-  MuxscopeShare:
+  VendettaShare:
     type: app-extension
     platform: iOS
     sources:
       - Share
     dependencies:
-      - package: MuxscopeKit
+      - package: VendettaKit
         product: ShareQueue
     info:
       path: Share/Info.plist
       properties:
-        CFBundleDisplayName: Muxscope
+        CFBundleDisplayName: Vendetta
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -112,7 +112,7 @@ targets:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
     entitlements:
-      path: Share/MuxscopeShare.entitlements
+      path: Share/VendettaShare.entitlements
       properties:
         com.apple.security.application-groups:
           - group.dev.gngeorgiev.muxscope
@@ -124,18 +124,18 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
   # The Live Activities: agent status and agents' own. No entitlements; the app's
   # push serves its pushes. scripts/sign-ipa.sh signs it with its own profile.
-  MuxscopeWidgets:
+  VendettaWidgets:
     type: app-extension
     platform: iOS
     sources:
       - Widgets
     dependencies:
-      - package: MuxscopeKit
+      - package: VendettaKit
         product: LiveActivity
     info:
       path: Widgets/Info.plist
       properties:
-        CFBundleDisplayName: Muxscope
+        CFBundleDisplayName: Vendetta
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -146,39 +146,39 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
-  MuxscopeTests:
+  VendettaTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - App/Tests
     dependencies:
-      - target: Muxscope
+      - target: Vendetta
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.tests
         GENERATE_INFOPLIST_FILE: YES
-  MuxscopeUITests:
+  VendettaUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
       - App/UITests
     dependencies:
-      - target: Muxscope
+      - target: Vendetta
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: Muxscope
+        TEST_TARGET_NAME: Vendetta
 schemes:
-  Muxscope:
+  Vendetta:
     build:
       targets:
-        Muxscope: all
+        Vendetta: all
     test:
       config: Debug
       gatherCoverageData: false
       targets:
-        - MuxscopeTests
-        - MuxscopeUITests
+        - VendettaTests
+        - VendettaUITests
     archive:
       config: Release

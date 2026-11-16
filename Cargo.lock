@@ -2017,545 +2017,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "muxscope"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "chrono-tz",
- "clap",
- "libc",
- "muxscope-host",
- "muxscope-kit",
- "muxscope-media",
- "muxscope-protocol",
- "muxscope-schedule",
- "muxscope-tmux",
- "muxscope-ui-common",
- "png",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "vt100",
-]
-
-[[package]]
-name = "muxscope-app-wire"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "typeshare",
- "typeshare-core",
-]
-
-[[package]]
-name = "muxscope-claude-proxy"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "muxscope-credentials",
- "muxscope-git-proxy",
- "muxscope-protocol",
- "muxscope-ui-common",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-credentials"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-dashboard"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-app-wire",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "muxscope-dictation"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "cpal",
- "libc",
- "muxscope-protocol",
- "muxscope-transcription",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-dictation-hyprland"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-dictation",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-dictation-plugin"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "muxscope-dictation",
- "muxscope-protocol",
- "muxscope-transcription",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-diff"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-git-proxy"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "httparse",
- "libc",
- "muxscope-credentials",
- "muxscope-protocol",
- "rustls",
- "serde",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "webpki-roots",
-]
-
-[[package]]
-name = "muxscope-github"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "libc",
- "muxscope-git-proxy",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "ureq",
-]
-
-[[package]]
-name = "muxscope-host"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "muxscope-protocol",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-host-kitty"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-host",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-host-tmux"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-host",
- "muxscope-protocol",
- "muxscope-tmux",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-http"
-version = "0.1.0"
-dependencies = [
- "ureq",
-]
-
-[[package]]
-name = "muxscope-hud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "clap",
- "gtk4",
- "libc",
- "muxscope-hyprland-ui",
- "muxscope-protocol",
- "muxscope-ui-common",
- "pulldown-cmark",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-hud-kitty"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "crossterm",
- "muxscope-protocol",
- "muxscope-ui-common",
- "ratatui",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-hyprland-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gtk4",
- "gtk4-layer-shell",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-kit"
-version = "0.1.0"
-dependencies = [
- "muxscope-app-wire",
- "serde",
- "serde_json",
- "sha2",
- "uniffi",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "muxscope-media"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "image-webp",
- "imagesize",
- "libc",
- "muxscope-protocol",
- "percent-encoding",
- "png",
- "pulldown-cmark",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-messaging"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "chrono-tz",
- "clap",
- "flate2",
- "image-webp",
- "imagesize",
- "libc",
- "muxscope-app-wire",
- "muxscope-credentials",
- "muxscope-http",
- "muxscope-kit",
- "muxscope-media",
- "muxscope-protocol",
- "muxscope-transcription",
- "parking_lot",
- "png",
- "pulldown-cmark",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "tungstenite",
- "ureq",
-]
-
-[[package]]
-name = "muxscope-ntfy"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-credentials",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
- "ureq",
-]
-
-[[package]]
-name = "muxscope-personal-hub"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "libc",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-protocol"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "muxscope-kit",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-schedule"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "muxscope-protocol",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "muxscope-shortcuts"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-host",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-speech"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "clap",
- "muxscope-credentials",
- "muxscope-protocol",
- "muxscope-transcription",
- "muxscope-ui-common",
- "muxscope-voice",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-tailscale"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "muxscope-protocol",
- "muxscope-ui-common",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "muxscope-tmux"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "muxscope-host",
- "muxscope-protocol",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "muxscope-transcription"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "libc",
- "muxscope-credentials",
- "muxscope-http",
- "muxscope-protocol",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "ureq",
-]
-
-[[package]]
-name = "muxscope-tui"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "chrono-tz",
- "clap",
- "crossterm",
- "flate2",
- "futures-core",
- "muxscope-app-wire",
- "muxscope-host",
- "muxscope-kit",
- "muxscope-protocol",
- "muxscope-schedule",
- "muxscope-tmux",
- "muxscope-ui-common",
- "ratatui",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "tui-term",
-]
-
-[[package]]
-name = "muxscope-ui-common"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "libc",
- "muxscope-host",
- "muxscope-kit",
- "muxscope-protocol",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "unicode-width",
-]
-
-[[package]]
-name = "muxscope-voice"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "muxscope-credentials",
- "muxscope-protocol",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
-]
-
-[[package]]
-name = "muxscope-webhooks"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "httparse",
- "muxscope-credentials",
- "muxscope-protocol",
- "muxscope-ui-common",
- "ring",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4358,6 +3819,545 @@ dependencies = [
  "getrandom 0.4.3",
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "vendetta"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "libc",
+ "png",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-host",
+ "vendetta-kit",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-schedule",
+ "vendetta-tmux",
+ "vendetta-ui-common",
+ "vt100",
+]
+
+[[package]]
+name = "vendetta-app-wire"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "typeshare",
+ "typeshare-core",
+]
+
+[[package]]
+name = "vendetta-claude-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-credentials",
+ "vendetta-git-proxy",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-credentials"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "vendetta-dashboard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "vendetta-app-wire",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-dictation"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "cpal",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+ "vendetta-transcription",
+]
+
+[[package]]
+name = "vendetta-dictation-hyprland"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-dictation",
+]
+
+[[package]]
+name = "vendetta-dictation-plugin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-dictation",
+ "vendetta-protocol",
+ "vendetta-transcription",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-diff"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-git-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "httparse",
+ "libc",
+ "rustls",
+ "serde",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-credentials",
+ "vendetta-protocol",
+ "webpki-roots",
+]
+
+[[package]]
+name = "vendetta-github"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "ureq",
+ "vendetta-git-proxy",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-host"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-host-kitty"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-host",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-host-tmux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-host",
+ "vendetta-protocol",
+ "vendetta-tmux",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-http"
+version = "0.1.0"
+dependencies = [
+ "ureq",
+]
+
+[[package]]
+name = "vendetta-hud"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "gtk4",
+ "libc",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-hyprland-ui",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-hud-kitty"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "crossterm",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-hyprland-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gtk4",
+ "gtk4-layer-shell",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-kit"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "uniffi",
+ "vendetta-app-wire",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "vendetta-media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "image-webp",
+ "imagesize",
+ "libc",
+ "percent-encoding",
+ "png",
+ "pulldown-cmark",
+ "tempfile",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-messaging"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "flate2",
+ "image-webp",
+ "imagesize",
+ "libc",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "ureq",
+ "vendetta-app-wire",
+ "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-kit",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-transcription",
+]
+
+[[package]]
+name = "vendetta-ntfy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "ureq",
+ "vendetta-credentials",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-personal-hub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-protocol"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vendetta-kit",
+]
+
+[[package]]
+name = "vendetta-schedule"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-shortcuts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-host",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-speech"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-credentials",
+ "vendetta-protocol",
+ "vendetta-transcription",
+ "vendetta-ui-common",
+ "vendetta-voice",
+]
+
+[[package]]
+name = "vendetta-tailscale"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-tmux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-host",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-transcription"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "ureq",
+ "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-tui"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "crossterm",
+ "flate2",
+ "futures-core",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tui-term",
+ "vendetta-app-wire",
+ "vendetta-host",
+ "vendetta-kit",
+ "vendetta-protocol",
+ "vendetta-schedule",
+ "vendetta-tmux",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-ui-common"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-width",
+ "vendetta-host",
+ "vendetta-kit",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-voice"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "vendetta-credentials",
+ "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-webhooks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "httparse",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-credentials",
+ "vendetta-protocol",
+ "vendetta-ui-common",
 ]
 
 [[package]]

@@ -136,7 +136,7 @@ def first_line(entry):
 
 
 def slot():
-    return os.environ.get('MUXSCOPE_SLOT') or str(ROOT / 'tests' / 'slot')
+    return os.environ.get('VENDETTA_SLOT') or str(ROOT / 'tests' / 'slot')
 
 
 def run(command, integration):

@@ -38,7 +38,7 @@ def user_texts(request):
 
 
 def conversation_key(provider, session):
-    return f'muxscope:conversation:v1/{len(provider)}:{provider}/{len(session)}:{session}'
+    return f'vendetta:conversation:v1/{len(provider)}:{provider}/{len(session)}:{session}'
 
 
 def reuse_schedule(schedule, call, agents, ready, received, transcript, assert_native_arguments,
@@ -183,7 +183,7 @@ def main():
                 with lock:
                     errors.append(repr(error))
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-cron-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-cron-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (directory / name).mkdir()
@@ -192,7 +192,7 @@ def main():
         thread.start()
         (directory / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
-        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'vendetta-smoke': {
             'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned cron fixture', 'reasoning': False, 'input': ['text'],
@@ -209,7 +209,7 @@ def main():
                    TERM='xterm-256color', PATH=str(directory / 'bin') + os.pathsep + env['PATH'])
         # Keep this scheduling fixture's explicit native write policy; the
         # default YOLO permission behavior is exercised by the permission smoke.
-        config = directory / 'muxscope.toml'
+        config = directory / 'vendetta.toml'
         config.write_text('[harnesses.omp]\nargs = []\n')
         # Native dispatch invokes `omp`; pin every owned launch to the same local
         # model, extension and session directory while preserving resume arguments.
@@ -218,7 +218,7 @@ def main():
                  '--tools', 'read', '--thinking', 'off', '--approval-mode', 'write',
                  '--system-prompt', 'Owned loopback cron fixture.',
                  '-e', str(ROOT / 'integrations/omp.ts'),
-                 '--provider', 'muxscope-smoke', '--model', 'fixture']
+                 '--provider', 'vendetta-smoke', '--model', 'fixture']
         wrapper = directory / 'bin/omp'
         launch_log = directory / 'launches.jsonl'
         wrapper.write_text(
@@ -302,10 +302,10 @@ def main():
             assert attached == '0', (name, attached)
             assert agent['project'] == project, agent
             owner = subprocess.check_output(transport + [
-                'show-options', '-wqv', '-t', agent['pane'], '@muxscope_agents'],
+                'show-options', '-wqv', '-t', agent['pane'], '@vendetta_agents'],
                 env=env, text=True).strip()
             metadata = json.loads(subprocess.check_output(transport + [
-                'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
+                'show-options', '-pqv', '-t', agent['pane'], '@vendetta_launch'],
                 env=env, text=True))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             assert metadata['project'] == project, metadata

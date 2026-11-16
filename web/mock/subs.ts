@@ -1,12 +1,12 @@
 // A subtitled video for the mock: its narration and on-screen text tracks,
-// kept as Muxscope keeps them (normalized WebVTT) and streamed through
+// kept as Vendetta keeps them (normalized WebVTT) and streamed through
 // `media`, and the tracks the /marks route's suggestions name.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { keptMedia as kept } from "./media";
 
 
-/** A track as Muxscope keeps it: `WEBVTT`, then per cue its number, times, and escaped text. */
+/** A track as Vendetta keeps it: `WEBVTT`, then per cue its number, times, and escaped text. */
 function normalized(cues: [number, number, string][]): string {
   const time = (ms: number) => {
     const [h, m, s] = [Math.floor(ms / 3_600_000), Math.floor(ms / 60_000) % 60, Math.floor(ms / 1000) % 60];

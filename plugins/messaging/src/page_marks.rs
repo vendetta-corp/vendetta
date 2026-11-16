@@ -1,19 +1,19 @@
 //! The owner's marks on lines of plugin pages, as the apps send them: the
-//! kit checks and words them ([`muxscope_kit::page_marks`]); here, a
+//! kit checks and words them ([`vendetta_kit::page_marks`]); here, a
 //! message's content key over its block and the marks a `send` carries.
 use anyhow::{Context, Result, bail};
-use muxscope_kit::ui::Page;
 use serde_json::Value;
+use vendetta_kit::ui::Page;
 
 use crate::app_wire::PageMark;
-pub(crate) use muxscope_kit::page_marks::{MAX_MARKS, Resolved, parse, prompt};
+pub(crate) use vendetta_kit::page_marks::{MAX_MARKS, Resolved, parse, prompt};
 
 /// Checks each mark against its page, read by `read`, and words the block.
 pub(crate) fn resolve(
     marks: &[PageMark],
     mut read: impl FnMut(&str, &str) -> Result<Page>,
 ) -> Result<Resolved> {
-    muxscope_kit::page_marks::resolve(marks, |plugin, page| {
+    vendetta_kit::page_marks::resolve(marks, |plugin, page| {
         read(plugin, page).map_err(|error| format!("{error:#}"))
     })
     .map_err(anyhow::Error::msg)

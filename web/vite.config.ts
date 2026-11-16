@@ -13,7 +13,7 @@ function commit(): string {
 
 // The dev server proxies the app endpoint, so the page talks to it on its own origin
 // exactly as it does when the messaging plugin serves the built files.
-const backend = process.env.MUXSCOPE_APP ?? "ws://127.0.0.1:8797";
+const backend = process.env.VENDETTA_APP ?? "ws://127.0.0.1:8797";
 
 // Every browser that runs the client reads WOFF2; the WOFF fallbacks would only be files never fetched.
 const woff2Only = {

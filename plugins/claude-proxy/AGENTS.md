@@ -4,13 +4,13 @@ Rules for `plugins/claude-proxy` (the admin's Claude and git logins), `src/claud
 
 ## Files
 
-- `plugins/claude-proxy`: the `muxscope-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `crates/git-proxy` (`git.rs`, its sockets in `listen.rs`, the HTTP relay both proxies use in `http.rs`; the GitHub plugin serves each person's login with it too) is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `crates/git-proxy` (`git.rs`, its sockets in `listen.rs`, the HTTP relay both proxies use in `http.rs`; the GitHub plugin serves each person's login with it too) is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
   picker (`share_picker`), and each target's picks; `plugins/claude-proxy/src/people.rs` draws each
   person's picker as a `people` page (`share-NAME`) and refuses callers who aren't the owner;
   `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
-  plugin (`deliver.rs`), and runs shared servers as the admin for `muxscope mcp-bridge` (`bridge.rs`,
+  plugin (`deliver.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
   and `src/mcp_bridge.rs` on the target's side). `src/shared_reload.rs` is a person's (or machine's) side:
   plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
 
@@ -18,7 +18,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude and git logins), `src/claud
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- The admin's Claude login never leaves `muxscope-claude-proxy`: it reads only the access
+- The admin's Claude login never leaves `vendetta-claude-proxy`: it reads only the access
   token and expiry from Claude's credentials file, keeps it in memory, never writes the
   file, logs a header value or body, or sends the token anywhere but the API. Each target
   has its own socket in a private folder mounted into that machine alone, accepting only
@@ -27,7 +27,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
-- The admin's git login never leaves `muxscope-claude-proxy` either: its token comes from the
+- The admin's git login never leaves `vendetta-claude-proxy` either: its token comes from the
   configured `TokenSource` (run as the admin, with the host's `env` and the session bus), is held
   in memory only, and goes only to `https://HOST` for a configured host. A target reaches it only
   through its own `git.sock`, which forwards only git's smart-HTTP clone, fetch, and
@@ -38,7 +38,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   capabilities by default: none is shared until the admin picks it for that person, for
   everyone, or for the admin's own container projects. A shared MCP server runs as the
   admin, on the admin's side, reached only through the target's socket;
-  its command, arguments, environment, URL, and headers never leave `muxscope-claude-proxy`.
+  its command, arguments, environment, URL, and headers never leave `vendetta-claude-proxy`.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins in each machine of theirs (the admin's container
   projects' too); the host's Claude folders are the admin's, never a person's own. The admin's changes reach people with no
@@ -46,7 +46,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   reconnect and `list_changed`. Claude lists new skills to the model only with a typed prompt,
   so the Mod tells a running session the shared skills that came or went at a reload once,
   as a row the model reads (`$.session.append`), never the owner's input, before its next
-  Muxscope prompt, unless Claude listed them first. An item the admin deleted is unpicked everywhere once gone a
+  Vendetta prompt, unless Claude listed them first. An item the admin deleted is unpicked everywhere once gone a
   minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
   admin's reload request: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
@@ -78,5 +78,5 @@ the admin with nothing of theirs on the person's side, the admin's changes with 
 names winning, everyone's picks, a deleted item unpicked, and unsharing; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
-once to restart, a new or unshared skill told once before a Muxscope prompt, and leave another's alone.
+once to restart, a new or unshared skill told once before a Vendetta prompt, and leave another's alone.
 `tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.

@@ -3,7 +3,7 @@
 //! "Plugin schedules"). Only an input record carrying it counts, never an
 //! agent's echo of it.
 
-const PREFIX: &str = "[muxscope-schedule ";
+const PREFIX: &str = "[vendetta-schedule ";
 
 /// Whether a schedule id can be carried: 1–256 bytes of ASCII letters,
 /// digits, and `-_:.`.
@@ -41,20 +41,20 @@ mod tests {
         let marked = mark("personal-hub-ab12", "Remind the owner");
         assert_eq!(
             marked,
-            "[muxscope-schedule personal-hub-ab12]\nRemind the owner"
+            "[vendetta-schedule personal-hub-ab12]\nRemind the owner"
         );
         assert_eq!(
             parse(&marked),
             Some(("personal-hub-ab12", "Remind the owner"))
         );
-        assert_eq!(parse("[muxscope-schedule x]"), Some(("x", "")));
+        assert_eq!(parse("[vendetta-schedule x]"), Some(("x", "")));
         assert_eq!(mark("has space", "p"), "p");
         assert_eq!(mark("", "p"), "p");
         for text in [
-            "Quoted [muxscope-schedule x]\n",
-            "[muxscope-schedule ]\n",
-            "[muxscope-schedule a b]\n",
-            "[muxscope-schedule x] trailing",
+            "Quoted [vendetta-schedule x]\n",
+            "[vendetta-schedule ]\n",
+            "[vendetta-schedule a b]\n",
+            "[vendetta-schedule x] trailing",
         ] {
             assert_eq!(parse(text), None, "{text}");
         }

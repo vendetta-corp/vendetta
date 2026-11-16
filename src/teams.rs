@@ -307,7 +307,7 @@ impl Teams {
 }
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 /// When the saved teams last changed, as far as the file tells.
@@ -349,8 +349,8 @@ pub fn update<T>(change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
 }
 
 fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, LOCK, true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, LOCK, true)?;
     lock.lock()?;
     let before = read(dir)?;
     let mut teams = before.clone();
@@ -362,7 +362,7 @@ fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Teams) -> Result<T>) -> Res
 }
 
 fn read(dir: &Path) -> Result<Teams> {
-    let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
+    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -384,7 +384,7 @@ fn read(dir: &Path) -> Result<Teams> {
 
 fn write(dir: &Path, teams: &Teams) -> Result<()> {
     let raw = serde_json::to_vec(teams)?;
-    let temporary = dir.join(format!("{}.teams.tmp", muxscope_protocol::process::uuid()?));
+    let temporary = dir.join(format!("{}.teams.tmp", vendetta_protocol::process::uuid()?));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -405,12 +405,12 @@ fn write(dir: &Path, teams: &Teams) -> Result<()> {
 }
 
 /// The manager's standing instructions: the owner's
-/// `~/.config/muxscope/manager-prompt.md`, or the one Muxscope ships.
+/// `~/.config/vendetta/manager-prompt.md`, or the one Vendetta ships.
 pub fn instructions() -> String {
     let owner = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|dir| dir.join("muxscope/manager-prompt.md"))
+        .map(|dir| dir.join("vendetta/manager-prompt.md"))
         .and_then(|path| fs::read_to_string(path).ok())
         .filter(|text| !text.trim().is_empty());
     owner.unwrap_or_else(|| include_str!("../integrations/manager-prompt.md").to_owned())
@@ -451,11 +451,11 @@ fn listing(members: &[Listed]) -> String {
 
 /// What a manager's brief says of its muted members, whatever its instructions.
 const RELAY: &str = "\n\nAgents you create join your team muted: they never alert the owner. \
-Their finished turns, questions, approvals, errors, and exits reach you as \"Muxscope team \
+Their finished turns, questions, approvals, errors, and exits reach you as \"Vendetta team \
 update\" prompts.";
 
 /// What a top manager's brief says of its replies.
-const OWNER: &str = " Your reply to one alerts nobody unless you run `muxscope agent notify` in \
+const OWNER: &str = " Your reply to one alerts nobody unless you run `vendetta agent notify` in \
 that turn: do so when the owner must know, grouping several members' news into one reply led \
 by what needs them, with each agent's and reply's link. Replies to the owner's prompts always \
 reach them.";
@@ -493,9 +493,9 @@ fn reporting(above: &[Listed], muted: bool) -> String {
     text.push_str(&if muted {
         format!(
             " You are muted: your finished turns, questions, approvals, errors, and exit reach \
-{it} as \"Muxscope team update\" prompts, never the owner, and so do your replies to their \
+{it} as \"Vendetta team update\" prompts, never the owner, and so do your replies to their \
 prompts and the owner's. A turn a team update of yours starts reaches them only when you run \
-`muxscope agent notify` in that turn: do so when your managers must know, grouping your \
+`vendetta agent notify` in that turn: do so when your managers must know, grouping your \
 members' news into one reply led by what needs them."
         )
     } else {
@@ -563,7 +563,7 @@ pub fn brief(
 /// says whether other managers lead it too.
 pub fn joined(above: &Listed, muted: bool, others: bool) -> String {
     let mut text = format!(
-        "Muxscope team change: you joined {}'s team ({}). That manager leads you now{}, not the \
+        "Vendetta team change: you joined {}'s team ({}). That manager leads you now{}, not the \
 owner directly; you keep leading your own team.",
         shown_name(above),
         above.key,
@@ -575,9 +575,9 @@ owner directly; you keep leading your own team.",
     );
     text.push_str(if muted {
         " You are muted: your finished turns, questions, approvals, errors, and exit reach each \
-of your managers as their \"Muxscope team update\" prompts, never the owner, and so do your \
+of your managers as their \"Vendetta team update\" prompts, never the owner, and so do your \
 replies to their prompts and the owner's. A turn a team update of yours starts reaches them only \
-when you run `muxscope agent notify` in that turn."
+when you run `vendetta agent notify` in that turn."
     } else {
         " You are not muted, so your replies and alerts still reach the owner as well."
     });
@@ -590,14 +590,14 @@ when you run `muxscope agent notify` in that turn."
 pub fn left(former: &Listed, muted: bool, others: bool) -> String {
     if others {
         return format!(
-            "Muxscope team change: you left {}'s team ({}). Your other managers still lead you; \
+            "Vendetta team change: you left {}'s team ({}). Your other managers still lead you; \
 you keep leading your own team.",
             shown_name(former),
             former.key
         );
     }
     let mut text = format!(
-        "Muxscope team change: you left {}'s team ({}). You report to the owner again; you keep \
+        "Vendetta team change: you left {}'s team ({}). You report to the owner again; you keep \
 leading your own team.",
         shown_name(former),
         former.key
@@ -630,7 +630,7 @@ pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     if parts.is_empty() {
         bail!("Nothing changed in the team");
     }
-    parts.push("`muxscope agent team` lists your team.".into());
+    parts.push("`vendetta agent team` lists your team.".into());
     Ok(parts.join("\n\n"))
 }
 
@@ -843,7 +843,7 @@ mod tests {
         );
         assert!(text.contains("manager for the web project"));
         assert!(text.contains("- Fix the login (claude, idle in web, muted): conv-a"));
-        assert!(text.contains("join your team muted") && text.contains("Muxscope team update"));
+        assert!(text.contains("join your team muted") && text.contains("Vendetta team update"));
         assert!(text.ends_with("The owner's request:\nShip the release"));
         assert!(text.contains("Replies to the owner's prompts always reach them"));
         let empty = brief("web", &[], None, None);
@@ -860,7 +860,7 @@ mod tests {
             sub.contains("member of Release lead's team (conv-lead): that manager leads you"),
             "{sub}"
         );
-        assert!(sub.contains("reach it as \"Muxscope team update\" prompts, never the owner"));
+        assert!(sub.contains("reach it as \"Vendetta team update\" prompts, never the owner"));
         assert!(!sub.contains("Replies to the owner's prompts always reach them"));
         assert!(sub.ends_with("Your manager's request:\nFix the API"));
         assert!(

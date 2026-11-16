@@ -1,12 +1,12 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import Network
 import Observation
 import SwiftUI
 import UIKit
 import UserNotifications
 
-/// Where navigation can go. A nil topic is the root Muxscope chat.
+/// Where navigation can go. A nil topic is the root Vendetta chat.
 enum Route: Hashable {
     case topic(String?)
     /// One project with all of its agents.
@@ -77,7 +77,7 @@ enum Route: Hashable {
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
             guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
             self = .providerItems(plugin: rest[0], page: rest[1], node: rest[2])
-        // `p/…` as the app keeps it, `page/…` as chats link it (`muxscope://page/PLUGIN/PAGE`).
+        // `p/…` as the app keeps it, `page/…` as chats link it (`vendetta://page/PLUGIN/PAGE`).
         case "p" where parts.count == 2, "page" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
             guard rest.count == 2, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
@@ -86,9 +86,9 @@ enum Route: Hashable {
         }
     }
 
-    /// `muxscope://topic/<id>`, `muxscope://root`, and the other routes as links.
+    /// `vendetta://topic/<id>`, `vendetta://root`, and the other routes as links.
     init?(url: URL) {
-        guard url.scheme == "muxscope", let host = url.host() else { return nil }
+        guard url.scheme == "vendetta", let host = url.host() else { return nil }
         self.init(path: ([host] + url.pathComponents.filter { $0 != "/" }).joined(separator: "/"))
     }
 }
@@ -116,7 +116,7 @@ final class ChatFeed {
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
-    var title: String { topic?.title ?? "Muxscope" }
+    var title: String { topic?.title ?? "Vendetta" }
     /// The call in flight, as `Topic.currentTool` has it.
     var currentTool: (call: ToolCall, others: Int)? {
         guard var topic else { return nil }
@@ -215,7 +215,7 @@ struct OutgoingAttachment: Equatable {
 @MainActor
 @Observable
 final class AppModel {
-    /// Everything Muxscope sent, merged into local history. A view that reads
+    /// Everything Vendetta sent, merged into local history. A view that reads
     /// it redraws on every change to any chat; lists and chats read
     /// `listing` and `feed(_:)` instead, which change only with what they show.
     var state: ChatState {
@@ -228,7 +228,7 @@ final class AppModel {
     /// What the chat lists show, set only when it changes: not as an agent's
     /// reply streams or its tool calls change.
     private(set) var listing = Listing()
-    /// The first full state has arrived from Muxscope, now or on an earlier launch.
+    /// The first full state has arrived from Vendetta, now or on an earlier launch.
     private(set) var synced = false
     /// Each chat's part of the state, by chat key.
     @ObservationIgnored private var feeds: [String: ChatFeed] = [:]
@@ -279,13 +279,13 @@ final class AppModel {
         return false
     }
     var toast: Toast?
-    /// Files shared to Muxscope from another app, waiting for a new chat to take them.
+    /// Files shared to Vendetta from another app, waiting for a new chat to take them.
     var shared: [OutgoingAttachment]?
     /// The caption and project a share for a new chat came with, for the new chat screen.
     var sharedCaption: String?
     var sharedProject: String?
 
-    /// A file another app shared or opened in Muxscope: a new chat opens with
+    /// A file another app shared or opened in Vendetta: a new chat opens with
     /// it attached, or the reason it can't be attached shows.
     func receiveShared(_ url: URL) {
         preparing += 1
@@ -324,7 +324,7 @@ final class AppModel {
     /// What this device narrowed each page to, search included.
     var uiFilters: [String: UiFilter] = [:]
     /// The owner's marks drafted on each page and the words to send them with,
-    /// by `plugin/page`, kept on this device until Muxscope takes them.
+    /// by `plugin/page`, kept on this device until Vendetta takes them.
     var uiMarks: [String: PageMarkDrafts] = [:]
     /// Pages whose marks are on their way, by `plugin/page`.
     @ObservationIgnored var uiMarksSending: Set<String> = []
@@ -332,7 +332,7 @@ final class AppModel {
     var newAgentAsk: NewAgentAsk?
     /// When the home list last read its project colours.
     @ObservationIgnored var colorsRead: Date?
-    /// Every project's muxscope.toml, as the server last listed or pushed them.
+    /// Every project's vendetta.toml, as the server last listed or pushed them.
     var projectFiles = ProjectFiles()
     /// Project files and declared agents with a trust, approval, or start on its way.
     var projectBusy: Set<String> = []
@@ -426,7 +426,7 @@ final class AppModel {
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
-    /// How long a voice note may run, in seconds: Muxscope's limit as it last
+    /// How long a voice note may run, in seconds: Vendetta's limit as it last
     /// said it, recorded to and then sent as it is.
     var voiceLimit: Int { VoiceLimit.seconds(server: state.voiceMaxSeconds) }
     @ObservationIgnored private let factory: SocketFactory
@@ -460,7 +460,7 @@ final class AppModel {
     @ObservationIgnored var uploadWaiters: [String: (ask: Int, continuation: CheckedContinuation<WireUploadStatus?, Never>)] = [:]
     @ObservationIgnored var uploadAsks = 0
     /// Sends out, by client ID, each keeping the app running in the background
-    /// until Muxscope answers it, so leaving the app right after sending a
+    /// until Vendetta answers it, so leaving the app right after sending a
     /// voice note does not cut its upload short.
     @ObservationIgnored private var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
@@ -488,7 +488,7 @@ final class AppModel {
     @ObservationIgnored private var requests: [String: CheckedContinuation<RequestOutcome, Never>] = [:]
     /// Requests the server refused as busy, until `request` reads it.
     @ObservationIgnored private var busyRefused: Set<String> = []
-    /// Messages sent from pages, by client ID, waiting to hear whether Muxscope took them.
+    /// Messages sent from pages, by client ID, waiting to hear whether Vendetta took them.
     @ObservationIgnored private var sendWaiters: [String: CheckedContinuation<SendOutcome, Never>] = [:]
     /// Sends whose outcome someone will ask for, and outcomes that came before they did.
     @ObservationIgnored private var awaitedSends: Set<String> = []
@@ -526,7 +526,7 @@ final class AppModel {
         self.persistence = persistence
         self.blobs = blobs
         chat = persistence.load() ?? ChatState()
-        // A send the app ended before Muxscope answered is no longer on its way:
+        // A send the app ended before Vendetta answered is no longer on its way:
         // it waits as failed for the owner to send again or discard.
         chat.failUnconfirmed()
         keepVoiceNotesBounded()
@@ -630,7 +630,7 @@ final class AppModel {
         paths?.start { [weak self] path in self?.pathChanged(path) }
         // Sends the agent accepted while the app was away settle from the saved state.
         if !markSends.isEmpty { settleAcceptedMarks() }
-        if !MuxscopeApp.testing { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
+        if !VendettaApp.testing { liveActivities.begin { [weak self] in self?.sendLiveActivities() } }
         guard session == nil, let credentials = keychain.load() else { return }
         connect(url: credentials.server, credentials: .token(credentials.token))
     }
@@ -746,7 +746,7 @@ final class AppModel {
         link = state
         if state != .online {
             // Sends the old connection carried will hear nothing more: each
-            // waits as failed for the owner, cleared if Muxscope had it after all.
+            // waits as failed for the owner, cleared if Vendetta had it after all.
             // A link that changes and leaves nothing unconfirmed redraws no view.
             var unconfirmed: [String] = []
             change { state in
@@ -764,10 +764,10 @@ final class AppModel {
             failMedia()
             failUploads()
             for id in Array(requests.keys) {
-                settle(id, .uncertain("The connection dropped before Muxscope replied."))
+                settle(id, .uncertain("The connection dropped before Vendetta replied."))
             }
             for id in Array(sendWaiters.keys) {
-                settleSend(id, .uncertain("The connection dropped before Muxscope confirmed it. Check the chat before sending again."))
+                settleSend(id, .uncertain("The connection dropped before Vendetta confirmed it. Check the chat before sending again."))
             }
         }
         switch state {
@@ -809,7 +809,7 @@ final class AppModel {
             effects = applied.effects
             return applied.changes
         }
-        // A restarted Muxscope forgot every media URL it granted.
+        // A restarted Vendetta forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
         // The Overview's counts, for the home screen's bar.
@@ -826,7 +826,7 @@ final class AppModel {
             default: nil
             }
         }
-        if !clears.isEmpty, !MuxscopeApp.testing { DeliveredNotices.remove(clears) }
+        if !clears.isEmpty, !VendettaApp.testing { DeliveredNotices.remove(clears) }
         if let registered = events.last(where: { $0["type"] == "live_registered" }) {
             liveRegistration = (registered["start"].bool == true, registered["status"].bool != false)
         }
@@ -848,8 +848,8 @@ final class AppModel {
                 let sent = event["message"]["blobs"].array, !sent.isEmpty
             else { continue }
             // Our own uploads are cached under their server IDs without a
-            // download; the copies kept until Muxscope had them go. A voice
-            // note stays kept until Muxscope accepts it, so Send again finds it.
+            // download; the copies kept until Vendetta had them go. A voice
+            // note stays kept until Vendetta accepts it, so Send again finds it.
             let voice = event["message"]["kind"] == "voice"
             let uploads = localUploads.removeValue(forKey: client)
             for (index, blob) in sent.enumerated() {
@@ -870,7 +870,7 @@ final class AppModel {
             }
             if voice { keepVoiceNotesBounded() }
         }
-        // Voice notes Muxscope accepted or transcribed need not be kept.
+        // Voice notes Vendetta accepted or transcribed need not be kept.
         for id in KeptVoice.settled(by: events, in: state) { blobs.unkeep(id) }
         for effect in effects {
             switch effect {
@@ -1032,7 +1032,7 @@ final class AppModel {
 
     /// Sends a message the owner wrote, checking a silent link first, and
     /// fails it at once when it could not go: offline, it was not sent; a
-    /// failed write may have reached Muxscope. Never sent again on its own.
+    /// failed write may have reached Vendetta. Never sent again on its own.
     func sendOwned(_ frame: JSON, clientId: String) {
         let session = session
         Task { [weak self] in
@@ -1055,7 +1055,7 @@ final class AppModel {
         post(text: text, topic: topic, replyTo: replyTo, attachments: attachments, mentions: mentions)
     }
 
-    /// How a message sent from a page ended: Muxscope took it under its ID,
+    /// How a message sent from a page ended: Vendetta took it under its ID,
     /// refused it, or may have; nothing is ever resent.
     enum SendOutcome: Equatable {
         case accepted(String)
@@ -1065,8 +1065,8 @@ final class AppModel {
 
     static let sendTimeout: UInt64 = 30_000_000_000
 
-    /// Sends a message from an agent's page, as `muxscope.send` does, and
-    /// waits until Muxscope accepts or refuses it. `sending` hears its client
+    /// Sends a message from an agent's page, as `vendetta.send` does, and
+    /// waits until Vendetta accepts or refuses it. `sending` hears its client
     /// ID as soon as it shows in the chat.
     func send(
         text: String, topic: String?, page: PageRef, title: String, sending: (String) -> Void
@@ -1081,13 +1081,13 @@ final class AppModel {
             sending(clientId)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: Self.sendTimeout)
-                self?.settleSend(clientId, .uncertain("Muxscope did not confirm it in time. Check the chat before sending again."))
+                self?.settleSend(clientId, .uncertain("Vendetta did not confirm it in time. Check the chat before sending again."))
             }
         }
     }
 
     /// Sends the owner's marks on a plugin page to its chat, with their words;
-    /// `outcome(of:)` with the client ID it returns hears whether Muxscope took them.
+    /// `outcome(of:)` with the client ID it returns hears whether Vendetta took them.
     func postPageMarks(_ pageMarks: [WirePageMark], shown: [WirePageMarkShown], text: String, topic: String) -> String {
         let clientId = UUID().uuidString
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1103,7 +1103,7 @@ final class AppModel {
         scheduleSave()
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: Self.sendTimeout)
-            self?.settleSend(clientId, .uncertain("Muxscope did not confirm the marks in time. Check the chat before sending again."))
+            self?.settleSend(clientId, .uncertain("Vendetta did not confirm the marks in time. Check the chat before sending again."))
         }
         return clientId
     }
@@ -1146,7 +1146,7 @@ final class AppModel {
         for (index, attachment) in attachments.enumerated() {
             let id = "local-\(clientId)-\(index)"
             let size = attachment.size
-            // Kept outside the caches until Muxscope has it or the owner discards it.
+            // Kept outside the caches until Vendetta has it or the owner discards it.
             if let file = attachment.file {
                 // A file sent in pieces is copied (a clone), or moved from where it was staged.
                 let ext = attachment.fileName.map { ($0 as NSString).pathExtension }
@@ -1165,7 +1165,7 @@ final class AppModel {
                 id: id, mime: attachment.mime, size: size, width: attachment.width, height: attachment.height,
                 fileName: attachment.fileName, duration: attachment.duration, durationMs: attachment.durationMs))
         }
-        // Its photo references show as chips while it goes, as Muxscope's copy will.
+        // Its photo references show as chips while it goes, as Vendetta's copy will.
         let shown = Mention.photoOutgoing(trimmed, mentions: mentions, attachments: attachments.count)
         change {
             $0.addOutgoing(
@@ -1184,13 +1184,13 @@ final class AppModel {
         holdAwake(clientId)
         let files = attachments.filter(\.uploads)
         if !files.isEmpty {
-            // Its videos and large files first, in pieces; the send once Muxscope holds them all.
+            // Its videos and large files first, in pieces; the send once Vendetta holds them all.
             sendAfterUploading(.object(frame), clientId: clientId, files: files, topic: topic)
             scheduleSave()
             return true
         }
         // Offline, nothing went out; a write that failed on a live link may
-        // have reached Muxscope, so it is unconfirmed rather than unsent.
+        // have reached Vendetta, so it is unconfirmed rather than unsent.
         sendOwned(.object(frame), clientId: clientId)
         scheduleSave()
         return true
@@ -1426,7 +1426,7 @@ final class AppModel {
 
     /// Whether a dropped prompt can be sent again now: there is text to send,
     /// the app is connected, and its agent takes input, with no question or
-    /// approval open, where Muxscope would refuse it.
+    /// approval open, where Vendetta would refuse it.
     func canResend(_ message: Message) -> Bool {
         guard message.resendText != nil, isOnline else { return false }
         // Read from the chat's feed, so rows that ask redraw only with their chat.
@@ -1460,7 +1460,7 @@ final class AppModel {
         for id in KeptVoice.expired(blobs.keptNotes(), now: Date()) { blobs.unkeep(id) }
     }
 
-    /// Lets go of the copies of a message's attachments kept until Muxscope had them.
+    /// Lets go of the copies of a message's attachments kept until Vendetta had them.
     private func release(_ message: Message) {
         for blob in message.blobs where blob.id.hasPrefix("local-") { blobs.release(blob.id) }
         // A marked send given up: its pictures go; its draft and recordings stay for the owner.
@@ -1746,7 +1746,7 @@ final class AppModel {
     // MARK: Requests
 
     /// How a schedule or task request ended. `uncertain` means it reached
-    /// Muxscope and may or may not have taken effect; nothing is ever resent.
+    /// Vendetta and may or may not have taken effect; nothing is ever resent.
     enum RequestOutcome: Equatable {
         case done(JSON)
         case failed(String)
@@ -1791,7 +1791,7 @@ final class AppModel {
                     return
                 }
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                self?.settle(id, .uncertain("Muxscope did not reply in time."))
+                self?.settle(id, .uncertain("Vendetta did not reply in time."))
             }
         }
     }
@@ -1847,7 +1847,7 @@ final class AppModel {
 
     /// The `live` frame, once the server says it takes it (`features.live_activities`).
     private func sendLiveActivities() {
-        if isOnline, liveSupported, !MuxscopeApp.testing { send(liveActivities.frame) }
+        if isOnline, liveSupported, !VendettaApp.testing { send(liveActivities.frame) }
     }
 
     #if DEBUG
@@ -1869,7 +1869,7 @@ final class AppModel {
     /// In the foreground, the status activity always shows: started here when
     /// none runs, with what the app holds, until the server updates it.
     private func ensureLiveStatus() {
-        guard foreground, liveSupported, !MuxscopeApp.testing else { return }
+        guard foreground, liveSupported, !VendettaApp.testing else { return }
         liveActivities.ensureStatus(
             LiveActivities.status(chat.topics.values.map { $0 }) { [self] topic in
                 let name = listing.projectName(topic)
@@ -1916,7 +1916,7 @@ final class SystemPathSource: PathSource {
             let next = NetworkPath(satisfied: path.status == .satisfied, interfaces: path.availableInterfaces.map(\.name))
             Task { @MainActor in changed(next) }
         }
-        monitor.start(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.path"))
+        monitor.start(queue: DispatchQueue(label: "dev.gngeorgiev.vendetta.path"))
         self.monitor = monitor
     }
 }

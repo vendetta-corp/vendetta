@@ -129,7 +129,7 @@ pub fn note_people_named(text: &str, names: Vec<String>) -> Vec<u32> {
 /// A note's heading, from its `note` JSON: "Ana to you".
 #[wasm_bindgen(js_name = noteHeading)]
 pub fn note_heading(note: &str) -> String {
-    serde_json::from_str::<muxscope_app_wire::Note>(note)
+    serde_json::from_str::<vendetta_app_wire::Note>(note)
         .map(|note| mentions::heading(&note))
         .unwrap_or_default()
 }
@@ -579,7 +579,7 @@ pub fn blob_is_markable(mime: &str, id: &str) -> bool {
     crate::models::is_markable(mime, id)
 }
 
-/// Listed but no longer kept by Muxscope.
+/// Listed but no longer kept by Vendetta.
 #[wasm_bindgen(js_name = blobIsGone)]
 pub fn blob_is_gone(size: u32) -> bool {
     crate::models::is_gone(size)
@@ -789,7 +789,7 @@ pub fn subtitle_track_title(label: &str, language: Option<String>) -> String {
     crate::subtitles::track_title(label, language.as_deref())
 }
 
-fn cue_edit(edit: Option<String>) -> Option<muxscope_app_wire::CueEdit> {
+fn cue_edit(edit: Option<String>) -> Option<vendetta_app_wire::CueEdit> {
     serde_json::from_value(serde_json::Value::from(edit?)).ok()
 }
 
@@ -856,7 +856,7 @@ pub fn subtitle_cue_words(
 /// A `ProjectFile` as the wire has it, in JSON, to `files::FileView` in JSON.
 #[wasm_bindgen(js_name = fileView)]
 pub fn file_view(file: &str) -> Option<String> {
-    let file: muxscope_app_wire::ProjectFile = serde_json::from_str(file).ok()?;
+    let file: vendetta_app_wire::ProjectFile = serde_json::from_str(file).ok()?;
     serde_json::to_string(&crate::files::view(&file)).ok()
 }
 
@@ -893,7 +893,7 @@ pub fn file_schedule_words(schedule: &str) -> Vec<String> {
 /// A `DeclaredAgent` as the wire has it, in JSON: `[title, state label, detail, setup]`.
 #[wasm_bindgen(js_name = declaredWords)]
 pub fn declared_words(agent: &str) -> Vec<String> {
-    let Ok(agent) = serde_json::from_str::<muxscope_app_wire::DeclaredAgent>(agent) else {
+    let Ok(agent) = serde_json::from_str::<vendetta_app_wire::DeclaredAgent>(agent) else {
         return Vec::new();
     };
     vec![

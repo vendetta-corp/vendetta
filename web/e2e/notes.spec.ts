@@ -11,7 +11,7 @@ async function open(page: Page, route: string) {
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/sharing?on`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // On a phone the dot is in the chat list, out of view.
@@ -28,7 +28,7 @@ test.afterAll(async () => {
 
 test("a shared chat's @ lists its people first; naming one sends a note, which shows as a card between people", async ({ page }) => {
   await open(page, "#/topic/ts1");
-  // Ana's note from before Muxscope started names this person: headed for them, a step stronger.
+  // Ana's note from before Vendetta started names this person: headed for them, a step stronger.
   const fromAna = page.locator(".bubble--note", { hasText: "pick up the lentils" });
   await expect(fromAna.locator(".note__heading")).toHaveText("Ana to you");
   await expect(fromAna).toHaveClass(/is-for-me/);
@@ -105,7 +105,7 @@ test("on a phone: people first, the warning, and the note", async ({ page }) => 
   await page.screenshot({ path: `${SHOTS}/web-warning-phone.png` });
   await page.getByRole("button", { name: "Send note" }).click();
   await expect(page.locator(".bubble--note", { hasText: "basil" }).locator(".note__heading")).toHaveText("You to Ana");
-  // The draft goes once Muxscope took the note, which may be just after the note shows.
+  // The draft goes once Vendetta took the note, which may be just after the note shows.
   await expect(field(page)).toHaveText("");
   await expect(page.getByText(WARNING)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send note" })).toHaveCount(0);

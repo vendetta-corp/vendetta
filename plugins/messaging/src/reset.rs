@@ -42,7 +42,7 @@ impl Router {
                     && bounded(&agent.tmux_session_id, 256)
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
-                    && muxscope_protocol::key_provider(&agent.process_key)
+                    && vendetta_protocol::key_provider(&agent.process_key)
                         .is_some_and(Provider::resets_from_chat)
                     // A reset reopens the agent's own host pane; a machine
                     // agent has none.
@@ -112,7 +112,7 @@ impl Router {
         {
             self.state.topics[index].pending = None;
             let reason = serde_json::from_value(receipt["reason"].clone())
-                .unwrap_or(muxscope_protocol::InputBlockReason::Unavailable);
+                .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             self.refuse_input(update, Refusal::Worker(reason))?;
             return self.notice(
                 &update.destination,

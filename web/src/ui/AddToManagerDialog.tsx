@@ -27,7 +27,7 @@ export function AddToManagerDialog({ members, onClose }: { members: string[]; on
   return (
     <Dialog title="Add to Manager" onClose={onClose}>
       <p className="muted small">
-        Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. The agent you choose manages them too; they keep their other managers. Muxscope tells it who joined.
+        Choose who manages {names.length <= 3 ? names.join(", ") : count(names.length, "agent")}. The agent you choose manages them too; they keep their other managers. Vendetta tells it who joined.
       </p>
       <span className="search">
         <Search size={15} aria-hidden />

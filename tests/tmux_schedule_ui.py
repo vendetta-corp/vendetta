@@ -19,10 +19,10 @@ import owned_worker
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='muxscope-cron-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-cron-ui-') as temporary:
         root = Path(temporary)
         env = dict(os.environ, TERM='xterm-256color', XDG_STATE_HOME=str(root / 'state'),
                    XDG_CONFIG_HOME=str(root / 'config'), XDG_DATA_HOME=str(root / 'data'),
@@ -98,7 +98,7 @@ def main():
                 schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'codex',
                          '--new', '--cwd', str(root), '--tmux-session', project,
                          '--prompt', 'ISOLATED UI ONLY NEVER DISPATCH')
-            command = shlex.join([str(binary.with_name("muxscope-tui")), '--socket', socket, '--config', str(config)])
+            command = shlex.join([str(binary.with_name("vendetta-tui")), '--socket', socket, '--config', str(config)])
             chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-x', '100', '-y', '30', command)
             wait(lambda: 'cron alpha-job' in screen() and 'cron missing-job' in screen(), 'cron-only rows missing in agents view')
             rendered = screen()

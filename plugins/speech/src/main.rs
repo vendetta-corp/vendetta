@@ -8,9 +8,6 @@ mod speech;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use muxscope_credentials::TokenSource;
-use muxscope_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
-use muxscope_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -20,15 +17,18 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_credentials::TokenSource;
+use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
+use vendetta_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-speech",
+    name = "vendetta-speech",
     version,
-    about = "Transcription and narration for Muxscope's plugins; started by the notification worker"
+    about = "Transcription and narration for Vendetta's plugins; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -43,7 +43,7 @@ struct Settings {
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
     /// Speech to text: `provider` picks the service, the other keys are its.
-    transcription: Option<muxscope_transcription::Settings>,
+    transcription: Option<vendetta_transcription::Settings>,
     /// The voice that reads replies aloud.
     narration: Option<NarrationSettings>,
 }
@@ -53,7 +53,7 @@ struct Settings {
 #[serde(tag = "provider", rename_all = "lowercase")]
 enum NarrationSettings {
     /// A local program, such as Piper: text on stdin, MP3 out.
-    Command(muxscope_voice::CommandSettings),
+    Command(vendetta_voice::CommandSettings),
     ElevenLabs(ElevenLabsTable),
 }
 
@@ -65,9 +65,9 @@ struct ElevenLabsTable {
     token: TokenSource,
     /// The provider's voice ID.
     voice: String,
-    #[serde(default = "muxscope_voice::default_model")]
+    #[serde(default = "vendetta_voice::default_model")]
     model: String,
-    #[serde(default = "muxscope_voice::default_timeout")]
+    #[serde(default = "vendetta_voice::default_timeout")]
     timeout_seconds: u64,
     /// Tests only: a stand-in voice service at an `http://` loopback address.
     endpoint: Option<String>,
@@ -93,28 +93,28 @@ fn build(settings: Settings) -> Result<speech::Speech> {
         .as_ref()
         .map(|table| -> Result<_> {
             let created =
-                muxscope_transcription::create(table).context("plugins.speech.transcription")?;
+                vendetta_transcription::create(table).context("plugins.speech.transcription")?;
             Ok((Arc::from(created), table.provider()))
         })
         .transpose()?;
     let narration = settings
         .narration
-        .map(|table| -> Result<Box<dyn muxscope_voice::Voice>> {
+        .map(|table| -> Result<Box<dyn vendetta_voice::Voice>> {
             match table {
                 NarrationSettings::Command(command) => {
                     command.validate().context("plugins.speech.narration")?;
-                    Ok(Box::new(muxscope_voice::Command::new(&command)))
+                    Ok(Box::new(vendetta_voice::Command::new(&command)))
                 }
                 NarrationSettings::ElevenLabs(table) => {
-                    let voice = muxscope_voice::ElevenLabsSettings {
+                    let voice = vendetta_voice::ElevenLabsSettings {
                         token: table.token,
                         voice: table.voice,
                         model: table.model,
                         timeout_seconds: table.timeout_seconds,
                     };
                     voice.validate().context("plugins.speech.narration")?;
-                    let endpoint = muxscope_voice::endpoint(table.endpoint.as_deref())?;
-                    Ok(Box::new(muxscope_voice::ElevenLabs::new(&voice, &endpoint)))
+                    let endpoint = vendetta_voice::endpoint(table.endpoint.as_deref())?;
+                    Ok(Box::new(vendetta_voice::ElevenLabs::new(&voice, &endpoint)))
                 }
             }
         })
@@ -147,14 +147,14 @@ fn serve(client: &Client, speech: &speech::Speech, call: u64, stop: &AtomicBool)
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-speech: {error:#}");
+        eprintln!("vendetta-speech: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let speech = Arc::new(build(config.plugins.speech)?);
@@ -220,8 +220,8 @@ mod tests {
             .handle(
                 "offer",
                 serde_json::Value::Null,
-                &muxscope_protocol::Caller {
-                    kind: muxscope_protocol::CallerKind::Plugin,
+                &vendetta_protocol::Caller {
+                    kind: vendetta_protocol::CallerKind::Plugin,
                     plugin: Some("messaging".into()),
                     on_behalf: None,
                 },

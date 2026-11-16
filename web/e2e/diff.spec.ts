@@ -43,7 +43,7 @@ test("the Changes nav shows its badge, and the list filters and searches", async
   await expect(changeRows(page)).toHaveCount(5);
   // Its title over project, branch, state, counts, comments, and age.
   await expect(changeRows(page).first().locator(".ui-row__title")).toHaveText(TITLE);
-  await expect(changeRows(page).first().locator(".ui-row__spans")).toHaveText(/^muxscope\s*link-backoff\s*Open\s*\+38 −12\s*1 comment\s*\d+m$/);
+  await expect(changeRows(page).first().locator(".ui-row__spans")).toHaveText(/^vendetta\s*link-backoff\s*Open\s*\+38 −12\s*1 comment\s*\d+m$/);
   const filters = list(page).getByRole("toolbar", { name: "Filters" });
   await filters.getByRole("button", { name: "billing", exact: true }).click();
   await expect(changeRows(page)).toHaveCount(2);
@@ -190,21 +190,21 @@ test("two page marks, a range and a file, go in one send to the change's chat an
 test("a web link opens in a new tab, without a way back to the app", async ({ page }) => {
   await open(page, "#/p/diff/change-c7f3a");
   const pr = change(page).getByRole("link", { name: "PR #412" });
-  await expect(pr).toHaveAttribute("href", "https://forge.example/acme/muxscope/pulls/412");
+  await expect(pr).toHaveAttribute("href", "https://forge.example/acme/vendetta/pulls/412");
   await expect(pr).toHaveAttribute("target", "_blank");
   await expect(pr).toHaveAttribute("rel", /noopener/);
   // Nothing leaves the machine: the tab's request is answered here.
   await page.context().route("https://forge.example/**", (route) => route.fulfill({ body: "<title>PR</title>", contentType: "text/html" }));
   const [tab] = await Promise.all([page.context().waitForEvent("page"), pr.click()]);
   await tab.waitForLoadState();
-  expect(tab.url()).toBe("https://forge.example/acme/muxscope/pulls/412");
+  expect(tab.url()).toBe("https://forge.example/acme/vendetta/pulls/412");
   expect(await tab.evaluate(() => window.opener)).toBeNull();
   await tab.close();
 });
 
-test("muxscope://page links in a reply open that plugin page", async ({ page }) => {
+test("vendetta://page links in a reply open that plugin page", async ({ page }) => {
   await open(page, "#/topic/t1");
-  await fetch(`${MOCK}/say?topic=t1&text=${encodeURIComponent("Done: [the change](muxscope://page/diff/change-c91be)")}`);
+  await fetch(`${MOCK}/say?topic=t1&text=${encodeURIComponent("Done: [the change](vendetta://page/diff/change-c91be)")}`);
   await page.getByRole("main").getByRole("link", { name: "the change" }).click();
   await expect(page).toHaveURL(/#\/p\/diff\/change-c91be$/);
   await expect(page.getByRole("main", { name: "Keep the HUD card on screen after a resize" })).toBeVisible();
@@ -414,7 +414,7 @@ test("Uncommitted says what it is, its tree's states, and its threads; a machine
   await open(page, "#/p/diff/work-c7f3a");
   const note = work(page).getByRole("note");
   await expect(note).toContainText("Not committed yet");
-  await expect(note).toContainText(/Staged, unstaged and untracked changes in \/home\/owner\/projects\/muxscope-wt\/link-backoff, read at \d\d:\d\d\./);
+  await expect(note).toContainText(/Staged, unstaged and untracked changes in \/home\/owner\/projects\/vendetta-wt\/link-backoff, read at \d\d:\d\d\./);
   await expect(note).toContainText("They are never part of a revision or merged state.");
   const tree = work(page).getByRole("navigation", { name: "Files" });
   for (const state of ["staged", "unstaged", "untracked"]) await expect(tree.getByLabel(state, { exact: true })).toHaveCount(1);

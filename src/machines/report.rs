@@ -1,4 +1,4 @@
-//! `muxscope machine-report`: inside a machine, the link's far end. The host
+//! `vendetta machine-report`: inside a machine, the link's far end. The host
 //! worker runs it with `RUNTIME exec -i`; it carries several connections to
 //! the machine's control socket over stdio as JSON lines, and runs a few tmux
 //! operations of its own. It reads stdin and exits on EOF, so a host link that
@@ -12,7 +12,6 @@
 
 use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Frame;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -23,6 +22,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use vendetta_protocol::Frame;
 
 /// The link's own protocol version; the host refuses a reporter that speaks another.
 pub const LINK_PROTOCOL: u32 = 1;
@@ -119,7 +119,7 @@ fn send_up(out: &Out, up: &Up) {
 
 /// Whether `pid`, a peer of this machine's control socket, is a reporter the
 /// host exec'd: this worker runs in a machine, and the peer runs
-/// `/usr/local/bin/muxscope machine-report` with parent 0, which only a
+/// `/usr/local/bin/vendetta machine-report` with parent 0, which only a
 /// process entering the container from outside has (PID 1 aside). It is no
 /// boundary: whatever runs in a machine can act as its worker (see
 /// docs/machines.md); the host trusts nothing a machine says.
@@ -127,11 +127,11 @@ pub fn is_reporter(pid: u32) -> bool {
     if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
         return false;
     }
-    let info = muxscope_protocol::process::info(pid);
-    let command_line = muxscope_protocol::process::command_line(pid).unwrap_or_default();
+    let info = vendetta_protocol::process::info(pid);
+    let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
     let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
-    info.is_some_and(|(parent, name)| parent == 0 && name == "muxscope")
-        && arguments.first() == Some(&super::runtime::MUXSCOPE.as_bytes())
+    info.is_some_and(|(parent, name)| parent == 0 && name == "vendetta")
+        && arguments.first() == Some(&super::runtime::VENDETTA.as_bytes())
         && arguments.get(1) == Some(&b"machine-report".as_slice())
 }
 
@@ -148,7 +148,7 @@ fn providers() -> Vec<String> {
 }
 
 pub fn run() -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     // Non-dumpable: an agent of the same user cannot open this process's
     // /proc files, its stdin among them, to write lines of its own. Machines
     // are Linux containers; elsewhere there is no /proc to close.
@@ -158,7 +158,7 @@ pub fn run() -> Result<()> {
         libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0)
     };
     let machine = std::env::var(INSIDE_ENV).context("machine-report runs only in a machine")?;
-    let socket = muxscope_protocol::socket_path()?;
+    let socket = vendetta_protocol::socket_path()?;
     // The worker may still be starting.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(&socket).is_err() {
@@ -222,7 +222,7 @@ pub fn run() -> Result<()> {
                     .and_then(|stream| stream.try_clone().ok());
                 let written = stream
                     .context("No such channel")
-                    .and_then(|mut stream| muxscope_protocol::write_frame(&mut stream, &frame));
+                    .and_then(|mut stream| vendetta_protocol::write_frame(&mut stream, &frame));
                 if let Err(error) = written
                     && let Some(stream) = channels.lock().unwrap().remove(&c)
                 {
@@ -334,7 +334,7 @@ fn operate(op: Op) -> Result<Value> {
                 let Ok(pid) = pid.parse::<u32>() else {
                     continue;
                 };
-                let environment = muxscope_protocol::process::environment(pid).unwrap_or_default();
+                let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
                 let marker = format!("{ATTACH_ENV}=");
                 let Some(tag) = environment
                     .split(|byte| *byte == 0)
@@ -354,12 +354,12 @@ fn operate(op: Op) -> Result<Value> {
         Op::Ping => Ok(json!({})),
         Op::Attach { session } => {
             ensure!(
-                muxscope_protocol::valid_machine_name(&session),
+                vendetta_protocol::valid_machine_name(&session),
                 "Not a machine's session: {session}"
             );
             let target = format!("={session}");
             if tmux(&["has-session", "-t", &target]).is_err() {
-                let directory = std::env::var("MUXSCOPE_PROJECT_DIR").unwrap_or_default();
+                let directory = std::env::var("VENDETTA_PROJECT_DIR").unwrap_or_default();
                 tmux(&["new-session", "-d", "-s", &session, "-c", &directory])?;
             }
             Ok(json!({"session": session}))

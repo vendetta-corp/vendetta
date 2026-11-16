@@ -50,7 +50,7 @@ function InspectionBody({ inspection }: { inspection: Inspection }) {
   }
   return (
     <div className="inspection-state" role="status">
-      <Spinner /> Asking Muxscope
+      <Spinner /> Asking Vendetta
     </div>
   );
 }
@@ -114,10 +114,10 @@ export function Inspector({ topic }: { topic?: string }) {
     return (
       <aside className="inspector" aria-label="Details">
         <div className="inspector__card">
-          <Avatar name="Muxscope" size={36} />
+          <Avatar name="Vendetta" size={36} />
           <div>
-            <h2>Muxscope</h2>
-            <p className="muted small">The root chat takes Muxscope’s own commands.</p>
+            <h2>Vendetta</h2>
+            <p className="muted small">The root chat takes Vendetta’s own commands.</p>
           </div>
         </div>
       </aside>

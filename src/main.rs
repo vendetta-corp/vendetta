@@ -1,5 +1,5 @@
-//! The `muxscope` binary: the CLI, and the worker and scheduler it starts. The
-//! chooser is `muxscope tui` (`apps/tui`), a command its plugin registers.
+//! The `vendetta` binary: the CLI, and the worker and scheduler it starts. The
+//! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod admin;
 mod agent_cli;
@@ -40,7 +40,7 @@ mod navigation;
 mod peers;
 mod tailnet;
 mod teams;
-use muxscope_media as media;
+use vendetta_media as media;
 mod host_calls;
 mod notifications;
 mod open;
@@ -98,7 +98,7 @@ struct Cli {
     /// Originating tmux client (set by the popup binding).
     #[arg(long, global = true)]
     client: Option<String>,
-    /// Override ~/.config/muxscope/config.toml.
+    /// Override ~/.config/vendetta/config.toml.
     #[arg(long)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -163,38 +163,38 @@ enum Action {
         #[arg(long, value_name = "KEY")]
         agent: Option<String>,
     },
-    /// Open the live agent a muxscope://conversation/… link names, in the
+    /// Open the live agent a vendetta://conversation/… link names, in the
     /// terminal you are at.
     Open { link: String },
-    /// Project files (muxscope.toml): trust a folder, see and start its agents.
+    /// Project files (vendetta.toml): trust a folder, see and start its agents.
     Project {
         #[command(subcommand)]
         command: project_file::Command,
     },
-    /// Manage native cron and one-time schedules and their Muxscope worker.
+    /// Manage native cron and one-time schedules and their Vendetta worker.
     Schedule {
         #[command(subcommand)]
         command: Box<scheduling::Command>,
     },
-    /// Tools for the pages agents write for the Muxscope app.
+    /// Tools for the pages agents write for the Vendetta app.
     Page {
         #[command(subcommand)]
         command: pages::Command,
     },
-    /// Add, update, and remove people: a Muxscope each under your account, their agents in containers.
+    /// Add, update, and remove people: a Vendetta each under your account, their agents in containers.
     Instance {
         #[command(subcommand)]
         command: instances::Command,
     },
     /// A one-time pairing code for a new app device, from the plugin that
-    /// pairs them; what `muxscope instance pair` runs as the person.
+    /// pairs them; what `vendetta instance pair` runs as the person.
     #[command(hide = true)]
     Pair {
         /// Print `{code, qr, web_url, expires_ms}` as JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Runs a person's Muxscope command in their folders (their units run this).
+    /// Runs a person's Vendetta command in their folders (their units run this).
     #[command(hide = true)]
     Person {
         name: String,
@@ -226,7 +226,7 @@ enum Action {
     ClaudeForward {
         #[arg(long, default_value = claude_proxy::FORWARD)]
         listen: String,
-        #[arg(long, default_value = "/run/muxscope-claude/claude.sock")]
+        #[arg(long, default_value = "/run/vendetta-claude/claude.sock")]
         socket: PathBuf,
     },
     /// The MCP server Claude runs for one the admin shares: relays it to the
@@ -305,7 +305,7 @@ enum Action {
     Plugin(Vec<String>),
 }
 
-/// The commands built into `muxscope`, which a plugin's never replace.
+/// The commands built into `vendetta`, which a plugin's never replace.
 pub(crate) fn builtin_commands() -> Vec<String> {
     let command = Cli::command();
     let mut names: Vec<String> = command
@@ -350,7 +350,7 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<plugin_commands::Commands>
 }
 
 fn main() -> Result<()> {
-    muxscope_protocol::few_arenas();
+    vendetta_protocol::few_arenas();
     // Plugin commands under their own heading; an unreadable config lists none.
     let (config_path, listing) = plugin_listing();
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
@@ -584,7 +584,7 @@ fn main() -> Result<()> {
         Some(Action::AgentsLayout) => {
             navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
         }
-        _ => anyhow::bail!("Unknown command; see `muxscope --help`"),
+        _ => anyhow::bail!("Unknown command; see `vendetta --help`"),
     }
 }
 

@@ -5,9 +5,9 @@
 use crate::chat::{self, Chat, ChatReport, Effect};
 use crate::models::{Delivery, Message, Picture, Topic};
 use crate::rows;
-use muxscope_app_wire as wire;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use vendetta_app_wire as wire;
 use wasm_bindgen::prelude::*;
 
 fn skip<T: Default + PartialEq>(value: &T) -> bool {

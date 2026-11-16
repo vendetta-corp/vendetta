@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 /// Signatures `auth = "hmac"` reads unless `signature_header` names another.
-pub const DEFAULT_SIGNATURE_HEADER: &str = "X-Muxscope-Signature-256";
+pub const DEFAULT_SIGNATURE_HEADER: &str = "X-Vendetta-Signature-256";
 const GITHUB_HEADER: &str = "X-Hub-Signature-256";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -144,7 +144,7 @@ mod tests {
             b"The quick brown fox"
         ));
         assert!(!auth.verify(&[header("X-Hub-Signature-256", FOX)], BODY));
-        assert!(!auth.verify(&[header("X-Muxscope-Signature-256", &signature)], BODY));
+        assert!(!auth.verify(&[header("X-Vendetta-Signature-256", &signature)], BODY));
         assert!(!auth.verify(&[header("X-Hub-Signature-256", "sha256=zz")], BODY));
     }
 
