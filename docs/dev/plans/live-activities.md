@@ -187,7 +187,7 @@ the app next connects (stale-date and the 8 h limit bound the damage).
 
 | Item | Who | How |
 |---|---|---|
-| App IDs `dev.gngeorgiev.muxscope.widgets` and `dev.gngeorgiev.muxscope.dev.widgets` | agent | ASC API `POST /v1/bundleIds` with the Admin key we already use. No capabilities: Live Activities is an Info.plist key, not an entitlement, and the widget needs no push or App Group. |
+| App IDs `dev.gngeorgiev.vendetta.widgets` and `dev.gngeorgiev.vendetta.dev.widgets` | agent | ASC API `POST /v1/bundleIds` with the Admin key we already use. No capabilities: Live Activities is an Info.plist key, not an entitlement, and the widget needs no push or App Group. |
 | Profiles: widgets ad hoc (owner iPhone) and widgets App Store | agent | `profiles.py` gets two rows; the existing four stay valid (no capability changes on the app IDs). |
 | CI identity secrets | agent | `set-signing-secret.py` adds `widget_profile` to `IOS_SIGNING_ADHOC` and `IOS_APPSTORE_SIGNING`; `ci-sign.sh` unpacks it to `widget.mobileprovision`; `sign-ipa.sh` signs `PlugIns/VendettaWidgets.appex`, checks it's the app's ID plus `.widgets`, and leaves it out without a profile, as with share. |
 | App's push | none | The app's existing `aps-environment` and APNs key serve live-activity pushes. |

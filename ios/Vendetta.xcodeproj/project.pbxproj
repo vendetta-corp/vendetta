@@ -989,7 +989,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.widgets;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1005,7 +1005,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = Vendetta;
@@ -1024,7 +1024,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.share;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.share;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1040,7 +1040,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vendetta.app/Vendetta";
@@ -1059,7 +1059,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.share;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.share;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1134,7 +1134,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = Vendetta;
@@ -1221,7 +1221,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1237,7 +1237,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Vendetta.app/Vendetta";
@@ -1258,7 +1258,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -1275,7 +1275,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.muxscope.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.gngeorgiev.vendetta.widgets;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

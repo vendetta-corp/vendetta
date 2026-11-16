@@ -17,7 +17,7 @@ protocol CredentialStore {
 
 /// The device token lives only in the Keychain, never in files or backups.
 struct KeychainStore: CredentialStore {
-    var service = "dev.gngeorgiev.muxscope.device"
+    var service = "dev.gngeorgiev.vendetta.device"
 
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "default"]

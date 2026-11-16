@@ -3,7 +3,7 @@
 
 Usage: publish-ota.py SIGNED.ipa PREFIX
   Uploads PREFIX/<version>/<build>/<sha256>.{ipa,plist,html}, PREFIX being the identity's
-  folder, such as adhoc/dev.gngeorgiev.muxscope,
+  folder, such as adhoc/dev.gngeorgiev.vendetta,
   checks each through the public URL, and prints the install page's URL last.
 
 Credentials come from the environment: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, an R2
@@ -25,7 +25,7 @@ ACCOUNT = "263cc969cab9502c13d0b787b23829d2"
 BUCKET = "gngeorgiev-ipa"
 ENDPOINT = f"https://{ACCOUNT}.r2.cloudflarestorage.com"
 PUBLIC = "https://ipa.gngeorgiev.dev"
-APP = "dev.gngeorgiev.muxscope"
+APP = "dev.gngeorgiev.vendetta"
 ICON = f"{PUBLIC}/icons/{APP}/327017d2906a5c46d9fe1f18f5d4440fe0073ed79b82793d2b376797a8de4256.png"
 CACHE = "public, max-age=31536000, immutable"
 AGENT = "vendetta-ios-ci"
