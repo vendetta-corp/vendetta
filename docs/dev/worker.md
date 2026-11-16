@@ -68,3 +68,8 @@ fixture agent's card between lanes by patch, run a chat menu action, and see a p
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `muxscope-messaging` binary and the example in `docs/plugins.md` on
 owned state without credentials.
+
+Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and
+after, under `tests/slot --integration`: control methods, transcription through the speech service,
+the app's pairing, snapshot and reconnects, and the worker tree's CPU, memory and launches while
+idle and while agents run, on owned state.

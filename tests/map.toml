@@ -105,6 +105,11 @@ run = "python3 tests/tmux_live.py"
 paths = []
 note = "Live integration check: install the current binary first; add `--kitty` for graphics checks. Uses only owned sessions."
 
+[[test]]
+run = "python3 tests/server_bench.py"
+paths = []
+note = "The worker's and messaging's costs under an owned load, after cargo build --release --locked; run before and after a performance change, with --seconds 300 for steady numbers."
+
 # Agents, launches, teams (docs/dev/agents.md)
 
 [[test]]

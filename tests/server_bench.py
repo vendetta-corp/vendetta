@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""The worker's and messaging's costs under an owned load.
+
+The load: an owned tmux server with fixture OMP agents, hundreds of exited conversations
+with transcripts, managed agents, the ntfy and speech plugins, and a paired app. It
+never touches the owner's state.
+
+It times control methods, transcription through the speech service, the app's pairing,
+snapshot, actions and reconnects; then, with one app connected, the worker tree's CPU,
+memory and launches while idle and while agents run, how long a finished reply takes to
+reach the app, and what each app frame type cost on the wire.
+
+Usage, after cargo build --release --locked:
+    python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
+                                  [--managed N] [--seconds S] [--no-extra] [--keep]
+Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
+more keep status bursts from phase-locking with the worker's scan grid.
+"""
+import argparse
+import base64
+import collections
+import json
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+from app_transport import Client as BaseClient, wait_for, free_port  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+class Client(BaseClient):
+    """The app client, counting what each frame type costs on the wire."""
+
+    def __init__(self, port):
+        super().__init__(port)
+        self.wire = collections.Counter()
+        self.json = collections.Counter()
+        self.count = collections.Counter()
+
+    def frame(self):
+        while True:
+            first, second = self.read_exact(2)
+            opcode = first & 0x0F
+            size = second & 0x7F
+            if size == 126:
+                size = struct.unpack('!H', self.read_exact(2))[0]
+            elif size == 127:
+                size = struct.unpack('!Q', self.read_exact(8))[0]
+            payload = self.read_exact(size)
+            if opcode in (0x1, 0x2):
+                text = payload if opcode == 0x1 else zlib.decompress(payload, -15)
+                frame = json.loads(text)
+                kinds = [event.get('type') for event in frame['events']] if frame.get('type') == 'events' else [frame.get('type')]
+                kind = frame.get('type') if len(kinds) != 1 else kinds[0]
+                self.wire[kind] += size
+                self.json[kind] += len(text)
+                self.count[kind] += 1
+                return frame
+            if opcode == 0x8:
+                return {'type': 'closed'}
+            if opcode == 0x9:
+                self.sock.sendall(bytes([0x8A, 0x80 | len(payload)]) + b'\0\0\0\0' + payload)
+
+
+# A pane process that names itself `omp` and waits.
+RAW = '''import ctypes, os, sys, time
+ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
+open(sys.argv[2], 'w').close()
+while True:
+    time.sleep(3600)
+'''
+
+# A plugin that times transcription through the services route when the bench asks.
+CALLER = r'''
+import base64, json, os, socket, sys, time
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+stream = control.makefile()
+n = [0]
+def call(method, params):
+    n[0] += 1
+    control.sendall((json.dumps({"type": "request", "id": n[0], "method": method, "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("type") == "response" and frame["id"] == n[0]:
+            return frame
+call("hello", {"plugin": "caller", "protocol": 1})
+call("report_health", {"state": "running"})
+root = sys.argv[1]
+while True:
+    trigger = os.path.join(root, "transcribe-go")
+    if os.path.exists(trigger):
+        size = int(open(trigger).read())
+        os.remove(trigger)
+        audio = base64.b64encode(open(os.path.join(root, "audio.wav"), "rb").read()).decode()
+        times = []
+        for i in range(size):
+            t = time.perf_counter()
+            r = call("service_call", {"service": "speech", "method": "transcribe", "args": {"audio": audio}})
+            times.append((time.perf_counter() - t) * 1000)
+        open(os.path.join(root, "transcribe-out.json"), "w").write(json.dumps({"times": times, "last": r}))
+    time.sleep(0.05)
+'''
+
+WORDS = ('the worker scans proc and tmux for agents then lists each one with its state and title while '
+         'the router reads transcripts sends progress to the app and checks idle agents before it stops '
+         'any of them a reply reaches the phone after the hub emits an event for its chat').split()
+RANDOM = random.Random(7)
+
+
+def prose(words):
+    """Varied text, as an agent's response is: not something deflate erases."""
+    return ' '.join(RANDOM.choice(WORDS) for _ in range(words)) + f' {RANDOM.random():.6f}'
+
+
+def start_of(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+def cpu(pid):
+    fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+    # Reaped children too: tmux clients and transcription commands.
+    return sum(int(fields[i]) for i in (11, 12, 13, 14)) / os.sysconf('SC_CLK_TCK')
+
+
+def pss(pid):
+    try:
+        for line in Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines():
+            if line.startswith('Pss:'):
+                return int(line.split()[1]) / 1024
+    except OSError:
+        pass
+    return 0.0
+
+
+def tree_cpu(root):
+    """CPU seconds of root and each descendant, and their names."""
+    children = collections.defaultdict(list)
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            parent = int(stat.read_text().rsplit(')', 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children[parent].append(int(stat.parent.name))
+    total, pending, names = {}, [root], {}
+    while pending:
+        pid = pending.pop()
+        try:
+            total[pid] = cpu(pid)
+            names[pid] = Path(f'/proc/{pid}/comm').read_text().strip()
+        except OSError:
+            continue
+        pending.extend(children[pid])
+    return total, names
+
+
+def message(role, text, stop='stop'):
+    body = {'role': role, 'content': [{'type': 'text', 'text': text}]}
+    if role == 'assistant':
+        body['stopReason'] = stop
+    return json.dumps({'type': 'message', 'message': body}) + '\n'
+
+
+def transcript(path, session_id, cwd, turns):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('w') as out:
+        out.write(json.dumps({'type': 'session', 'id': session_id, 'cwd': cwd, 'title': f'Title {session_id}'}) + '\n')
+        for turn in range(turns):
+            out.write(message('user', f'prompt {turn} ' + 'x' * 200))
+            out.write(message('assistant', f'answer {turn} ' + 'lorem ipsum dolor sit amet ' * 40))
+
+
+def write_record(state, record):
+    path = state / f'{record["pid"]}.json'
+    path.with_suffix('.tmp').write_text(json.dumps(record))
+    path.with_suffix('.tmp').replace(path)
+
+
+def wav(seconds, rate=16000):
+    frames = RANDOM.randbytes(seconds * rate * 2)
+    return (b'RIFF' + struct.pack('<I', 36 + len(frames)) + b'WAVEfmt '
+            + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16) + b'data' + struct.pack('<I', len(frames)) + frames)
+
+
+def extra_config(root):
+    (root / 'audio.wav').write_bytes(wav(60))
+    (root / 'transcribe.sh').write_text('#!/bin/sh\ncat >/dev/null\necho bench words\n')
+    (root / 'transcribe.sh').chmod(0o755)
+    (root / 'caller.py').write_text(CALLER)
+    return (f'[plugins.ntfy]\nurl = "http://127.0.0.1:9/bench"\n'
+            f'[plugins.speech.transcription]\nprovider = "command"\ncommand = ["{root}/transcribe.sh"]\n'
+            f'[plugins.caller]\ncommand = ["{sys.executable}", "{root}/caller.py", "{root}"]\n')
+
+
+def timed(control, method, params=None, n=10):
+    times = []
+    for _ in range(n):
+        started = time.perf_counter()
+        result = control.call(method, params)
+        times.append(1000 * (time.perf_counter() - started))
+    times.sort()
+    return (f'{method:28s} median {statistics.median(times):7.1f} ms  min {times[0]:7.1f}  '
+            f'max {times[-1]:7.1f}  bytes {len(json.dumps(result))}')
+
+
+def transcribe_bench(control, root, n=10):
+    """60 s of 16 kHz WAV (1.9 MB, 2.6 MB base64) through the speech service."""
+    out = root / 'transcribe-out.json'
+    wait_for(lambda: 'speech' in json.dumps(control.call('services')), 'speech service', timeout=30)
+    (root / 'transcribe-go').write_text(str(n))
+    wait_for(out.exists, 'transcribe timings', timeout=120)
+    time.sleep(0.2)
+    data = json.loads(out.read_text())
+    times = sorted(data['times'])
+    print(f'{"transcribe (service)":28s} median {statistics.median(times):7.1f} ms  min {times[0]:7.1f}  '
+          f'max {times[-1]:7.1f}  {str(data["last"])[:120]}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('bin', type=Path, nargs='?', default=ROOT / 'target/release')
+    parser.add_argument('--agents', type=int, default=20)
+    parser.add_argument('--history', type=int, default=500)
+    parser.add_argument('--running', type=int, default=5)
+    parser.add_argument('--managed', type=int, default=8)
+    parser.add_argument('--seconds', type=int, default=20)
+    parser.add_argument('--no-extra', action='store_true', help='without the ntfy and speech plugins')
+    parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
+    args = parser.parse_args()
+    binary = (args.bin / 'muxscope').resolve(strict=True)
+    plugin = (args.bin / 'muxscope-messaging').resolve(strict=True)
+    root = Path(tempfile.mkdtemp(prefix='mxperf-'))
+    env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'MUXSCOPE_CONFIG')}
+    for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
+        directory = root / variable.lower()
+        directory.mkdir(mode=0o700)
+        env[variable] = str(directory)
+    env['MUXSCOPE_NTFY_ALLOW_LOCAL_HTTP'] = '1'
+    env['TERM'] = 'xterm-256color'
+    state = Path(env['XDG_STATE_HOME']) / 'muxscope'
+    history = state / 'history'
+    history.mkdir(parents=True)
+    state.chmod(0o700)
+    data = Path(env['XDG_DATA_HOME'])
+    tmux_socket = root / 'tmux.sock'
+    port = free_port()
+    config = Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml'
+    config.parent.mkdir()
+    config.write_text(
+        owned_worker.tmux_table(tmux_socket) + '[master]\nproject = "bench-master"\n'
+        f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+        f'public_url = "wss://example.invalid:{port}/v1"\n' + ('' if args.no_extra else extra_config(root)))
+    raw = root / 'raw.py'
+    raw.write_text(RAW)
+    fake_bin = root / 'bin'
+    fake_bin.mkdir()
+    sessions = data / 'omp/sessions'
+    # Managed agents: an `omp` that writes a transcript and its status record, then waits.
+    (fake_bin / 'omp').write_text(f'''#!{sys.executable}
+import json, os, pathlib, time
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
+sid = f"managed-{{pid}}"
+cwd = os.getcwd()
+path = pathlib.Path({str(sessions)!r}) / pathlib.Path(cwd).name / f"2026-11-04_{{sid}}.jsonl"
+path.parent.mkdir(parents=True, exist_ok=True)
+with path.open("w") as out:
+    out.write(json.dumps(dict(type="session", id=sid, cwd=cwd, title="Managed " + sid)) + "\\n")
+    for turn in range(50):
+        out.write(json.dumps(dict(type="message", message=dict(role="user", content=[dict(type="text", text="p" * 200)]))) + "\\n")
+        out.write(json.dumps(dict(type="message", message=dict(role="assistant", stopReason="stop", content=[dict(type="text", text="a" * 800)]))) + "\\n")
+hook = dict(provider="omp", pid=pid, process_start=start, session_id=sid, state="idle", detail="ready", updated_ms=int(time.time() * 1000))
+record = pathlib.Path({str(state)!r}) / f"{{pid}}.json"
+record.with_suffix(".tmp").write_text(json.dumps(hook))
+record.with_suffix(".tmp").replace(record)
+while True:
+    time.sleep(3600)
+''')
+    (fake_bin / 'omp').chmod(0o755)
+    env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+    tmux = ['tmux', '-S', str(tmux_socket)]
+    projects = [f'proj{i}' for i in range(max(1, args.agents // 4))]
+    for project in projects:
+        (root / project / '.git').mkdir(parents=True)
+    now = int(time.time() * 1000)
+    # History: exited conversations with OMP transcripts.
+    for i in range(args.history):
+        project = projects[i % len(projects)]
+        cwd = str(root / project)
+        sid = f'hist-{i:04d}'
+        path = sessions / project / f'2026-11-01_{sid}.jsonl'
+        transcript(path, sid, cwd, 10)
+        pid, start = 3_000_000 + i, str(1000 + i)
+        entry = dict(boot=BOOT, server='', managed=False, pane=f'%{i}', tmux_session='$1', provider='omp',
+                     pid=pid, process_start=start, session_id=sid, cwd=cwd, session_file=str(path), state='idle',
+                     activity='completed', detail='done', updated_ms=now - 60_000 * (i + 1), title=f'Title {sid}',
+                     project=project, tab='0: Agents')
+        (history / f'observed-omp-{pid}-{start}.json').write_text(json.dumps([entry]))
+    # Live agents in the owned tmux server.
+    agents = []
+    for i in range(args.agents):
+        project = projects[i % len(projects)]
+        ready = root / f'ready-{i}'
+        command = ['-f', '/dev/null', 'new-session', '-d', '-s', project, '-x', '160', '-y', '40', '-c', str(root / project)] \
+            if subprocess.run([*tmux, 'has-session', '-t', '=' + project], env=env, capture_output=True).returncode \
+            else ['new-window', '-d', '-t', project + ':', '-c', str(root / project)]
+        pane = subprocess.check_output([*tmux, *command, '-P', '-F', '#{pane_id}', sys.executable, str(raw), 'omp', str(ready)],
+                                       env=env, text=True).strip()
+        wait_for(ready.exists, 'fixture start')
+        pid = int(subprocess.check_output([*tmux, 'display-message', '-p', '-t', pane, '#{pane_pid}'], env=env, text=True))
+        sid = f'live-{i:03d}'
+        path = sessions / project / f'2026-11-04_{sid}.jsonl'
+        transcript(path, sid, str(root / project), 100)
+        record = dict(provider='omp', pid=pid, process_start=start_of(pid), session_id=sid, state='idle',
+                      detail='Fixture ready', updated_ms=now)
+        agents.append(dict(record=record, path=path))
+        write_record(state, record)
+    log_path = root / 'worker.log'
+    stop = threading.Event()
+    try:
+        with owned_worker.worker(binary, tmux_socket, config, env, log_path) as worker:
+            bench(args, env, root, state, agents, projects, plugin, port, worker, stop)
+    finally:
+        stop.set()
+        subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+        if args.keep:
+            print(f'kept {root}')
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
+    control = owned_worker.Control(env, 'bench')
+    wait_for(lambda: len(control.call('list_agents')['agents']) == args.agents, 'agents listed', timeout=30)
+    for i in range(args.managed):
+        project = projects[i % len(projects)]
+        control.call('create_agent', {'provider': 'omp', 'cwd': str(root / project), 'project': project})
+    wait_for(lambda: sum(a['managed'] and bool(a['session_id']) for a in control.call('list_agents')['agents']) == args.managed,
+             'managed agents listed', timeout=60)
+    time.sleep(5)  # The router binds their chats.
+    print(f'root {root}  agents {args.agents}  history {args.history}')
+    for method in ('list_agents', 'list_history'):
+        print(timed(control, method))
+    print(timed(control, 'list_history', {'limit': 2000}, n=5))
+    first = control.call('list_agents')['agents'][0]['id']
+    print(timed(control, 'read_agent_progress', {'id': first}))
+    print(timed(control, 'read_agent_messages', {'id': first}))
+    print(timed(control, 'read_agent_history', {'id': first, 'limit': 50}))
+    print(timed(control, 'read_agent', {'id': first}))
+    print(timed(control, 'agent_info', {'id': first}, n=5))
+    if not args.no_extra:
+        transcribe_bench(control, root)
+    # App: pair, snapshot, actions, reconnects.
+    pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
+    code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
+    client = Client(port)
+    started = time.perf_counter()
+    client.send({'type': 'pair', 'code': code, 'device_name': 'Bench'})
+    paired = client.until(lambda f: f['type'] == 'paired', 'paired', timeout=60)
+    snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot', timeout=60)
+    print(f'app pair+snapshot {1000 * (time.perf_counter() - started):.1f} ms; '
+          f'snapshot {len(json.dumps(snapshot))} bytes, {len(snapshot.get("topics", []))} topics, '
+          f'{len(snapshot.get("messages", []))} messages')
+    token = paired['token']
+    counter = iter(range(10**6))
+    for action in ('history', 'projects', 'options'):
+        times = []
+        for _ in range(5):
+            request = f'bench-{next(counter)}'
+            started = time.perf_counter()
+            client.send({'type': 'agents', 'request': request, 'action': action, 'args': {}})
+            reply = client.until(lambda f: f['type'] in ('agents_result', 'error')
+                                 and request in (f.get('request'), f.get('id')), action, timeout=60)
+            times.append(1000 * (time.perf_counter() - started))
+        print(f'app {action:9s} median {statistics.median(times):6.1f} ms  min {min(times):6.1f}  '
+              f'{len(json.dumps(reply))} bytes  {reply["type"]}')
+    client.close()
+    for label, hello in (('reconnect fresh', {'type': 'hello', 'token': token}),
+                         ('reconnect cursor', {'type': 'hello', 'token': token, 'epoch': snapshot['epoch'],
+                                               'cursor': str(snapshot['seq'])})):
+        times = []
+        for _ in range(5):
+            client = Client(port)
+            started = time.perf_counter()
+            client.send(hello)
+            frame = client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume', timeout=60)
+            times.append(1000 * (time.perf_counter() - started))
+            client.close()
+        print(f'app {label}: {frame["type"]} median {statistics.median(times):.1f} ms '
+              f'min {min(times):.1f} max {max(times):.1f}')
+
+    def window(label):
+        """The worker tree's CPU, memory, and process launches over args.seconds."""
+        before, names = tree_cpu(worker.pid)
+        parents = [pid for pid in before if names[pid].startswith('muxscope')]
+        seen = {}
+
+        def children():
+            for parent in parents:
+                try:
+                    tasks = list(Path(f'/proc/{parent}/task').iterdir())
+                except OSError:
+                    continue
+                for task in tasks:
+                    try:
+                        yield parent, (task / 'children').read_text().split()
+                    except OSError:
+                        continue
+        # Children already running, such as the plugins, are not launches.
+        existing = {kid for _, kids in children() for kid in kids}
+        ends = time.time() + args.seconds
+        while time.time() < ends:
+            for parent, kids in children():
+                for kid in kids:
+                    if kid not in seen and kid not in existing:
+                        try:
+                            words = Path(f'/proc/{kid}/cmdline').read_bytes().split(b'\0')
+                            seen[kid] = (names[parent], b' '.join(words[3:5] if words[0].endswith(b'tmux') else words[:1]).decode())
+                        except OSError:
+                            seen[kid] = (names[parent], '?')
+            time.sleep(.003)
+        after, names = tree_cpu(worker.pid)
+        launches = collections.Counter(seen.values())
+        print(f'launches/s {label}: ' + '  '.join(f'{parent}:{what}={n / args.seconds:.2f}'
+                                                 for (parent, what), n in launches.most_common(10)))
+        by = collections.Counter()
+        for pid, value in after.items():
+            by[names[pid]] += value - before.get(pid, 0)
+        print(f'CPU {label}: {100 * sum(by.values()) / args.seconds:.1f}% of a core  '
+              + '  '.join(f'{name}={100 * v / args.seconds:.2f}%' for name, v in by.most_common(12)))
+        memory = collections.Counter()
+        for pid in after:
+            memory[names[pid]] += pss(pid)
+        print(f'PSS MB {label}: ' + '  '.join(f'{name}={v:.1f}' for name, v in memory.most_common(12)))
+
+    idle = Client(port)
+    idle.send({'type': 'hello', 'token': token})
+    idle.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'idle app', timeout=60)
+    window('idle, one app connected')
+    idle.close()
+
+    def run():
+        turn = 0
+        while not stop.is_set():
+            turn += 1
+            for agent in agents[:args.running]:
+                write_record(state, dict(agent['record'], state='running', updated_ms=int(time.time() * 1000),
+                                         detail=f'Working {turn}'))
+                with agent['path'].open('a') as out:
+                    if turn == 1:
+                        out.write(message('user', 'bench turn ' + 'z' * 100))
+                    out.write(message('assistant', f'progress {turn} ' + prose(60), stop='toolUse'))
+            stop.wait(1)
+    running = threading.Thread(target=run, daemon=True)
+    running.start()
+    # A connected app, timing a finished reply from an idle agent while others run.
+    live = Client(port)
+    live.send({'type': 'hello', 'token': token})
+    live.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'live app', timeout=60)
+    live.sock.settimeout(30)
+    latencies = []
+
+    def replies():
+        target = agents[args.running]
+        for n in range(4):
+            time.sleep(3.5)
+            text = f'bench reply {n} {time.time()}'
+            with target['path'].open('a') as out:
+                out.write(message('user', f'bench prompt {n}'))
+                out.write(message('assistant', text))
+            write_record(state, dict(target['record'], state='idle', updated_ms=int(time.time() * 1000), detail=f'done {n}'))
+            started = time.perf_counter()
+            try:
+                live.until(lambda f: f['type'] == 'message' and text in f['message'].get('text', ''), 'reply', timeout=20)
+                latencies.append(1000 * (time.perf_counter() - started))
+            except AssertionError:
+                latencies.append(float('inf'))
+    timer = threading.Thread(target=replies, daemon=True)
+    timer.start()
+    window(f'{args.running} running')
+    timer.join()
+    print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
+    try:
+        live.until(lambda f: False, 'drain', timeout=2)
+    except AssertionError:
+        pass
+    for kind in sorted(live.count, key=lambda k: -live.wire[k]):
+        print(f'app frames {kind:12s} {live.count[kind]:5d}  wire {live.wire[kind]:9d} B  json {live.json[kind]:9d} B')
+    live.close()
+    stop.set()
+    running.join()
+    control.close()
+
+
+if __name__ == '__main__':
+    main()
