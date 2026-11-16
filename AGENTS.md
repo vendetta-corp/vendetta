@@ -79,8 +79,9 @@ Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed 
 `bun test tests/omp.test.ts tests/opencode.test.ts`.
 
 `python3 tests/run.py --changed [BASE]` lists every check a diff needs, from
-`tests/map.toml`, with what each needs first; `--run` runs them through the slot runner
-when there is one. A new test gets an entry in the map.
+`tests/map.toml`, with what each needs first; `--run` runs them through `tests/slot`,
+which has checkouts take turns at builds and integration tests. A new test gets an
+entry in the map.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
 detach their client before removing the owned session. Wait for rendered state
