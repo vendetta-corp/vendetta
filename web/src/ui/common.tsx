@@ -66,15 +66,12 @@ export const stateTone: Record<AgentState, string> = {
   exited: "quiet",
 };
 
-/** Vendetta's mark: a terminal split into panes, with one of them live. */
+/** Vendetta's mark: a prompt that has typed "v", its cursor in the brand red. */
 export function Logo({ size = 16 }: { size?: number }) {
   return (
-    <svg className="logo" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <g fill="none" stroke="currentColor" strokeWidth="1.25">
-        <rect x="0.625" y="0.625" width="14.75" height="14.75" rx="2.5" />
-        <path d="M6.5 1v14M6.5 8H15" />
-      </g>
-      <rect x="8" y="2.25" width="5.75" height="4.25" rx="0.75" fill="var(--tone-live)" />
+    <svg className="logo" width={size} height={size} viewBox="4 10 56 44" aria-hidden>
+      <path d="M6 14h10.5L24 39.5 31.5 14H42L30 50H18Z" fill="currentColor" />
+      <rect x="46" y="14" width="12" height="36" fill="#ff4d5e" />
     </svg>
   );
 }
