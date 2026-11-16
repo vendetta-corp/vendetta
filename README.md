@@ -35,6 +35,8 @@ is also a chat in a browser, on your iPhone, or in Telegram and Discord.
 Your agents keep running on your machine, in their own terminals, with their own UIs.
 Vendetta never replaces them.
 
+The command is `vendetta`, or `vt` for short.
+
 ## Why
 
 | Without Vendetta | With Vendetta |
@@ -195,9 +197,9 @@ bash install.sh
 vendetta notify start   # the worker everything talks to
 ```
 
-`install.sh` installs the binaries into `~/.local/bin`, so put that on your `PATH`, adds `vt` as a short name for `vendetta`, and
-hooks up each provider it finds without touching your other settings. Restart any agents
-that are already running.
+`install.sh` installs the binaries into `~/.local/bin` (put that on your `PATH`), with
+`vt` as a short name for `vendetta`, and hooks up each provider it finds without touching
+your other settings. Restart any agents that are already running.
 
 **Open the chooser** by running `vendetta tui`, or with Alt+s in tmux, which the worker binds
 for you. For the other shortcuts, Kitty, or both together, see [Terminals](docs/terminals.md).
