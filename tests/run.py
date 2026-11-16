@@ -3,7 +3,7 @@
 
     python3 tests/run.py --changed [BASE]   what the diff from BASE (default main) needs
     python3 tests/run.py PATH...            what changing these files needs
-    python3 tests/run.py ... --run          run them (through the shared slot runner when present)
+    python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
@@ -136,15 +136,11 @@ def first_line(entry):
 
 
 def slot():
-    candidate = os.environ.get('MUXSCOPE_SLOT') or str(ROOT.parent / 'slot')
-    return candidate if os.access(candidate, os.X_OK) else None
+    return os.environ.get('MUXSCOPE_SLOT') or str(ROOT / 'tests' / 'slot')
 
 
 def run(command, integration):
-    runner = slot()
-    argv = ['bash', '-c', command]
-    if runner:
-        argv = [runner, *(['--integration'] if integration else []), *argv]
+    argv = [slot(), *(['--integration'] if integration else []), 'bash', '-c', command]
     print(f'\n$ {command}', flush=True)
     return subprocess.run(argv, cwd=ROOT).returncode
 
