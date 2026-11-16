@@ -131,6 +131,13 @@ test("@ lists the message's own photos first, as chips that send their reference
 });
 
 /** Drags on the editor's photo between two places given as shares of its width and height. */
+/** Opens a photo in the editor and waits for it to be drawn there: until then a drag lands on an empty canvas and draws nothing. */
+async function editPhoto(page: Page, name: string) {
+  await page.getByRole("button", { name: `Edit ${name}` }).click();
+  // Turn is off until the photo has loaded.
+  await expect(page.getByRole("dialog", { name: "Edit photo" }).getByRole("button", { name: "Turn" })).toBeEnabled();
+}
+
 async function drag(page: Page, from: [number, number], to: [number, number], steps = 8) {
   const box = (await page.getByRole("img", { name: /^Photo\./ }).boundingBox())!;
   const at = ([x, y]: [number, number]) => [box.x + x * box.width, box.y + y * box.height] as const;
@@ -167,7 +174,7 @@ test("an attached photo is drawn on, turned, and cropped before it goes, in its 
   await expect(editor).toHaveCount(0);
   await expect.poll(() => traySizes(page)).toEqual(["400x300", "40x30"]);
 
-  await page.getByRole("button", { name: "Edit a.png" }).click();
+  await editPhoto(page, "a.png");
   await expect(editor.getByRole("radio", { name: "Pen" })).toHaveAttribute("aria-checked", "true");
   await expect(editor.getByRole("radio", { name: "Red" })).toHaveAttribute("aria-checked", "true");
   await editor.getByRole("radio", { name: "Rectangle" }).click();
@@ -237,7 +244,7 @@ test("the photo editor draws every tool", async ({ page }) => {
     return c.toDataURL("image/png").split(",")[1];
   });
   await library(page).setInputFiles({ name: "house.png", mimeType: "image/png", buffer: Buffer.from(picture, "base64") });
-  await page.getByRole("button", { name: "Edit house.png" }).click();
+  await editPhoto(page, "house.png");
   const editor = page.getByRole("dialog", { name: "Edit photo" });
   const photo = editor.getByRole("img", { name: /^Photo\./ });
   await editor.getByRole("radio", { name: "Rectangle" }).click();
