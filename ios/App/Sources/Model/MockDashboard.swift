@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 

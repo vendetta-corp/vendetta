@@ -231,8 +231,8 @@ fn settings() -> DiscordSettings {
         guild_id: "100".into(),
         category_id: "150".into(),
         channel_id: "200".into(),
-        token: muxscope_credentials::TokenSource::Env {
-            env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
+        token: vendetta_credentials::TokenSource::Env {
+            env: "VENDETTA_DISCORD_TEST_TOKEN".into(),
         },
     }
 }
@@ -258,7 +258,7 @@ fn parent() -> Value {
 }
 fn conversation_metadata() -> Value {
     json!({"id": "300", "guild_id": "100", "parent_id": "250", "type": 0,
-            "name": "topic", "topic": "muxscope:channels:123:42:100:150:200",
+            "name": "topic", "topic": "vendetta:channels:123:42:100:150:200",
             "permission_overwrites": overwrites()})
 }
 fn destination() -> Destination {
@@ -313,7 +313,7 @@ fn menu() -> Value {
     message
 }
 fn interaction() -> Value {
-    json!({"t": "INTERACTION_CREATE", "s": 901, "_muxscope_ack": true, "d": {
+    json!({"t": "INTERACTION_CREATE", "s": 901, "_vendetta_ack": true, "d": {
         "id": "700", "application_id": "123", "type": 3, "guild_id": "100", "channel_id": "300",
         "member": {"user": {"id": "42", "bot": false}}, "token": "private-interaction-token",
         "message": menu(), "data": {"component_type": 2, "custom_id": "q:nonce:0:pick-0:0"}
@@ -456,7 +456,7 @@ fn status_rendered() -> Rendered {
         ],
         Some(123),
     )]);
-    rendered.payload["_muxscope_status"] = json!(true);
+    rendered.payload["_vendetta_status"] = json!(true);
     rendered
 }
 
@@ -849,7 +849,7 @@ fn status_missing_is_distinct_from_forbidden_and_scope_failures() {
 #[test]
 fn exhausted_read_bucket_does_not_starve_status_edits_or_repeat_unchanged_edits() {
     let mut current = message("400", "300", "123", "Historical status");
-    current["embeds"] = json!([{"footer": {"text": "Muxscope agent status"}}]);
+    current["embeds"] = json!([{"footer": {"text": "Vendetta agent status"}}]);
     current["flags"] = json!(4096);
     current["pinned"] = json!(true);
     let server =
@@ -1101,7 +1101,7 @@ fn transport_routes_exact_mutations_and_never_copies_route_overrides() {
         created,
         json!({
             "name": "topic", "type": 0, "parent_id": "250",
-            "topic": "muxscope:channels:123:42:100:150:200",
+            "topic": "vendetta:channels:123:42:100:150:200",
             "permission_overwrites": overwrites()
         })
     );
@@ -1285,7 +1285,7 @@ fn history_pages_past_one_hundred_and_restart_resumes_at_partial_ack() {
 fn history_missing_reference_is_fetched_and_edited_reference_does_not_edit_new_input() {
     let server = Server::new(|request| {
         if request.path == "/channels/300/messages/400" {
-            let mut progress = message("400", "300", "123", "Muxscope question\\:\nChoose");
+            let mut progress = message("400", "300", "123", "Vendetta question\\:\nChoose");
             progress["edited_timestamp"] = json!("2026-09-20T00:00:00Z");
             Reply::json(progress)
         } else {
@@ -1691,7 +1691,7 @@ fn incoming_rejects_other_owner_guild_webhook_dm_and_foreign_channels() {
         } else if request.path == "/channels/302" {
             let mut metadata = conversation_metadata();
             metadata["id"] = json!("302");
-            metadata["topic"] = json!("muxscope:channels:999:42:100:150:200");
+            metadata["topic"] = json!("vendetta:channels:999:42:100:150:200");
             Reply::json(metadata)
         } else {
             ordinary_reply(request)
@@ -2042,7 +2042,7 @@ fn question_callbacks_require_ack_owner_exact_bot_source_and_live_control() {
     let server = Server::new(ordinary_reply);
     let mut client = server.connect();
     let mut no_ack = interaction();
-    no_ack["_muxscope_ack"] = json!(false);
+    no_ack["_vendetta_ack"] = json!(false);
     let mut wrong_owner = interaction();
     wrong_owner["d"]["member"]["user"]["id"] = json!("43");
     let mut webhook = interaction();
@@ -2323,7 +2323,7 @@ fn confirmed_rate_limit_retries_once_within_deadline_for_json_and_multipart() {
 fn optional_reference_guild_and_nitro_content_keep_authorized_context() {
     let server = Server::new(ordinary_reply);
     let mut client = server.connect();
-    let question = message("400", "300", "123", "Muxscope question\\:\nChoose");
+    let question = message("400", "300", "123", "Vendetta question\\:\nChoose");
     let mut current = reply_to(message("401", "300", "42", &"a".repeat(4000)), question);
     current["message_reference"]
         .as_object_mut()
@@ -2984,12 +2984,12 @@ fn moved_unmarked_spoofed_and_old_thread_channels_are_never_managed() {
         ("type", json!(4)),
         ("topic", Value::Null),
         ("topic", json!("not managed")),
-        ("topic", json!("muxscope:channels:999:42:100:150:200")),
-        ("topic", json!("muxscope:channels:123:43:100:150:200")),
-        ("topic", json!("muxscope:channels:123:42:101:150:200")),
-        ("topic", json!("muxscope:channels:123:42:100:151:200")),
-        ("topic", json!("muxscope:channels:123:42:100:150:201")),
-        ("topic", json!("muxscope:channels:123:42:100:150:200 extra")),
+        ("topic", json!("vendetta:channels:999:42:100:150:200")),
+        ("topic", json!("vendetta:channels:123:43:100:150:200")),
+        ("topic", json!("vendetta:channels:123:42:101:150:200")),
+        ("topic", json!("vendetta:channels:123:42:100:151:200")),
+        ("topic", json!("vendetta:channels:123:42:100:150:201")),
+        ("topic", json!("vendetta:channels:123:42:100:150:200 extra")),
     ] {
         let server = Server::new(move |request| {
             if request.path == "/channels/300" {
@@ -3429,7 +3429,7 @@ fn dashboard_panel(marker: &str) -> Rendered {
         ],
         Some(123),
     )]);
-    panel.payload["_muxscope_status"] = json!(true);
+    panel.payload["_vendetta_status"] = json!(true);
     panel
 }
 
@@ -3453,7 +3453,7 @@ fn dashboard_event(source: Value) -> Value {
 #[test]
 fn legacy_status_upgrades_same_id_and_never_removes_v2_or_prior_flags() {
     let mut current = message("400", "300", "123", "Historical status");
-    current["embeds"] = json!([{"footer": {"text": "Muxscope agent status"}}]);
+    current["embeds"] = json!([{"footer": {"text": "Vendetta agent status"}}]);
     current["flags"] = json!(4096);
     current["pinned"] = json!(true);
     let server = Server::new(move |request| {

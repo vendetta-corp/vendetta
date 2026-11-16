@@ -2,17 +2,17 @@
 """Real Claude Code takes what the admin shares, and reloads for it in place.
 
 The setup of tests/shared_tools.py: the admin (the test's login name) with the
-real `muxscope-claude-proxy` reading fixture skills and a stand-in stdio MCP
-server, and ana, a person added by the real `muxscope instance add`
+real `vendetta-claude-proxy` reading fixture skills and a stand-in stdio MCP
+server, and ana, a person added by the real `vendetta instance add`
 (tests/people.py). A person has no host Claude: her Claude runs in her
-machines, each of which mounts its target at /run/muxscope-claude. Her worker
+machines, each of which mounts its target at /run/vendetta-claude. Her worker
 asks the admin's proxy for machine `shop`'s target (`claude_target`), and the
 test stands in for that machine without a container: a user and mount
 namespace of the test's own, where the target's folder is
-/run/muxscope-claude and the release `muxscope` is /usr/local/bin/muxscope,
-holding the machine's own worker (`MUXSCOPE_MACHINE`, as a machine's runs) and
+/run/vendetta-claude and the release `vendetta` is /usr/local/bin/vendetta,
+holding the machine's own worker (`VENDETTA_MACHINE`, as a machine's runs) and
 its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
-Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/muxscope-claude/shared/plugin,
+Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
 as a machine's do, and a synthetic loopback model. The admin's reload reaches a
 machine from her worker over its machine link, as `shared_reload`; with no
 container to link, the test calls the machine worker's `shared_reload` with
@@ -25,7 +25,7 @@ the same process; once a server is shared, the reload has her idle session load
 it in place (same process, same conversation, never a resent prompt) and her
 chat a one-line note, while a session mid-turn reads `reload_pending` and
 reloads only once its turn ends; a running session learns a newly shared skill,
-and one unshared, once, before its next Muxscope prompt; a session of hers
+and one unshared, once, before its next Vendetta prompt; a session of hers
 with no Mod is told once, in its chat, to restart for the new tools, and never
 again; and the admin's session is never reloaded.
 
@@ -117,8 +117,8 @@ NAMESPACE_FLAG = '--machine-namespace'
 
 def hold_namespace(target, binary, scratch):
     """The machine stand-in: a user and mount namespace of this user's own,
-    where `target` is /run/muxscope-claude and `binary` is
-    /usr/local/bin/muxscope; prints `ready`, then holds it until stdin ends."""
+    where `target` is /run/vendetta-claude and `binary` is
+    /usr/local/bin/vendetta; prints `ready`, then holds it until stdin ends."""
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
     uid, gid = os.getuid(), os.getgid()
@@ -143,10 +143,10 @@ def hold_namespace(target, binary, scratch):
         for entry in os.listdir(kept):
             os.symlink(kept / entry, Path(folder) / entry)
     overlay('/run')
-    os.mkdir('/run/muxscope-claude', 0o700)
-    mount(target, '/run/muxscope-claude', None, MS_BIND)
+    os.mkdir('/run/vendetta-claude', 0o700)
+    mount(target, '/run/vendetta-claude', None, MS_BIND)
     overlay('/usr/local/bin')
-    os.symlink(binary, '/usr/local/bin/muxscope')
+    os.symlink(binary, '/usr/local/bin/vendetta')
     print('ready', flush=True)
     sys.stdin.read()
 
@@ -188,10 +188,10 @@ def main():
     machine_env.update(claude_env)
     machine_env.update(XDG_STATE_HOME=str(machine / 'state'), XDG_CONFIG_HOME=str(machine / 'config'),
                        XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(machine / 'claude'),
-                       CLAUDE_CODE_PLUGIN_DIRS='/run/muxscope-claude/shared/plugin', MUXSCOPE_MACHINE='shop')
-    for variable in ('MUXSCOPE_INSTANCE_ROOT', 'MUXSCOPE_INSTANCE_BIN'):
+                       CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_MACHINE='shop')
+    for variable in ('VENDETTA_INSTANCE_ROOT', 'VENDETTA_INSTANCE_BIN'):
         machine_env.pop(variable, None)
-    (machine / 'state/muxscope').mkdir(parents=True, mode=0o700)
+    (machine / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (machine / 'state').chmod(0o700)
     machine_config = scratch / 'machine.toml'
     machine_config.write_text(owned_worker.tmux_table(tmux['shop']))
@@ -242,16 +242,16 @@ def main():
         enter.write_text('#!/bin/sh\nexec nsenter -t %d -U -m --preserve-credentials --wd="$PWD" -- "$@"\n'
                          % holder.pid)
         enter.chmod(0o700)
-        inside_muxscope = scratch / 'inside-muxscope'
-        inside_muxscope.write_text(f'#!/bin/sh\nexec "{enter}" "{BINARY}" "$@"\n')
-        inside_muxscope.chmod(0o700)
-        seen = subprocess.run([str(enter), 'cat', '/run/muxscope-claude/shared/plugin/skills/notes/SKILL.md'],
+        inside_vendetta = scratch / 'inside-vendetta'
+        inside_vendetta.write_text(f'#!/bin/sh\nexec "{enter}" "{BINARY}" "$@"\n')
+        inside_vendetta.chmod(0o700)
+        seen = subprocess.run([str(enter), 'cat', '/run/vendetta-claude/shared/plugin/skills/notes/SKILL.md'],
                               capture_output=True, text=True, env=machine_env)
         assert 'NOTES-DESCRIPTION-ONE' in seen.stdout, (seen.stdout, seen.stderr)
         subprocess.run([str(enter), 'tmux', '-f', '/dev/null', '-S', str(tmux['shop']), 'new-session', '-d', '-s',
                         'base', '-x', '160', '-y', '45', '-c', str(scratch), 'sleep 100000'],
                        env=machine_env, check=True)
-        stack.enter_context(owned_worker.worker(inside_muxscope, tmux['shop'], machine_config, machine_env,
+        stack.enter_context(owned_worker.worker(inside_vendetta, tmux['shop'], machine_config, machine_env,
                                                 scratch / 'machine.log'))
         inner = owned_worker.Control(machine_env, 'claude-shared-test')
 
@@ -286,7 +286,7 @@ def main():
         wait(lambda: ready(inner, pid_one), 'ana\'s first session never took input', timeout=60)
         start('georgi', 'own')
         own = wait(lambda: agents(georgi) and agents(georgi)[0], 'georgi\'s session is not listed', timeout=60)
-        own_helper = lambda: sorted(p.name for p in (scratch / 'g/state/muxscope').glob(
+        own_helper = lambda: sorted(p.name for p in (scratch / 'g/state/vendetta').glob(
             f'claude-native-{own["pid"]}-*.json'))
         wait(own_helper, 'georgi\'s Mod never registered', timeout=60)
         own_before = own_helper()
@@ -305,7 +305,7 @@ def main():
         print('PASS an edited skill reaches ana\'s idle session by a plain plugin reload, the same process')
 
         # A new skill shared with her running session.
-        helper_one = lambda: sorted(p.name for p in (machine / 'state/muxscope').glob(
+        helper_one = lambda: sorted(p.name for p in (machine / 'state/vendetta').glob(
             f'claude-native-{pid_one}-*.json'))
         before_probe = helper_one()
         skill(skills, 'probe', 'PROBE-DESCRIPTION-NEW')
@@ -327,7 +327,7 @@ def main():
             return next(r for r in requests[seen:] if text in text_of(r))
 
         request = via_mod('PROBE VIA MOD')
-        assert 'shared:probe: PROBE-DESCRIPTION-NEW' in text_of(request), 'a Muxscope prompt never told of the new skill'
+        assert 'shared:probe: PROBE-DESCRIPTION-NEW' in text_of(request), 'a Vendetta prompt never told of the new skill'
         assert 'shared:notes' not in text_of(request).split(changed)[1].split('system-reminder')[0], \
             'a skill Claude listed with a typed prompt was told again'
         assert text_of(request).index(changed) < text_of(request).index('PROBE VIA MOD'), 'told after the prompt'
@@ -341,9 +341,9 @@ def main():
         request = via_mod('PROBE GONE')
         gone = text_of(request)[text_of(request).rfind('No longer available:'):]
         assert gone.startswith('No longer available:') and '- shared:probe' in gone[:60], \
-            'a Muxscope prompt never told it went'
+            'a Vendetta prompt never told it went'
         print('PASS a running session learns a newly shared skill, and one unshared, once, before its next '
-              'Muxscope prompt')
+              'Vendetta prompt')
 
         # A second session of hers runs a long turn while the server comes.
         start('shop', 'two')

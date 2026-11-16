@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import plugin from "../integrations/opencode";
 import type { QuestionRequest } from "@opencode-ai/sdk/v2/client";
-import type { Identity, Question, Request as InteractiveRequest } from "../integrations/.muxscope/interactive";
+import type { Identity, Question, Request as InteractiveRequest } from "../integrations/.vendetta/interactive";
 
 type Reply = { ok: boolean; error?: string; rejected?: boolean; question?: Question | null; images_supported?: boolean; submitted?: boolean };
 
@@ -40,7 +40,7 @@ type Fixture = {
 };
 
 async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolean | string = true) {
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-opencode-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-opencode-test-"));
   const old = { XDG_STATE_HOME: process.env.XDG_STATE_HOME, TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
   process.env.XDG_STATE_HOME = dir;
   process.env.TMUX = tmux ? `${typeof tmux === "string" ? tmux : "/tmp/test-socket"},${process.pid},0` : "/tmp/broken,not-a-pid,0";
@@ -97,7 +97,7 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
     forbidden.push(`client.${String(key)}`);
     throw new Error("Unexpected SDK capability");
   } });
-  const file = join(dir, "muxscope", `opencode-${process.pid}.json`);
+  const file = join(dir, "vendetta", `opencode-${process.pid}.json`);
   let hooks: Hooks | undefined;
   const siblings: Hooks[] = [];
   try {
@@ -115,7 +115,7 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
         const signal: Signal = JSON.parse(readFileSync(file, "utf8"));
         const identity: Identity = { provider: signal.provider, pid: signal.pid,
           process_start: signal.process_start, session_id: signal.session_id };
-        const path = join(dir, "muxscope", "interactive", `opencode-${process.pid}-${signal.process_start}.sock`);
+        const path = join(dir, "vendetta", "interactive", `opencode-${process.pid}-${signal.process_start}.sock`);
         return new Promise<Reply>((resolve, reject) => {
           const socket = createConnection(path);
           let response = "";
@@ -133,7 +133,7 @@ async function withPlugin(run: (fixture: Fixture) => Promise<void>, tmux: boolea
       emit: async (type, properties = {}) => { await eventObserver({ event: { type, properties } }); },
       state: () => JSON.parse(readFileSync(file, "utf8")),
       history: () => {
-        const historyDir = join(dir, "muxscope", "history");
+        const historyDir = join(dir, "vendetta", "history");
         const name = readdirSync(historyDir).find(name => name.endsWith(".json"))!;
         return JSON.parse(readFileSync(join(historyDir, name), "utf8"));
       },
@@ -157,7 +157,7 @@ test("opencode journals only validated managed provenance and preserves physical
 [ "$#" = 8 ] && [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = /tmp/test-socket ] &&
 [ "$4" = display-message ] && [ "$5" = -p ] && [ "$6" = -t ] &&
 [ "$7" = '$0:.%98' ] || exit 1
-case "$8" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
+case "$8" in *'#{@vendetta_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
     process.env.PATH = dir;
@@ -320,7 +320,7 @@ test("opencode survives missing metadata, hung lookups, and independent state/hi
     ]);
     expect(state().session_id).toBe("root");
     expect(state().state).toBe("running");
-    const stateDir = join(dir, "muxscope");
+    const stateDir = join(dir, "vendetta");
     rmSync(stateDir, { recursive: true });
     writeFileSync(stateDir, "not a directory");
     await emit("permission.asked", { sessionID: "root", id: "approval" });
@@ -387,8 +387,8 @@ test("opencode bounds private history and persists only content-free process and
     expect(history().every(entry => entry.boot === boot && entry.server === `/tmp/test-socket,${process.pid},${entry.process_start},${boot}`
       && entry.pane === "%98" && entry.tmux_session === "$0")).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    const historyDir = join(dir, "muxscope", "history");
-    expect(statSync(join(dir, "muxscope")).mode & 0o777).toBe(0o700);
+    const historyDir = join(dir, "vendetta", "history");
+    expect(statSync(join(dir, "vendetta")).mode & 0o777).toBe(0o700);
     expect(statSync(historyDir).mode & 0o777).toBe(0o700);
     expect(readdirSync(historyDir).every(name => name.endsWith(".json") && (statSync(join(historyDir, name)).mode & 0o777) === 0o600)).toBe(true);
   });
@@ -399,7 +399,7 @@ test("opencode journals history without tmux metadata", async () => {
     await emit("session.created", { info: { id: "root" } });
     await emit("session.status", { sessionID: "root", status: { type: "busy" } });
     expect(state().state).toBe("running");
-    const historyDir = join(dir, "muxscope", "history");
+    const historyDir = join(dir, "vendetta", "history");
     const entries = readdirSync(historyDir).flatMap(name => JSON.parse(readFileSync(join(historyDir, name), "utf8")));
     const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
     expect(entries.length).toBeGreaterThan(0);
@@ -782,7 +782,7 @@ test("opencode shares one native listener across directory owners and closes onl
     pending.set("second", nativeQuestion("second", "second"));
     const second = (await rpc({ op: "inspect" })).question!;
     expect(second.id).not.toBe(first.id);
-    expect(readdirSync(join(dir, "muxscope", "interactive"))).toHaveLength(1);
+    expect(readdirSync(join(dir, "vendetta", "interactive"))).toHaveLength(1);
     await hooks.dispose!();
     expect(state().session_id).toBe("second");
     expect(await rpc({ op: "answer", question_id: second.id, cancel: true })).toMatchObject({ ok: true, submitted: true });
@@ -791,7 +791,7 @@ test("opencode shares one native listener across directory owners and closes onl
     ]);
     expect(native.headers.at(-1)!.get("x-opencode-directory")).toBe("/second/project");
     await other.dispose!();
-    expect(readdirSync(join(dir, "muxscope", "interactive"))).toEqual([]);
+    expect(readdirSync(join(dir, "vendetta", "interactive"))).toEqual([]);
   });
 });
 

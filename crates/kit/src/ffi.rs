@@ -130,7 +130,7 @@ pub fn note_people_named(text: String, names: Vec<String>) -> Vec<u32> {
 /// A note's heading, from its `note` JSON: "Ana to you".
 #[uniffi::export]
 pub fn note_heading(note: String) -> String {
-    serde_json::from_str::<muxscope_app_wire::Note>(&note)
+    serde_json::from_str::<vendetta_app_wire::Note>(&note)
         .map(|note| mentions::heading(&note))
         .unwrap_or_default()
 }
@@ -223,7 +223,7 @@ pub fn slash_matched(name: String, query: String) -> Option<KitRange> {
     })
 }
 
-// MARK: Marks: records of their own, as MuxscopeKit's Swift types take the plain names.
+// MARK: Marks: records of their own, as VendettaKit's Swift types take the plain names.
 
 #[derive(uniffi::Record)]
 pub struct KitPoint {
@@ -608,7 +608,7 @@ pub fn blob_is_markable(mime: String, id: String) -> bool {
     crate::models::is_markable(&mime, &id)
 }
 
-/// Listed but no longer kept by Muxscope.
+/// Listed but no longer kept by Vendetta.
 #[uniffi::export]
 pub fn blob_is_gone(size: u32) -> bool {
     crate::models::is_gone(size)
@@ -919,11 +919,11 @@ pub fn subtitle_track_title(label: String, language: Option<String>) -> String {
     crate::subtitles::track_title(&label, language.as_deref())
 }
 
-fn cue_edit(edit: Option<&str>) -> Option<muxscope_app_wire::CueEdit> {
+fn cue_edit(edit: Option<&str>) -> Option<vendetta_app_wire::CueEdit> {
     serde_json::from_value(serde_json::Value::from(edit?)).ok()
 }
 
-fn edit_name(edit: Option<muxscope_app_wire::CueEdit>) -> Option<String> {
+fn edit_name(edit: Option<vendetta_app_wire::CueEdit>) -> Option<String> {
     serde_json::to_value(edit?)
         .ok()?
         .as_str()
@@ -1092,7 +1092,7 @@ pub struct KitFileSchedule {
 
 #[uniffi::export]
 pub fn file_schedule_words(schedule: KitFileSchedule) -> KitScheduleWords {
-    let schedule = muxscope_app_wire::FileSchedule {
+    let schedule = vendetta_app_wire::FileSchedule {
         id: schedule.id,
         cron: schedule.cron,
         at: schedule.at,
@@ -1152,7 +1152,7 @@ pub struct KitPendingWords {
 /// `file` is a `ProjectFile` as the wire has it, in JSON.
 #[uniffi::export]
 pub fn file_view(file: String) -> Option<KitFileView> {
-    let file: muxscope_app_wire::ProjectFile = serde_json::from_str(&file).ok()?;
+    let file: vendetta_app_wire::ProjectFile = serde_json::from_str(&file).ok()?;
     let view = crate::files::view(&file);
     Some(KitFileView {
         state_line: view.state_line,

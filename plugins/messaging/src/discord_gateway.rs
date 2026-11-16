@@ -105,7 +105,7 @@ impl Gateway {
         };
         let worker_queue = queue.clone();
         let thread = thread::Builder::new()
-            .name("muxscope-discord-gateway".into())
+            .name("vendetta-discord-gateway".into())
             .spawn(move || {
                 if let Err(error) = run(&url, &identity, &worker_stop, &worker_queue, &options) {
                     // All errors in this module are local fixed descriptions. Never
@@ -537,7 +537,7 @@ fn acknowledge(agent: &ureq::Agent, event: &Value, session: &Session, options: &
     // No retry, redirect, pooled-connection replay, response body, or diagnostics.
     agent
         .post(&url)
-        .header("User-Agent", "Muxscope (Discord messaging, 0.1)")
+        .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
         .send_json(json!({"type": 6}))
         .is_ok_and(|response| response.status().is_success())
 }
@@ -552,7 +552,7 @@ fn connection(
     identifies: &mut VecDeque<Instant>,
 ) -> Result<Disconnect> {
     let agent = ureq::Agent::new_with_config(
-        muxscope_http::strict(ACK_TIMEOUT)
+        vendetta_http::strict(ACK_TIMEOUT)
             .https_only(!options.allow_loopback)
             .proxy(None)
             .build(),
@@ -631,7 +631,7 @@ fn connection(
                     identifies.push_back(now);
                     *session = Session::default();
                     json!({"op": 2, "d": {"token": identity.token, "intents": INTENTS,
-                        "properties": {"os": std::env::consts::OS, "browser": "muxscope", "device": "muxscope"}}})
+                        "properties": {"os": std::env::consts::OS, "browser": "vendetta", "device": "vendetta"}}})
                 };
                 if send(socket, authentication).is_err() {
                     return Ok(Disconnect::Resume(Duration::ZERO));
@@ -712,7 +712,7 @@ fn connection(
                     None
                 };
                 if routed && interaction {
-                    event["_muxscope_ack"] =
+                    event["_vendetta_ack"] =
                         Value::Bool(acknowledge(&agent, &event, session, options));
                 }
                 if routed {

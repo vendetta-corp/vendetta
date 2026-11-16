@@ -1,19 +1,19 @@
 //! `tab_labels`: tmux windows titled after their agents. Publishes only the
-//! per-window `@muxscope-tab-label` option, which a theme's window format reads.
+//! per-window `@vendetta-tab-label` option, which a theme's window format reads.
 use anyhow::{Result, ensure};
-use muxscope_protocol::{AgentInfo, Heartbeat, State};
-use muxscope_tmux::Tmux;
-use muxscope_ui_common::team::width as cells;
-use muxscope_ui_common::{
-    icons::IconSet,
-    plugin::{Feed, terminating},
-};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::{Duration, Instant},
 };
+use vendetta_protocol::{AgentInfo, Heartbeat, State};
+use vendetta_tmux::Tmux;
+use vendetta_ui_common::team::width as cells;
+use vendetta_ui_common::{
+    icons::IconSet,
+    plugin::{Feed, terminating},
+};
 
-const LABEL: &str = "@muxscope-tab-label";
+const LABEL: &str = "@vendetta-tab-label";
 const TICK: Duration = Duration::from_millis(200);
 /// How often published labels are reconciled with tmux, which also repairs
 /// labels that were cleared or changed externally.
@@ -39,7 +39,7 @@ fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
         if feed.dirty() {
             match feed.agents() {
                 Ok(next) => agents = next,
-                Err(error) => eprintln!("muxscope-host-tmux: {error:#}"),
+                Err(error) => eprintln!("vendetta-host-tmux: {error:#}"),
             }
         }
         let labels = labels(&agents, icons, width);
@@ -140,7 +140,7 @@ pub fn labels(agents: &[AgentInfo], icons: &IconSet, width: usize) -> HashMap<St
                         &agent.title
                     };
                     // Theme formats change their default foreground while drawing
-                    // tab numbers/separators. Use Muxscope's text color explicitly;
+                    // tab numbers/separators. Use Vendetta's text color explicitly;
                     // leave the theme's current/inactive background untouched.
                     Some(format!(
                         "#[fg={provider_color}]{} #[fg={color}]{} #[fg=#cdd6f4]{}",
@@ -158,8 +158,8 @@ pub fn labels(agents: &[AgentInfo], icons: &IconSet, width: usize) -> HashMap<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::Provider;
-    use muxscope_ui_common::icons::Icons;
+    use vendetta_protocol::Provider;
+    use vendetta_ui_common::icons::Icons;
 
     fn agent(pid: u32, pane_index: u32, title: &str) -> AgentInfo {
         AgentInfo {

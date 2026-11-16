@@ -16,7 +16,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--to', required=True, help='Socket address of a running Kitty instance')
 parser.add_argument('--socket', help='Use a live tmux server without changing its settings')
-parser.add_argument('--binary', type=Path, default=Path.home() / '.local/bin/muxscope')
+parser.add_argument('--binary', type=Path, default=Path.home() / '.local/bin/vendetta')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 name = f'codex-tui-kitty-input-{os.getpid()}'
@@ -58,7 +58,7 @@ before = active_windows()
 window = popup = client = worker = None
 owned = False
 other_session = None
-with tempfile.TemporaryDirectory(prefix='muxscope-kitty-input-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-kitty-input-') as temporary:
     temp = Path(temporary)
     try:
         fixture = temp / 'raw.py'
@@ -82,7 +82,7 @@ mode = "never"
 [tui.preview]
 min_width = 60
 ''' + owned_worker.TREE_LAYOUT)
-        # The owned worker's tmux host binds Muxscope's keys and extended keys.
+        # The owned worker's tmux host binds Vendetta's keys and extended keys.
         startup = [] if args.socket else ['-f', '/dev/null']
         pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',
                     '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}',
@@ -94,7 +94,7 @@ min_width = 60
         second = tmux('new-window', '-d', '-t', session + ':', '-n', 'second-fixture',
                       '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(second_log))
         state = temp / 'state'
-        journal = state / 'muxscope/history'
+        journal = state / 'vendetta/history'
         journal.mkdir(parents=True)
 
         def process_start(pid):
@@ -118,7 +118,7 @@ min_width = 60
         if not args.socket:
             tmux('bind-key', '-n', 'M-S', 'switch-client', '-l')
         # A background tab preserves the user's active window and its keyboard modes.
-        window = kitty('launch', '--type=tab', '--keep-focus', '--tab-title=Muxscope input test',
+        window = kitty('launch', '--type=tab', '--keep-focus', '--tab-title=Vendetta input test',
                        'env', '-u', 'TMUX', '-u', 'TMUX_PANE', 'tmux', '-S', socket,
                        'attach-session', '-t', session)
 
@@ -134,7 +134,7 @@ min_width = 60
         config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
-        popup = subprocess.Popen([str(args.binary.with_name("muxscope-tui")), '--socket', socket, '--client', client,
+        popup = subprocess.Popen([str(args.binary.with_name("vendetta-tui")), '--socket', socket, '--client', client,
                                   '--config', str(config), 'popup'], env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -146,7 +146,7 @@ min_width = 60
                 extra = [alternate] if alternate is not None else []
                 kitty('kitten', '--match', 'id:' + window, str(root / 'tests/kitty_key.py'), value, *extra)
 
-        wait_for(lambda: 'MUXSCOPE' in screen(), 'Popup did not open')
+        wait_for(lambda: 'VENDETTA' in screen(), 'Popup did not open')
         # On the live server, filter out all user projects before entering a terminal.
         key('/')
         kitty('send-text', '--match', 'id:' + window, name)
@@ -219,10 +219,10 @@ min_width = 60
                          f'{chord} did not switch the existing client to Master')
                 assert received.read_bytes() == expected, 'Master shortcut leaked to the application'
             tmux('switch-client', '-c', client, '-t', session)
-            popup = subprocess.Popen([str(args.binary.with_name("muxscope-tui")), '--socket', socket, '--client', client,
+            popup = subprocess.Popen([str(args.binary.with_name("vendetta-tui")), '--socket', socket, '--client', client,
                                       '--config', str(config), 'popup'], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            wait_for(lambda: 'MUXSCOPE' in screen() and other_session in screen(),
+            wait_for(lambda: 'VENDETTA' in screen() and other_session in screen(),
                      'Master selection popup did not load its project')
             key('alt+shift+а', alternate='a')
             wait_for(lambda: any('›' in line and 'Codex' in line for line in screen().splitlines()),

@@ -6,7 +6,7 @@ use std::fs;
 #[test]
 #[ignore]
 fn idle_until_killed() {
-    if std::env::var_os("MUXSCOPE_TEST_IDLE").is_some() {
+    if std::env::var_os("VENDETTA_TEST_IDLE").is_some() {
         std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }
@@ -60,7 +60,7 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
     if cfg!(target_os = "macos") {
         command
             .args(["--exact", "codex::tests::idle_until_killed", "--ignored"])
-            .env("MUXSCOPE_TEST_IDLE", "1")
+            .env("VENDETTA_TEST_IDLE", "1")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
     } else {
@@ -74,7 +74,7 @@ fn idler(dir: &std::path::Path, name: Option<&str>) -> std::process::Command {
 fn environment(child: &std::process::Child) -> Vec<u8> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        match muxscope_protocol::process::environment(child.id()) {
+        match vendetta_protocol::process::environment(child.id()) {
             Some(environment) if !environment.is_empty() => return environment,
             _ => {
                 assert!(std::time::Instant::now() < deadline, "the child never ran");
@@ -108,7 +108,7 @@ fn processes_reporting_to_another_state_directory_are_recognized_by_their_enviro
         .spawn()
         .unwrap();
     let mut plain = idler(dir.path(), None).spawn().unwrap();
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     assert!(elsewhere(&environment(&other), &state));
     assert!(!elsewhere(&environment(&plain), &state));
     // An environment that names no state directory is this worker's.
@@ -237,7 +237,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             let found = Monitor::default().all_agents().into_iter().any(|found| {
-                muxscope_protocol::process::cwd(found.agent.pid)
+                vendetta_protocol::process::cwd(found.agent.pid)
                     .is_some_and(|cwd| cwd == dir.path().canonicalize().unwrap())
                     && found.agent.provider == Provider::Claude
             });
@@ -261,7 +261,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
     let mut isolated = spawn(true).unwrap();
     // The namespace's process exists before discovery looks.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !muxscope_protocol::process::table()
+    while !vendetta_protocol::process::table()
         .iter()
         .any(|(_, (parent, name))| *parent == isolated.id() && name == "claude")
     {

@@ -1,9 +1,8 @@
-//! The tmux host Muxscope shows agents in: the pane tree, navigation, screen
+//! The tmux host Vendetta shows agents in: the pane tree, navigation, screen
 //! capture, typed input pinned to a pane's exact process, and the native
-//! panes Muxscope launches into each project's Agents window. It knows
+//! panes Vendetta launches into each project's Agents window. It knows
 //! nothing about agents; a pane carries whatever its caller places in it.
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::process::process_start;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -13,16 +12,17 @@ use std::{
     sync::{LazyLock, Mutex, PoisonError, mpsc},
     time::{Duration, Instant},
 };
+use vendetta_protocol::process::process_start;
 
 mod backend;
 pub mod input;
 mod managed;
 
 pub use managed::queue;
-pub use muxscope_host::canonical_socket;
-pub use muxscope_protocol::process::server_identity;
+pub use vendetta_host::canonical_socket;
+pub use vendetta_protocol::process::server_identity;
 
-pub use muxscope_host::{
+pub use vendetta_host::{
     LaunchDestination, LaunchReceipt, Pane, Root, Screen, Session, TerminalRef, is_shell,
     server_namespace, server_parts, validate_session,
 };
@@ -100,7 +100,7 @@ fn literal_format_arg(value: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Where a hook's process runs: its project, tab, and, when its pane's root
-/// is exactly that process, whether Muxscope launched it.
+/// is exactly that process, whether Vendetta launched it.
 pub struct HookPane {
     pub project: String,
     pub tab: String,
@@ -135,7 +135,7 @@ impl Tmux {
                 let socket = tmux.rsplitn(3, ',').nth(2)?;
                 (!socket.is_empty()).then(|| PathBuf::from(socket))
             })
-            .unwrap_or_else(muxscope_protocol::default_tmux_socket);
+            .unwrap_or_else(vendetta_protocol::default_tmux_socket);
         let socket = canonical_socket(&socket)?;
         Ok(Self { socket })
     }
@@ -149,7 +149,7 @@ impl Tmux {
         };
         // The process listening on the socket is the server. While that same
         // process, by PID and start, serves it, the identity it printed stands.
-        let serving = muxscope_protocol::process::peer(&stream)
+        let serving = vendetta_protocol::process::peer(&stream)
             .ok()
             .map(|(pid, _)| (pid, process_start(pid)))
             .filter(|(_, start)| !start.is_empty());
@@ -216,7 +216,7 @@ impl Tmux {
             .with_context(|| format!("Cannot inspect {}", folder.display()))?;
         ensure!(
             metadata.file_type().is_dir()
-                && metadata.uid() == muxscope_protocol::process::uid()
+                && metadata.uid() == vendetta_protocol::process::uid()
                 && metadata.mode() & 0o077 == 0,
             "{} is not this user's private folder",
             folder.display()
@@ -265,7 +265,7 @@ impl Tmux {
     /// A client sees all panes of an unzoomed window, or only its zoomed pane.
     /// Window IDs also cover a window linked into a different project session.
     pub fn pane_viewers(&self, location: &TerminalRef) -> Result<String> {
-        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
         let (window, pane) = window.zip(pane).context("Invalid pane target")?;
         let clients = self.on_server(
             &location.server,
@@ -321,8 +321,8 @@ impl Tmux {
             "pane_current_command",
             "pane_dead",
             "pane_title",
-            "@muxscope_agents",
-            "@muxscope_launch",
+            "@vendetta_agents",
+            "@vendetta_launch",
             "pane_current_path",
         ]
         .map(|s| format!("#{{{s}}}"))
@@ -381,7 +381,7 @@ impl Tmux {
         anyhow::ensure!(fields.len() == 6, "Invalid tmux preview metadata");
         if viewer_tty == Some(fields[5]) {
             bail!(
-                "This pane is running Muxscope.\nSelect another session, tab, or pane to preview it."
+                "This pane is running Vendetta.\nSelect another session, tab, or pane to preview it."
             );
         }
         Ok(Screen {
@@ -489,7 +489,7 @@ impl Tmux {
     /// on it or unzoomed, every pane laid out and it active.
     pub fn zoom(&self, client: Option<&str>, location: &TerminalRef, zoomed: bool) -> Result<()> {
         let physical = Self::at(location)?;
-        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
         let pane = window.and(pane).context("Name a pane to zoom")?;
         ensure!(exact_id(pane, '%'), "Name a pane by its ID, such as %12");
         ensure!(
@@ -545,7 +545,7 @@ impl Tmux {
             (FIT_MIN.0..=FIT_MAX).contains(&width) && (FIT_MIN.1..=FIT_MAX).contains(&height),
             "Preview size out of range"
         );
-        let (_, window, pane) = muxscope_host::split_target(&location.target)?;
+        let (_, window, pane) = vendetta_host::split_target(&location.target)?;
         let (window, pane) = window.zip(pane).context("Name a pane to fit")?;
         ensure!(
             exact_id(window, '@') && exact_id(pane, '%'),
@@ -557,7 +557,7 @@ impl Tmux {
             "-p",
             "-t",
             pane,
-            "#{window_id}\t#{@muxscope_agents}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_width}\t#{pane_height}",
+            "#{window_id}\t#{@vendetta_agents}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_width}\t#{pane_height}",
             ";",
             "show-options",
             "-wq",
@@ -812,7 +812,7 @@ impl Tmux {
                 "-p",
                 "-t",
                 pane,
-                "#{@muxscope_input_revision}",
+                "#{@vendetta_input_revision}",
             ],
         )?;
         Ok(revision.trim().to_owned())
@@ -824,7 +824,7 @@ impl Tmux {
             "list-panes",
             "-a",
             "-F",
-            "#{pane_id} #{@muxscope_input_revision}",
+            "#{pane_id} #{@vendetta_input_revision}",
         ])
         .unwrap_or_default()
     }
@@ -875,7 +875,7 @@ fn viewers_in_clients(clients: &str, window: &str, pane: &str) -> Result<String>
 
 /// `TMUX` and `TMUX_PANE` in the environment of process `pid`.
 pub(crate) fn pane_environment(pid: u32) -> Option<(String, Option<String>)> {
-    let environment = muxscope_protocol::process::environment(pid)?;
+    let environment = vendetta_protocol::process::environment(pid)?;
     let variable = |name: &[u8]| {
         environment.split(|byte| *byte == 0).find_map(|entry| {
             let value = entry.strip_prefix(name)?.strip_prefix(b"=")?;
@@ -925,7 +925,7 @@ pub fn hook_pane(
             "-p",
             "-t",
             &target,
-            &format!("#{{session_id}}\t#{{pane_id}}\t#{{session_name}}\t#{{window_index}}: #{{{WINDOW_NAME}}}\t#{{pane_pid}}\t#{{@muxscope_agents}}\t#{{@muxscope_launch}}"),
+            &format!("#{{session_id}}\t#{{pane_id}}\t#{{session_name}}\t#{{window_index}}: #{{{WINDOW_NAME}}}\t#{{pane_pid}}\t#{{@vendetta_agents}}\t#{{@vendetta_launch}}"),
         ])
         .ok()?;
     let mut fields = location.trim_end_matches('\n').split('\t');
@@ -1254,7 +1254,7 @@ mod tests {
                 .location()
         };
         let agent = at("0", 1);
-        let pane = muxscope_host::split_target(&agent.target)
+        let pane = vendetta_host::split_target(&agent.target)
             .unwrap()
             .2
             .unwrap()
@@ -1266,7 +1266,7 @@ mod tests {
             .unwrap();
         // A window someone else owns keeps its size and layout.
         let other = at("1", 0);
-        let other_pane = muxscope_host::split_target(&other.target)
+        let other_pane = vendetta_host::split_target(&other.target)
             .unwrap()
             .2
             .unwrap()

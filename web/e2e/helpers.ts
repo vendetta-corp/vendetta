@@ -11,8 +11,8 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
   for (const [request, ms] of Object.entries(delays)) await fetch(`${MOCK}/delay?request=${request}&ms=${ms}`);
   await page.goto("/");
   await page.evaluate((prefs) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`muxscope.${k}`, v);
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`vendetta.${k}`, v);
   }, prefs);
   await page.goto("/" + route);
   await page.reload();

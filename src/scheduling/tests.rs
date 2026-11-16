@@ -1,10 +1,10 @@
 use super::*;
 use chrono::TimeZone;
-use muxscope_schedule::zone_of_link;
 use std::sync::{
     Arc, Barrier,
     atomic::{AtomicUsize, Ordering},
 };
+use vendetta_schedule::zone_of_link;
 
 #[test]
 fn previews_check_the_draft_and_describe_its_cron() {
@@ -598,7 +598,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     assert_eq!(remembered.session_id, "first-conversation");
     assert_eq!(
         remembered.conversation_key,
-        muxscope_protocol::conversation_key("", "omp", 0, "", "first-conversation")
+        vendetta_protocol::conversation_key("", "omp", 0, "", "first-conversation")
     );
     // The configuration itself is unchanged, so a confirmation still matches.
     assert!(record.schedule.session_id.is_none());
@@ -703,9 +703,9 @@ fn hook(data: Option<&str>) -> Trigger {
 
 #[test]
 fn conversation_keys_name_their_provider_and_session() {
-    let key = muxscope_protocol::conversation_key("", "claude", 0, "", "a-session");
+    let key = vendetta_protocol::conversation_key("", "claude", 0, "", "a-session");
     assert_eq!(conversation_of(&key), Some(("claude", "a-session")));
-    let process = muxscope_protocol::process_key("boot", "omp", 7, "99");
+    let process = vendetta_protocol::process_key("boot", "omp", 7, "99");
     assert_eq!(conversation_of(&process), None);
     assert_eq!(conversation_of(&format!("{key}/1:x")), None);
     assert_eq!(conversation_of("a-session"), None);
@@ -821,13 +821,13 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
         }
         command
     };
-    let omp = muxscope_protocol::conversation_key("", "omp", 0, "", "a-session");
+    let omp = vendetta_protocol::conversation_key("", "omp", 0, "", "a-session");
     let before = fs::read(paths.dir.join("state.json")).unwrap();
     // Finding a named conversation reads the owner's history, so the
     // integration smoke takes one: tests/tmux_schedule.py.
     for refused in [
         from(Some("claude"), omp),
-        from(None, muxscope_protocol::process_key("boot", "omp", 7, "99")),
+        from(None, vendetta_protocol::process_key("boot", "omp", 7, "99")),
         from(None, "not a key".into()),
     ] {
         assert!(request_at(&paths, &socket, refused, None).is_err());

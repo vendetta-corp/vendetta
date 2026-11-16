@@ -101,9 +101,9 @@ fn a_mute_made_here_stands_until_the_listing_shows_it() {
 }
 
 fn reference_to(text: &str) -> String {
-    muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-a"),
-        Some(&muxscope_protocol::reference::reply_anchor(text)),
+    vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-a"),
+        Some(&vendetta_protocol::reference::reply_anchor(text)),
     )
 }
 
@@ -124,16 +124,16 @@ fn references_link_to_the_reply_where_the_transport_knows_it() {
         .unwrap()
         .thread
         .unwrap();
-    let chat = muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-a"),
+    let chat = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-a"),
         None,
     );
-    let unknown = muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-a"),
+    let unknown = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-a"),
         Some("0000000000000000"),
     );
-    let elsewhere = muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-z"),
+    let elsewhere = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-z"),
         None,
     );
     let text = format!(
@@ -157,11 +157,11 @@ fn references_link_to_the_reply_where_the_transport_knows_it() {
         router.state.topics[0].replies,
         [
             chats::ReplyReceipt {
-                anchor: muxscope_protocol::reference::reply_anchor("The login fix is done."),
+                anchor: vendetta_protocol::reference::reply_anchor("The login fix is done."),
                 message_id: first,
             },
             chats::ReplyReceipt {
-                anchor: muxscope_protocol::reference::reply_anchor(&text),
+                anchor: vendetta_protocol::reference::reply_anchor(&text),
                 message_id: router.state.topics[0].latest_reply.clone().unwrap(),
             },
         ]
@@ -187,8 +187,8 @@ fn references_use_the_web_client_where_the_transport_has_no_message_links() {
     router.tick().unwrap();
     let web = format!(
         "See [the fix](https://host.ts.net:8743/?conversation={}&reply={}).",
-        muxscope_protocol::reference::conversation_hash("conversation-a"),
-        muxscope_protocol::reference::reply_anchor("Done."),
+        vendetta_protocol::reference::conversation_hash("conversation-a"),
+        vendetta_protocol::reference::reply_anchor("Done."),
     );
     assert!(
         sent_texts(&harness).contains(&web),
@@ -252,7 +252,7 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
     harness.lock().transcript_history = vec![
         // The core cuts long history short; its anchor is over the whole reply.
         json!({"owner":false,"text":"Earlier answer, cut short…","ts_ms":1_700_000_000_000_i64,"key":1,
-            "anchor":muxscope_protocol::reference::reply_anchor("Earlier answer.")}),
+            "anchor":vendetta_protocol::reference::reply_anchor("Earlier answer.")}),
         json!({"owner":true,"text":"Earlier question?","ts_ms":1_700_000_000_001_i64,"key":2}),
     ];
     router.tick().unwrap();
@@ -271,7 +271,7 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
     assert_eq!(earlier["history"], true);
     assert_eq!(
         earlier["anchor"],
-        muxscope_protocol::reference::reply_anchor("Earlier answer.")
+        vendetta_protocol::reference::reply_anchor("Earlier answer.")
     );
     assert!(
         messages
@@ -288,7 +288,7 @@ fn app_final_replies_carry_their_anchor_live_and_in_history() {
     assert!(live.len() > 1, "a long reply comes in parts");
     assert_eq!(
         live[0]["anchor"],
-        muxscope_protocol::reference::reply_anchor(&long)
+        vendetta_protocol::reference::reply_anchor(&long)
     );
     assert!(live[1..].iter().all(|part| part.get("anchor").is_none()));
 }
@@ -299,8 +299,8 @@ fn app_messages_list_references_with_their_chats() {
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let reply = reference_to("Done.");
-    let elsewhere = muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-z"),
+    let elsewhere = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-z"),
         None,
     );
     let text = format!("See [it]({reply}) and [that]({elsewhere}).");
@@ -317,7 +317,7 @@ fn app_messages_list_references_with_their_chats() {
         message["refs"],
         json!([
             {"link": reply, "topic": topic,
-             "anchor": muxscope_protocol::reference::reply_anchor("Done.")},
+             "anchor": vendetta_protocol::reference::reply_anchor("Done.")},
             {"link": elsewhere},
         ])
     );

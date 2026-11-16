@@ -1,11 +1,11 @@
-//! A video's subtitle tracks: the WebVTT Muxscope serves them as, what shows
+//! A video's subtitle tracks: the WebVTT Vendetta serves them as, what shows
 //! when, the rough length new wording takes, cue edits as marks and the checks
-//! Muxscope makes before it takes them, and how a sent cue mark reads. As the
+//! Vendetta makes before it takes them, and how a sent cue mark reads. As the
 //! iOS kit did it.
 use crate::marks;
-use muxscope_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
+use vendetta_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
 
 /// One timed line of a track, numbered by its place in the file from 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +43,7 @@ pub fn trim_lines(text: &str) -> &str {
     text.trim_matches(is_newline)
 }
 
-/// The normalized WebVTT Muxscope serves a track as: `WEBVTT`, a blank line,
+/// The normalized WebVTT Vendetta serves a track as: `WEBVTT`, a blank line,
 /// then per cue its number, `hh:mm:ss.mmm --> hh:mm:ss.mmm`, and its text with
 /// `&`, `<`, `>` escaped. Read leniently: ids, settings and other blocks are
 /// skipped, and cues are numbered by their place. Not WebVTT is none.
@@ -123,7 +123,7 @@ fn time(text: &str) -> Option<i64> {
     Some(((hours * 60 + minutes) * 60 + s) * 1000 + ms)
 }
 
-/// Tags dropped, as Muxscope drops them from what it keeps.
+/// Tags dropped, as Vendetta drops them from what it keeps.
 fn untagged(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -246,7 +246,7 @@ pub fn hint_text(hint: &Hint) -> String {
     }
 }
 
-/// Wording as Muxscope compares it: each line trimmed, outer blank lines gone.
+/// Wording as Vendetta compares it: each line trimmed, outer blank lines gone.
 pub fn normalized(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').map(trim_spaces).collect();
@@ -296,10 +296,10 @@ pub fn cue_change(
 
 /// The most lines a suggestion may have.
 pub const MAX_LINES: usize = 8;
-/// What Muxscope takes of the marks' typed parts: 48 KiB.
+/// What Vendetta takes of the marks' typed parts: 48 KiB.
 pub const MAX_BYTES: usize = 48 * 1024;
 
-/// A suggestion as Muxscope takes it.
+/// A suggestion as Vendetta takes it.
 fn suggestion_problem(text: Option<&str>, number: u32) -> Option<String> {
     let Some(text) = text.filter(|text| !text.is_empty()) else {
         return Some(format!("Mark {number} needs the suggested wording."));
@@ -397,7 +397,7 @@ pub fn cue_problem(
 }
 
 /// Across the send: one change, remove, or note per video, track, and cue,
-/// and the size Muxscope takes.
+/// and the size Vendetta takes.
 pub fn send_problem(
     marks: &[Mark],
     media: &[BlobRef],
@@ -434,7 +434,7 @@ fn quoted(text: &str) -> usize {
     escaped + 2 + 16
 }
 
-/// A generous estimate of the marks block Muxscope renders from the typed
+/// A generous estimate of the marks block Vendetta renders from the typed
 /// parts: each mark's line and notes, a cue's current and suggested text as
 /// JSON strings, and each item's and track's header.
 pub fn rendered_bytes(

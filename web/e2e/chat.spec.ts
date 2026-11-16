@@ -166,9 +166,9 @@ test("a project's page starts an agent there", async ({ page }) => {
 });
 
 test("a project's page searches its agents and earlier conversations by name", async ({ page }) => {
-  await open(page, "#/project/muxscope");
-  const screen = page.getByRole("main", { name: "muxscope" });
-  const search = screen.getByRole("searchbox", { name: "Search muxscope" });
+  await open(page, "#/project/vendetta");
+  const screen = page.getByRole("main", { name: "vendetta" });
+  const search = screen.getByRole("searchbox", { name: "Search vendetta" });
   const titles = screen.locator(".row__title");
   await expect(titles.first()).toBeVisible();
   await expect(screen.getByRole("status", { name: "Loading earlier conversations" })).toHaveCount(0);
@@ -185,7 +185,7 @@ test("a project's page searches its agents and earlier conversations by name", a
   expect(await titles.count()).toBeLessThan(before);
   // Nothing matches: says so.
   await search.fill("zzz");
-  await expect(screen.getByText("No agent in muxscope matches “zzz”.")).toBeVisible();
+  await expect(screen.getByText("No agent in vendetta matches “zzz”.")).toBeVisible();
   await expect(titles).toHaveCount(0);
   // Escape clears it.
   await search.press("Escape");
@@ -295,7 +295,7 @@ test("an on-demand schedule's next run says when it runs, and a reusing one says
   await dialog.getByRole("radio", { name: "On demand" }).click();
   await dialog.getByRole("radio", { name: "Same agent each time" }).click();
   await dialog.getByLabel("Provider").selectOption("codex");
-  await dialog.getByLabel("Folder").fill("/home/me/projects/muxscope");
+  await dialog.getByLabel("Folder").fill("/home/me/projects/vendetta");
   await dialog.getByPlaceholder("What the agent should do").fill("Summarize what changed.");
   await dialog.getByRole("button", { name: "Add" }).click();
   const row = page.locator(".schedule-row", { hasText: "standup" });

@@ -7,11 +7,11 @@
 # case, each capped at 8 GB. With SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: S=<scratch dir on /home> [SHOTS=<dir>] ios/scripts/isim-diff.sh [--build]
-# Needs isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); --build
+# Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
 # shims and builds this checkout's app into $S first.
 set -uo pipefail
 S=${S:?set S to a scratch dir on /home}
-tools=~/.local/share/muxscope-ios/tools
+tools=~/.local/share/vendetta-ios/tools
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 out=$S/out-diff
 mkdir -p "$out"
@@ -35,11 +35,11 @@ check() {
 }
 not() { ! "$@"; }
 
-change=muxscope://page/diff/change-c7f3a
+change=vendetta://page/diff/change-c7f3a
 # Nothing is touched by its place on the screen: a control by its identifier (the views'
 # segments by the markers over them), the first row by its title, as isim gives the first
 # control the page's identifier.
-run list "wait 8; openurl muxscope://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; taptext Backoff for the link; wait 4; dump views $out/list-open.txt; quit"
+run list "wait 8; openurl vendetta://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; taptext Backoff for the link; wait 4; dump views $out/list-open.txt; quit"
 check has list plugin-page-diff-changes
 check has list ui-row-row:b21e0
 check says list "Backoff for the link"

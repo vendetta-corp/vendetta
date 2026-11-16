@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// Agents' timers, as the owner can cancel them.
 extension AppModel {

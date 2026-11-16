@@ -2,8 +2,6 @@
 //! its own; an agent row opens through the worker's `focus_agent`, which
 //! shows the agent where the owner is and brings its window forward.
 use anyhow::{Context, Result};
-use muxscope_protocol::{Client, rpc::desktop::FocusAgent};
-use muxscope_ui_common::plugin::control_socket;
 use std::{
     os::unix::process::CommandExt,
     process::{Command, Stdio},
@@ -11,6 +9,8 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol::{Client, rpc::desktop::FocusAgent};
+use vendetta_ui_common::plugin::control_socket;
 
 /// How long the worker has to open an agent.
 const FOCUS: Duration = Duration::from_secs(15);
@@ -41,7 +41,7 @@ pub fn clicks() -> Result<(Clicks, Receiver<(usize, String)>)> {
                 };
                 if let Err(error) = result {
                     let error = format!("{error:#}");
-                    eprintln!("muxscope-hud: {error}");
+                    eprintln!("vendetta-hud: {error}");
                     if failures.send((index, error)).is_err() {
                         return;
                     }

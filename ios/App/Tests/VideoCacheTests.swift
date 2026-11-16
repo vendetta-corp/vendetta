@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// Videos played are kept whole on the device, and played from there after.
 @MainActor

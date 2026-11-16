@@ -60,7 +60,7 @@ test("the page's filter and search narrow every lane and its count, and the nav 
   await expect(page.locator(".sidebar .nav-item", { hasText: "Overview" }).locator(".nav-item__count")).toHaveText("2");
   await expect(count(page, "Needs you")).toHaveText("2");
   const filters = dash(page).getByRole("toolbar", { name: "Filters" });
-  await filters.getByRole("button", { name: "muxscope", exact: true }).click();
+  await filters.getByRole("button", { name: "vendetta", exact: true }).click();
   await expect(card(page, "Checkout copy")).toHaveCount(0);
   await expect(card(page, "Web client parity")).toBeVisible();
   const working = await lane(page, "Working").getByRole("group").count();
@@ -73,7 +73,7 @@ test("the page's filter and search narrow every lane and its count, and the nav 
   // The header stays while searching.
   await expect(dash(page).getByRole("heading", { name: "Overview" })).toBeVisible();
   // Kept for this page on this device.
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("muxscope.ui:dashboard:overview")!))).toEqual({ facets: { project: ["muxscope"] }, query: "parity" });
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("vendetta.ui:dashboard:overview")!))).toEqual({ facets: { project: ["vendetta"] }, query: "parity" });
 });
 
 test("a chat menu contribution calls its plugin with the chat and shows its notice", async ({ page }) => {

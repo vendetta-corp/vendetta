@@ -87,7 +87,7 @@ describe("marked sends", () => {
     const h = host();
     const marks = await ready(h);
     await sendOne(marks, true);
-    const files = db.get("muxscope-mark-files")!;
+    const files = db.get("vendetta-mark-files")!;
     expect(files.size).toBe(2);
     h.state = chat.apply(h.state, { type: "sent", client_id: "c1", id: "500" })[0];
     h.state = chat.apply(h.state, { type: "message", seq: 1, message: { id: "500", topic: "t", from: "owner", ts: 1, kind: "text", text: "Fix", format: "plain", client_id: "c1" } })[0];
@@ -98,7 +98,7 @@ describe("marked sends", () => {
     expect(marks.sends).toEqual({});
     expect(marks.drafts).toEqual({});
     expect(files.size).toBe(0);
-    expect(db.get("muxscope-marks")!.has("sends")).toBe(false);
+    expect(db.get("vendetta-marks")!.has("sends")).toBe(false);
   });
 
   it("go again whole when one failed, replacing it", async () => {
@@ -119,7 +119,7 @@ describe("marked sends", () => {
     expect(Object.keys(marks.sends)).toHaveLength(1);
     // The draft and its recording stay until the new send is accepted.
     expect(marks.drafts.g1).toBeDefined();
-    expect(db.get("muxscope-mark-files")!.size).toBe(2);
+    expect(db.get("vendetta-mark-files")!.size).toBe(2);
   });
 
   it("survive a reload", async () => {
@@ -139,14 +139,14 @@ describe("marked sends", () => {
     marks.discarded("c1");
     expect(marks.sends).toEqual({});
     expect(marks.drafts.g1).toBeDefined();
-    expect([...db.get("muxscope-mark-files")!.keys()].every((k) => k.startsWith("local-voice-"))).toBe(true);
+    expect([...db.get("vendetta-mark-files")!.keys()].every((k) => k.startsWith("local-voice-"))).toBe(true);
   });
 
   it("say so when a recording is gone", async () => {
     const h = host();
     const marks = await ready(h);
     const { draft } = await sendOne(marks, true);
-    db.get("muxscope-mark-files")!.clear();
+    db.get("vendetta-mark-files")!.clear();
     expect(await marks.post({ topic: "t", replyTo: "402", text: "", marks: draft.marks, marked: [] }, [])).toBe(false);
   });
 });

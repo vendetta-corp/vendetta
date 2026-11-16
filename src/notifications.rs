@@ -8,7 +8,6 @@ use crate::{
     relay::{self, Relay},
 };
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -28,10 +27,11 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vendetta_protocol::Provider;
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
-/// How long `muxscope notify test` waits for each plugin that delivers alerts.
+/// How long `vendetta notify test` waits for each plugin that delivers alerts.
 pub(crate) const TEST_WAIT: Duration = Duration::from_secs(30);
 /// How long an observed transition waits for a hook alert to supersede it.
 const HOLD: Duration = Duration::from_secs(3);
@@ -105,7 +105,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             start(&paths, config)
         }
         Command::Run { startup_id } => {
-            muxscope_protocol::exit_on_panic();
+            vendetta_protocol::exit_on_panic();
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
             run(&paths, crate::config::path(config)?, startup_id)
@@ -118,7 +118,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             if settings.desktop
                 && Dispatcher::new(settings)?
                     .test(Message {
-                        title: "Muxscope · Test notification".into(),
+                        title: "Vendetta · Test notification".into(),
                         body: "Notification delivery is working.".into(),
                         chat: None,
                     })
@@ -127,11 +127,11 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 failed.push("desktop".to_owned());
             }
             // The HUD's alerts, and every plugin's that delivers them, come from the worker.
-            let tested = muxscope_protocol::Client::connect(
-                &muxscope_protocol::socket_path()?,
+            let tested = vendetta_protocol::Client::connect(
+                &vendetta_protocol::socket_path()?,
                 "notify-test",
             )
-            .context("Alerts come from the worker; start it with `muxscope notify start`")?
+            .context("Alerts come from the worker; start it with `vendetta notify start`")?
             .call_timeout(
                 "test_notification",
                 serde_json::json!({}),
@@ -176,24 +176,24 @@ struct Paths {
 
 impl Paths {
     fn new() -> Result<Self> {
-        Self::at(muxscope_protocol::notifications_directory())
+        Self::at(vendetta_protocol::notifications_directory())
     }
 
     fn at(dir: PathBuf) -> Result<Self> {
-        muxscope_protocol::private_state_directory(&dir)?;
+        vendetta_protocol::private_state_directory(&dir)?;
         Ok(Self { dir })
     }
 
     fn open(&self, name: &str, create: bool) -> Result<File> {
-        muxscope_protocol::open_state_file(&self.dir, name, create)
+        vendetta_protocol::open_state_file(&self.dir, name, create)
     }
 
     fn lock(&self, name: &str) -> Result<Option<File>> {
-        muxscope_protocol::lock_state_file(&self.dir, name)
+        vendetta_protocol::lock_state_file(&self.dir, name)
     }
 
     fn launch_lock(&self) -> Result<File> {
-        muxscope_protocol::launch_lock(&self.dir)
+        vendetta_protocol::launch_lock(&self.dir)
     }
 
     /// The worker lock, or None while a worker holds it. `status` probes it
@@ -537,7 +537,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     }
     let directory = history::directory();
     let heartbeat =
-        muxscope_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
+        vendetta_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
     loop {
         heartbeat.beat();
         if paths
@@ -568,7 +568,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     let text = crate::config_reload::alert_text(error);
                     if reported.as_deref() != Some(text.as_str()) {
                         if let Some(alert) = &owner_alert {
-                            alert("Muxscope config", &text);
+                            alert("Vendetta config", &text);
                         }
                         reported = Some(text);
                     }
@@ -598,7 +598,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 let Some(activity) = entry.activity else {
                     return;
                 };
-                let key = muxscope_protocol::conversation_key(
+                let key = vendetta_protocol::conversation_key(
                     &entry.boot,
                     &entry.provider,
                     entry.pid,
@@ -606,7 +606,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     &entry.session_id,
                 );
                 let happened = Happened {
-                    process: muxscope_protocol::process_key(
+                    process: vendetta_protocol::process_key(
                         &entry.boot,
                         &entry.provider,
                         entry.pid,
@@ -1191,7 +1191,7 @@ struct Message {
 impl Message {
     #[cfg(test)]
     fn from_entry(entry: &Entry, master: &str, settings: &Settings) -> Option<Self> {
-        let key = muxscope_protocol::conversation_key(
+        let key = vendetta_protocol::conversation_key(
             &entry.boot,
             &entry.provider,
             entry.pid,
@@ -1239,7 +1239,7 @@ impl Message {
         let heading = match (&name, activity) {
             (Some(name), Activity::Completed) => name.clone(),
             (Some(name), _) => format!("{name} · {event}"),
-            (None, _) => format!("Muxscope · {provider} {event}"),
+            (None, _) => format!("Vendetta · {provider} {event}"),
         };
         let mut body = reply
             .filter(|_| activity == Activity::Completed)
@@ -1247,7 +1247,7 @@ impl Message {
             .to_owned();
         if body.trim().is_empty() {
             body.clear();
-            body.push_str("Open Muxscope to view the session.");
+            body.push_str("Open Vendetta to view the session.");
         }
         if !settings.label.is_empty() {
             body.push('\n');
@@ -1350,7 +1350,7 @@ fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(
     let anchor = last
         .anchor
         .clone()
-        .unwrap_or_else(|| muxscope_protocol::reference::reply_anchor(&last.text));
+        .unwrap_or_else(|| vendetta_protocol::reference::reply_anchor(&last.text));
     Some((last.text.clone(), anchor))
 }
 
@@ -1408,7 +1408,7 @@ struct MachineBudget(HashMap<String, std::collections::VecDeque<Instant>>);
 
 impl MachineBudget {
     fn allow(&mut self, process: &str, now: Instant) -> bool {
-        let Some((machine, _)) = muxscope_protocol::machine_identity(process) else {
+        let Some((machine, _)) = vendetta_protocol::machine_identity(process) else {
             return true;
         };
         let sent = self.0.entry(machine.to_owned()).or_default();
@@ -1428,8 +1428,8 @@ impl MachineBudget {
 
 /// Whether the process a process key names has ended.
 fn process_gone(process: &str) -> bool {
-    muxscope_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
-        boot != muxscope_ui_common::process::boot_id() || crate::codex::process_start(pid) != start
+    vendetta_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
+        boot != vendetta_ui_common::process::boot_id() || crate::codex::process_start(pid) != start
     })
 }
 
@@ -1658,7 +1658,7 @@ pub(crate) fn excerpt(text: &str) -> String {
 
 /// A conversation's hash, as the app and reference links match it.
 fn chat_link(key: &str) -> String {
-    muxscope_protocol::reference::conversation_hash(key)
+    vendetta_protocol::reference::conversation_hash(key)
 }
 
 /// The desktop's notifier: `notify-send` on Linux, AppleScript on macOS.
@@ -1675,7 +1675,7 @@ fn desktop_arguments(process: &mut Process, message: &Message) {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     process.args([
-        "--app-name=muxscope",
+        "--app-name=vendetta",
         "--expire-time=10000",
         "--",
         &message.title,

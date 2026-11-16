@@ -8,8 +8,6 @@ use crate::{
     scheduling::Schedule,
 };
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
-use muxscope_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -18,6 +16,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Provider;
+use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a guard's answer may take: its method's own deadline is shorter.
@@ -188,7 +188,7 @@ fn guard(schedule: &Schedule) -> Result<bool> {
         .plugin
         .as_deref()
         .context("Only a plugin's schedule has a guard")?;
-    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "schedule")
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
         .context("A guarded schedule asks its plugin through the worker, which is not running")?;
     let served = client.call("services", json!({}))?;
     ensure!(
@@ -240,7 +240,7 @@ fn launch_master(
                 session_id: &session.id,
             },
         );
-    let cwd_env = format!("MUXSCOPE_MASTER_CWD={}", schedule.cwd);
+    let cwd_env = format!("VENDETTA_MASTER_CWD={}", schedule.cwd);
     let mut command = Vec::with_capacity(settings.command.len() + 3);
     command.push(cwd_env.as_str());
     command.extend(settings.command.iter().map(String::as_str));
@@ -254,7 +254,7 @@ fn launch_master(
 /// turn it starts (docs/protocol.md, "Plugin schedules").
 fn submitted_text(schedule: &Schedule) -> String {
     match schedule.plugin {
-        Some(_) => muxscope_protocol::schedule_run::mark(&schedule.id, &schedule.prompt),
+        Some(_) => vendetta_protocol::schedule_run::mark(&schedule.id, &schedule.prompt),
         None => schedule.prompt.clone(),
     }
 }
@@ -491,7 +491,7 @@ fn machine_project(schedule: &Schedule) -> Option<String> {
     let settings =
         crate::machines::settings(crate::master_start::config_path().map(ToOwned::to_owned))
             .ok()?;
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     crate::machines::configured(&settings, &state)
         .into_iter()
         .find(|machine| {
@@ -513,9 +513,9 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
             && schedule.guard.is_none(),
         "machine_unsupported: a machine project's schedules start a new agent each run"
     );
-    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "schedule")
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
         .context("A machine project's schedule runs through the worker, which is not running")?;
-    let listed = |client: &muxscope_protocol::Client| -> Result<Vec<Value>> {
+    let listed = |client: &vendetta_protocol::Client| -> Result<Vec<Value>> {
         Ok(client.call("list_agents", json!({}))?["agents"]
             .as_array()
             .cloned()
@@ -539,7 +539,7 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
             Duration::from_secs(240),
         )
         .map_err(|error| {
-            if muxscope_protocol::uncertain(&error) {
+            if vendetta_protocol::uncertain(&error) {
                 uncertain(error, receipt.clone())
             } else {
                 error
@@ -887,7 +887,7 @@ mod tests {
         };
         assert_eq!(
             submitted_text(&schedule),
-            "[muxscope-schedule hub-reminder]\nRemind"
+            "[vendetta-schedule hub-reminder]\nRemind"
         );
         schedule.plugin = None;
         assert_eq!(submitted_text(&schedule), "Remind");

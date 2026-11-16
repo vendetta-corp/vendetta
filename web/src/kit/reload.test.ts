@@ -18,7 +18,7 @@ describe("a session waiting to reload for new tools", () => {
       seq: 1,
       device: "d1",
       features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
-      groups: [{ id: "g1", name: "muxscope" }],
+      groups: [{ id: "g1", name: "vendetta" }],
       topics: [topic({ state: "approval", reload_pending: true })],
       messages: [],
       root_read: "0",

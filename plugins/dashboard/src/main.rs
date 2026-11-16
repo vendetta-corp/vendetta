@@ -5,8 +5,6 @@
 //! plugin holds no state of its own.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use muxscope_protocol::{Client, Heartbeat, Topic};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +12,8 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Client, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 mod page;
 
@@ -25,12 +25,12 @@ const CALL_TIME: Duration = Duration::from_secs(30);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-dashboard",
+    name = "vendetta-dashboard",
     version,
-    about = "The Muxscope apps' Overview; started by the notification worker"
+    about = "The Vendetta apps' Overview; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -60,7 +60,7 @@ struct Plugins {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-dashboard: {error:#}");
+        eprintln!("vendetta-dashboard: {error:#}");
         std::process::exit(1);
     }
 }
@@ -90,7 +90,7 @@ fn publish(client: &Client, badge: &mut Option<usize>) -> Result<()> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     config

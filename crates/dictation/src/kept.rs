@@ -66,16 +66,16 @@ impl Owner {
     fn current() -> Self {
         let pid = std::process::id();
         Self {
-            boot: muxscope_protocol::process::boot_id().into(),
+            boot: vendetta_protocol::process::boot_id().into(),
             pid,
-            start: muxscope_protocol::process::process_start(pid),
+            start: vendetta_protocol::process::process_start(pid),
         }
     }
 
     fn alive(&self) -> bool {
         !self.start.is_empty()
-            && self.boot == muxscope_protocol::process::boot_id()
-            && muxscope_protocol::process::process_start(self.pid) == self.start
+            && self.boot == vendetta_protocol::process::boot_id()
+            && vendetta_protocol::process::process_start(self.pid) == self.start
     }
 }
 
@@ -119,9 +119,9 @@ pub struct Store {
 }
 
 impl Store {
-    /// The store under Muxscope's state directory.
+    /// The store under Vendetta's state directory.
     pub fn open_default() -> Result<Self> {
-        Self::open(muxscope_protocol::state_directory().join("dictation"))
+        Self::open(vendetta_protocol::state_directory().join("dictation"))
     }
 
     pub fn open(dir: PathBuf) -> Result<Self> {
@@ -288,7 +288,7 @@ impl Store {
     fn lock(&self) -> Result<File> {
         let deadline = Instant::now() + LOCK_WAIT;
         loop {
-            if let Some(lock) = muxscope_protocol::lock_state_file(&self.dir, LOCK)? {
+            if let Some(lock) = vendetta_protocol::lock_state_file(&self.dir, LOCK)? {
                 return Ok(lock);
             }
             ensure!(
@@ -354,7 +354,7 @@ impl Item {
                 let bytes = read_private(
                     &self.dir(),
                     &format!("{index}.txt"),
-                    muxscope_transcription::MAX_TEXT_BYTES as u64,
+                    vendetta_transcription::MAX_TEXT_BYTES as u64,
                 )?;
                 String::from_utf8(bytes).context("A kept transcript is not text")
             })
@@ -458,7 +458,7 @@ fn private_directory(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "The dictation store {} must be a private directory of yours (mode 0700)",
         dir.display()
@@ -494,7 +494,7 @@ fn read_private(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {
     let meta = file.metadata()?;
     ensure!(
         meta.is_file()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0
             && meta.len() <= limit,
         "{name} is not a private kept file"

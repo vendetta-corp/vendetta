@@ -418,7 +418,7 @@ Bun.serve({
     }
     if (url.pathname === "/drop") {
       // The next frame of this type ("send") closes its connection unread;
-      // with `taken`, Muxscope takes it first and the connection closes before it answers.
+      // with `taken`, Vendetta takes it first and the connection closes before it answers.
       drops.add((url.searchParams.get("request") ?? "send") + (url.searchParams.has("taken") ? ":taken" : ""));
       return new Response("dropping");
     }

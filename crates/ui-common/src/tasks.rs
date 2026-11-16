@@ -40,7 +40,7 @@ impl Status {
     }
     /// As the apps word it.
     pub fn label(self) -> &'static str {
-        muxscope_kit::tasks::status_label(self.as_str())
+        vendetta_kit::tasks::status_label(self.as_str())
     }
 }
 
@@ -73,7 +73,7 @@ impl Priority {
     }
     /// As the apps word it.
     pub fn label(self) -> &'static str {
-        muxscope_kit::tasks::priority_label(self.as_str())
+        vendetta_kit::tasks::priority_label(self.as_str())
     }
 }
 
@@ -284,7 +284,7 @@ pub struct Task {
     pub deadline: Option<HubTime>,
     pub snoozed_until: Option<DateTime<Utc>>,
     pub next_reminder: Option<DateTime<Utc>>,
-    /// Muxscope projects; none makes the task personal. The first is where it groups.
+    /// Vendetta projects; none makes the task personal. The first is where it groups.
     pub projects: Vec<String>,
 }
 
@@ -422,14 +422,14 @@ impl TaskList {
         let tasks: Vec<_> = self.tasks.iter().filter(|task| task.active()).collect();
         let keys: Vec<_> = tasks
             .iter()
-            .map(|task| muxscope_kit::tasks::TaskKey {
+            .map(|task| vendetta_kit::tasks::TaskKey {
                 overdue: task.overdue(now),
                 due_ms: task.due().map(|due| due.timestamp_millis()),
                 priority: task.priority.as_str(),
                 title: &task.title,
             })
             .collect();
-        muxscope_kit::tasks::order(&keys)
+        vendetta_kit::tasks::order(&keys)
             .into_iter()
             .map(|index| tasks[index])
             .collect()

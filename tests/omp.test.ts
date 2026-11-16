@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { createInteractiveBridge, type Identity, type Question, type Request } from "../integrations/.muxscope/interactive";
+import { createInteractiveBridge, type Identity, type Question, type Request } from "../integrations/.vendetta/interactive";
 import extension from "../integrations/omp";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-test-"));
   const previous = process.env.XDG_STATE_HOME;
   const oldTmux = process.env.TMUX;
   const oldPane = process.env.TMUX_PANE;
@@ -21,10 +21,10 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
   const ctx = { hasUI, cwd: dir, isIdle: () => true, sessionManager: {
     getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl"),
   } };
-  const file = join(dir, "muxscope", `omp-${process.pid}.json`);
+  const file = join(dir, "vendetta", `omp-${process.pid}.json`);
   const state = () => JSON.parse(readFileSync(file, "utf8"));
   const history = () => {
-    const historyDir = join(dir, "muxscope", "history");
+    const historyDir = join(dir, "vendetta", "history");
     return JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
@@ -108,7 +108,7 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
 });
 
 test("omp journals only validated managed provenance and preserves physical identity", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-provenance-"));
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-provenance-"));
   const old = { PATH: process.env.PATH, XDG_STATE_HOME: process.env.XDG_STATE_HOME,
     TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE };
   const response = join(dir, "location");
@@ -116,7 +116,7 @@ test("omp journals only validated managed provenance and preserves physical iden
 [ "$#" = 8 ] && [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = /tmp/test-socket ] &&
 [ "$4" = display-message ] && [ "$5" = -p ] && [ "$6" = -t ] &&
 [ "$7" = '$0:.%99' ] || exit 1
-case "$8" in *'#{@muxscope_agents}'*) ;; *) exit 1;; esac
+case "$8" in *'#{@vendetta_agents}'*) ;; *) exit 1;; esac
 exec /bin/cat '${response}'
 `, { mode: 0o700 });
   process.env.PATH = dir;
@@ -152,7 +152,7 @@ exec /bin/cat '${response}'
         "2: agent", String(process.pid), item.owner, item.metadata].join("\t") + "\n");
       await emit("session_start");
       await emit("agent_start");
-      const historyDir = join(dir, "muxscope", "history");
+      const historyDir = join(dir, "vendetta", "history");
       const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
       expect(entries.at(-1)).toMatchObject({ project: item.expected, tmux_session: "$0", pane: "%99",
         session_id: "conversation", activity: "working", managed: item.managed ?? false });
@@ -161,9 +161,9 @@ exec /bin/cat '${response}'
     // A failed read never breaks provider lifecycle or suppresses its history.
     rmSync(response);
     await emit("agent_end");
-    const signal = JSON.parse(readFileSync(join(dir, "muxscope", `omp-${process.pid}.json`), "utf8"));
+    const signal = JSON.parse(readFileSync(join(dir, "vendetta", `omp-${process.pid}.json`), "utf8"));
     expect(signal.activity).toBe("completed");
-    const historyDir = join(dir, "muxscope", "history");
+    const historyDir = join(dir, "vendetta", "history");
     const entries = JSON.parse(readFileSync(join(historyDir, readdirSync(historyDir).find(name => name.endsWith(".json"))!), "utf8"));
     expect(entries.at(-1)).toMatchObject({ project: "", tmux_session: "$0", pane: "%99", activity: "completed" });
   } finally {
@@ -195,7 +195,7 @@ function rpc(path: string, request: Request): Promise<Reply> {
 }
 
 async function interactiveFixture() {
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-omp-interactive-"));
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-interactive-"));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = dir;
   const handlers = new Map<string, Function>();
@@ -235,11 +235,11 @@ async function interactiveFixture() {
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   extension(api as unknown as ExtensionAPI);
   await emit("session_start");
-  const stateFile = join(dir, "muxscope", `omp-${process.pid}.json`);
+  const stateFile = join(dir, "vendetta", `omp-${process.pid}.json`);
   const identity: Identity = JSON.parse(readFileSync(stateFile, "utf8"));
   const address: Identity = { provider: identity.provider, pid: identity.pid,
     process_start: identity.process_start, session_id: identity.session_id };
-  const path = join(dir, "muxscope", "interactive", `omp-${process.pid}-${identity.process_start}.sock`);
+  const path = join(dir, "vendetta", "interactive", `omp-${process.pid}-${identity.process_start}.sock`);
   for (let retry = 0; retry < 100 && (!existsSync(path) || (lstatSync(path).mode & 0o777) !== 0o600); retry++) await delay(2);
   const request = (value: Omit<Request, "v" | "identity">, id = address) => rpc(path, { v: 1, identity: id, ...value });
   const ask = async (params: AskToolInput, id = "call", signal?: AbortSignal, context = ctx) => {
@@ -337,7 +337,7 @@ test("omp remote answers preserve canonical option order, custom text, notes and
     const inspection = await f.request({ op: "inspect" });
     expect(inspection.question?.questions[0].options[0].preview).toBe("PRIVATE PREVIEW");
     expect(lstatSync(f.path).mode & 0o777).toBe(0o600);
-    expect(lstatSync(join(f.dir, "muxscope", "interactive")).mode & 0o777).toBe(0o700);
+    expect(lstatSync(join(f.dir, "vendetta", "interactive")).mode & 0o777).toBe(0o700);
     const answer = { op: "answer" as const, question_id: inspection.question!.id, answers: [
       { id: "choice", selected_options: ["Second", "First"], note: "PRIVATE NOTE" },
       { id: "empty", selected_options: [] },
@@ -360,7 +360,7 @@ test("omp remote answers preserve canonical option order, custom text, notes and
     expect(f.aborts()).toBe(0);
     expect((await f.request(answer)).error).toBe("stale_question");
     expect(readFileSync(f.stateFile, "utf8")).not.toContain("PRIVATE");
-    expect(readdirSync(join(f.dir, "muxscope", "interactive"))).toEqual([f.path.split("/").at(-1)!]);
+    expect(readdirSync(join(f.dir, "vendetta", "interactive"))).toEqual([f.path.split("/").at(-1)!]);
   } finally { await f.close(); }
 });
 
@@ -633,13 +633,13 @@ test.each(["question", "approval", "session", "model"])("omp rejects %s races du
 });
 
 test("private bridge refuses unsafe directories and preserves existing socket-path files", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "muxscope-bridge-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-bridge-test-"));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = dir;
   const identity: Identity = { provider: "omp", pid: process.pid, process_start: "1", session_id: "root" };
   const options = { identity: () => identity, inspect: () => ({ question: null, images_supported: true }), answer: async () => {} };
   const first = createInteractiveBridge(options);
-  const path = join(dir, "muxscope", "interactive", `omp-${process.pid}-1.sock`);
+  const path = join(dir, "vendetta", "interactive", `omp-${process.pid}-1.sock`);
   try {
     for (let retry = 0; retry < 100 && !existsSync(path); retry++) await delay(2);
     expect((await rpc(path, { v: 1, identity, op: "inspect" })).images_supported).toBe(false);
@@ -648,7 +648,7 @@ test("private bridge refuses unsafe directories and preserves existing socket-pa
     createInteractiveBridge(options).close();
     expect(readFileSync(path, "utf8")).toBe("do not unlink");
     rmSync(path);
-    chmodSync(join(dir, "muxscope", "interactive"), 0o755);
+    chmodSync(join(dir, "vendetta", "interactive"), 0o755);
     createInteractiveBridge(options).close();
     expect(existsSync(path)).toBe(false);
   } finally {
@@ -783,14 +783,14 @@ test("omp lists its extension, prompt, and skill commands read-only and bounded"
   } finally { await f.close(); }
 });
 
-test("omp points the root session's system prompt at the muxscope skill once, never a task agent's", async () => {
+test("omp points the root session's system prompt at the vendetta skill once, never a task agent's", async () => {
   const f = await interactiveFixture();
   try {
     const base = ["Owned system prompt."];
     const result = await f.emit("before_agent_start", { prompt: "hi", systemPrompt: base });
     expect(result.systemPrompt.slice(0, 1)).toEqual(base);
     expect(result.systemPrompt).toHaveLength(2);
-    expect(result.systemPrompt[1]).toContain("`muxscope` skill");
+    expect(result.systemPrompt[1]).toContain("`vendetta` skill");
     expect(await f.emit("before_agent_start", { prompt: "again", systemPrompt: result.systemPrompt })).toBeUndefined();
     const child = { ...f.ctx, sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "child" } };
     expect(await f.emit("before_agent_start", { prompt: "task", systemPrompt: base }, child)).toBeUndefined();

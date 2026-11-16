@@ -20,7 +20,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--socket')
-parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
+parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
 args = parser.parse_args()
 binary = args.binary.resolve()
 name = f'codex-tui-input-{os.getpid()}'
@@ -82,7 +82,7 @@ def start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-input-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-input-') as temporary:
     temp = Path(temporary)
     try:
         fixture = temp / 'raw.py'
@@ -113,7 +113,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         server += ',' + start(server.rsplit(',', 1)[1])
         server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         state = temp / 'state'
-        history = state / 'muxscope/history'
+        history = state / 'vendetta/history'
         history.mkdir(parents=True)
         history.parent.chmod(0o700)
         # The chooser's agents come from an owned worker on this test's state.
@@ -152,7 +152,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
             config.write_text('tui.view = "all"\ntui.focus = "history"\nicons = "text"\ntui.refresh_ms = 250\n' + extra
                               + '\n' + owned_worker.TREE_LAYOUT)
             chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
-                           str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
+                           str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
             wait_for(lambda: 'Activity history' in screen(), 'history did not render')
             raw(b'/' + name.encode() + b'\r')
             wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'fixture not selected')
@@ -182,7 +182,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         wait_for(lambda: received.read_bytes() == expected, 'bracketed paste was not preserved')
         assert other.read_bytes() == b'', 'typing was redirected to another pane'
         assert original == tmux('display-message', '-p', '-t', first, '#{pane_width}x#{pane_height}:#{pane_pid}')
-        assert 'muxscope-input-' not in tmux('list-buffers', '-F', '#{buffer_name}'), 'temporary paste buffer leaked'
+        assert 'vendetta-input-' not in tmux('list-buffers', '-F', '#{buffer_name}'), 'temporary paste buffer leaked'
         assert tmux('show-buffer', '-b', name + '-clipboard') == 'preserve-user-buffer'
         raw(b'\x1bq')
         wait_for(lambda: f'Terminal · {first}' not in screen(), 'Alt+Q did not return')
@@ -193,7 +193,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 
         wire.clear()
         tmux('set-environment', '-t', name, 'XDG_STATE_HOME', str(state))
-        popup = subprocess.Popen([str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name,
+        popup = subprocess.Popen([str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name,
                                   '--config', str(config), '--focus', 'history', 'popup'],
                                  env={**env, 'XDG_STATE_HOME': str(state)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_for(lambda: b'Activity history' in wire, 'popup did not open')
@@ -236,7 +236,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
                  'restarted target did not end terminal interaction')
         wait_for(replacement.exists, 'replacement fixture did not start')
         assert replacement.read_bytes() == b'', 'input reached a replacement process'
-        assert 'muxscope-input-' not in tmux('list-buffers', '-F', '#{buffer_name}')
+        assert 'vendetta-input-' not in tmux('list-buffers', '-F', '#{buffer_name}')
         assert tmux('show-buffer', '-b', name + '-clipboard') == 'preserve-user-buffer'
         raw(b'q')
         print('PASS configurable shortcuts, compact interaction/return, and respawn rejection')

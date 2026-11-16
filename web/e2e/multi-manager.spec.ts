@@ -18,7 +18,7 @@ const its = (page: Page) => dialog(page).getByRole("group", { name: "Its Manager
 
 /** "Web client parity" (in Fix the HUD resize's team) gets Release notes as a second manager from Managers…. */
 async function addSecond(page: Page) {
-  const mux = projectGroup(page, "muxscope");
+  const mux = projectGroup(page, "vendetta");
   await titled(mux, "Web client parity").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Managers…" }).click();
   await expect(its(page)).toHaveText([/Fix the HUD resize/]);
@@ -41,7 +41,7 @@ for (const size of [
     test(`a member of two managers shows beneath each, naming the other there, and both in its chat (${size.name})`, async ({ page }) => {
       await open(page);
       await addSecond(page);
-      const mux = projectGroup(page, "muxscope");
+      const mux = projectGroup(page, "vendetta");
       const rows = titled(mux, "Web client parity");
       await expect(rows).toHaveCount(2);
       // Beneath each manager, "also" and the other's name.
@@ -90,7 +90,7 @@ for (const size of [
 test("Remove from a manager beneath it leaves that team alone; removing in Managers… too", async ({ page }) => {
   await open(page);
   await addSecond(page);
-  const mux = projectGroup(page, "muxscope");
+  const mux = projectGroup(page, "vendetta");
   // The row beneath Release notes: its menu leaves Release notes.
   const underRelease = mux.locator(".row", { has: page.locator(".team-also", { hasText: "Fix the HUD resize" }) });
   await underRelease.click({ button: "right" });
@@ -116,13 +116,13 @@ test("a manager that would make the agent its own manager is refused, its reason
   // Web client parity manages Release notes through an agent without a chat here: the server knows, this client does not.
   await open(page);
   expect((await fetch(`${MOCK}/hidden-manager?member=t3&manager=t1`)).ok).toBe(true);
-  const mux = projectGroup(page, "muxscope");
+  const mux = projectGroup(page, "vendetta");
   await titled(mux, "Web client parity").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Managers…" }).click();
   await dialog(page).getByRole("group", { name: "Agents" }).getByRole("checkbox", { name: /Release notes/ }).click();
   await dialog(page).getByRole("button", { name: "Save" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText("An agent cannot join the team of a manager in its own team, at any depth");
   // Nothing changed: still beneath Fix the HUD resize alone.
-  await expect(titled(projectGroup(page, "muxscope"), "Web client parity")).toHaveCount(1);
+  await expect(titled(projectGroup(page, "vendetta"), "Web client parity")).toHaveCount(1);
   await shot(page, "managers-cycle");
 });

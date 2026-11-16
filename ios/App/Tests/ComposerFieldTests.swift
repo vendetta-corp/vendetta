@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 @MainActor
 final class ComposerFieldTests: XCTestCase {

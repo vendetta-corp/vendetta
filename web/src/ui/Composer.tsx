@@ -543,7 +543,7 @@ export function Composer({
       void recorder.finish().then((note) => {
         if (!note) return;
         store.keepVoice(topic, note, "Not sent: the chat closed while recording", reply);
-        store.showToast(`The voice note waits unsent in ${topic ? displayName(store.state, topic) : "Muxscope"}`);
+        store.showToast(`The voice note waits unsent in ${topic ? displayName(store.state, topic) : "Vendetta"}`);
       });
     };
   }, [topic, recorder]);
@@ -692,7 +692,7 @@ export function Composer({
     if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
 
-  const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Muxscope";
+  const placeholder = replyTo?.replyPrompt ? "Your answer" : topic ? "Message" : "Message Vendetta";
 
   return (
     <div className={cx("composer", expanded && "composer--expanded")} role={expanded ? "dialog" : undefined} aria-label={expanded ? "Full-screen editor" : undefined}>

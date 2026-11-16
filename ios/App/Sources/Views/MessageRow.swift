@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -210,11 +210,11 @@ struct MessageRow: View, Equatable {
 struct DeliveryMark: View {
     @Environment(AppModel.self) private var model
     let message: Message
-    /// Asking before sending again one Muxscope may already have.
+    /// Asking before sending again one Vendetta may already have.
     @State private var confirming = false
 
     var body: some View {
-        // Once Muxscope took it, what the agent did with it says more.
+        // Once Vendetta took it, what the agent did with it says more.
         if let receipt = message.receipt, [.queued, .delivered, .accepted].contains(message.delivery) {
             ReceiptMark(message: message, receipt: receipt)
         } else {
@@ -255,7 +255,7 @@ struct DeliveryMark: View {
                 Button("Send Again") { model.resend(message) }
                 Button("Discard", role: .destructive) { model.discard(message) }
             } message: {
-                Text("The connection dropped before Muxscope confirmed it, so it may have it already. If it does, it shows here once the app reconnects.")
+                Text("The connection dropped before Vendetta confirmed it, so it may have it already. If it does, it shows here once the app reconnects.")
             }
         case .none:
             EmptyView()
@@ -343,7 +343,7 @@ struct RefusalSheet: View {
     }
 }
 
-/// What became of a prompt Muxscope took: waiting for the agent, read, or
+/// What became of a prompt Vendetta took: waiting for the agent, read, or
 /// dropped, which the owner may send again as a new message.
 struct ReceiptMark: View {
     @Environment(AppModel.self) private var model
@@ -604,7 +604,7 @@ struct MessageContent: View {
         let refs = message.refs
         return { url in
             if let link = PageMarks.link(url), let pluginPage {
-                // `muxscope://page/PLUGIN/PAGE`: that plugin's page, such as a change.
+                // `vendetta://page/PLUGIN/PAGE`: that plugin's page, such as a change.
                 pluginPage(link.plugin, link.page)
                 return true
             }

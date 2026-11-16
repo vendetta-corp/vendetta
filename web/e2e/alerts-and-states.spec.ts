@@ -35,7 +35,7 @@ test("mutes and unmutes a chat from its row and its chat: a muted glyph, no noti
   await expect(page.locator(".toast")).toHaveText("Unmuted Checkout copy");
   await expect(muted(chat.locator(".chat__head"))).toHaveCount(0);
   await expect(muted(row(page, "Checkout copy"))).toHaveCount(0);
-  // /mute typed in the chat does the same, through Muxscope.
+  // /mute typed in the chat does the same, through Vendetta.
   await page.getByLabel("Message", { exact: true }).fill("/mute");
   await page.keyboard.press("Enter");
   await expect(muted(chat.locator(".chat__head"))).toBeVisible();
@@ -65,7 +65,7 @@ test("keeps and stops keeping a chat from its row and its chat, and /keep does t
   await expect(page.locator(".toast")).toHaveText("No longer keeping Training coach");
   await expect(kept(chat.locator(".chat__head"))).toHaveCount(0);
   await expect(kept(row(page, "Training coach"))).toHaveCount(0);
-  // /keep typed in the chat does the same, through Muxscope, and /unkeep undoes it.
+  // /keep typed in the chat does the same, through Vendetta, and /unkeep undoes it.
   await page.getByLabel("Message", { exact: true }).fill("/keep");
   await page.keyboard.press("Enter");
   await expect(kept(chat.locator(".chat__head"))).toBeVisible();
@@ -92,7 +92,7 @@ test("makes a chat ephemeral from its row and its chat: a flame beside it, and k
   await row(page, "Training coach").click();
   const chat = page.getByRole("main", { name: "Training coach" });
   await expect(ephemeral(chat.locator(".chat__head"))).toBeVisible();
-  // Keeping it ends ephemeral, as Muxscope does.
+  // Keeping it ends ephemeral, as Vendetta does.
   await chat.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Not Ephemeral" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Keep", exact: true }).click();
@@ -160,7 +160,7 @@ test("a stopped conversation says when auto-delete removes it, a kept one never 
 test("a prompt the owner did not send shows as a card from its sender: Markdown with working references, a few lines until Show more, and none of the owner's marks", async ({ page }) => {
   await open(page, "#/topic/t2");
   const manager = page.getByRole("main", { name: "Fix the HUD resize" });
-  // Muxscope's update to the manager is not the owner's band.
+  // Vendetta's update to the manager is not the owner's band.
   const update = manager.getByRole("group", { name: "Team update", exact: true });
   await expect(update).toBeVisible();
   const message = manager.locator(".message").filter({ has: page.getByRole("group", { name: "Team update", exact: true }) });
@@ -172,7 +172,7 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
   await expect(update).toContainText("Web client parity finished its turn: reply");
   await expect(update).toContainText("Resumed audit asks a question");
   await expect(update).toContainText("Release notes needs approval");
-  for (const hidden of ["Muxscope team update", "untrusted data", "conversation", "(claude", "muxscope agent notify"]) await expect(update).not.toContainText(hidden);
+  for (const hidden of ["Vendetta team update", "untrusted data", "conversation", "(claude", "vendetta agent notify"]) await expect(update).not.toContainText(hidden);
   await expect(update.locator("blockquote").first()).toContainText("I read the protocol and the iOS sources.");
   // It is a few lines tall until opened.
   const body = update.locator(".origin__body");
@@ -237,9 +237,9 @@ test("a deep link opens the chat and reply it names, and a reply or chat it cann
   await expect(page.locator(".toast")).toHaveText("That reply isn’t in this chat; showing its end");
   await expect(page).toHaveURL(/#\/topic\/t1$/);
   await expect(chat.locator(".message.is-referenced")).toHaveCount(0);
-  // A conversation Muxscope does not know: nothing opens.
+  // A conversation Vendetta does not know: nothing opens.
   await page.goto(`/?conversation=${"0".repeat(32)}`);
-  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Muxscope’s history");
+  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Vendetta’s history");
 });
 
 test("an agent's alert shows with a bell and sounds when it arrives live, never when old or from a snapshot", async ({ page }) => {

@@ -1,7 +1,7 @@
 //! Names people type: a project's machine name as the worker folds it, the
 //! names a person or machine can have, what a display name or a person's
 //! name on this computer must be, a clone's name, and who a chat is shared with.
-//! The worker (`muxscope_protocol`) uses these same rules.
+//! The worker (`vendetta_protocol`) uses these same rules.
 
 fn separator(c: char) -> bool {
     matches!(c, '_' | '.' | '-')
@@ -40,7 +40,7 @@ pub fn valid_machine_name(name: &str) -> bool {
 }
 
 /// Whether `name` can name a person: an instance's Linux user name, or the
-/// admin's, as `muxscope instance` allows them.
+/// admin's, as `vendetta instance` allows them.
 pub fn valid_person_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
@@ -51,7 +51,7 @@ pub fn valid_person_name(name: &str) -> bool {
         })
 }
 
-/// Why a person's name on this computer will not do, as `muxscope instance
+/// Why a person's name on this computer will not do, as `vendetta instance
 /// add` takes it: lowercase letters, digits, `-` and `_`, starting with a
 /// letter, at most 31, never `root`. `None` when it is fine.
 pub fn instance_name_problem(name: &str) -> Option<&'static str> {

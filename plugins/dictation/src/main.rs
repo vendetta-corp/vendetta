@@ -1,6 +1,6 @@
 //! Push-to-talk dictation. Started by the notification worker as
 //! `[plugins.dictation]`, it records when a shortcut runs
-//! `muxscope-dictation toggle`, shows the session through a desktop frontend,
+//! `vendetta-dictation toggle`, shows the session through a desktop frontend,
 //! transcribes through the worker, and submits the transcript to an agent or
 //! has the frontend paste it. A recording whose text was not delivered is
 //! kept; `retry` sends it again. `session` runs one dictation over stdin and
@@ -13,26 +13,26 @@ mod trigger;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use muxscope_dictation::{
-    Paste, Session, Source, Status,
-    frontend::Control,
-    kept::{self, Store},
-    recorder::Microphone,
-};
 use std::{
     io::BufReader,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
+use vendetta_dictation::{
+    Paste, Session, Source, Status,
+    frontend::Control,
+    kept::{self, Store},
+    recorder::Microphone,
+};
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-dictation",
+    name = "vendetta-dictation",
     version,
-    about = "Push-to-talk dictation for Muxscope; runs as a plugin of the notification worker"
+    about = "Push-to-talk dictation for Vendetta; runs as a plugin of the notification worker"
 )]
 struct Cli {
-    /// The Muxscope config; with `session`, the session's own settings file.
+    /// The Vendetta config; with `session`, the session's own settings file.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -82,7 +82,7 @@ enum Command {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-dictation: {error:#}");
+        eprintln!("vendetta-dictation: {error:#}");
         std::process::exit(1);
     }
 }
@@ -154,7 +154,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         Some(Command::Devices) => {
-            for device in muxscope_dictation::recorder::devices()? {
+            for device in vendetta_dictation::recorder::devices()? {
                 let default = if device.default { " (default)" } else { "" };
                 println!("{}\t{}{default}", device.id, device.name);
             }
@@ -169,9 +169,9 @@ fn run() -> Result<()> {
 }
 
 fn standalone(path: &Path) -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     let config = config::Standalone::load(path)?;
-    let transcriber = Arc::from(muxscope_transcription::create(&config.transcription)?);
+    let transcriber = Arc::from(vendetta_transcription::create(&config.transcription)?);
     let (messages, inputs) = mpsc::channel();
     frontend::read(BufReader::new(std::io::stdin()), messages)?;
     let mut stdout = frontend::Stdout::new();

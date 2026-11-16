@@ -19,7 +19,7 @@ time, or one exact conversation; on a time, once, or on demand, for Run now and
 private WebSocket, the same one for every client.
 
 Listen and voice mode read replies through `[plugins.speech.narration]` (on a
-person's Muxscope, the admin's, [through the admin](voice.md#for-people)), or the device's
+person's Vendetta, the admin's, [through the admin](voice.md#for-people)), or the device's
 own voice without it.
 
 A video shows its first frame and length; alone in its message it plays in place,
@@ -27,7 +27,7 @@ and its full-screen button opens it in the viewer with the same player, still pl
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
 the chat's menu): photos zoom, videos have a filmstrip to scrub, frame steps (held, they
 repeat), speeds from 0.25× to 2×, mute, Picture in Picture, Share, and Save. On a touch
-screen, pinch to zoom, swipe between items, and swipe down to close. A copy Muxscope
+screen, pinch to zoom, swipe between items, and swipe down to close. A copy Vendetta
 removed reads "No longer kept". A video or audio file played once is kept on the device
 (1 GiB, the least recently used dropped first) and plays again without loading; a video
 the browser can't decode, such as HEVC in some browsers, offers Save instead.
@@ -43,12 +43,12 @@ says how many chats it marked; every device follows.
 
 **Delete**, wherever a chat is offered (its menu, a row's, a project's page,
 history, and several chats selected at once), asks right there, then stops
-the agent if it is idle and deletes it with its chat and history in Muxscope, its
+the agent if it is idle and deletes it with its chat and history in Vendetta, its
 Telegram topics and Discord channels; its files stay. The Master, a kept chat, a
 manager whose team still has members, and an agent working or asking are refused,
 and the reason shows where you chose Delete.
 
-Once Muxscope accepts a message to a Claude, Codex, or omp agent, its mark under the
+Once Vendetta accepts a message to a Claude, Codex, or omp agent, its mark under the
 bubble says what the agent did with it:
 
 - **Waiting**, with a clock: the agent has not taken it yet, as while Claude holds it
@@ -73,12 +73,12 @@ and leaves the app badge and the browser tab's count; its alerts still sound. Th
 Overview, the home screen's counts, and the status Live Activity still count it. Agents
 a manager starts begin muted, and the manager relays what you need.
 
-On iPhone, Muxscope is in the share sheet of Photos and other apps. Share photos, videos,
+On iPhone, Vendetta is in the share sheet of Photos and other apps. Share photos, videos,
 PDFs or other files (up to ten, 256 MB each), a link, or text, pick the Master, one of the
 chats active most recently, or **New chat** in a project, add a message, and tap Send.
-Muxscope opens and sends it to the chat once it is connected; a new chat opens its
-composer with the files, message, and project filled in. If Muxscope can't be opened, it
-sends the next time you open it. The chats listed are those Muxscope had when you last
+Vendetta opens and sends it to the chat once it is connected; a new chat opens its
+composer with the files, message, and project filled in. If Vendetta can't be opened, it
+sends the next time you open it. The chats listed are those Vendetta had when you last
 left it.
 
 A chat's draft keeps its text and attachments on the device until you send it, also
@@ -88,7 +88,7 @@ first: `@Photo 2` names the second attachment, as the agent receives it (album m
 
 **New Agent** opens a full-screen composer. What you write is the new agent's first
 message, with photos, files, or a voice note. Videos from the photo library, a paste, or
-another app (on iPhone, share one from Files or **Open in** Muxscope) go as videos, which
+another app (on iPhone, share one from Files or **Open in** Vendetta) go as videos, which
 you and the agent play and mark; the iPhone converts one to MP4 when it must, and sends
 one it can't read as a file. Videos and files over 20 MB upload first, up to 256 MB each:
 the message shows how far, with × to stop, and **Send again** goes on from there. Whatever
@@ -120,13 +120,13 @@ opens a manager's chat. **Managers…** in a chat's menu adds and removes its ma
 **Remove from Manager** beneath a manager leaves that manager's team, and elsewhere
 every team. A choice that would make an agent its own manager is refused.
 
-Agents link other chats, or one reply in one, as `muxscope://conversation/…` links,
+Agents link other chats, or one reply in one, as `vendetta://conversation/…` links,
 as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
 reply, and highlights it for a moment; a reply no longer there opens the chat at its
 end and says so.
 
 A voice note that fails to send, is refused, or whose connection dropped before
-Muxscope confirmed it stays in the chat, marked, with Retry, until you send or discard
+Vendetta confirmed it stays in the chat, marked, with Retry, until you send or discard
 it, across restarts too. One whose connection dropped may have arrived, so check the
 chat first; nothing is resent on its own. In the web client, leaving a chat while
 recording keeps the recording there unsent.
@@ -152,29 +152,29 @@ terminal, or a schedule, shows in its chat too.
 Replying to a message, an in-between response included, works as in
 [Talking to agents](messaging.md#talking-to-agents): the agent gets its text as quoted context.
 
-Pages an agent links (see the `muxscope-pages` skill) open inside the chat. A
+Pages an agent links (see the `vendetta-pages` skill) open inside the chat. A
 page can send the agent a message, which the chat shows with the page's title,
 and keep its state in `<page>.state.json` beside it, which the agent can read
 and edit too. Pin a page you reuse, such as a release checklist: the chat keeps up
 to ten pinned pages above its messages, and a page the agent rewrites stays
 pinned with its new content. Agents link a page by its web link, which
-`muxscope page link FILE` prints: `https://<app address's host>/?page=<name>`, the
+`vendetta page link FILE` prints: `https://<app address's host>/?page=<name>`, the
 address your worker says the app endpoint is reached at. In a terminal it opens the page
 in the web client, sending and saving included; in the apps it shows the page in the
-chat. Without a worker or an app endpoint it prints a `file://` link. `muxscope page check FILE` reports, one fixable line each, what would
+chat. Without a worker or an app endpoint it prints a `file://` link. `vendetta page check FILE` reports, one fixable line each, what would
 keep a page from working: a file outside the pages folder or over 1 MiB, network loads,
 browser storage, or a missing viewport, title, or dark colours.
 
 Agents can sound an alert, such as "back to work in 20 minutes", with
-`muxscope alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
-or start a timer, such as a break between tasks, with `muxscope timer 90s
-[TEXT]` (see the `muxscope-alerts` skill). It arrives in the agent's chat, or the
+`vendetta alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
+or start a timer, such as a break between tasks, with `vendetta timer 90s
+[TEXT]` (see the `vendetta-alerts` skill). It arrives in the agent's chat, or the
 root chat outside an agent, and plays its sound even with notifications muted:
 live on a device in the foreground, and as a time-sensitive push on the others: the
 iPhone app's when `[plugins.messaging.app.apns]` is set up, a browser's once Push
 notifications is on in its Settings. One
 set ten seconds or more ahead shows in the chat at once as a countdown, which
-you can cancel there; `muxscope alert --cancel ID` cancels it too. Outside its chat
+you can cancel there; `vendetta alert --cancel ID` cancels it too. Outside its chat
 a banner tinted by its sound shows the alert for 8 seconds: tap it to open the chat,
 or swipe it up. Pending
 alerts live in the worker's memory; restarting it drops them.
@@ -193,16 +193,16 @@ Dynamic Island shows it too. With nothing going on it says "All quiet". It
 starts again by itself before iOS's 8-hour limit, and when you open the app and find
 none. Settings → Notifications → Live Activities turns it off on that iPhone, shows
 whether iOS allows them, and says whether the iPhone has registered. An agent can show its own, such as a training's set, progress,
-and rest countdown, with `muxscope live start TITLE [--subtitle …] [--status …]
+and rest countdown, with `vendetta live start TITLE [--subtitle …] [--status …]
 [--progress 3/5] [--countdown 90s | --count-up] [--counter LABEL=VALUE] [--icon
-SYMBOL]`, then `muxscope live update` and `muxscope live end [--after 5m]` (see the
-`muxscope-alerts` skill); it ranks above the status activity and ends with its agent.
+SYMBOL]`, then `vendetta live update` and `vendetta live end [--after 5m]` (see the
+`vendetta-alerts` skill); it ranks above the status activity and ends with its agent.
 At most four show at once. Tap either to open its chat.
 
 Typing `/` in a chat suggests the commands that chat can run: its agent's own,
 as the running Claude Code or OMP lists them (skills, plugins, and MCP prompts
-included), or as its provider's release defines them, and Muxscope's. Other providers
-list only Muxscope's. Commands that open a terminal picker or quit the agent are left
+included), or as its provider's release defines them, and Vendetta's. Other providers
+list only Vendetta's. Commands that open a terminal picker or quit the agent are left
 out.
 
 ## Connecting
@@ -217,13 +217,13 @@ public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 
 ```sh
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-muxscope messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
-muxscope messaging app devices   # list paired devices
-muxscope messaging app revoke ID # disconnect a device
+vendetta messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
+vendetta messaging app devices   # list paired devices
+vendetta messaging app revoke ID # disconnect a device
 ```
 
 With `[plugins.tailscale]` ([plugins](plugins.md#tailscale)) you skip the `tailscale serve`
-line: the plugin serves the port, and `https://muxscope-HOST.your-tailnet.ts.net/` beside
+line: the plugin serves the port, and `https://vendetta-HOST.your-tailnet.ts.net/` beside
 it, which devices are given in place of your `public_url` once a tailnet admin approves it.
 
 Every connection needs a paired device token. Messages and media stay in the
@@ -234,15 +234,15 @@ keeps its own history. Pins and chat pictures persist.
 
 The same port serves the web client: open
 `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code from
-`muxscope messaging app pair`. `install.sh` builds it (with Bun) into
-`~/.local/share/muxscope/web`; `[plugins.messaging.app] web` points elsewhere.
+`vendetta messaging app pair`. `install.sh` builds it (with Bun) into
+`~/.local/share/vendetta/web`; `[plugins.messaging.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background. Push notifications, also in
 Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens
 the chat; on an iPhone the web client must be added to the Home Screen first. Reading
 a chat, on any device, or answering its question removes its notifications on the
 iPhone and updates its badge; an open web client closes its own.
-It keeps attachments not yet sent and voice notes Muxscope has not accepted apart
+It keeps attachments not yet sent and voice notes Vendetta has not accepted apart
 from downloaded files, of which it keeps the most recently used 256 MiB, and videos and
 audio files played once apart again, up to 1 GiB; it asks the browser not to evict its storage.
 On a touch screen it takes the iPhone app's gestures: swipe a message right to reply;
@@ -275,14 +275,14 @@ at that reply; Telegram and Discord link there when they have no message of thei
 
 ## iOS app
 
-The app lives in `ios/`: a SwiftUI app and `MuxscopeKit`, its protocol state. There is
+The app lives in `ios/`: a SwiftUI app and `VendettaKit`, its protocol state. There is
 no App Store build yet. Build an unsigned IPA on a Mac, and sign it on the device (for
 example with Feather) or with your own account:
 
 ```sh
 cd ios
 make project                                   # regenerate the Xcode project (XcodeGen)
-make mobile-build-ipa IPA_OUTPUT=$PWD/Muxscope.ipa
+make mobile-build-ipa IPA_OUTPUT=$PWD/Vendetta.ipa
 ```
 
 ### Signed builds from CI
@@ -298,7 +298,7 @@ https://ipa.gngeorgiev.dev/<prefix>/<version>/<build>/<sha256>.html
 
 Each identity signs with its own profile's bundle ID, team, push environment, and optional
 `display_name`, so each gets its own link: prefix `adhoc/dev.gngeorgiev.muxscope.dev` is the
-owner's "Muxscope Dev", a separate app beside the TestFlight one. The links are in the run's `summary.txt` on
+owner's "Vendetta Dev", a separate app beside the TestFlight one. The links are in the run's `summary.txt` on
 the `ci-logs` branch (`install NAME: URL`). The
 version is `VERSION` plus the build, and the build is the run number plus 34.
 Signing runs whenever an IPA was built, even if a test failed.
@@ -317,7 +317,7 @@ and uploads it to TestFlight (`ios/scripts/testflight-upload.py`, App Store Conn
 upload API); `summary.txt` says `testflight: uploaded` or `FAILED`. Runs with `test_prefix`
 skip it. Store them with `set-signing-secret.py appstore DIR` and `asc-key DIR`.
 
-The share extension (`MuxscopeShare.appex`) is signed with `share_profile`, a profile for
+The share extension (`VendettaShare.appex`) is signed with `share_profile`, a profile for
 the app's bundle ID plus `.share`; an identity without one installs without the extension.
 Both profiles need the App Group `group.` plus the app's bundle ID
 (`group.dev.gngeorgiev.muxscope`, `group.dev.gngeorgiev.muxscope.dev`), through which the

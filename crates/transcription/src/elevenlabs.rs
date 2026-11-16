@@ -2,9 +2,9 @@
 //! every upload.
 use crate::{http, long::Segmented};
 use anyhow::{Result, ensure};
-use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{sync::atomic::AtomicBool, time::Instant};
+use vendetta_credentials::TokenSource;
 
 const ENDPOINT: &str = "https://api.elevenlabs.io/v1/speech-to-text";
 const MAX_KEY_BYTES: usize = 4 * 1024;

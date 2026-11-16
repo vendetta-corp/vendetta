@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -214,7 +214,7 @@ struct ConnectionRow: View {
         .confirmationDialog("Disconnect \(provider.name)?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { call(.disconnect) }
         } message: {
-            Text("Muxscope forgets this connection. Projects that use it stop reaching it until you connect again.")
+            Text("Vendetta forgets this connection. Projects that use it stop reaching it until you connect again.")
         }
     }
 

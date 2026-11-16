@@ -8,14 +8,14 @@ use std::{
 };
 
 use crate::app_wire::{CueEdit, Mark, MarkRect, MarkStroke, SubtitleRole};
-use muxscope_media::subtitles::Cue;
+use vendetta_media::subtitles::Cue;
 
 pub(crate) const MAX_MARKS: usize = 20;
 pub(crate) const MAX_NOTE: usize = 1000;
 const MAX_POINTS: usize = 64;
 const MAX_STROKE_WIDTH: f64 = 0.25;
 /// What the block begins with, after the owner's text and a blank line.
-pub(crate) const START: &str = "Muxscope marks: ";
+pub(crate) const START: &str = "Vendetta marks: ";
 const EPSILON: f64 = 1e-6;
 
 /// What the header says when the owner's message above the block was spoken.
@@ -27,7 +27,7 @@ const ONSCREEN: &str = " On-screen text cues are text drawn on the frames: chang
 const CAPTIONS: &str = " Subtitle cues are captions: change the caption text.";
 const SUGGESTED: &str = " Suggested: lines are the owner's exact wording.";
 /// A suggested cue's text.
-pub(crate) const MAX_SUGGEST: usize = muxscope_media::subtitles::MAX_CUE_CHARS;
+pub(crate) const MAX_SUGGEST: usize = vendetta_media::subtitles::MAX_CUE_CHARS;
 /// The block's typed parts, before any spoken note.
 pub(crate) const MAX_TYPED_BLOCK: usize = 48 * 1024;
 
@@ -71,9 +71,9 @@ fn check_text(text: &str, what: &str) -> Result<()> {
         "{what} is 1 to {MAX_SUGGEST} characters"
     );
     ensure!(
-        text.lines().count() <= muxscope_media::subtitles::MAX_CUE_LINES,
+        text.lines().count() <= vendetta_media::subtitles::MAX_CUE_LINES,
         "{what} has at most {} lines",
-        muxscope_media::subtitles::MAX_CUE_LINES
+        vendetta_media::subtitles::MAX_CUE_LINES
     );
     ensure!(
         !text.chars().any(|ch| ch.is_control() && ch != '\n'),

@@ -5,11 +5,11 @@ Rules for dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation
 ## Files
 
 - `crates/transcription`: portable speech-to-text: bounded audio checks and decoding, one adapter per provider (ChatGPT subscription, codex-lb, ElevenLabs, command), and `Worker`, the client plugins use, which calls the speech service through the worker; messaging voice notes and dictation use it.
-- `plugins/speech`: the `muxscope-speech` plugin: `[plugins.speech]`'s transcription (`crates/transcription`) and narration voice (`crates/voice`: a command, such as Piper, or ElevenLabs), served as the `speech` service (`offer`, `transcribe`, `narrate_start`/`piece`/`end`, readings scoped by caller). The core links neither crate.
+- `plugins/speech`: the `vendetta-speech` plugin: `[plugins.speech]`'s transcription (`crates/transcription`) and narration voice (`crates/voice`: a command, such as Piper, or ElevenLabs), served as the `speech` service (`offer`, `transcribe`, `narrate_start`/`piece`/`end`, readings scoped by caller). The core links neither crate.
 - `crates/dictation`: desktop-neutral dictation: the CPAL microphone, one session's state machine, the JSON-line protocol to a desktop frontend, and `kept.rs`, recordings kept until their text is delivered.
 - `plugins/dictation-hyprland`: the Hyprland frontend: focus capture and its process, and `hyprctl`/`wl-copy` delivery. The HUD shows the session.
-- `plugins/dictation-macos`: the Muxscope macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `muxscope-hud` runs, with the dictation as their first card; each dictation runs the bundled `muxscope-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
-- `plugins/dictation`: the `muxscope-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `muxscope-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent through the worker's `agent_in_window` (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
+- `plugins/dictation-macos`: the Vendetta macOS app (Swift): hotkeys, overlay, Accessibility paste, and the HUD's cards when `vendetta-hud` runs, with the dictation as their first card; each dictation runs the bundled `vendetta-dictation session` with its own `dictation.toml`. `.forgejo/workflows/dictation-macos.yml` tests and builds it on the Mac runner, and `.forgejo/workflows/macos.yml` tests the Rust workspace there.
+- `plugins/dictation`: the `vendetta-dictation` plugin: the `dictation:` actions it offers for keys, the trigger socket a shortcut's `vendetta-dictation toggle` reaches, one session at a time with a frontend process, each change reported to the worker for displays, transcription through the worker, `agent.rs` picking the focused terminal's agent through the worker's `agent_in_window` (or Master) and submitting with `send_message`, and `session` (stdio, own transcription, always pastes) for frontends that start it.
 
 ## Behavior to preserve
 
@@ -39,6 +39,6 @@ logs a scripted frontend, and prompts fixture agents on an owned tmux server thr
 owned terminal, keeping and sending again a dictation whose transcription fails; it never uses the user's microphone, clipboard, windows, or agents.
 Speech plugin changes also run `python3 tests/voice_people.py`, `python3 tests/dictation.py`,
 `python3 tests/app_media.py`, and `python3 tests/tmux_telegram_lifecycle.py`, whose owned workers
-supervise the release `muxscope-speech` beside `muxscope`.
+supervise the release `vendetta-speech` beside `vendetta`.
 macOS dictation changes run `swift test --package-path plugins/dictation-macos`; its
 Core tests also run on Linux, while the AppKit app builds only on a Mac.

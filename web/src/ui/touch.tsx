@@ -339,7 +339,7 @@ type PullUpPhase = { kind: "idle" } | { kind: "refreshing" } | { kind: "done"; o
  * Pulling a chat up past its newest message refreshes it, as iOS's chat does:
  * a ring fills under the last message, and once full it refreshes while the
  * finger is still down; a pill says "Refreshing", then "Up to date" or
- * "Couldn't reach Muxscope" for 1.4 s. `trigger` refreshes as if pulled, for
+ * "Couldn't reach Vendetta" for 1.4 s. `trigger` refreshes as if pulled, for
  * the menu's Refresh. `shift` is how far the chat's content shows lifted.
  */
 export function usePullUpToRefresh(refresh: () => Promise<boolean>, scroller: React.RefObject<HTMLElement | null>) {
@@ -434,7 +434,7 @@ export function usePullUpToRefresh(refresh: () => Promise<boolean>, scroller: Re
     ) : phase.kind === "done" ? (
       <div className={cx("pull-up pull-up--pill", phase.ok ? "is-ok" : "is-failed")} role="status">
         {phase.ok ? <CircleCheck size={15} aria-hidden /> : <CircleAlert size={15} aria-hidden />}
-        {phase.ok ? "Up to date" : "Couldn’t reach Muxscope"}
+        {phase.ok ? "Up to date" : "Couldn’t reach Vendetta"}
       </div>
     ) : pull > 6 ? (
       <div className={cx("pull-up pull-up--ring", progress >= 1 && "is-full")} style={{ opacity: progress, bottom: `calc(100% + ${Math.max(6, (pull - 30) / 2)}px)`, scale: String(0.6 + 0.4 * progress) }} aria-hidden>

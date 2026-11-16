@@ -1,10 +1,8 @@
-//! The shortcuts of `[plugins.host-kitty.keys]`, kept in Kitty: a file Muxscope
+//! The shortcuts of `[plugins.host-kitty.keys]`, kept in Kitty: a file Vendetta
 //! writes, which kitty.conf includes and every running Kitty reloads whenever the
 //! table changes.
 use crate::{Config, host::Kitty, load, rc, write_kitten};
 use anyhow::{Context, Result};
-use muxscope_host::keys::Applied;
-use muxscope_protocol::Heartbeat;
 use serde_json::json;
 use std::{
     fs,
@@ -13,6 +11,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use vendetta_host::keys::Applied;
+use vendetta_protocol::Heartbeat;
 
 /// How often the config is checked.
 const CHECK: Duration = Duration::from_secs(1);
@@ -26,10 +26,10 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     pub fn new(kitty: Arc<Kitty>, explicit: Option<PathBuf>) -> Result<Self> {
-        let (config, named) = muxscope_protocol::config_path(explicit.clone());
+        let (config, named) = vendetta_protocol::config_path(explicit.clone());
         let mut program = vec![
             std::env::current_exe()?
-                .with_file_name("muxscope")
+                .with_file_name("vendetta")
                 .to_string_lossy()
                 .into_owned(),
         ];
@@ -51,7 +51,7 @@ impl Shortcuts {
         let mut again = match include(&kitty_conf(), self.applied.path()) {
             Ok(added) => added,
             Err(error) => {
-                eprintln!("muxscope-host-kitty: shortcuts: {error:#}");
+                eprintln!("vendetta-host-kitty: shortcuts: {error:#}");
                 false
             }
         };
@@ -73,7 +73,7 @@ impl Shortcuts {
                 .map(|error| format!("{error:#}"))
                 .unwrap_or_default();
             if !message.is_empty() && message != reported {
-                eprintln!("muxscope-host-kitty: shortcuts: {message}");
+                eprintln!("vendetta-host-kitty: shortcuts: {message}");
             }
             reported = message;
             std::thread::sleep(CHECK);
@@ -83,7 +83,7 @@ impl Shortcuts {
 
 /// The file the shortcuts are in, beside the kitten.
 fn path() -> PathBuf {
-    muxscope_protocol::state_directory().join("kitty/muxscope.conf")
+    vendetta_protocol::state_directory().join("kitty/vendetta.conf")
 }
 
 /// The kitty.conf Kitty reads: in `KITTY_CONFIG_DIRECTORY`, else Kitty's folder
@@ -167,7 +167,7 @@ fn include(conf: &Path, file: &Path) -> Result<bool> {
     };
     write!(
         out,
-        "{gap}# Muxscope's shortcuts, kept by muxscope-host-kitty from [plugins.host-kitty.keys].\ninclude {}\n",
+        "{gap}# Vendetta's shortcuts, kept by vendetta-host-kitty from [plugins.host-kitty.keys].\ninclude {}\n",
         written(file)
     )?;
     Ok(true)
@@ -179,7 +179,7 @@ fn reload(kitty: &Kitty) {
         let payload = json!({"paths": [], "override": [], "ignore_overrides": false});
         if let Err(error) = rc::call(&instance.socket, "load-config", payload) {
             eprintln!(
-                "muxscope-host-kitty: shortcuts: {} did not reload: {error:#}",
+                "vendetta-host-kitty: shortcuts: {} did not reload: {error:#}",
                 instance.socket
             );
         }
@@ -193,18 +193,18 @@ pub fn keys(config: &Config, program: &[String]) -> Result<String> {
     let settings = &config.plugins.kitty;
     let style = settings.popup.as_str();
     let mut lines = String::from(
-        "# Muxscope's shortcuts, kept by muxscope-host-kitty from [plugins.host-kitty.keys].\n\
+        "# Vendetta's shortcuts, kept by vendetta-host-kitty from [plugins.host-kitty.keys].\n\
          allow_remote_control socket-only\n\
          # The plugin needs a socket. Uncomment this unless your kitty.conf sets one:\n\
-         # listen_on unix:/tmp/kitty-muxscope.sock\n\
+         # listen_on unix:/tmp/kitty-vendetta.sock\n\
          # Forward Shift+Enter distinctly through tmux.\n\
          map shift+enter send_text normal,application \\x1b[13;2u\n",
     );
     for (action, key) in settings.keys.bindings() {
         // A chooser's popup runs its finished command line, as host-kitty's own
         // shortcut sends it; the kitten adds only the viewport.
-        let command = match muxscope_host::keys::ChooserView::of_action(action) {
-            Some(view) => muxscope_host::keys::chooser_command(program, view, None, None),
+        let command = match vendetta_host::keys::ChooserView::of_action(action) {
+            Some(view) => vendetta_host::keys::chooser_command(program, view, None, None),
             None => program.to_vec(),
         };
         lines.push_str(&format!(
@@ -223,13 +223,13 @@ mod tests {
     fn the_include_is_added_once_and_last() {
         let directory = tempfile::tempdir().unwrap();
         let conf = directory.path().join("kitty/kitty.conf");
-        let file = directory.path().join("state/muxscope.conf");
+        let file = directory.path().join("state/vendetta.conf");
         fs::create_dir_all(conf.parent().unwrap()).unwrap();
         fs::write(&conf, "font_size 12").unwrap();
         assert!(include(&conf, &file).unwrap());
         assert!(!include(&conf, &file).unwrap());
         let text = fs::read_to_string(&conf).unwrap();
-        assert!(text.starts_with("font_size 12\n# Muxscope's"), "{text}");
+        assert!(text.starts_with("font_size 12\n# Vendetta's"), "{text}");
         assert!(
             text.ends_with(&format!("include {}\n", file.display())),
             "{text}"
@@ -241,9 +241,9 @@ mod tests {
     fn an_include_written_another_way_counts() {
         let directory = tempfile::tempdir().unwrap();
         let conf = directory.path().join("kitty.conf");
-        let file = directory.path().join("muxscope.conf");
+        let file = directory.path().join("vendetta.conf");
         fs::write(&file, "").unwrap();
-        fs::write(&conf, "include ./muxscope.conf\n").unwrap();
+        fs::write(&conf, "include ./vendetta.conf\n").unwrap();
         assert!(!include(&conf, &file).unwrap());
         // A missing kitty.conf is created with the include alone.
         let fresh = directory.path().join("new/kitty.conf");
@@ -255,8 +255,8 @@ mod tests {
     fn names_resolve_as_kitty_reads_them() {
         let conf = Path::new("/etc/kitty/kitty.conf");
         assert_eq!(
-            named(conf, "include muxscope.conf"),
-            Some("/etc/kitty/muxscope.conf".into())
+            named(conf, "include vendetta.conf"),
+            Some("/etc/kitty/vendetta.conf".into())
         );
         assert_eq!(
             named(conf, "  include   /a/b.conf "),
@@ -273,18 +273,18 @@ mod tests {
             "[plugins.host-kitty]\npopup = 'overlay'\n[plugins.host-kitty.keys]\nchooser = 'alt+x'\nhistory = 'alt+d'\nmaster = 'alt+shift+a'\nagents = ''\n",
         )
         .unwrap();
-        let text = keys(&config, &["/bin/muxscope".into()]).unwrap();
+        let text = keys(&config, &["/bin/vendetta".into()]).unwrap();
         assert!(text.contains(" alt+x kitten "), "{text}");
         assert!(
-            text.contains(" route alt+x chooser overlay /bin/muxscope tui\n"),
+            text.contains(" route alt+x chooser overlay /bin/vendetta tui\n"),
             "{text}"
         );
         assert!(
-            text.contains(" route alt+d history overlay /bin/muxscope tui --focus history\n"),
+            text.contains(" route alt+d history overlay /bin/vendetta tui --focus history\n"),
             "{text}"
         );
         assert!(
-            text.contains(" route alt+shift+a master overlay /bin/muxscope\n"),
+            text.contains(" route alt+shift+a master overlay /bin/vendetta\n"),
             "{text}"
         );
         assert!(!text.contains(" agents "), "{text}");

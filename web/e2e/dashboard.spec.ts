@@ -74,7 +74,7 @@ test.describe("desktop", () => {
 
     // The meta line: project, provider, todo progress, team, and the schedule that started it.
     const parity = card(page, "Web client parity");
-    await expect(parity.locator(".dash-meta").first()).toHaveText("muxscope");
+    await expect(parity.locator(".dash-meta").first()).toHaveText("vendetta");
     await expect(parity.getByRole("img", { name: "Claude" })).toBeVisible();
     await expect(parity.locator(".dash-todo")).toHaveText("2/5");
     await expect(parity.locator(".dash-team")).toHaveText("↳ Fix the HUD resize");
@@ -246,7 +246,7 @@ test.describe("desktop", () => {
     await open(page, "#/");
     const notices = dash(page).getByRole("list", { name: "Notices" });
     await expect(notices).toContainText("Needs recovery");
-    await expect(notices).toContainText("muxscope.toml waits for you to trust its folder");
+    await expect(notices).toContainText("vendetta.toml waits for you to trust its folder");
   });
 
   test("filters by team, a sub-team's members too, with a project; chips remove each; kept across a reload", async ({ page }) => {

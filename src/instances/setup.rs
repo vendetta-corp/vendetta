@@ -1,5 +1,5 @@
 //! A person's folder, as the admin writes it: their config, which the admin
-//! owns (the tables Muxscope sets are written again on every add and update;
+//! owns (the tables Vendetta sets are written again on every add and update;
 //! anything else in the file is kept), what they take from the admin, and
 //! their address. Nothing here runs as anyone else.
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// The Master's container project in every person's Muxscope.
+/// The Master's container project in every person's Vendetta.
 pub(crate) const MASTER: &str = "master";
 
 /// Everything a person's config says that the admin decides.
@@ -39,7 +39,7 @@ impl Person<'_> {
         self.root.join("home/projects")
     }
 
-    /// The tables Muxscope owns in their config.
+    /// The tables Vendetta owns in their config.
     fn tables(&self) -> Result<toml::Table> {
         let settings = crate::person::Settings {
             name: self.name.into(),
@@ -55,7 +55,7 @@ impl Person<'_> {
             machines.insert("runtime_path".into(), path.display().to_string().into());
         }
         machines.insert("image".into(), self.machines.image.clone().into());
-        machines.insert("prefix".into(), format!("muxscope.{}.", self.name).into());
+        machines.insert("prefix".into(), format!("vendetta.{}.", self.name).into());
         machines.insert("memory".into(), self.limits.memory.clone().into());
         machines.insert("cpus".into(), self.limits.cpus.into());
         machines.insert("pids".into(), i64::from(self.limits.pids).into());
@@ -102,7 +102,7 @@ impl Person<'_> {
             let Some(inherited) = inherited.as_table() else {
                 continue;
             };
-            // What Muxscope sets in a table wins over what a plugin declares.
+            // What Vendetta sets in a table wins over what a plugin declares.
             let table = plugins
                 .entry(plugin.clone())
                 .or_insert_with(|| toml::Table::new().into())
@@ -116,7 +116,7 @@ impl Person<'_> {
     }
 }
 
-/// `current` with Muxscope's tables set: each one it owns replaced whole,
+/// `current` with Vendetta's tables set: each one it owns replaced whole,
 /// the apps' plugin's `app` table's two fields set and the rest of that table kept,
 /// every other table kept.
 pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
@@ -154,7 +154,7 @@ pub(crate) fn write_person(person: &Person) -> Result<bool> {
         crate::person::state_home(person.root),
         crate::person::state_directory(person.root),
         crate::person::config_home(person.root),
-        crate::person::config_home(person.root).join("muxscope"),
+        crate::person::config_home(person.root).join("vendetta"),
         person.root.join("home"),
         person.checkouts(),
     ] {
@@ -238,8 +238,8 @@ mod tests {
             name: "ana",
             admin: "georgi",
             root,
-            links: Path::new("/run/user/1000/muxscope/links"),
-            runtime: Path::new("/run/user/1000/muxscope/people/ana"),
+            links: Path::new("/run/user/1000/vendetta/links"),
+            runtime: Path::new("/run/user/1000/vendetta/people/ana"),
             port: 8744,
             public_url: "wss://h.ts.net:8744/v1",
             machines,
@@ -255,7 +255,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("people/ana");
         let machines = crate::machines::Settings {
-            image: "muxscope-machine".into(),
+            image: "vendetta-machine".into(),
             instructions: "Pull before you start.\nPush when done.".into(),
             ..Default::default()
         };
@@ -276,7 +276,7 @@ mod tests {
             (settings.name.as_str(), settings.admin.as_str()),
             ("ana", "georgi")
         );
-        assert_eq!(config.machines.prefix, "muxscope.ana.");
+        assert_eq!(config.machines.prefix, "vendetta.ana.");
         assert_eq!(config.machines.checkouts, root.join("home/projects"));
         assert_eq!(
             config.machines.instructions,
@@ -291,7 +291,7 @@ mod tests {
             config.plugins["github"].settings::<toml::Table>().unwrap()["client_id"].as_str(),
             Some("Iv1.abc")
         );
-        // A table Muxscope sets keeps its own values.
+        // A table Vendetta sets keeps its own values.
         assert_ne!(
             config.plugins["host-tmux"]
                 .settings::<toml::Table>()
@@ -301,15 +301,15 @@ mod tests {
         );
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        // What the admin added by hand stays; what Muxscope owns comes back.
-        let edited = text.replace("prefix = \"muxscope.ana.\"", "prefix = \"x-\"")
+        // What the admin added by hand stays; what Vendetta owns comes back.
+        let edited = text.replace("prefix = \"vendetta.ana.\"", "prefix = \"x-\"")
             + "\n[plugins.ntfy]\nenabled = false\nurl = \"https://ntfy.sh/t\"\n";
         fs::write(&path, &edited).unwrap();
         assert!(!person_current(&ana));
         assert!(write_person(&ana).unwrap());
         let text = fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("ntfy.sh/t") && text.contains("muxscope.ana."),
+            text.contains("ntfy.sh/t") && text.contains("vendetta.ana."),
             "{text}"
         );
         // Without a Master, `[master] project` is empty.

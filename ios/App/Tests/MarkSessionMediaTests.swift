@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A marks session holds the one reply it opened on.
 final class MarkSessionMediaTests: XCTestCase {

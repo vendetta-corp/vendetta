@@ -4,7 +4,6 @@
 //! History retains the latest 1000 occurrences across configuration removal.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, SecondsFormat, Utc};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -16,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use vendetta_protocol::Provider;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCHEDULES: usize = 1024;
@@ -59,7 +59,7 @@ pub enum Command {
         /// one only after it was deleted.
         #[arg(long)]
         reuse: bool,
-        /// Reuse, starting from this conversation key (`muxscope agent list`
+        /// Reuse, starting from this conversation key (`vendetta agent list`
         /// shows them) instead of a new agent.
         #[arg(long, value_name = "KEY")]
         reuse_from: Option<String>,
@@ -110,7 +110,7 @@ pub enum Command {
         /// one only after it was deleted.
         #[arg(long)]
         reuse: bool,
-        /// Reuse, starting from this conversation key (`muxscope agent list`
+        /// Reuse, starting from this conversation key (`vendetta agent list`
         /// shows them) instead of a new agent.
         #[arg(long, value_name = "KEY")]
         reuse_from: Option<String>,
@@ -177,7 +177,7 @@ pub enum Command {
     },
 }
 
-pub(crate) use muxscope_schedule::{
+pub(crate) use vendetta_schedule::{
     Conversation, Cron, Outcome, Record, Run, Schedule, Snapshot, Source, describe_cron, finished,
     next_run, parse_at, preview, zone,
 };
@@ -397,7 +397,7 @@ fn private_directory(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Schedule directory must be private, owned, and not a symlink"
     );
@@ -405,7 +405,7 @@ fn private_directory(dir: &Path) -> Result<()> {
 }
 
 fn nonce() -> Result<String> {
-    muxscope_protocol::process::uuid()
+    vendetta_protocol::process::uuid()
 }
 
 // Canonicalize existing ancestors as well as sockets; a not-yet-created server
@@ -451,7 +451,7 @@ fn ephemeral_handle(value: &str) -> bool {
 
 /// The provider and session a conversation key names; a process key names none.
 pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
-    let mut rest = key.strip_prefix("muxscope:conversation:v1")?;
+    let mut rest = key.strip_prefix("vendetta:conversation:v1")?;
     let mut parts = [""; 2];
     for part in &mut parts {
         let (length, value) = rest.strip_prefix('/')?.split_once(':')?;
@@ -538,8 +538,8 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         );
         if let Some(guard) = &schedule.guard {
             ensure!(
-                muxscope_protocol::valid_service_name(&guard.service)
-                    && muxscope_protocol::valid_service_name(&guard.method)
+                vendetta_protocol::valid_service_name(&guard.service)
+                    && vendetta_protocol::valid_service_name(&guard.method)
                     && (guard.args.is_null() || guard.args.is_object())
                     && guard.args.to_string().len() <= 4096,
                 "A schedule's guard names a service method, with args an object of at most 4 KiB"
@@ -619,7 +619,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     ensure!(
         !schedule.reuse
             || (schedule.session_id.is_none() && provider.is_some_and(Provider::has_transcripts)),
-        "Reusing a conversation needs a provider Muxscope resumes (omp, Codex, or Claude Code) and no session ID"
+        "Reusing a conversation needs a provider Vendetta resumes (omp, Codex, or Claude Code) and no session ID"
     );
     ensure!(
         !schedule.prompt.trim().is_empty()
@@ -652,7 +652,7 @@ fn print_json(value: &impl Serialize) -> Result<()> {
 pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
     let socket = absolute(&crate::host::resolve_socket(socket)?)?;
     if let Command::Run { startup_id } = command {
-        muxscope_protocol::exit_on_panic();
+        vendetta_protocol::exit_on_panic();
         return run(&Paths::new()?, &socket, startup_id);
     }
     print_json(&request(&socket, command)?)
@@ -705,7 +705,7 @@ fn request_at(
         );
         ensure!(
             !file || !matches!(&command, Command::Update { .. } | Command::Remove { .. }),
-            "read_only: this schedule comes from its project's muxscope.toml; edit the file to change or remove it (pausing and running it now still work)"
+            "read_only: this schedule comes from its project's vendetta.toml; edit the file to change or remove it (pausing and running it now still work)"
         );
         let plugin = paths
             .state()?
@@ -825,7 +825,7 @@ fn request_at(
                         .as_deref()
                         .map(|key| {
                             conversation_of(key).context(
-                                "--reuse-from takes a conversation key, as muxscope agent list shows them",
+                                "--reuse-from takes a conversation key, as vendetta agent list shows them",
                             )
                         })
                         .transpose()?;
@@ -1715,13 +1715,13 @@ fn redact(error: &str, prompt: &str) -> String {
 }
 
 fn process_start(pid: u32) -> Result<String> {
-    let start = muxscope_protocol::process::process_start(pid);
+    let start = vendetta_protocol::process::process_start(pid);
     ensure!(!start.is_empty(), "Missing process start");
     ensure!(
-        !muxscope_protocol::process::zombie(pid),
+        !vendetta_protocol::process::zombie(pid),
         "Schedule worker has exited"
     );
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     anyhow::ensure!(!boot.is_empty(), "This boot is unknown");
     Ok(format!("{boot}:{start}"))
 }
@@ -1769,7 +1769,7 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
     let mut last_second = None;
     let mut last_minute = None;
     // Dispatch launches agents and waits for them, so allow several in one pass.
-    let heartbeat = muxscope_protocol::Heartbeat::new("Schedule worker", Duration::from_secs(600));
+    let heartbeat = vendetta_protocol::Heartbeat::new("Schedule worker", Duration::from_secs(600));
     loop {
         heartbeat.beat();
         if paths
@@ -1839,7 +1839,7 @@ fn start(paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
             "--property=KillMode=process",
             "--unit",
         ]);
-        process.arg(format!("muxscope-schedule-{id}"));
+        process.arg(format!("vendetta-schedule-{id}"));
         // Transient units start from the manager's environment; keep the
         // caller's (provider PATH, XDG state), never its pane identity.
         for (key, value) in std::env::vars_os() {

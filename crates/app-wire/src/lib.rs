@@ -504,10 +504,10 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<Timer>,
     /// The reply's reference anchor, on the first message of each agent final
-    /// reply: what `muxscope://conversation/HASH/reply/ANCHOR` names.
+    /// reply: what `vendetta://conversation/HASH/reply/ANCHOR` names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
-    /// The `muxscope://conversation/…` links in the text, in order and
+    /// The `vendetta://conversation/…` links in the text, in order and
     /// without repeats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Ref>,
@@ -688,9 +688,9 @@ pub enum OriginViaKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginKind {
-    /// Another agent, through `muxscope agent send`.
+    /// Another agent, through `vendetta agent send`.
     Agent,
-    /// Muxscope itself: a manager's brief and its team's updates.
+    /// Vendetta itself: a manager's brief and its team's updates.
     Worker,
     /// A schedule's run.
     Schedule,
@@ -877,7 +877,7 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// An added person's first pairing code, on their `instance_add` once
-    /// done and their Muxscope linked; `pair` makes a new one.
+    /// done and their Vendetta linked; `pair` makes a new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing: Option<Pairing>,
 }
@@ -885,7 +885,7 @@ pub struct Job {
 impl Job {
     /// A step's name in words, as its job means it: `image` is "Build the
     /// image", `restart` "Start it after a reboot" in a new project and
-    /// "Restart their Muxscope" in an update. The worker's step names are in
+    /// "Restart their Vendetta" in an update. The worker's step names are in
     /// src/instances and src/machines/container.rs.
     pub fn step_title(step: &str, kind: JobKind) -> String {
         use JobKind::*;
@@ -899,18 +899,18 @@ impl Job {
             "claude" => "Connect Claude",
             "create" => "Create the machine",
             "recreate" => "Recreate the machine",
-            "restart" if person => "Restart their Muxscope",
+            "restart" if person => "Restart their Vendetta",
             "restart" => "Start it after a reboot",
             "ready" if kind == InstanceAdd => "Mark them ready",
             "ready" => "Ready",
             // A person added, updated, or removed.
             "record" => "Record them",
             "removing" => "Mark them as leaving",
-            "units" => "Set up the services that run their Muxscope",
+            "units" => "Set up the services that run their Vendetta",
             "folder" if removing => "Remove or keep their folder",
             "folder" => "Write their folder and settings",
-            "worker" if removing => "Stop their Muxscope",
-            "worker" => "Start their Muxscope",
+            "worker" if removing => "Stop their Vendetta",
+            "worker" => "Start their Vendetta",
             "serve" if removing => "Take back their address",
             "serve" => "Give them their address",
             "master" => "Make their Master",
@@ -991,7 +991,7 @@ pub struct Instance {
     pub state: String,
     pub worker_running: bool,
     pub endpoint_up: bool,
-    /// Their installed Muxscope matches the admin's.
+    /// Their installed Vendetta matches the admin's.
     pub current: bool,
     pub link: PeerState,
     /// Their projects' names and machines; never their chats.
@@ -1072,7 +1072,7 @@ pub struct InstanceAddress {
     /// `answering` (at its name), `waiting` (for approval), `unavailable`
     /// (its name cannot be served), or `off` (by port only).
     pub state: String,
-    /// `svc:muxscope-NAME`.
+    /// `svc:vendetta-NAME`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     /// The address in use.
@@ -1123,7 +1123,7 @@ pub struct ContainerProject {
     /// The person's checkout it was cloned from.
     pub repo: String,
     pub origin: ContainerOrigin,
-    /// It runs the image the person's Muxscope builds now.
+    /// It runs the image the person's Vendetta builds now.
     pub image_current: bool,
     pub memory: String,
     /// Live agents in it.
@@ -1251,14 +1251,14 @@ pub enum MachineState {
     Running,
     /// Its container is stopped: its conversations are exited until resumed.
     Stopped,
-    /// Its container runs but Muxscope cannot reach it: the state shown is the
+    /// Its container runs but Vendetta cannot reach it: the state shown is the
     /// last one reported, and the agent takes no input until it is back.
     Unreachable,
     /// The container runtime cannot be used.
     Unavailable,
 }
 
-/// The `muxscope.toml` that declares an agent: always running, paused by a
+/// The `vendetta.toml` that declares an agent: always running, paused by a
 /// stop, failed after a crash loop until the owner starts it.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1273,7 +1273,7 @@ pub struct Declared {
     pub failed: Option<String>,
 }
 
-/// A project's `muxscope.toml`, as `project_files` lists it.
+/// A project's `vendetta.toml`, as `project_files` lists it.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFile {
@@ -1499,7 +1499,7 @@ impl Refusal {
             Self::ShareNone => "This is not shared with you.",
             Self::SharerOnly => "Only the person who shares it can do this.",
             Self::ShareRevoked => "This is no longer shared with you.",
-            Self::PeerUnreachable => "Their Muxscope cannot be reached right now.",
+            Self::PeerUnreachable => "Their Vendetta cannot be reached right now.",
             Self::PeerUnsupported => "Shares do not support this.",
             Self::NotContainer => "Only container projects and their chats can be shared.",
             Self::NotGit => "This folder is not a git repository.",
@@ -1683,7 +1683,7 @@ pub struct Welcome {
     pub features: Features,
 }
 
-/// A conversation from Muxscope's activity history.
+/// A conversation from Vendetta's activity history.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
@@ -1697,7 +1697,7 @@ pub struct HistoryEntry {
     /// The app chat of this conversation, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    /// Muxscope's identity for the conversation, which notification links hash.
+    /// Vendetta's identity for the conversation, which notification links hash.
     pub conversation_key: String,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
@@ -2127,7 +2127,7 @@ mod tests {
             &ParseContext::default(),
             ParseFileContext {
                 source_code: source,
-                crate_name: CrateName::from("muxscope_app_wire"),
+                crate_name: CrateName::from("vendetta_app_wire"),
                 file_name: "lib.rs".into(),
                 file_path: "src/lib.rs".into(),
             },
@@ -2226,7 +2226,7 @@ mod tests {
         );
         assert_eq!(
             Job::step_title("restart", InstanceUpdate),
-            "Restart their Muxscope"
+            "Restart their Vendetta"
         );
         assert_eq!(Job::step_title("ready", InstanceAdd), "Mark them ready");
         assert_eq!(
@@ -2277,7 +2277,7 @@ mod tests {
                 format!("{HEADER}{}", string_unions(&generate(&mut typescript))),
             ),
             (
-                root.join("ios/Packages/MuxscopeKit/Sources/MuxscopeKit/Wire.swift"),
+                root.join("ios/Packages/VendettaKit/Sources/VendettaKit/Wire.swift"),
                 format!("{HEADER}{}", generate(&mut swift)),
             ),
         ];
@@ -2289,7 +2289,7 @@ mod tests {
                 let current = std::fs::read_to_string(&path).unwrap_or_default();
                 assert!(
                     current == expected,
-                    "{} is stale; run UPDATE_WIRE=1 cargo test -p muxscope-app-wire wire_types",
+                    "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types",
                     path.display()
                 );
             }
@@ -2355,13 +2355,13 @@ mod tests {
     #[test]
     fn titles_drop_markers_icons_and_the_project() {
         assert_eq!(
-            clean_title("muxscope / ✳ Fix it", Some("muxscope")),
+            clean_title("vendetta / ✳ Fix it", Some("vendetta")),
             "Fix it"
         );
         assert_eq!(clean_title("\u{f121} ⠋ Build", None), "Build");
         assert_eq!(clean_title("Master", None), "Master");
         assert_eq!(clean_title("✳", None), "✳");
-        assert_eq!(clean_title("other / x", Some("muxscope")), "other / x");
+        assert_eq!(clean_title("other / x", Some("vendetta")), "other / x");
     }
 
     #[test]

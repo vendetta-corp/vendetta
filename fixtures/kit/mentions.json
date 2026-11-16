@@ -2,23 +2,23 @@
   "edited" : [
     {
       "edited" : "ask @plugins-h about @Ship v2 first",
-      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
-      "text" : "ask @plugins-h about @Ship v2 first\n\nMuxscope references:\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web",
+      "text" : "ask @plugins-h about @Ship v2 first\n\nVendetta references:\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web"
     },
     {
       "edited" : "just @plugins now",
-      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
-      "text" : "just @plugins now\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1"
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web",
+      "text" : "just @plugins now\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1"
     },
     {
       "edited" : "nobody now",
-      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web",
       "text" : "nobody now"
     },
     {
       "edited" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again",
-      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web",
-      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+      "queued" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web",
+      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web"
     },
     {
       "edited" : "Just @plugins text",
@@ -189,15 +189,15 @@
                 10
               ]
             ],
-            "id" : "muxscope:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e",
+            "id" : "vendetta:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e",
             "kind" : "agent",
-            "link" : "muxscope://conversation/c3ee0b7e32b82b6409ff2fcef5b96003",
+            "link" : "vendetta://conversation/7244c5684937f896b9e8603016462bcd",
             "name" : "plugins-h"
           }
         ],
         "text" : "@plugins-h is idle with no prompt"
       },
-      "text" : "@plugins-h is idle with no prompt\n\nMuxscope references:\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key muxscope:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e"
+      "text" : "@plugins-h is idle with no prompt\n\nVendetta references:\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key vendetta:conversation:v1/6:claude/36:4cfd2b61-7a1e-4c55-9d0e-1f2a3b4c5d6e"
     },
     {
       "shown" : {
@@ -215,7 +215,7 @@
             ],
             "id" : "k1",
             "kind" : "agent",
-            "link" : "muxscope://conversation/6ab9f1eb8f7d3388f4f9d586f66e99fd",
+            "link" : "vendetta://conversation/6ab9f1eb8f7d3388f4f9d586f66e99fd",
             "name" : "plugins"
           },
           {
@@ -227,7 +227,7 @@
             ],
             "id" : "k2",
             "kind" : "agent",
-            "link" : "muxscope://conversation/015f7e6bc5aeaf483724089e9252cc13",
+            "link" : "vendetta://conversation/015f7e6bc5aeaf483724089e9252cc13",
             "name" : "plugins-h"
           },
           {
@@ -239,24 +239,24 @@
             ],
             "id" : "t-42",
             "kind" : "task",
-            "link" : "muxscope://task/t-42",
+            "link" : "vendetta://task/t-42",
             "name" : "Ship v2"
           }
         ],
         "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again"
       },
-      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nMuxscope references:\n- @plugins: Muxscope agent in project muxscope (claude), conversation_key k1\n- @plugins-h: Muxscope agent in project muxscope (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project muxscope, web"
+      "text" : "ask @plugins and @plugins-h 🙂 about @Ship v2, then @plugins again\n\nVendetta references:\n- @plugins: Vendetta agent in project vendetta (claude), conversation_key k1\n- @plugins-h: Vendetta agent in project vendetta (claude), conversation_key k2\n- @Ship v2: personal hub task t-42 in project vendetta, web"
     },
     {
       "shown" : {
         "mentions" : [],
         "text" : "Ping @Coach: status?"
       },
-      "text" : "Ping @Coach: status?\n\nMuxscope references:\n- @Coach: Muxscope agent in project personal (codex)\n- @Gone: personal hub task t-9"
+      "text" : "Ping @Coach: status?\n\nVendetta references:\n- @Coach: Vendetta agent in project personal (codex)\n- @Gone: personal hub task t-9"
     },
     {
       "shown" : null,
-      "text" : "Line one\n\nline two\n\nMuxscope references:\nplain words"
+      "text" : "Line one\n\nline two\n\nVendetta references:\nplain words"
     },
     {
       "shown" : null,
@@ -264,7 +264,7 @@
     },
     {
       "shown" : null,
-      "text" : "Muxscope references: in the middle of a sentence"
+      "text" : "Vendetta references: in the middle of a sentence"
     }
   ],
   "typing" : [

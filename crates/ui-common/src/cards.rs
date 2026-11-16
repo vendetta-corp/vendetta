@@ -45,9 +45,9 @@ pub fn key(namespace: &str, id: &str) -> String {
 }
 
 fn minimized_file(key: &str) -> PathBuf {
-    muxscope_protocol::runtime_directory()
+    vendetta_protocol::runtime_directory()
         .unwrap_or_else(std::env::temp_dir)
-        .join("muxscope/panels")
+        .join("vendetta/panels")
         .join(format!("{key}.minimized"))
 }
 
@@ -80,9 +80,9 @@ pub fn set_minimized(key: &str, hover: bool, minimized: bool) -> Result<()> {
     Ok(())
 }
 
-/// Places last across restarts, so they live with Muxscope's state.
+/// Places last across restarts, so they live with Vendetta's state.
 fn position_file(key: &str) -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
         .join("panels")
         .join(format!("{key}.position.json"))
 }
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn minimizing_is_a_file_a_command_can_flip() {
-        let key = key(&format!("muxscope-test-{}", std::process::id()), "agents");
+        let key = key(&format!("vendetta-test-{}", std::process::id()), "agents");
         assert!(!minimized(&key, false));
         set_minimized(&key, false, true).unwrap();
         assert!(minimized(&key, false));

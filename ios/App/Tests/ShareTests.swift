@@ -3,7 +3,7 @@ import ShareQueue
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A file from the share extension attaches as the composer would attach it,
 /// under the name it had in the app it came from.

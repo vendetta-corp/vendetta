@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Skills every instance installs itself, and the admin's claude.ai ones.
-const NOT_LISTED: [&str; 4] = ["muxscope", "muxscope-pages", "muxscope-alerts", "synced"];
+const NOT_LISTED: [&str; 4] = ["vendetta", "vendetta-pages", "vendetta-alerts", "synced"];
 /// A skill at most this large, in bytes and files, is shared.
 pub const MAX_SKILL_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SKILL_FILES: usize = 4000;
@@ -616,7 +616,7 @@ mod tests {
         std::fs::create_dir_all(&claude).unwrap();
         skill(&agents, "linked", "From agents");
         skill(&agents, "only-agents", "\"Quoted\"");
-        skill(&claude, "muxscope", "Ours");
+        skill(&claude, "vendetta", "Ours");
         skill(&claude, "plain", "Plain");
         std::os::unix::fs::symlink(agents.join("linked"), claude.join("linked")).unwrap();
         std::os::unix::fs::symlink(root.path().join("gone"), claude.join("dangling")).unwrap();
@@ -714,11 +714,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = paths(root.path());
         // SAFETY: tests in this module do not read this variable concurrently.
-        unsafe { std::env::set_var("MUXSCOPE_SHARE_TEST_TOKEN", "S3CRET-VALUE") };
+        unsafe { std::env::set_var("VENDETTA_SHARE_TEST_TOKEN", "S3CRET-VALUE") };
         std::fs::write(
             &paths.claude_json,
             json!({"mcpServers": {
-                "gate": {"command": "/bin/gate", "args": ["--key", "${MUXSCOPE_SHARE_TEST_TOKEN}"], "env": {"TOKEN": "S3CRET-ENV"}},
+                "gate": {"command": "/bin/gate", "args": ["--key", "${VENDETTA_SHARE_TEST_TOKEN}"], "env": {"TOKEN": "S3CRET-ENV"}},
                 "web": {"type": "http", "url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer S3CRET-HEADER"}},
                 "old": {"type": "sse", "url": "http://127.0.0.1:9/sse"},
                 "bad name": {"command": "x"},

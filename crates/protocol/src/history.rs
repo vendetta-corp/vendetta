@@ -4,7 +4,7 @@ use crate::{State, agent::Agent, pane::Pane};
 use serde::{Deserialize, Serialize};
 
 /// How a project machine's entries name their server: this, then the machine.
-pub const MACHINE_SERVER: &str = "muxscope-machine:";
+pub const MACHINE_SERVER: &str = "vendetta-machine:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

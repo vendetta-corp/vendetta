@@ -18,7 +18,7 @@ import time
 import tmux_control
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 DIALOG = 'Yes, I trust this folder'
 REPLY = 'SYNTHETIC TRUST REPLY'
@@ -63,7 +63,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-trust-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-trust-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sockets = []
@@ -81,7 +81,7 @@ def main():
         # Never override HOME; Claude's trust and sessions stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
 
         def fresh(name):
@@ -103,11 +103,11 @@ def main():
         wait(lambda: DIALOG in tmux('capture-pane', '-p', '-t', 'direct'), 'Claude did not ask to trust a fresh folder')
         print('PASS a direct launch into a fresh folder asks for trust')
 
-        def managed_launch(name, muxscope_config):
+        def managed_launch(name, vendetta_config):
             managed = fresh(f'{name} project')
             socket, tmux = server_for(name)
             tmux('new-session', '-d', '-s', 'fixtures', '-x', '160', '-y', '40')
-            (root / f'{name}.toml').write_text(muxscope_config)
+            (root / f'{name}.toml').write_text(vendetta_config)
             tmux_control.ensure_tmux_host(socket, env, root / f'{name}.toml')
             created = subprocess.run([str(BINARY), 'agent', 'create', '--provider', 'claude', '--cwd', str(managed),
                                       '--project', name, '--name', 'Trust smoke check'],
@@ -130,7 +130,7 @@ def main():
         managed_launch('managed', '')
         print('PASS a managed launch into a fresh folder starts without the trust dialog')
         # Session profiles and harness environments launch through `env --`.
-        managed_launch('environment', '[harnesses.claude]\nenv = { MUXSCOPE_TRUST_SMOKE = "1" }\n')
+        managed_launch('environment', '[harnesses.claude]\nenv = { VENDETTA_TRUST_SMOKE = "1" }\n')
         print('PASS a managed launch through an env prefix starts without the trust dialog')
     finally:
         for socket in sockets:

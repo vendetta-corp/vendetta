@@ -13,7 +13,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await fetch(`${MOCK}/sharing?on`);
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
@@ -40,10 +40,10 @@ test.describe("people", () => {
     await expect(boris.getByText(/^Worker down · Update available/)).toBeVisible();
     // A tailnet name still waiting for approval says so, with the one step it needs.
     await expect(ana.getByText("Waiting for approval.")).toBeVisible();
-    await expect(ana.getByText(/First define svc:muxscope-ana at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
+    await expect(ana.getByText(/First define svc:vendetta-ana at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
     await expect(boris.getByText("Waiting for approval.")).toHaveCount(0);
     await ana.getByText("Policy snippet for every name").click();
-    await expect(ana.locator("pre")).toContainText('"svc:muxscope-ana": ["tag:server"]');
+    await expect(ana.locator("pre")).toContainText('"svc:vendetta-ana": ["tag:server"]');
     await expect(ana.locator("pre")).toContainText('"ip": ["tcp:443"]');
     // A person's project opens its machine panel, never their chats.
     await ana.getByRole("button", { name: "recipes machine" }).click();
@@ -72,12 +72,12 @@ test.describe("people", () => {
     await expect(page.getByRole("region", { name: "Cara" })).toBeVisible();
   });
 
-  test("adding a person whose Muxscope is slow to link offers a new code, never a refusal", async ({ page }) => {
+  test("adding a person whose Vendetta is slow to link offers a new code, never a refusal", async ({ page }) => {
     await open(page, "#/people");
     await page.getByRole("button", { name: "Add person" }).click();
     await dialog(page).getByLabel("Name", { exact: true }).fill("slowstart");
     await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
-    await expect(dialog(page).getByText("Muxscope is still starting")).toBeVisible({ timeout: 15_000 });
+    await expect(dialog(page).getByText("Vendetta is still starting")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("cannot be reached")).toHaveCount(0);
     await dialog(page).getByRole("button", { name: "New pairing code" }).click();
     await expect(dialog(page).getByText("Pairing code for Slowstart")).toBeVisible();
@@ -135,7 +135,7 @@ test.describe("people", () => {
     const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string; title?: string }[];
     expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done", title: "Turning Services off for Ana" });
     const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as Record<string, unknown>[];
-    expect(actions.at(-1)).toMatchObject({ plugin: "muxscope", page: "people-ana", node: "cap:services" });
+    expect(actions.at(-1)).toMatchObject({ plugin: "vendetta", page: "people-ana", node: "cap:services" });
     // Reopened, it is what the page says.
     await page.reload();
     await expect(page.getByRole("group", { name: "Takes from you: Ana" }).getByRole("switch", { name: "Services" })).not.toBeChecked();
@@ -168,14 +168,14 @@ test.describe("people", () => {
     const takes = page.getByRole("group", { name: "Takes from you: Ana" });
     const services = takes.getByRole("switch", { name: "Services" });
     await services.click();
-    await expect(page.locator(".toast")).toContainText("not a person Muxscope added");
+    await expect(page.locator(".toast")).toContainText("not a person Vendetta added");
     await expect(services).toBeChecked();
     await expect(services).toBeEnabled();
     expect(((await (await fetch(`${MOCK}/sharing/jobs`)).json()) as unknown[]).length).toBe(0);
   });
 
   test("Simple shows the same switches", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("muxscope.simple", "true"));
+    await page.addInitScript(() => localStorage.setItem("vendetta.simple", "true"));
     await open(page, "#/people");
     const takes = page.getByRole("group", { name: "Takes from you: Ana" });
     await expect(takes.getByRole("switch")).toHaveCount(4);
@@ -259,14 +259,14 @@ test.describe("a container project never finished", () => {
 });
 
 test.describe("container projects", () => {
-  test("the machine panel offers what its state allows, as on iOS: Stop and Update Muxscope inside while running, Start and Fetch branches once stopped", async ({ page }) => {
+  test("the machine panel offers what its state allows, as on iOS: Stop and Update Vendetta inside while running, Start and Fetch branches once stopped", async ({ page }) => {
     await open(page, "#/project/groceries");
     await page.getByRole("button", { name: "Machine" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Fetch branches" })).toBeVisible();
-    await expect(dialog(page).getByRole("button", { name: "Update Muxscope inside" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Update Vendetta inside" })).toBeVisible();
     await dialog(page).getByRole("button", { name: "Close" }).click();
     await open(page, "#/project/garden");
     await page.getByRole("button", { name: "Machine" }).click();
@@ -296,14 +296,14 @@ test.describe("container projects", () => {
     await expect(page.getByText(/pass --stop|stop it first/)).toHaveCount(0);
   });
 
-  test("removing a project Muxscope made takes its folder, and says first what would be lost", async ({ page }) => {
+  test("removing a project Vendetta made takes its folder, and says first what would be lost", async ({ page }) => {
     await open(page, "#/project/garden");
     await page.getByRole("button", { name: "Machine" }).click();
     await expect(dialog(page).getByText("watering-v2")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove garden/ });
-    await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Muxscope made")).toBeVisible();
-    // Nothing to choose about a folder Muxscope made.
+    await expect(remove.getByText("Its folder /home/georgi/projects/garden, which Vendetta made")).toBeVisible();
+    // Nothing to choose about a folder Vendetta made.
     await expect(remove.getByRole("switch")).toHaveCount(0);
     await expect(remove.getByRole("alert").filter({ hasText: "2 changes and 1 commit in /home/georgi/projects/garden aren't pushed anywhere and will be lost" })).toBeVisible();
     await expect(remove.getByRole("alert").filter({ hasText: "watering-v2" })).toBeVisible();
@@ -339,7 +339,7 @@ test.describe("container projects", () => {
   });
 
   test("a host project offers Run in a container; a folder that is not git asks first", async ({ page }) => {
-    await open(page, "#/project/muxscope");
+    await open(page, "#/project/vendetta");
     await expect(page.getByRole("button", { name: "Share" })).toHaveCount(0);
     await page.getByRole("button", { name: "Run in a container" }).click();
     await dialog(page).getByLabel("Folder").fill("/home/georgi/projects/plain-notes");
@@ -456,7 +456,7 @@ test.describe("shares", () => {
 
   test("an unreachable sharer's chats take no input and say why", async ({ page }) => {
     await open(page, "#/topic/ts1", ["/sharing/peer?name=ana&state=unreachable"]);
-    await expect(page.getByText("Ana's Muxscope is not reachable. What shows is the last it sent.")).toBeVisible();
+    await expect(page.getByText("Ana's Vendetta is not reachable. What shows is the last it sent.")).toBeVisible();
     await expect(page.getByLabel("Message", { exact: true })).toHaveCount(0);
     await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
     await expect(page.getByLabel("Message", { exact: true })).toBeVisible();

@@ -59,9 +59,9 @@ pub(crate) fn root(configured: Option<&Path>) -> Result<Option<PathBuf>> {
 
 fn default_folder() -> Option<PathBuf> {
     if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(data).join("muxscope/web"));
+        return Some(PathBuf::from(data).join("vendetta/web"));
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share/muxscope/web"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share/vendetta/web"))
 }
 
 fn expand(path: &Path) -> PathBuf {
@@ -327,7 +327,7 @@ mod tests {
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(
             root.join("index.html"),
-            "<!doctype html><title>Muxscope</title>",
+            "<!doctype html><title>Vendetta</title>",
         )
         .unwrap();
         std::fs::write(root.join("assets/app-1.js"), "console.log(1)").unwrap();
@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn text_goes_gzipped_to_browsers_that_take_it() {
         let (_dir, root) = site();
-        let script = "console.log('muxscope');\n".repeat(200);
+        let script = "console.log('vendetta');\n".repeat(200);
         std::fs::write(root.join("assets/app-1.js"), &script).unwrap();
         let (head, body) = split(&exchange_bytes(
             &root,
@@ -464,7 +464,7 @@ mod tests {
         assert!(page.contains("Cache-Control: no-cache\r\n"));
         assert!(page.contains("Content-Security-Policy: default-src 'self';"));
         assert!(page.contains("X-Content-Type-Options: nosniff\r\n"));
-        assert!(page.ends_with("<title>Muxscope</title>"));
+        assert!(page.ends_with("<title>Vendetta</title>"));
         let asset = exchange(&root, "GET /assets/app-1.js HTTP/1.1\r\n\r\n");
         assert!(asset.contains("Cache-Control: public, max-age=31536000, immutable\r\n"));
         let head = exchange(&root, "HEAD / HTTP/1.1\r\n\r\n");

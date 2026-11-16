@@ -4868,9 +4868,9 @@
      "origin": {
       "kind": "worker",
       "label": null,
-      "lead": "Muxscope",
+      "lead": "Vendetta",
       "name": null,
-      "title": "Muxscope",
+      "title": "Vendetta",
       "topic": null
      },
      "page": null,
@@ -4912,9 +4912,9 @@
     "origin": {
      "kind": "worker",
      "label": null,
-     "lead": "Muxscope",
+     "lead": "Vendetta",
      "name": null,
-     "title": "Muxscope",
+     "title": "Vendetta",
      "topic": null
     },
     "page": null,
@@ -4978,9 +4978,9 @@
      "origin": {
       "kind": "worker",
       "label": null,
-      "lead": "Muxscope",
+      "lead": "Vendetta",
       "name": null,
-      "title": "Muxscope",
+      "title": "Vendetta",
       "topic": null
      },
      "page": null,
@@ -5022,9 +5022,9 @@
     "origin": {
      "kind": "worker",
      "label": null,
-     "lead": "Muxscope",
+     "lead": "Vendetta",
      "name": null,
-     "title": "Muxscope",
+     "title": "Vendetta",
      "topic": null
     },
     "page": null,
@@ -5924,7 +5924,7 @@
      "responses": null,
      "spoken": null,
      "step": null,
-     "text": "refs [a](muxscope://conversation/abc)",
+     "text": "refs [a](vendetta://conversation/abc)",
      "thinking": null,
      "timer": null,
      "transcript": null
@@ -5961,7 +5961,7 @@
     "responses": null,
     "spoken": null,
     "step": null,
-    "text": "refs [a](muxscope://conversation/abc)",
+    "text": "refs [a](vendetta://conversation/abc)",
     "thinking": null,
     "timer": null,
     "transcript": null
@@ -5969,7 +5969,7 @@
    "offersSendAgain": false,
    "onlyThought": false,
    "preview": "refs a",
-   "resendText": "refs [a](muxscope://conversation/abc)",
+   "resendText": "refs [a](vendetta://conversation/abc)",
    "rowPreview": {
     "approval": "refs a",
     "exited": "refs a",
@@ -5993,7 +5993,7 @@
     ],
     "refs": [
      {
-      "link": "muxscope://conversation/abc",
+      "link": "vendetta://conversation/abc",
       "topic": "3"
      }
     ],
@@ -6001,7 +6001,7 @@
     "same": [
      "k1"
     ],
-    "text": "refs [a](muxscope://conversation/abc)",
+    "text": "refs [a](vendetta://conversation/abc)",
     "ts": 1700003060000
    }
   },

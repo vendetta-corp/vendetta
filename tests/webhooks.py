@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Webhooks run schedules: an owned worker supervises the real muxscope-webhooks
+"""Webhooks run schedules: an owned worker supervises the real vendetta-webhooks
 plugin, which refuses wrong secrets, wrong signatures, and a body over its bound,
 and runs on-demand schedules, a new agent each time and the same agent each time,
 with real OMP on synthetic loopback model traffic on an owned tmux server.
@@ -47,7 +47,7 @@ def main():
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     real_omp = Path(args.omp).resolve()
     tmux_control.BINARY = args.binary.resolve()
-    plugin = tmux_control.BINARY.parent / 'muxscope-webhooks'
+    plugin = tmux_control.BINARY.parent / 'vendetta-webhooks'
     assert tmux_control.BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
     requests = []
     errors = []
@@ -77,7 +77,7 @@ def main():
                 with lock:
                     errors.append(repr(error))
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-webhooks-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-webhooks-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (directory / name).mkdir()
@@ -85,7 +85,7 @@ def main():
         threading.Thread(target=model.serve_forever, daemon=True).start()
         (directory / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
-        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+        (directory / 'agent/models.yml').write_text(json.dumps({'providers': {'vendetta-smoke': {
             'baseUrl': f'http://127.0.0.1:{model.server_port}/v1', 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned hook fixture', 'reasoning': False, 'input': ['text'],
@@ -98,7 +98,7 @@ def main():
                  '--tools', 'read', '--thinking', 'off', '--approval-mode', 'write',
                  '--system-prompt', 'Owned loopback webhook fixture.',
                  '-e', str(ROOT / 'integrations/omp.ts'),
-                 '--provider', 'muxscope-smoke', '--model', 'fixture']
+                 '--provider', 'vendetta-smoke', '--model', 'fixture']
         wrapper = directory / 'bin/omp'
         wrapper.write_text(f'#!{sys.executable}\nimport os, sys\nfixed = {fixed!r}\n'
                            'os.execv(fixed[0], fixed + sys.argv[1:])\n')
@@ -115,7 +115,7 @@ def main():
         port = free_port()
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
-        config = directory / 'muxscope.toml'
+        config = directory / 'vendetta.toml'
         config.write_text(f'''[harnesses.omp]
 args = []
 
@@ -268,13 +268,13 @@ secret = {{ env = "OWNED_ABSENT" }}
             assert status == 429 and int(headers['Retry-After']) > 0, (status, headers)
             print('PASS a paused schedule runs nothing; a hook refuses runs past its rate')
 
-            state = Path(env['XDG_STATE_HOME']) / 'muxscope'
+            state = Path(env['XDG_STATE_HOME']) / 'vendetta'
             marker = json.loads(body)['marker']
             for path in [*state.rglob('*'), Path(tmux_control.TMUX_HOSTS[tmux_control.state_of(env)][1])]:
                 if path.is_file():
                     assert marker.encode() not in path.read_bytes(), f'Body kept in {path}'
             assert marker not in worker_log()
-            print('PASS the request body is kept nowhere in Muxscope state or logs')
+            print('PASS the request body is kept nowhere in Vendetta state or logs')
             for agent in agents():
                 rpc.call('close_agent', {'id': agent['id']})
         finally:

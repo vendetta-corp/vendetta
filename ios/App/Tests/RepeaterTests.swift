@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A frame step is one step per tap, and repeats only once held.
 @MainActor

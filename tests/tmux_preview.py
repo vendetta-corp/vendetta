@@ -21,7 +21,7 @@ parser.add_argument('--socket', help='Use an owned session on an existing server
 parser.add_argument('--measure-only', action='store_true')
 parser.add_argument('--fps', type=int)
 args = parser.parse_args()
-binary = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+binary = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 name = f'codex-tui-preview-{os.getpid()}'
 env = {**os.environ, 'TERM': 'xterm-256color'}
 env.pop('TMUX', None)
@@ -60,7 +60,7 @@ def wait_for(predicate, message):
     raise AssertionError(message)
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-preview-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-preview-') as temporary:
     temp = Path(temporary)
     # Schedules and history are per user; keep the user's own out of the fixture.
     env['XDG_STATE_HOME'] = str(temp / 'state')
@@ -97,8 +97,8 @@ while True:
         client_name = os.ttyname(slave)
         wait_for(lambda: client_name in tmux('list-clients', '-F', '#{client_name}'), 'no test client')
         chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}',
-                       str(binary.with_name("muxscope-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
-        wait_for(lambda: 'MUXSCOPE' in screen(), 'chooser did not render')
+                       str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
+        wait_for(lambda: 'VENDETTA' in screen(), 'chooser did not render')
         tmux('send-keys', '-t', chooser, '/')
         tmux('send-keys', '-t', chooser, '-l', 'animated-fixture')
         tmux('send-keys', '-t', chooser, 'Enter', 'Home')

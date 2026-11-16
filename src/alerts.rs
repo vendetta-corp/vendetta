@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 pub(crate) const MAX_PENDING: usize = 64;
 /// Fired or cancelled alerts `alerts` lists, the newest first.
 const MAX_ENDED: usize = 64;
-/// What `muxscope timer` says without text of its own.
+/// What `vendetta timer` says without text of its own.
 const TIMER_TEXT: &str = "Time's up";
 pub(crate) const MAX_TEXT_CHARS: usize = 300;
 /// The furthest ahead an alert may be set.
@@ -240,7 +240,7 @@ pub(crate) fn clock(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>>
     bail!("{text} does not occur in local time today or tomorrow")
 }
 
-/// When `muxscope alert` fires: `--in` a duration, `--at` a time, or now.
+/// When `vendetta alert` fires: `--in` a duration, `--at` a time, or now.
 pub(crate) fn when(
     after: Option<&str>,
     at: Option<&str>,
@@ -268,7 +268,7 @@ pub(crate) fn caller(
         let matching = agents.iter().find(|agent| {
             agent["process_key"]
                 .as_str()
-                .and_then(muxscope_protocol::process_identity)
+                .and_then(vendetta_protocol::process_identity)
                 .is_some_and(|(_, _, agent_pid, agent_start)| {
                     agent_pid == current && agent_start == start(current)
                 })
@@ -288,7 +288,7 @@ pub(crate) fn caller(
     None
 }
 
-/// Arguments of `muxscope alert`.
+/// Arguments of `vendetta alert`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
@@ -301,7 +301,7 @@ pub(crate) struct Request {
     pub sound: Sound,
 }
 
-/// Arguments of `muxscope timer`: an alert set
+/// Arguments of `vendetta timer`: an alert set
 /// `duration` ahead.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -330,10 +330,10 @@ pub(crate) struct Cancel {
     pub id: u64,
 }
 
-fn worker() -> Result<muxscope_protocol::Client> {
-    let socket = muxscope_protocol::socket_path()?;
-    muxscope_protocol::Client::connect(&socket, "alert")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")
+fn worker() -> Result<vendetta_protocol::Client> {
+    let socket = vendetta_protocol::socket_path()?;
+    vendetta_protocol::Client::connect(&socket, "alert")
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")
 }
 
 /// Sets an alert through the worker, which routes it to the caller's chat.
@@ -355,7 +355,7 @@ pub(crate) fn cancel(cancel: &Cancel) -> Result<Value> {
     worker()?.call("cancel_alert", json!({"id": cancel.id}))
 }
 
-/// `muxscope alert` and `muxscope timer`: print the alert's ID and when it
+/// `vendetta alert` and `vendetta timer`: print the alert's ID and when it
 /// fires.
 pub(crate) fn command(alert: &Request, noun: &str) -> Result<()> {
     let set = request(alert)?;
@@ -369,7 +369,7 @@ pub(crate) fn command(alert: &Request, noun: &str) -> Result<()> {
         "the root chat"
     };
     println!(
-        "{noun} {} fires at {} in {chat}; cancel it with muxscope alert --cancel {}.",
+        "{noun} {} fires at {} in {chat}; cancel it with vendetta alert --cancel {}.",
         set["id"],
         at.format("%Y-%m-%d %H:%M:%S %:z"),
         set["id"]
@@ -377,7 +377,7 @@ pub(crate) fn command(alert: &Request, noun: &str) -> Result<()> {
     Ok(())
 }
 
-/// `muxscope alert --cancel ID`.
+/// `vendetta alert --cancel ID`.
 pub(crate) fn cancel_command(id: u64) -> Result<()> {
     cancel(&Cancel { id })?;
     println!("Alert {id} is cancelled; it will not sound.");
@@ -573,19 +573,19 @@ mod tests {
     #[test]
     fn the_caller_is_the_nearest_agent_among_its_ancestors_by_pid_and_start() {
         let key =
-            |pid: u32, start: &str| muxscope_protocol::process_key("boot", "claude", pid, start);
+            |pid: u32, start: &str| vendetta_protocol::process_key("boot", "claude", pid, start);
         let agents = vec![
             json!({"pid": 100, "process_key": key(100, "1000"), "conversation_key": "outer"}),
             json!({"pid": 300, "process_key": key(300, "3000"), "conversation_key": "inner"}),
         ];
-        // claude(100) -> bash(200) -> claude(300) -> bash(400) -> muxscope(500)
+        // claude(100) -> bash(200) -> claude(300) -> bash(400) -> vendetta(500)
         let processes: HashMap<u32, (u32, String)> = [
             (100, (1, "claude".to_owned())),
             (200, (100, "bash".to_owned())),
             (300, (200, "claude".to_owned())),
             (400, (300, "bash".to_owned())),
-            (500, (400, "muxscope".to_owned())),
-            (600, (1, "muxscope".to_owned())),
+            (500, (400, "vendetta".to_owned())),
+            (600, (1, "vendetta".to_owned())),
         ]
         .into();
         let start = |pid: u32| format!("{}", pid * 10);

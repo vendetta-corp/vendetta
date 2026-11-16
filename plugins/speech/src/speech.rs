@@ -4,9 +4,6 @@
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use muxscope_protocol::{Caller, MethodDeclaration, PeopleDeclaration, ServiceDeclaration};
-use muxscope_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
-use muxscope_voice::{CHUNK_CHARS, Reading, Voice};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +14,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Caller, MethodDeclaration, PeopleDeclaration, ServiceDeclaration};
+use vendetta_transcription::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, TOTAL_TIME, Transcriber};
+use vendetta_voice::{CHUNK_CHARS, Reading, Voice};
 
 /// Readings one caller holds open, and how long one may sit unused.
 const CALLER_READINGS: usize = 4;
@@ -32,7 +32,7 @@ const TRANSCRIBE_DEADLINE: Duration = TOTAL_TIME.saturating_add(Duration::from_s
 /// A piece's call: the voice's longest request, with room.
 const PIECE_DEADLINE: Duration = Duration::from_secs(310);
 /// The longest audio a piece answers, as base64 in JSON.
-const PIECE_RESULT: usize = (muxscope_voice::MAX_AUDIO_BYTES as usize).div_ceil(3) * 4 + 4096;
+const PIECE_RESULT: usize = (vendetta_voice::MAX_AUDIO_BYTES as usize).div_ceil(3) * 4 + 4096;
 /// The largest recording, as base64 in JSON.
 const TRANSCRIBE_ARGS: usize = MAX_AUDIO_BYTES.div_ceil(3) * 4 + 4096;
 
@@ -105,7 +105,7 @@ impl Speech {
     pub fn declaration(&self) -> ServiceDeclaration {
         let method = |name: &str, deadline: Duration, each: usize, all: usize| MethodDeclaration {
             name: name.into(),
-            callers: vec![muxscope_protocol::CallerKind::Plugin],
+            callers: vec![vendetta_protocol::CallerKind::Plugin],
             deadline_ms: Some(deadline.as_millis() as u64),
             max_args: None,
             max_result: None,
@@ -158,7 +158,7 @@ impl Speech {
             ]);
         }
         ServiceDeclaration {
-            name: muxscope_protocol::services::SPEECH.into(),
+            name: vendetta_protocol::services::SPEECH.into(),
             methods,
             events: Vec::new(),
         }
@@ -319,8 +319,8 @@ impl Speech {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::CallerKind;
-    use muxscope_voice::Audio as Spoken;
+    use vendetta_protocol::CallerKind;
+    use vendetta_voice::Audio as Spoken;
 
     struct Echo;
 
@@ -439,11 +439,11 @@ mod tests {
 
     #[test]
     fn a_cancelled_transcription_ends_its_service_promptly() {
-        let settings: muxscope_transcription::Settings =
+        let settings: vendetta_transcription::Settings =
             toml::from_str("provider = 'command'\ncommand = ['sh', '-c', 'exec sleep 600']")
                 .unwrap();
         let transcriber: Arc<dyn Transcriber> =
-            Arc::from(muxscope_transcription::create(&settings).unwrap());
+            Arc::from(vendetta_transcription::create(&settings).unwrap());
         let speech = Speech::new(Some((transcriber, "command")), None);
         let stop = AtomicBool::new(false);
         let begun = Instant::now();
@@ -587,16 +587,16 @@ mod tests {
         for method in &back.methods {
             assert!(
                 method.deadline_ms.unwrap()
-                    <= muxscope_protocol::services::MAX_DEADLINE.as_millis() as u64
+                    <= vendetta_protocol::services::MAX_DEADLINE.as_millis() as u64
             );
             if let Some(people) = method.people {
                 assert!(
                     people.max_args.is_none_or(|args| args
-                        <= muxscope_protocol::services::MAX_PEOPLE_ARGS
+                        <= vendetta_protocol::services::MAX_PEOPLE_ARGS
                         && args
                             <= method
                                 .max_args
-                                .unwrap_or(muxscope_protocol::services::DEFAULT_ARGS)),
+                                .unwrap_or(vendetta_protocol::services::DEFAULT_ARGS)),
                     "{}",
                     method.name
                 );
@@ -605,12 +605,12 @@ mod tests {
                         && people.all
                             <= method
                                 .max_calls
-                                .unwrap_or(muxscope_protocol::services::DEFAULT_CALLS)
+                                .unwrap_or(vendetta_protocol::services::DEFAULT_CALLS)
                 );
             }
             for bound in [method.max_args, method.max_result].into_iter().flatten() {
                 assert!(
-                    bound <= muxscope_protocol::services::MAX_PAYLOAD,
+                    bound <= vendetta_protocol::services::MAX_PAYLOAD,
                     "{}",
                     method.name
                 );

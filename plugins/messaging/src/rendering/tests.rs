@@ -199,7 +199,7 @@ fn progress_quotes_reasoning_but_not_following_commentary() {
 #[test]
 fn progress_quote_survives_memory_and_telegram_tail_limits() {
     let mut text = format!("> {}\n\n> Last\n\nVisible", "界".repeat(10000));
-    muxscope_protocol::trim_progress(&mut text);
+    vendetta_protocol::trim_progress(&mut text);
     let rendered = render_progress(&text);
     assert_eq!(
         rendered.payload["text"],

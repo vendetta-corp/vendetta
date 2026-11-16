@@ -3,15 +3,15 @@
 //! agent's, or a project header's session, and the command shows it here.
 use crate::host::{Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
-use muxscope_host::keys::{ChooserView, chooser_args};
-use muxscope_protocol::rpc::desktop::{
+use vendetta_host::keys::{ChooserView, chooser_args};
+use vendetta_protocol::rpc::desktop::{
     AgentLocation, ChooserFocusMaster, MasterLocation, PreviousAgent,
 };
 
 /// The worker, which finds agents; navigation only shows what it names.
-fn worker(name: &str) -> Result<muxscope_protocol::Client> {
-    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, name)
-        .context("Opening an agent needs the worker; start it with `muxscope notify start`")
+fn worker(name: &str) -> Result<vendetta_protocol::Client> {
+    vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, name)
+        .context("Opening an agent needs the worker; start it with `vendetta notify start`")
 }
 
 /// Open the exact pane running the Master agent, never merely the project's
@@ -85,7 +85,7 @@ pub(crate) fn agent_target(panes: &[Pane], pane: &str) -> Result<TerminalRef> {
 /// to the machine and selects the agent inside; this shows that pane.
 pub(crate) fn focus_machine_agent(hosts: &Hosts, viewport: Option<&str>, key: &str) -> Result<()> {
     let client =
-        muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "agent-focus")
+        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "agent-focus")
             .context("Opening a machine's agent needs the worker")?;
     let focused = client.call(
         "focus_machine_agent",
@@ -153,8 +153,8 @@ pub(crate) fn toggle_agents_layout(hosts: &Hosts, viewport: Option<&str>) -> Res
 
 /// The pane [`toggle_agents_layout`] shows, and whether zoomed.
 fn agents_layout<A>(
-    panes: &[muxscope_host::Pane<A>],
-    shown: &muxscope_host::Viewport,
+    panes: &[vendetta_host::Pane<A>],
+    shown: &vendetta_host::Viewport,
 ) -> Result<(TerminalRef, bool)> {
     let here = panes
         .iter()
@@ -185,7 +185,7 @@ fn agents_layout<A>(
 /// an ordinary shell session in the recorded directory. A project header never
 /// resumes one of its conversations.
 pub(crate) fn open_project(
-    hosts: &muxscope_host::client::Hosts,
+    hosts: &vendetta_host::client::Hosts,
     entry: &crate::history::Entry,
 ) -> Result<TerminalRef> {
     let project = &entry.project;
@@ -242,17 +242,17 @@ pub(crate) fn popup(
     hosts.popup(viewport, view.title(), &command)
 }
 
-/// The chooser's argv (`muxscope tui`), for `viewport` or for none.
+/// The chooser's argv (`vendetta tui`), for `viewport` or for none.
 pub(crate) fn chooser_command(
     hosts: &Hosts,
     viewport: Option<&str>,
     config: Option<&std::path::Path>,
     view: ChooserView,
 ) -> Result<Vec<String>> {
-    let muxscope = crate::plugins::sibling("muxscope")?
+    let vendetta = crate::plugins::sibling("vendetta")?
         .to_string_lossy()
         .into_owned();
-    let mut command = vec![muxscope, "tui".to_owned()];
+    let mut command = vec![vendetta, "tui".to_owned()];
     command.extend(chooser_args(
         view,
         Some(&hosts.socket().to_string_lossy()),
@@ -266,7 +266,7 @@ mod tests {
     use super::*;
     use crate::codex::Agent;
     use crate::host::tests::master_pane;
-    use muxscope_protocol::Provider;
+    use vendetta_protocol::Provider;
 
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn the_agents_layout_toggles_in_their_tab_and_opens_it_from_another() {
-        let pane = |window: &str, id: &str, managed: bool, active: bool| muxscope_host::Pane::<()> {
+        let pane = |window: &str, id: &str, managed: bool, active: bool| vendetta_host::Pane::<()> {
             window: window.into(),
             id: id.into(),
             managed_project: managed.then(|| "site".into()),
@@ -329,7 +329,7 @@ mod tests {
             pane("@1", "%2", true, true),
             pane("@2", "%3", false, true),
         ];
-        let shown = |window: &str, pane: &str, zoomed| muxscope_host::Viewport {
+        let shown = |window: &str, pane: &str, zoomed| vendetta_host::Viewport {
             pane: pane.into(),
             session: panes[0].session.clone(),
             window: window.into(),

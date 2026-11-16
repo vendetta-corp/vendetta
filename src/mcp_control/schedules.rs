@@ -1,7 +1,7 @@
 //! Schedules and the scheduler: previews, webhook triggers, and the schedule commands.
 
 use super::*;
-use muxscope_protocol::rpc::schedules::{
+use vendetta_protocol::rpc::schedules::{
     EnableSchedule, ScheduleConfig, ScheduleHistory, TriggerSchedule,
 };
 
@@ -180,7 +180,7 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         }
         _ => (),
     }
-    // Replies are objects, unlike `muxscope schedule`'s arrays.
+    // Replies are objects, unlike `vendetta schedule`'s arrays.
     Ok(match name {
         "list_schedules" => json!({"schedules": value}),
         "schedule_history" => json!({"history": value}),

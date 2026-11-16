@@ -6,11 +6,11 @@
 //! it would on a page with lanes, and its rows join the document.
 use super::{Act, Height, Look, On, View, on, render, strings, text, tone};
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
-use muxscope_kit::diffs::{self, HunkStart, TreeRow};
 use ratatui::layout::Position;
 use ratatui::{prelude::*, widgets::Paragraph};
 use serde_json::Value;
 use std::{collections::HashMap, rc::Rc};
+use vendetta_kit::diffs::{self, HunkStart, TreeRow};
 
 /// A file's item for its "Open the whole file" row.
 pub(crate) const OPEN_FILE: usize = usize::MAX;

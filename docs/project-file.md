@@ -1,10 +1,10 @@
 # Project file
 
-A `muxscope.toml` at a project's root declares agents that always run and
+A `vendetta.toml` at a project's root declares agents that always run and
 schedules for that project. Nothing in it runs until you trust the folder.
 
 ```toml
-# muxscope.toml
+# vendetta.toml
 project = "shop"              # optional: the project (tmux session) its agents open in;
                               # default: the one the folder shows under
 
@@ -41,16 +41,16 @@ prompt = "Check for outdated dependencies."
 ## Trust
 
 ```sh
-muxscope project status            # project files Muxscope found, and each agent's state
+vendetta project status            # project files Vendetta found, and each agent's state
 ```
 
 Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
-Muxscope app.
+Vendetta app.
 
 In the chooser, a project's row marks its file right after its name: ⚿ waiting for
 trust, ‼ invalid, ∅ missing, ⧗ items awaiting approval; the preview says why, and the
 overview lists such files under what needs you. Inside the project, the file has a row
-of its own, `≡ muxscope.toml` and its state, holding its schedules and the declared
+of its own, `≡ vendetta.toml` and its state, holding its schedules and the declared
 agents not running at the top of their team. Left and Right fold and open it; it is
 open while the file or a declared agent needs you and folded otherwise, until you fold
 or open it, which the chooser remembers for that folder. Enter on it shows the folder,
@@ -63,7 +63,7 @@ Enter starts a paused or failed one. File schedules are marked ≡ on the schedu
 screen, which offers pause and run now but not edit or delete. (These are the text
 glyphs; Nerd Font icons replace them when installed.)
 
-Muxscope finds `muxscope.toml` at the root of every project it knows: the git root
+Vendetta finds `vendetta.toml` at the root of every project it knows: the git root
 of a folder an agent runs or ran in, or a tmux session's folder. A file that names no
 `project` belongs to the project its folder shows under: a tmux session's there, else a
 running agent's, else a recorded one's, else the folder's name; once its agents run,
@@ -80,18 +80,18 @@ schedules, Telegram, and Discord cannot. Trusting and approving take the file's 
 you were shown it, and are refused (`changed`) if the file changed since, and while it
 does not check: fix it first. This keeps
 agents from doing it by accident, not a boundary: an agent of your user can edit
-Muxscope's state files, as it can anything of yours. A git worktree is its
+Vendetta's state files, as it can anything of yours. A git worktree is its
 own folder and needs its own trust. Moving or recreating a trusted folder ends its
 trust.
 
-Untrusting stops Muxscope managing the file: its agents keep running as ordinary
+Untrusting stops Vendetta managing the file: its agents keep running as ordinary
 agents and its schedules are removed. Trusting it again picks up the same
 conversations. A folder that no longer exists can still be untrusted by the path it
 was trusted at; gone folders do not count toward the 256 trusted ones.
 
 ## Agents
 
-Each `[agents.ID]` is always running. Muxscope starts it the first time, with its
+Each `[agents.ID]` is always running. Vendetta starts it the first time, with its
 `brief` as its first prompt, and resumes the same conversation whenever it exits,
 crashes included. An agent that keeps exiting soon after starting is marked failed
 and you are told; it waits for you to start it again.
@@ -107,8 +107,8 @@ and you are told; it waits for you to start it again.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
   running conversation is left running as an ordinary agent, marked superseded, and
   a changed agent starts fresh.
-- **`/exit`** or Ctrl+D in the agent's terminal reads as an exit: Muxscope resumes
-  it. To stop one, stop it from Muxscope, which pauses it.
+- **`/exit`** or Ctrl+D in the agent's terminal reads as an exit: Vendetta resumes
+  it. To stop one, stop it from Vendetta, which pauses it.
 - **`manager = true`** starts it as a manager, with `brief` as its request.
   **`manager = "ID"`** puts it in that declared agent's team, muted, as agents a
   manager starts are. Teams nest: a manager can be in another manager's team. The file
@@ -120,13 +120,13 @@ and you are told; it waits for you to start it again.
 Each `[schedules.ID]` is a schedule like any other, kept in step with the file:
 added, changed, and removed as you edit it. The chooser and apps show them
 read-only; you can pause one, run it now, and acknowledge an uncertain run. A pause
-stays in Muxscope, not the file. To change one, edit the file.
+stays in Vendetta, not the file. To change one, edit the file.
 
 - Timing: `cron` (with `timezone`), `at`, or neither (run now and webhooks only).
 - `agent = "ID"` prompts that declared agent while it runs; a run while it is
   paused, failed, or starting fails and is not retried.
 - Otherwise `provider`, `cwd`, and `new = true` (default) or `reuse = true`, as
-  `muxscope schedule add` takes them.
+  `vendetta schedule add` takes them.
 
 ## Errors
 
@@ -202,7 +202,7 @@ A watched thread in the worker, like auto-delete, active while any trusted file
 declares something.
 
 - **Files**: an inotify watch on each trusted folder (via `file_wake`), counting only
-  `muxscope.toml`; files are read again every 30 s regardless, and candidate roots
+  `vendetta.toml`; files are read again every 30 s regardless, and candidate roots
   found again once a minute. A file must be a regular file owned by the user.
 - **Exits**: it takes the worker's agent listings (`Server::agent_watcher`) only
   while a trusted folder declares an agent, never scanning on its own. A declared agent has exited when no listed agent has its
@@ -211,7 +211,7 @@ declares something.
 - **Pacing**: restarts wait 5 s, 30 s, 2 min, then 10 min after each quick exit
   (a run under 5 minutes, or a launch that certainly failed); a
   run of 5 minutes resets it. The fifth quick exit in a row marks it `failed`
-  (`crash_loop`) and tells the owner: an alert, as `muxscope alert` sounds (the app
+  (`crash_loop`) and tells the owner: an alert, as `vendetta alert` sounds (the app
   and web), and a HUD notification. At most
   one start in flight and four a minute across all files, so a login starts
   declared agents a few at a time. Counters live in memory.
@@ -278,7 +278,7 @@ with items awaiting approval, `{folder, project, state, error?, pending}`.
 - **`enabled` in a file schedule is dropped.** One flag can't be both the file's and
   the owner's pause; the pause lives in state, and removing the schedule from the
   file turns it off.
-- **Providers**: declared agents need a provider Muxscope resumes (omp, Codex,
+- **Providers**: declared agents need a provider Vendetta resumes (omp, Codex,
   Claude Code). File schedules take no `session_id`: conversation IDs are local
   to one machine.
 - **`/stop`** interrupts a turn in messaging today and leaves the process running,

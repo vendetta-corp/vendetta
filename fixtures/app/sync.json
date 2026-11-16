@@ -7,7 +7,7 @@
           "from": "agent",
           "history": false,
           "id": "103",
-          "text": "Muxscope is ready"
+          "text": "Vendetta is ready"
         }
       ],
       "t1": [
@@ -78,7 +78,7 @@
       "groups": [
         {
           "id": "g1",
-          "name": "muxscope"
+          "name": "vendetta"
         }
       ],
       "messages": [
@@ -112,9 +112,9 @@
           "id": "103",
           "kind": "text",
           "same": [
-            "5ae4f2d53107e26c"
+            "f77214b606134936"
           ],
-          "text": "Muxscope is ready",
+          "text": "Vendetta is ready",
           "ts": 1700000000103
         },
         {

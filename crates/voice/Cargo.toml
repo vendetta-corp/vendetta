@@ -1,8 +1,8 @@
 [package]
-name = "muxscope-voice"
+name = "vendetta-voice"
 version = "0.1.0"
 edition = "2024"
-description = "Reading text aloud through a voice service, piece by piece, for Muxscope"
+description = "Reading text aloud through a voice service, piece by piece, for Vendetta"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -12,5 +12,5 @@ tempfile.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
-muxscope-credentials = { path = "../credentials" }
-muxscope-protocol = { path = "../protocol" }
+vendetta-credentials = { path = "../credentials" }
+vendetta-protocol = { path = "../protocol" }

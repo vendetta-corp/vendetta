@@ -1,4 +1,4 @@
-// Muxscope observer and private native input bridge. History remains content-free.
+// Vendetta observer and private native input bridge. History remains content-free.
 // API: opencode.ai/docs/plugins and anomalyco/opencode@830d5eb5354874105cc31599635a80c1662609e8.
 import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -6,8 +6,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
-import { createInteractiveBridge, logicalProject, preflightRejection, rejection } from "./.muxscope/interactive.ts";
-import type { Identity, InteractiveBridge, Question, Request } from "./.muxscope/interactive.ts";
+import { createInteractiveBridge, logicalProject, preflightRejection, rejection } from "./.vendetta/interactive.ts";
+import type { Identity, InteractiveBridge, Question, Request } from "./.vendetta/interactive.ts";
 import type { QuestionRequest, OpencodeClient, OpencodeClientConfig } from "@opencode-ai/sdk/v2/client";
 
 type Activity = "started" | "working" | "input" | "approval" | "completed" | "error" | "stopped";
@@ -48,11 +48,11 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
   } catch { /* Invalid provenance is never a logical project. */ }
 }
 
-const muxscope: Plugin = async ({ client, directory }) => {
+const vendetta: Plugin = async ({ client, directory }) => {
   // Server plugins run inside the local TUI's Bun Worker (same PID), or inside
   // `opencode serve`. Never use ppid: it would identify a shell, not the agent.
   // Remote/attached TUIs cannot be attributed to a pane by a server plugin.
-  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "muxscope");
+  const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
   const destination = join(dir, `opencode-${process.pid}.json`);
   const token = randomUUID();
   const sessions = new Map<string, Session>();
@@ -357,7 +357,7 @@ const muxscope: Plugin = async ({ client, directory }) => {
       const socket = tmuxIdentity.server.split(",").slice(0, -3).join(",");
       const location = execFileSync("tmux", ["-u", "-S", socket, "display-message", "-p",
         "-t", `${tmuxIdentity.tmux_session}:.${tmuxIdentity.pane}`,
-        "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_title}\t#{pane_pid}\t#{@muxscope_agents}\t#{@muxscope_launch}"],
+        "#{session_id}\t#{pane_id}\t#{session_name}\t#{window_index}: #{s/\t/ /:window_name}\t#{pane_title}\t#{pane_pid}\t#{@vendetta_agents}\t#{@vendetta_launch}"],
         { encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] }).replace(/\n$/, "").split("\t");
       if (location[0] === tmuxIdentity.tmux_session && location[1] === tmuxIdentity.pane) {
         managed = managedProject(location[6], location[7], location[5]) !== undefined;
@@ -565,4 +565,4 @@ const muxscope: Plugin = async ({ client, directory }) => {
   };
 };
 
-export default muxscope;
+export default vendetta;

@@ -16,7 +16,7 @@ fn executable_fixture(path: &Path) -> Executable {
 fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     use std::os::unix::fs::PermissionsExt;
     let directory = crate::test_support::tempdir().unwrap();
-    let executable = executable_fixture(&directory.path().join("muxscope"));
+    let executable = executable_fixture(&directory.path().join("vendetta"));
     assert!(!executable.replaced());
     let _old = fs::File::open(&executable.path).unwrap();
     fs::remove_file(&executable.path).unwrap();
@@ -38,14 +38,14 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
 
 #[test]
 fn replaced_installation_keeps_its_path_identity() {
-    let installed = Path::new("/home/user/.local/bin/muxscope");
+    let installed = Path::new("/home/user/.local/bin/vendetta");
     assert_eq!(installation(installed), installed);
     assert_eq!(
-        installation(Path::new("/home/user/.local/bin/muxscope (deleted)")),
+        installation(Path::new("/home/user/.local/bin/vendetta (deleted)")),
         installed
     );
     assert_ne!(
-        installation(Path::new("/tmp/other/muxscope (deleted)")),
+        installation(Path::new("/tmp/other/vendetta (deleted)")),
         installed
     );
 }
@@ -220,7 +220,7 @@ fn a_prompt_tells_the_mod_how_it_names_the_session() {
     // A shared conversation's sender line names nothing.
     let shared = |naming: Value| {
         let mut request = json!({"v":1,"identity":host.identity,"op":"submit",
-                "text":"Muxscope: from \"Ana\".\nBuy milk","require_idle":false});
+                "text":"Vendetta: from \"Ana\".\nBuy milk","require_idle":false});
         if !naming.is_null() {
             request["naming"] = naming;
         }
@@ -232,7 +232,7 @@ fn a_prompt_tells_the_mod_how_it_names_the_session() {
     };
     assert_eq!(shared(Value::Null), json!({"from":"Buy milk"}));
     assert_eq!(
-        shared(json!({"from":"Muxscope: from \"Ana\".\nOat milk"})),
+        shared(json!({"from":"Vendetta: from \"Ana\".\nOat milk"})),
         json!({"from":"Oat milk"})
     );
     assert_eq!(shared(json!("none")), "none");
@@ -649,7 +649,7 @@ struct SocketFixture {
 impl SocketFixture {
     fn new() -> Self {
         let directory =
-            std::env::temp_dir().join(format!("muxscope-bridge-test-{}", nonce().unwrap()));
+            std::env::temp_dir().join(format!("vendetta-bridge-test-{}", nonce().unwrap()));
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&directory)

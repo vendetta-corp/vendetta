@@ -73,7 +73,7 @@ fn reacquire(dir: &Path, key: &str) -> ResumeGuard {
 #[test]
 fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
     let dir = crate::test_support::tempdir().unwrap();
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/test,1,1,{}", boot.trim());
     let first = ResumeGuard::at(dir.path(), "thread").unwrap();
     assert!(ResumeGuard::at(dir.path(), "thread").is_err());

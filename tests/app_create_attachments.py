@@ -22,16 +22,16 @@ import app_transport  # noqa: E402
 import owned_worker  # noqa: E402
 import teams  # noqa: E402
 
-os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-PLUGIN = BINARY.parent / 'muxscope-messaging'
+os.environ.pop('VENDETTA_SESSION_PROFILE', None)
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+PLUGIN = BINARY.parent / 'vendetta-messaging'
 wait_for = teams.wait_for
 CAPTION = 'What is in this picture?'
 
 
 def main():
     assert BINARY.is_file() and PLUGIN.is_file(), f'Build the release binaries first: {BINARY}, {PLUGIN}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-create-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-create-') as temporary:
         temp = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
@@ -39,9 +39,9 @@ def main():
             directory = temp / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        for name in ('MUXSCOPE_CONFIG', 'TMUX', 'TMUX_PANE'):
+        for name in ('VENDETTA_CONFIG', 'TMUX', 'TMUX_PANE'):
             env.pop(name, None)
-        hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
+        hooks = Path(env['XDG_STATE_HOME']) / 'vendetta'
         hooks.mkdir(mode=0o700)
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -57,7 +57,7 @@ def main():
         socket = str(temp / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
         port = app_transport.free_port()
-        config = Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml'
+        config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
         config.write_text(owned_worker.tmux_table(socket) + '[master]\nproject = "hq"\n'
                           + f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
@@ -109,7 +109,7 @@ def main():
                 value = created['value']
                 assert value['prompted'] is True and value['ephemeral'] is True, value
                 assert 'prompt_error' not in value, value
-                assert value['conversation_key'].startswith('muxscope:conversation:'), value
+                assert value['conversation_key'].startswith('vendetta:conversation:'), value
                 pid = int(wait_for(lambda: (path := temp / f'pid-{value["pane"]}').exists() and path.read_text(),
                                    'The fixture agent did not start'))
                 listed = rpc.call('list_agents')['agents']

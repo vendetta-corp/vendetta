@@ -10,11 +10,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const MARKER: &str = "MUXSCOPE_SESSION_PROFILE";
+pub(crate) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-pub use muxscope_protocol::{Profile, SessionProvider as Provider};
+pub use vendetta_protocol::{Profile, SessionProvider as Provider};
 
 pub(crate) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     profile.validate()?;
@@ -71,7 +71,7 @@ pub(crate) fn process_marker(pid: u32, start: &str) -> Option<String> {
     if start.is_empty() || crate::codex::process_start(pid) != start {
         return None;
     }
-    let raw = muxscope_protocol::process::environment(pid)?;
+    let raw = vendetta_protocol::process::environment(pid)?;
     if crate::codex::process_start(pid) != start {
         return None;
     }
@@ -95,7 +95,7 @@ impl Store {
             .mode(0o700)
             .create(dir)?;
         let metadata = fs::symlink_metadata(dir)?;
-        let uid = muxscope_protocol::process::uid();
+        let uid = vendetta_protocol::process::uid();
         ensure!(
             metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
             "Session profile metadata directory is not private"
@@ -169,7 +169,7 @@ impl Store {
             raw.len() as u64 <= MAX_BYTES,
             "Session profile metadata capacity reached"
         );
-        let nonce = muxscope_protocol::process::uuid()?;
+        let nonce = vendetta_protocol::process::uuid()?;
         let temporary = self.dir.join(format!("{nonce}.tmp"));
         let mut file = OpenOptions::new()
             .write(true)
@@ -196,7 +196,7 @@ impl Store {
             self.snapshots.len() < LIMIT,
             "Session profile snapshot capacity reached; refusing an untracked launch"
         );
-        let token = muxscope_protocol::process::uuid()?;
+        let token = vendetta_protocol::process::uuid()?;
         ensure!(token_valid(&token), "Invalid snapshot token");
         self.snapshots.push(Snapshot {
             token: token.clone(),
@@ -216,8 +216,8 @@ impl Store {
         expected: Option<&Profile>,
     ) -> Result<Profile> {
         ensure!(
-            muxscope_protocol::Provider::parse(provider)
-                .is_some_and(muxscope_protocol::Provider::has_session_profiles)
+            vendetta_protocol::Provider::parse(provider)
+                .is_some_and(vendetta_protocol::Provider::has_session_profiles)
                 && token_valid(token)
                 && crate::providers::safe_session_id(session),
             "Invalid session profile binding identity"
@@ -349,7 +349,7 @@ pub(crate) fn lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::SessionSettings as Settings;
+    use vendetta_protocol::SessionSettings as Settings;
 
     fn profile() -> Profile {
         Profile {

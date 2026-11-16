@@ -593,7 +593,7 @@ fn synthetic_component_ack_precedes_queue_and_rejects_untrusted_scope() {
     .unwrap();
     let events = collect(&mut gateway, 1);
     observed.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert_eq!(events[0]["_muxscope_ack"], true);
+    assert_eq!(events[0]["_vendetta_ack"], true);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["d"]["id"], "77");
     drop(gateway);

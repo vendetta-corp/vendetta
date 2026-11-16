@@ -42,7 +42,7 @@ export class Speaker {
   private spoken = "";
 
   constructor() {
-    const saved = Number(localStorage.getItem("muxscope.speechRate"));
+    const saved = Number(localStorage.getItem("vendetta.speechRate"));
     this.rate = Speaker.rates.includes(saved) ? saved : 1;
   }
 
@@ -300,7 +300,7 @@ export class Speaker {
   cycleRate() {
     const index = Speaker.rates.indexOf(this.rate);
     this.rate = Speaker.rates[(index + 1) % Speaker.rates.length];
-    localStorage.setItem("muxscope.speechRate", String(this.rate));
+    localStorage.setItem("vendetta.speechRate", String(this.rate));
     if (this.pieces.length) for (const { audio } of this.pieces) audio.defaultPlaybackRate = audio.playbackRate = this.rate;
     else if (this.current && !this.paused && !this.loading) {
       // The browser's voice applies a new rate from where it is.

@@ -1,7 +1,7 @@
 import AVFoundation
 import AVKit
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import UIKit
 
@@ -33,7 +33,7 @@ extension AppModel {
                     return
                 }
                 try? await Task.sleep(nanoseconds: Self.fetchTimeout)
-                self?.settleMedia(Self.mediaPrefix + blob, .refused("Muxscope didn't answer."))
+                self?.settleMedia(Self.mediaPrefix + blob, .refused("Vendetta didn't answer."))
             }
         }
     }
@@ -54,7 +54,7 @@ extension AppModel {
     }
 
     /// Where a video plays from: its kept copy once there is one, with no
-    /// request, else the stream Muxscope grants.
+    /// request, else the stream Vendetta grants.
     func videoURL(_ blob: Blob) async -> URL? {
         if let file = videoCache.file(blob) { return file }
         return await media(blob.id).url
@@ -79,7 +79,7 @@ extension AppModel {
         return drafts
     }
 
-    /// A marked send Muxscope has: its draft and recordings go.
+    /// A marked send Vendetta has: its draft and recordings go.
     func settleMarkDraft(_ key: String) {
         guard let draft = markDrafts[key] else { return }
         for clip in draft.clips { blobs.release(clip.id) }
@@ -142,7 +142,7 @@ final class VideoPlayback {
     enum Phase: Equatable {
         case loading
         case ready
-        /// Removed from Muxscope: it never comes back.
+        /// Removed from Vendetta: it never comes back.
         case gone(String)
         case failed(String)
     }
@@ -882,7 +882,7 @@ final class VideoCache {
     }
 
     /// Takes a file this device already has whole as a blob's copy, as the
-    /// owner's own upload once Muxscope named it: moved, never downloaded.
+    /// owner's own upload once Vendetta named it: moved, never downloaded.
     @discardableResult
     func adopt(_ blob: Blob, moving file: URL) -> URL? {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber
@@ -1089,7 +1089,7 @@ enum Posters {
         // The Linux simulator's decoder isn't safe beside a playing video on another thread.
         private static let decoder = DispatchQueue.main
     #else
-        private static let decoder = DispatchQueue(label: "dev.gngeorgiev.muxscope.frames", qos: .userInitiated)
+        private static let decoder = DispatchQueue(label: "dev.gngeorgiev.vendetta.frames", qos: .userInitiated)
     #endif
     /// The generator is made, used, and let go on the decoder's queue only; a
     /// frame no one waits for any more (scrubbed past) is never decoded.
@@ -1198,7 +1198,7 @@ enum Posters {
     #if targetEnvironment(simulator)
         private static let waves = SerialWork(queue: DispatchQueue.main)
     #else
-        private static let waves = SerialWork(queue: DispatchQueue(label: "dev.gngeorgiev.muxscope.waveforms", qos: .utility))
+        private static let waves = SerialWork(queue: DispatchQueue(label: "dev.gngeorgiev.vendetta.waveforms", qos: .utility))
     #endif
 
     /// `count` frames spread over the video, for a scrubber.

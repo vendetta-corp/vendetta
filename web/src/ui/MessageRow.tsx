@@ -41,13 +41,13 @@ function resendDropped(message: Message) {
   else store.send(message.resendText ?? "", message.topic);
 }
 
-/** What the agent did with a prompt Muxscope accepted: waiting, read, or dropped, with Resend while the chat takes input. */
+/** What the agent did with a prompt Vendetta accepted: waiting, read, or dropped, with Resend while the chat takes input. */
 function ReceiptMark({ message }: { message: Message }) {
   const open = useApp((s) => takesPrompt(s, message.topic));
   switch (message.receipt) {
     case "waiting":
       return (
-        <span className="receipt" title="Muxscope has it; the agent has not read it yet">
+        <span className="receipt" title="Vendetta has it; the agent has not read it yet">
           <Clock size={12} aria-hidden /> Waiting
         </span>
       );
@@ -87,7 +87,7 @@ function takesPrompt(s: typeof store, topic?: string): boolean {
 }
 
 export function DeliveryMark({ message }: { message: Message }) {
-  // Once Muxscope accepted a prompt, what the agent did with it says more than how it arrived.
+  // Once Vendetta accepted a prompt, what the agent did with it says more than how it arrived.
   if (message.receipt && message.delivery !== "failed" && message.delivery !== "rejected") return <ReceiptMark message={message} />;
   switch (message.delivery) {
     case "sending":
@@ -201,7 +201,7 @@ function RejectedMark({ message }: { message: Message }) {
   );
 }
 
-/** A send that failed: one Muxscope may already have asks before it goes again. */
+/** A send that failed: one Vendetta may already have asks before it goes again. */
 function FailedMark({ message }: { message: Message }) {
   const unconfirmed = message.error === UNCONFIRMED;
   const [confirming, setConfirming] = useState(false);
@@ -248,7 +248,7 @@ function FailedMark({ message }: { message: Message }) {
               </>
             }
           >
-            <p className="muted">The connection dropped before Muxscope confirmed it, so it may have it already. If it does, it shows here once the app reconnects.</p>
+            <p className="muted">The connection dropped before Vendetta confirmed it, so it may have it already. If it does, it shows here once the app reconnects.</p>
           </Dialog>
         </span>
       )}
@@ -578,12 +578,12 @@ export const MessageRow = memo(function MessageRow({
       return true;
     }
     // A page link, `file://` or `?page=`, opens the page the reply carries;
-    // a web link to Muxscope opens the page it names. Other local paths go nowhere.
+    // a web link to Vendetta opens the page it names. Other local paths go nowhere.
     const target = pageLinkTarget(href);
     if (!target) return href.startsWith("file:");
     const page = message.blobs.find((b) => isPage(b) && (pageName(b) === target.name || (!target.web && !b.fileName)));
     if (page) {
-      window.dispatchEvent(new CustomEvent("muxscope-open-page", { detail: page.id }));
+      window.dispatchEvent(new CustomEvent("vendetta-open-page", { detail: page.id }));
       return true;
     }
     if (target.web && target.origin && store.isOwnOrigin(target.origin)) {
@@ -606,7 +606,7 @@ export const MessageRow = memo(function MessageRow({
     ...(message.text && canShare() ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => shareText(message.text) }] : []),
     ...(owner && resendable && message.delivery !== "failed" && message.delivery !== "rejected" ? [{ label: "Resend", icon: <RotateCw size={15} />, onSelect: () => resendDropped(message) }] : []),
     // An agent's photos, videos, and sounds: the reply they came in opens in Marks.
-    // The owner's own videos too, as Muxscope keeps them like an agent's.
+    // The owner's own videos too, as Vendetta keeps them like an agent's.
     ...((!owner || message.blobs.some(isVideo)) && !preview && markable ? [{ label: "Mark", icon: <Highlighter size={15} />, onSelect: () => openMarks(message.topic, markable) }] : []),
     ...(message.delivery === "failed" && !message.offersSendAgain
       ? [separator, { label: "Discard", icon: <Trash2 size={15} />, danger: true, onSelect: () => store.discard(message) }]

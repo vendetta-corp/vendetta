@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-LAUNCHER = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'integrations/muxscope-aider'))
+LAUNCHER = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'integrations/vendetta-aider'))
 
 
 class SyntheticIO:
@@ -163,7 +163,7 @@ class ObserverTests(unittest.TestCase):
 
     def test_unavailable_hook_never_changes_provider_decisions(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.dict(os.environ, {'MUXSCOPE_BIN': str(Path(directory) / 'absent')}):
+            with patch.dict(os.environ, {'VENDETTA_BIN': str(Path(directory) / 'absent')}):
                 publisher = LAUNCHER['HookPublisher']()
             provider = LAUNCHER['observed_io'](SyntheticIO, publisher)()
             self.assertIs(provider.confirm_ask('Do not approve this'), False)
@@ -186,7 +186,7 @@ class InterpreterTests(unittest.TestCase):
             aider = root / 'aider'
             aider.write_text(f'#!{python}\n')
             aider.chmod(0o755)
-            with patch.dict(os.environ, {'PATH': directory, 'MUXSCOPE_AIDER_PYTHON': ''}):
+            with patch.dict(os.environ, {'PATH': directory, 'VENDETTA_AIDER_PYTHON': ''}):
                 self.assertEqual(LAUNCHER['aider_interpreter'](), [str(python)])
 
     def test_shell_wrapper_requires_explicit_interpreter_override(self):
@@ -194,10 +194,10 @@ class InterpreterTests(unittest.TestCase):
             aider = Path(directory) / 'aider'
             aider.write_text('#!/bin/sh\nexit 99\n')
             aider.chmod(0o755)
-            with patch.dict(os.environ, {'PATH': directory, 'MUXSCOPE_AIDER_PYTHON': ''}):
-                with self.assertRaisesRegex(RuntimeError, 'MUXSCOPE_AIDER_PYTHON'):
+            with patch.dict(os.environ, {'PATH': directory, 'VENDETTA_AIDER_PYTHON': ''}):
+                with self.assertRaisesRegex(RuntimeError, 'VENDETTA_AIDER_PYTHON'):
                     LAUNCHER['aider_interpreter']()
-            with patch.dict(os.environ, {'PATH': directory, 'MUXSCOPE_AIDER_PYTHON': sys.executable}):
+            with patch.dict(os.environ, {'PATH': directory, 'VENDETTA_AIDER_PYTHON': sys.executable}):
                 self.assertEqual(LAUNCHER['aider_interpreter'](), [os.path.abspath(sys.executable)])
 
 

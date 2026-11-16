@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UserNotifications
 
@@ -56,7 +56,7 @@ struct SettingsView: View {
             }
             .accessibilityIdentifier("settings-connections")
             .quietSettingsRow()
-            note("Accounts and services you connect to Muxscope, and those the admin gives you.")
+            note("Accounts and services you connect to Vendetta, and those the admin gives you.")
 
             SectionLabel(title: "Sharing").quietSettingsRow(separator: false)
             NavigationLink(value: Route.sharing) {
@@ -159,7 +159,7 @@ struct SettingsView: View {
                 .tint(Quiet.alarm)
                 .padding(.vertical, 6)
                 .quietSettingsRow()
-            note("Removes the device token and local history. Revoke it on the server with `muxscope messaging app revoke`.")
+            note("Removes the device token and local history. Revoke it on the server with `vendetta messaging app revoke`.")
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -226,7 +226,7 @@ struct SettingsView: View {
         liveSystem = LiveActivities.system
         #if DEBUG
             // isim has no ActivityKit: `MUX_LIVE` (`registered`, `off`) stands in for iOS and the server.
-            if MuxscopeApp.testing, let live = ProcessInfo.processInfo.environment["MUX_LIVE"] {
+            if VendettaApp.testing, let live = ProcessInfo.processInfo.environment["MUX_LIVE"] {
                 liveSystem = (live != "off", live != "off")
                 model.debugLiveRegistered()
             }
@@ -236,24 +236,24 @@ struct SettingsView: View {
     /// Where Live Activities stand on this device, in one line.
     private var liveNote: LocalizedStringKey {
         if !liveSystem.enabled {
-            return "iOS has Live Activities off for Muxscope. Allow them to see your agents on the Lock Screen and in the Dynamic Island."
+            return "iOS has Live Activities off for Vendetta. Allow them to see your agents on the Lock Screen and in the Dynamic Island."
         }
         if !model.liveStatusOn {
             return "Status off: only agents' own activities show, such as a training's rest timer."
         }
         if model.link != .online {
-            return "Not registered yet: this iPhone registers when it connects to Muxscope."
+            return "Not registered yet: this iPhone registers when it connects to Vendetta."
         }
         if !model.liveSupported {
-            return "Muxscope on your computer can't show Live Activities: it needs APNs set up."
+            return "Vendetta on your computer can't show Live Activities: it needs APNs set up."
         }
         switch model.liveRegistration {
         case .some((start: true, _)):
-            return "Registered with Muxscope. Your agents' status stays on the Lock Screen and in the Dynamic Island, and starts again by itself."
+            return "Registered with Vendetta. Your agents' status stays on the Lock Screen and in the Dynamic Island, and starts again by itself."
         case .some((start: false, _)):
-            return "Registered with Muxscope. Until iOS gives this iPhone a start token, the status starts each time you open the app."
+            return "Registered with Vendetta. Until iOS gives this iPhone a start token, the status starts each time you open the app."
         case .none:
-            return "Not registered yet: this iPhone registers when it connects to Muxscope."
+            return "Not registered yet: this iPhone registers when it connects to Vendetta."
         }
     }
 

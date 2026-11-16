@@ -1,6 +1,6 @@
 // The mock's sharing world (docs/app-protocol.md "People", "Container projects",
 // "Shares", "Claude login"): this device's person is the admin, Georgi; Ana
-// shares her container project recipes and Boris his project trip, his Muxscope
+// shares her container project recipes and Boris his project trip, his Vendetta
 // out of reach; Georgi shares groceries with Ana and garden with Boris. A share
 // is a whole container project, with one level of access: the receiver prompts,
 // answers, interrupts, resumes, and starts agents; the sharer alone stops,
@@ -244,7 +244,7 @@ function peoplePage(i: J | undefined, busy: boolean): J {
   return { title: "Takes from you", root: "top", nodes };
 }
 
-/** The worker's folding of a typed project name (muxscope_protocol::machine_name). */
+/** The worker's folding of a typed project name (vendetta_protocol::machine_name). */
 function machineName(typed: string): string | undefined {
   let folded = "";
   for (const ch of typed) {
@@ -301,9 +301,9 @@ export function createSharing(d: SharingDeps) {
         capabilities: capabilities(),
         own: [{ id: "acme", name: "Acme Code", state: { status: "connected", account: "ana-cooks" } }, { id: "lab", name: "Lab", icon: { symbol: "flask" }, state: { status: "hibernating" } }],
         address: {
-          state: "waiting", service: "svc:muxscope-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
-          note: "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
-          policy: '"autoApprovers": {\n  "services": {\n    "svc:muxscope": ["tag:server"],\n    "svc:muxscope-ana": ["tag:server"]\n  }\n},\n"grants": [\n  {"src": ["autogroup:member"], "dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]}\n]',
+          state: "waiting", service: "svc:vendetta-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
+          note: "vendetta-ana.tailnet.ts.net is waiting for approval. First define svc:vendetta-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name vendetta-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
+          policy: '"autoApprovers": {\n  "services": {\n    "svc:vendetta": ["tag:server"],\n    "svc:vendetta-ana": ["tag:server"]\n  }\n},\n"grants": [\n  {"src": ["autogroup:member"], "dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]}\n]',
         },
       },
       {
@@ -381,7 +381,7 @@ export function createSharing(d: SharingDeps) {
       ],
       history: true,
     });
-    // Ana's note to this person, from before Muxscope started.
+    // Ana's note to this person, from before Vendetta started.
     note("ts1", "@Georgi could you pick up the lentils on your way home?", { name: "ana", display_name: "Ana" }, ["georgi"], now - 100 * minute, true);
     // This person's own prompt in the shared chat: a bubble, as anywhere.
     d.add({ topic: "ts1", from: "owner", ts: now - 60 * minute, text: "Swap Thursday for something with tofu.", format: "plain", history: true });
@@ -441,7 +441,7 @@ export function createSharing(d: SharingDeps) {
     if (!on || !topic) return undefined;
     const share = sharedTopics[topic] && received.find((s) => s.id === sharedTopics[topic].share);
     if (!share) return undefined;
-    if (stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Muxscope is not reachable; nothing was sent.` };
+    if (stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Vendetta is not reachable; nothing was sent.` };
     if (need === "never") return { reason: "sharer_only", message: `Only ${share.by}, who shares this project, can do that.` };
     return undefined;
   }
@@ -455,7 +455,7 @@ export function createSharing(d: SharingDeps) {
     };
     if (frame.action === "create" && frame.args?.group && on) {
       const share = received.find((s) => s.group === frame.args.group);
-      if (share && stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Muxscope is not reachable; nothing was started.` };
+      if (share && stateOf(share.person) !== "linked") return { reason: "peer_unreachable", message: `${share.by}'s Vendetta is not reachable; nothing was started.` };
     }
     return need[frame.action] ? refusal(topic, need[frame.action]) : undefined;
   }
@@ -515,7 +515,7 @@ export function createSharing(d: SharingDeps) {
       if (run !== generation) return;
       job.step = steps[i];
       if (failAt === steps[i]) {
-        Object.assign(job, { state: "failed", error: failAt === "clone" ? `== ${target}: clone ==\nfatal: repository 'http://muxscope-git/${target}.git/' not found` : `${steps[i]}: exit status 1\n${failAt === "image" ? "podman build: no space left on device" : "the command failed"}`, ended_ms: Date.now() });
+        Object.assign(job, { state: "failed", error: failAt === "clone" ? `== ${target}: clone ==\nfatal: repository 'http://vendetta-git/${target}.git/' not found` : `${steps[i]}: exit status 1\n${failAt === "image" ? "podman build: no space left on device" : "the command failed"}`, ended_ms: Date.now() });
         return announceJobs();
       }
       if (i === steps.length - 1) {
@@ -568,7 +568,7 @@ export function createSharing(d: SharingDeps) {
               instances.push({ name, display_name: display, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities() });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
               projects[name] = [];
-              // As the worker: Done carries the first code once their Muxscope linked;
+              // As the worker: Done carries the first code once their Vendetta linked;
               // "slowstart" stands for one that did not link in time.
               if (name !== "slowstart") {
                 const code = "PAIR" + name.toUpperCase().padEnd(16, "X").slice(0, 16);
@@ -581,7 +581,7 @@ export function createSharing(d: SharingDeps) {
           case "pair": {
             const instance = instanceOf(String(args.name ?? ""));
             if (!instance) return fail("unknown", "No such person."), true;
-            if (instance.link !== "linked") return fail("peer_unreachable", `${instance.display_name}'s Muxscope is not reachable.`), true;
+            if (instance.link !== "linked") return fail("peer_unreachable", `${instance.display_name}'s Vendetta is not reachable.`), true;
             const code = "PAIR" + instance.name.toUpperCase().padEnd(16, "X").slice(0, 16);
             return ok({ code, qr: `${instance.web_url}/#pair=${code}`, web_url: instance.web_url, expires_ms: Date.now() + 10 * minute }), true;
           }
@@ -600,9 +600,9 @@ export function createSharing(d: SharingDeps) {
             return ok({
               plan: JSON.stringify({ name: instance.name, projects: instance.projects.length }),
               lines: [
-                `${name}'s folder goes: their conversations, chats, paired devices, and their projects' clones (~/.local/state/muxscope/people/${instance.name}, 1.2G)`,
-                `Their workers: muxscope-person-schedule@${instance.name}.service, muxscope-person-notify@${instance.name}.service`,
-                ...instance.projects.filter((p: J) => p.machine).map((p: J) => `Machine ${p.name}: container muxscope.${instance.name}.${p.name} and volumes muxscope.${instance.name}.${p.name}-state`),
+                `${name}'s folder goes: their conversations, chats, paired devices, and their projects' clones (~/.local/state/vendetta/people/${instance.name}, 1.2G)`,
+                `Their workers: vendetta-person-schedule@${instance.name}.service, vendetta-person-notify@${instance.name}.service`,
+                ...instance.projects.filter((p: J) => p.machine).map((p: J) => `Machine ${p.name}: container vendetta.${instance.name}.${p.name} and volumes vendetta.${instance.name}.${p.name}-state`),
                 `tailscale serve https:${instance.port} → http://127.0.0.1:${instance.port}`,
               ],
             }), true;
@@ -653,7 +653,7 @@ export function createSharing(d: SharingDeps) {
         const owner = args.instance ? String(args.instance) : ME.name;
         if (args.instance && !admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         if (args.instance && !instanceOf(owner)) return fail("unknown", "No such person."), true;
-        if (args.instance && instanceOf(owner)?.link !== "linked") return fail("peer_unreachable", `${instanceOf(owner)?.display_name}'s Muxscope is not reachable.`), true;
+        if (args.instance && instanceOf(owner)?.link !== "linked") return fail("peer_unreachable", `${instanceOf(owner)?.display_name}'s Vendetta is not reachable.`), true;
         const list = (projects[owner] ??= []);
         const project = list.find((p) => p.name === args.name);
         const machineAction = (state?: string) => {
@@ -756,14 +756,14 @@ export function createSharing(d: SharingDeps) {
               const t = d.topics[id];
               lines.push(t.state === "exited" ? `Its conversation ${t.title}, with its chats and topics` : `Its conversation ${t.title}, which runs: it stops, then goes with its chats and topics`);
             }
-            // As the worker's: its volumes and clone always go; the folder Muxscope made goes too,
+            // As the worker's: its volumes and clone always go; the folder Vendetta made goes too,
             // one the person brought only when asked; what would be lost is said first.
             lines.push(`Its volumes and its clone`);
             const ending = given.filter((s) => s.project === project.name);
             if (ending.length) lines.push(`Shares that end: ${ending.map((s) => s.name).join(", ")}`);
             const folderOptional = project.origin === "existing";
             const deleteFolder = !folderOptional || args.delete_folder === true;
-            lines.push(deleteFolder ? (folderOptional ? `Your folder ${project.repo}, as you asked` : `Its folder ${project.repo}, which Muxscope made`) : `Your folder ${project.repo} stays`);
+            lines.push(deleteFolder ? (folderOptional ? `Your folder ${project.repo}, as you asked` : `Its folder ${project.repo}, which Vendetta made`) : `Your folder ${project.repo} stays`);
             const warnings: string[] = [];
             if (deleteFolder && project.name === "garden") warnings.push(`2 changes and 1 commit in ${project.repo} aren't pushed anywhere and will be lost`);
             if (project.unfetched?.length) warnings.push(`In the machine, ${project.unfetched.length} ${project.unfetched.length === 1 ? "branch" : "branches"} not fetched (${project.unfetched.join(", ")}) ${project.unfetched.length === 1 ? "isn't" : "aren't"} pushed anywhere and will be lost`);
@@ -829,7 +829,7 @@ export function createSharing(d: SharingDeps) {
           case "leave": {
             const share = received.find((s) => s.id === args.id);
             if (!share) return fail("share_none", "This is not shared with you."), true;
-            if (stateOf(share.person) !== "linked") return fail("peer_unreachable", `${share.by}'s Muxscope is not reachable.`), true;
+            if (stateOf(share.person) !== "linked") return fail("peer_unreachable", `${share.by}'s Vendetta is not reachable.`), true;
             endReceived(share.id);
             return ok({}), true;
           }
@@ -926,7 +926,7 @@ export function createSharing(d: SharingDeps) {
   }
 
   /**
-   * The worker's People switches (plugin `muxscope`): `people-NAME` and its
+   * The worker's People switches (plugin `vendetta`): `people-NAME` and its
    * `share {capability, on}`, which records the choice and starts their update,
    * titled, answering at once; the page shows the rest.
    */
@@ -945,7 +945,7 @@ export function createSharing(d: SharingDeps) {
       if (!capability || typeof args.on !== "boolean") return { ok: false, message: `There is no ${args.capability} to share.` };
       if (refuseShare) {
         refuseShare = false;
-        return { ok: false, message: `${instance.name} is not a person Muxscope added` };
+        return { ok: false, message: `${instance.name} is not a person Vendetta added` };
       }
       Object.assign(capability, { on: args.on, applied: false });
       const title = `Turning ${GIVEN[capability.name].name} ${args.on ? "on" : "off"} for ${instance.display_name}`;
@@ -1052,13 +1052,13 @@ function stepTitle(step: string, kind: string): string {
     claude: "Connect Claude",
     create: "Create the machine",
     recreate: "Recreate the machine",
-    restart: person ? "Restart their Muxscope" : "Start it after a reboot",
+    restart: person ? "Restart their Vendetta" : "Start it after a reboot",
     ready: kind === "instance_add" ? "Mark them ready" : "Ready",
     record: "Record them",
     removing: "Mark them as leaving",
-    units: "Set up the services that run their Muxscope",
+    units: "Set up the services that run their Vendetta",
     folder: removing ? "Remove or keep their folder" : "Write their folder and settings",
-    worker: removing ? "Stop their Muxscope" : "Start their Muxscope",
+    worker: removing ? "Stop their Vendetta" : "Start their Vendetta",
     serve: removing ? "Take back their address" : "Give them their address",
     master: "Make their Master",
     machines: removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image",

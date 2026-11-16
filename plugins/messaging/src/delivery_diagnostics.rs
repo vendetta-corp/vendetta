@@ -78,7 +78,7 @@ pub(super) enum Refusal {
     VoiceFailed,
     /// The voice is longer than one send transcribes.
     VoiceTooLong,
-    /// Muxscope restarted while it transcribed.
+    /// Vendetta restarted while it transcribed.
     Restarted,
     /// Album input is pending, and this could not be kept.
     AlbumPending,
@@ -87,7 +87,7 @@ pub(super) enum Refusal {
     AlbumReceipts,
     Album(super::album::Rejection),
     /// The worker refused the input, for its reason.
-    Worker(muxscope_protocol::InputBlockReason),
+    Worker(vendetta_protocol::InputBlockReason),
 }
 
 impl Serialize for Refusal {
@@ -165,7 +165,7 @@ impl Cause {
             if source.is::<serde_json::Error>() {
                 return Self::Json;
             }
-            if source.is::<muxscope_protocol::Uncertain>() {
+            if source.is::<vendetta_protocol::Uncertain>() {
                 return Self::Connection;
             }
         }
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(code(Refusal::Deleted), "deleted");
         assert_eq!(
             code(Refusal::Worker(
-                muxscope_protocol::InputBlockReason::QuestionPending
+                vendetta_protocol::InputBlockReason::QuestionPending
             )),
             "worker_question_pending"
         );
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn a_lost_control_connection_is_a_connection_cause() {
-        let lost = anyhow::Error::new(muxscope_protocol::Uncertain(
+        let lost = anyhow::Error::new(vendetta_protocol::Uncertain(
             "Control request send_message lost its connection".into(),
         ));
         assert!(matches!(Cause::from_error(&lost), Cause::Connection));

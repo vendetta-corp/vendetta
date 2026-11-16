@@ -34,7 +34,7 @@ test("a queued message with mentions shows its text, and an edit keeps the refer
   await expect(page.locator(".working")).toBeVisible();
   const field = page.getByLabel("Message", { exact: true });
   await field.fill("Ask @fix");
-  await expect(page.getByRole("option")).toContainText(/muxscope(Claude|Codex|Omp)/);
+  await expect(page.getByRole("option")).toContainText(/vendetta(Claude|Codex|Omp)/);
   await field.press("Enter");
   await field.pressSequentially("about @renew");
   await page.getByRole("option", { name: /Renew the domain/ }).click();
@@ -44,7 +44,7 @@ test("a queued message with mentions shows its text, and an edit keeps the refer
   const dialog = page.getByRole("dialog");
   // The queue shows what was typed; the references block is the agent's.
   await expect(dialog.locator(".queue-item__text")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
-  await expect(page.getByText("Muxscope references:")).toHaveCount(0);
+  await expect(page.getByText("Vendetta references:")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Edit" }).click();
   await expect(dialog.getByLabel("Queued message")).toHaveValue("Ask @Fix the HUD resize about @Renew the domain");
   await dialog.getByLabel("Queued message").fill("Only @Fix the HUD resize, please");
@@ -52,7 +52,7 @@ test("a queued message with mentions shows its text, and an edit keeps the refer
   await expect(dialog.locator(".queue-item__text")).toHaveText("Only @Fix the HUD resize, please");
   // The edit sent keeps the agent's reference and drops the task's.
   const edit = frames.find((frame) => frame.action === "edit");
-  expect(edit?.text).toMatch(/^Only @Fix the HUD resize, please\n\nMuxscope references:\n- @Fix the HUD resize: Muxscope agent [^\n]*conversation_key \S+$/);
+  expect(edit?.text).toMatch(/^Only @Fix the HUD resize, please\n\nVendetta references:\n- @Fix the HUD resize: Vendetta agent [^\n]*conversation_key \S+$/);
 });
 
 test("searches titles, messages, and exited conversations", async ({ page }) => {
@@ -186,7 +186,7 @@ test("pins projects and chats, and reorders pins", async ({ page }) => {
   await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
   await row(page, "Fix the HUD resize").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
-  const mux = page.locator(".group", { hasText: "muxscope" });
+  const mux = page.locator(".group", { hasText: "vendetta" });
   await expect(mux.locator(".row__title").first()).toHaveText("Fix the HUD resize");
   await page.reload();
   await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
@@ -264,7 +264,7 @@ test("reads a Claude agent's model, context, session, and limits from its chat m
   await expect(dialog.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
-  // Master has it too; the Muxscope commands chat does not.
+  // Master has it too; the Vendetta commands chat does not.
   await row(page, "Master").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Usage & Context" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -302,11 +302,11 @@ test("reads a Codex agent's limits from the chat list, and says when a provider 
   await expect(omp.getByRole("region", { name: "This session" })).toContainText("Cost$1.23");
   await expect(omp.getByRole("region", { name: "Limits" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  // OpenCode keeps nothing Muxscope reads.
+  // OpenCode keeps nothing Vendetta reads.
   await row(page, "Product photos").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Usage & Context" }).click();
   const unsupported = page.getByRole("dialog", { name: "Product photos" });
-  await expect(unsupported.getByText("Muxscope can’t read usage for OpenCode agents yet.")).toBeVisible();
+  await expect(unsupported.getByText("Vendetta can’t read usage for OpenCode agents yet.")).toBeVisible();
   await expect(unsupported.getByRole("region")).toHaveCount(0);
 });
 

@@ -5,17 +5,17 @@
 
 use crate::token::Login;
 use anyhow::Result;
-use muxscope_git_proxy::http::{
-    BODY_READ, Framing, HEAD_READ, MAX_BODY, Upstream, discard, framing, header, read_head,
-    read_response_head, relay, request_framing,
-};
-pub use muxscope_git_proxy::http::{HEAD_DEADLINE, HEAD_IDLE};
 use serde_json::{Value, json};
 use std::{
     io::{BufReader, Write},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
+use vendetta_git_proxy::http::{
+    BODY_READ, Framing, HEAD_READ, MAX_BODY, Upstream, discard, framing, header, read_head,
+    read_response_head, relay, request_framing,
+};
+pub use vendetta_git_proxy::http::{HEAD_DEADLINE, HEAD_IDLE};
 
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// Usage is read from SSE lines and JSON bodies up to this size.
@@ -234,7 +234,7 @@ fn respond(
     Ok(())
 }
 
-pub const LOGIN_UNAVAILABLE: &str = "Muxscope: the owner's Claude login is unavailable; run /login in Claude on the admin's account";
+pub const LOGIN_UNAVAILABLE: &str = "Vendetta: the owner's Claude login is unavailable; run /login in Claude on the admin's account";
 
 /// Serves one connection's requests until it ends.
 pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Result<()> {
@@ -253,13 +253,13 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             Err(error) => {
                 // Its body cannot be told apart from what follows: answer, and
                 // close the connection.
-                eprintln!("muxscope-claude-proxy: {} refused: {error:#}", context.id);
+                eprintln!("vendetta-claude-proxy: {} refused: {error:#}", context.id);
                 respond(
                     reader.get_mut(),
                     400,
                     "Bad Request",
                     "invalid_request_error",
-                    "Muxscope's Claude proxy takes one Content-Length or chunked transfer encoding",
+                    "Vendetta's Claude proxy takes one Content-Length or chunked transfer encoding",
                 )?;
                 return Ok(());
             }
@@ -272,7 +272,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             .to_owned();
         let log = |status: u16, bytes: u64| {
             eprintln!(
-                "muxscope-claude-proxy: {} {} {} {status} {bytes}B {}ms",
+                "vendetta-claude-proxy: {} {} {} {status} {bytes}B {}ms",
                 context.id,
                 request.method,
                 path,
@@ -294,7 +294,7 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
                     403,
                     "Forbidden",
                     "permission_error",
-                    "Muxscope's Claude proxy does not forward this path",
+                    "Vendetta's Claude proxy does not forward this path",
                 )?;
                 log(403, 0);
                 continue;
@@ -329,14 +329,14 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
         let upstream = match context.upstream.connect() {
             Ok(upstream) => upstream,
             Err(error) => {
-                eprintln!("muxscope-claude-proxy: {} upstream: {error:#}", context.id);
+                eprintln!("vendetta-claude-proxy: {} upstream: {error:#}", context.id);
                 discard(request_framing, &mut reader)?;
                 respond(
                     reader.get_mut(),
                     502,
                     "Bad Gateway",
                     "api_error",
-                    "Muxscope's Claude proxy could not reach the API",
+                    "Vendetta's Claude proxy could not reach the API",
                 )?;
                 log(502, 0);
                 continue;

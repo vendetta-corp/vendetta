@@ -1,7 +1,7 @@
 //! The one live-agent ordering: running first, then recency, with a stable
 //! tie-break, and one entry per process even when windows are linked.
-use muxscope_protocol::{AgentInfo, Placement, State};
 use std::{cmp::Ordering, collections::HashSet};
+use vendetta_protocol::{AgentInfo, Placement, State};
 
 /// The ordering inputs of one displayed agent.
 pub struct Key<'a> {
@@ -54,7 +54,7 @@ pub fn ranked(agents: &[AgentInfo], count: usize) -> Vec<Ranked<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::Provider;
+    use vendetta_protocol::Provider;
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {

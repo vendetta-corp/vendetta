@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A Claude Code session takes Muxscope input after its Mod reloads mid-turn.
+"""A Claude Code session takes Vendetta input after its Mod reloads mid-turn.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model that holds the first turn open while the Mod is
@@ -19,7 +19,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC RELOAD PROMPT about the owned fixture'
 SECOND = 'SYNTHETIC SECOND PROMPT after the reload'
@@ -55,7 +55,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-reload-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-reload-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -73,7 +73,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -87,20 +87,20 @@ def main():
         tmux('new-session', '-d', '-s', 'reload', '-x', '160', '-y', '40', '-c', str(project), 'claude')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'reload')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
-        helpers = lambda: set((root / 'state/muxscope').glob('claude-native-*.json'))
+        helpers = lambda: set((root / 'state/vendetta').glob('claude-native-*.json'))
         rpc = tmux_control.Worker(socket, env)
 
         call = rpc.call
 
         idle = lambda: next((agent for agent in call('list_agents')['agents']
                              if agent['provider'] == 'claude' and agent['state'] == 'idle'), None)
-        agent = wait(idle, f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'turn' in kinds, f'The first prompt never ran:\n{screen()}', timeout=60)
         before = helpers()
         # An update rewrites the Mod while the turn runs.
-        bridge = config / 'skills/muxscope/hooks/bridge.js'
+        bridge = config / 'skills/vendetta/hooks/bridge.js'
         bridge.write_text(bridge.read_text() + '\n// An owned test change.\n')
         release.set()
         wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
@@ -111,7 +111,7 @@ def main():
         receipt = call('send_message', {'id': agent['id'], 'text': SECOND})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: SECOND_REPLY in screen(), f'The second prompt did not run:\n{screen()}', timeout=60)
-        print('PASS a Claude session takes Muxscope input again after its Mod reloads mid-turn, untouched')
+        print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
     finally:
         release.set()
         if rpc is not None:

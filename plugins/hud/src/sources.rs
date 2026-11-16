@@ -3,12 +3,12 @@
 use crate::{agents, command, config, notifications, section::Section, todo};
 use anyhow::{Result, bail};
 use chrono::Utc;
-use muxscope_protocol::AgentInfo;
-use muxscope_ui_common::icons::IconSet;
 use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
+use vendetta_protocol::AgentInfo;
+use vendetta_ui_common::icons::IconSet;
 
 /// Dates read "today" and snoozes end without a change in the hub.
 const RECOUNT: Duration = Duration::from_secs(30);

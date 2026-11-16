@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Container projects through the worker's methods, as the apps make them, on
-owned machines only (`muxscope-test-*` containers, volumes, and image).
+owned machines only (`vendetta-test-*` containers, volumes, and image).
 
 Checks: names are typed as people like (capitals, spaces) and fold to the
 machine's (an existing folder keeps its own name, a new one takes the folded
@@ -8,7 +8,7 @@ one), refused only when nothing is left, reserved, or taken; a folder that is no
 person says to make it one; existing, new, and cloned projects are jobs whose
 steps the worker follows, the image built once; a clone URL that would run a
 command is refused; removal goes as planned: the container, its volumes and clone,
-and the folder of a project Muxscope made; one the person brought only when asked;
+and the folder of a project Vendetta made; one the person brought only when asked;
 the plan first says what work would be lost. Everything it creates is removed by
 exact name.
 
@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 
 
 def run(command, check=True, **options):
@@ -84,16 +84,16 @@ def main():
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
-    prefix = f'muxscope-test-{os.getpid()}-'
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-container-projects-',
-                                    dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    prefix = f'vendetta-test-{os.getpid()}-'
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-container-projects-',
+                                    dir=os.environ.get('VENDETTA_TEST_TMP')))
     # Its folders are found by their git root: none may be above them.
     assert run(['git', '-C', str(scratch), 'rev-parse', '--show-toplevel'],
                check=False).returncode != 0, \
-        f'{scratch} is inside a git repository: set MUXSCOPE_TEST_TMP outside one'
+        f'{scratch} is inside a git repository: set VENDETTA_TEST_TMP outside one'
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxc-'))
     env = dict(os.environ)
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
@@ -120,7 +120,7 @@ def main():
     config.write_text(f'''[machines]
 runtime = "{runtime}"
 runtime_path = "{wrapper}"
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -130,7 +130,7 @@ checkouts = "{checkouts}"
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
-    machines = scratch / 'state/muxscope/machines'
+    machines = scratch / 'state/vendetta/machines'
     try:
         with owned_worker.worker(BINARY, runtime_dir / 'no-tmux.sock', config, env,
                                  scratch / 'worker.log'):
@@ -284,15 +284,15 @@ checkouts = "{checkouts}"
                                    error=True)
             assert '“Fresh Start” becomes fresh-start, which is already a container project' in refused, \
                 refused
-            # One Muxscope made goes with its folder, its unpushed work said first.
+            # One Vendetta made goes with its folder, its unpushed work said first.
             plan = control.call('container_project_remove_plan', {'name': 'fresh-start'})
             assert plan['delete_folder'] and not plan['folder_optional'], plan
-            assert f'Its folder {fresh}, which Muxscope made' in plan['lines'], plan
+            assert f'Its folder {fresh}, which Vendetta made' in plan['lines'], plan
             assert f"1 commit in {fresh} isn't pushed anywhere and will be lost" in plan['warnings'], plan
             ended, _ = wait_job(control, control.call('container_project_remove',
                                                       {'plan': plan['plan']})['job'])
             assert ended['state'] == 'done', ended
-            assert not fresh.exists(), 'the folder Muxscope made stayed'
+            assert not fresh.exists(), 'the folder Vendetta made stayed'
             print('PASS a typed name folds; nothing left, reserved, and taken are refused; the image is reused')
 
             # Clone: a local URL; one that would run a command is refused.
@@ -341,7 +341,7 @@ checkouts = "{checkouts}"
             for volume in ('claude', 'state', 'tools'):
                 assert run([runtime, 'volume', 'inspect', f'{prefix}origin-{volume}'],
                            check=False).returncode != 0, f'purge left the {volume} volume'
-            assert not cloned.exists(), 'the clone Muxscope made stayed'
+            assert not cloned.exists(), 'the clone Vendetta made stayed'
             print('PASS removing a clone warns of the machine\'s work, then removes it all, and only as planned')
 
             listing = json.loads(run([str(BINARY), '--config', str(config), 'machine', 'project',

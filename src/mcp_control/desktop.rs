@@ -5,11 +5,11 @@
 use super::*;
 use crate::choosers::Record;
 use crate::host::{Hosts, Viewport};
-use muxscope_protocol::rpc::desktop::{
+use vendetta_protocol::rpc::desktop::{
     AgentLocation, FocusAgent, FocusWindow, Location, OpenProject, PreviousAgent, ShownViewport,
     WindowViewports,
 };
-use muxscope_ui_common::desktop::descendant;
+use vendetta_ui_common::desktop::descendant;
 
 pub(super) const METHODS: &[Method] = &[
     ("focus_agent", focus_agent),
@@ -30,9 +30,9 @@ fn owner_only(control: &mut Control, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Where the Master agent's pane is; see [`muxscope_protocol::rpc::desktop::MasterLocation`].
+/// Where the Master agent's pane is; see [`vendetta_protocol::rpc::desktop::MasterLocation`].
 fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: muxscope_protocol::rpc::desktop::MasterLocation = serde_json::from_value(arguments)?;
+    let args: vendetta_protocol::rpc::desktop::MasterLocation = serde_json::from_value(arguments)?;
     let project = match args.project {
         Some(project) => project,
         None => control
@@ -73,7 +73,7 @@ fn previous_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
     // their own, and only each one's order is known.
     let kind = shown
         .as_ref()
-        .and_then(|viewport| muxscope_host::server_kind(&viewport.id));
+        .and_then(|viewport| vendetta_host::server_kind(&viewport.id));
     let recent = hosts.recent_panes(kind).join(" ");
     let (_, panes) = control.snapshot()?;
     let location = crate::navigation::previous_agent(&panes, &recent, &current);
@@ -141,7 +141,7 @@ fn owner_viewport(hosts: &Hosts) -> Result<(String, bool)> {
         .into_iter()
         .next()
         .map(|viewport| (viewport.id, true))
-        .context("No terminal shows Muxscope's hosts; open one")
+        .context("No terminal shows Vendetta's hosts; open one")
 }
 
 /// Brings forward the desktop window holding `viewport`'s terminal.
@@ -200,7 +200,7 @@ fn window_viewports(control: &mut Control, name: &str, arguments: Value) -> Resu
 fn depth(mut pid: u32, window: u32) -> usize {
     let mut steps = 0;
     while pid != window && pid > 1 && steps < 64 {
-        pid = muxscope_protocol::process::info(pid).map_or(0, |(parent, _)| parent);
+        pid = vendetta_protocol::process::info(pid).map_or(0, |(parent, _)| parent);
         steps += 1;
     }
     steps
@@ -211,9 +211,9 @@ fn depth(mut pid: u32, window: u32) -> usize {
 fn chooser_shown<A>(
     viewport: &Viewport,
     records: &[Record],
-    panes: &[muxscope_host::Pane<A>],
+    panes: &[vendetta_host::Pane<A>],
 ) -> bool {
-    let kind = muxscope_host::server_kind(&viewport.id);
+    let kind = vendetta_host::server_kind(&viewport.id);
     records.iter().any(|record| {
         let mut in_pane = false;
         for pane in panes
@@ -221,7 +221,7 @@ fn chooser_shown<A>(
             .filter(|pane| !pane.dead && descendant(record.pid, pane.pid))
         {
             in_pane = true;
-            if muxscope_host::server_kind(&pane.server) == kind
+            if vendetta_host::server_kind(&pane.server) == kind
                 && pane.window == viewport.window
                 && (!viewport.zoomed || pane.id == viewport.pane)
             {
@@ -254,7 +254,7 @@ mod tests {
             zoomed,
             ..Viewport::default()
         };
-        let pane: muxscope_host::Pane = serde_json::from_value(json!({
+        let pane: vendetta_host::Pane = serde_json::from_value(json!({
             "server": "/tmp/tmux-1/default", "session": "$1", "session_name": "alpha",
             "managed_project": null, "attached": true, "activity": 0, "window": "@1",
             "window_index": 0, "window_name": "", "window_active": true, "id": "%1",
@@ -270,7 +270,7 @@ mod tests {
         assert!(!chooser_shown(&viewport("@2", "%3", false), &shows, &panes));
         // Floating, over the viewport it names alone.
         let floating = [record(Some("/dev/pts/1"))];
-        let none: [muxscope_host::Pane; 0] = [];
+        let none: [vendetta_host::Pane; 0] = [];
         assert!(chooser_shown(
             &viewport("@2", "%3", false),
             &floating,

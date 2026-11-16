@@ -10,8 +10,8 @@ fn hub() -> (tempfile::TempDir, Arc<Hub>, App) {
 }
 
 fn topic(app: &mut App) -> Destination {
-    let group = app.create_group("muxscope").unwrap();
-    app.create("▶ muxscope / tests", Some(&group)).unwrap()
+    let group = app.create_group("vendetta").unwrap();
+    app.create("▶ vendetta / tests", Some(&group)).unwrap()
 }
 
 fn rendered(payload: Value) -> Rendered {
@@ -53,7 +53,7 @@ fn topics_persist_metadata_but_not_messages() {
     )
     .unwrap();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
-    assert!(raw.contains("muxscope / tests") && !raw.contains("secret reply"));
+    assert!(raw.contains("vendetta / tests") && !raw.contains("secret reply"));
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
     let snapshot = reopened.lock().snapshot_json();
     assert_eq!(snapshot["topics"][0]["state"], "running");
@@ -593,14 +593,14 @@ fn queued_messages_wait_for_each_turn_and_stop_on_refusal() {
     };
     // The agent is still running: nothing goes.
     assert!(texts(&mut app).is_empty());
-    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    app.rename(&destination, "✓ vendetta / tests").unwrap();
     assert_eq!(texts(&mut app), ["first"]);
     // One at a time: the next waits for the agent to run and finish again.
     let offset = hub.lock().incoming.back().unwrap().sequence + 1;
     assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
-    app.rename(&destination, "▶ muxscope / tests").unwrap();
+    app.rename(&destination, "▶ vendetta / tests").unwrap();
     assert!(app.poll(Some(offset), &[], &[]).unwrap().is_empty());
-    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    app.rename(&destination, "✓ vendetta / tests").unwrap();
     let next = app.poll(Some(offset), &[], &[]).unwrap();
     assert_eq!(next[0].text.as_deref(), Some("third, edited"));
     // A refused queued message stops the queue until the owner resumes it.
@@ -643,22 +643,22 @@ fn a_queued_message_stops_sending_however_the_turn_ends() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let id = destination.thread.clone().unwrap();
-    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    app.rename(&destination, "✓ vendetta / tests").unwrap();
     hub.lock()
         .edit_queue(&id, "add", None, Some("last"), None)
         .unwrap();
     assert_eq!(app.poll(None, &[], &[]).unwrap().len(), 1);
     assert!(hub.lock().queue_json(&id)["sending"].is_string());
     // The turn ends in a question rather than idle.
-    app.rename(&destination, "▶ muxscope / tests").unwrap();
-    app.rename(&destination, "? muxscope / tests").unwrap();
+    app.rename(&destination, "▶ vendetta / tests").unwrap();
+    app.rename(&destination, "? vendetta / tests").unwrap();
     assert!(hub.lock().queue_json(&id)["sending"].is_null());
 
     // A turn too quick to be seen running ends once the agent is not running.
     hub.lock()
         .edit_queue(&id, "add", None, Some("quick"), None)
         .unwrap();
-    app.rename(&destination, "✓ muxscope / tests").unwrap();
+    app.rename(&destination, "✓ vendetta / tests").unwrap();
     let offset = hub.lock().incoming.back().unwrap().sequence + 1;
     // The first poll lets go of consumed input; the next sends the queued message.
     app.poll(Some(offset), &[], &[]).unwrap();
@@ -976,7 +976,7 @@ fn history_shows_owner_prompts_as_written() {
     assert_eq!(shown(&captioned).as_deref(), Some("What is this?"));
     // The references block stays, for the apps to show its names as links;
     // the photo's delivery note does not.
-    let references = "Ask @Helper\n\nMuxscope references:\n- @Helper: Muxscope agent in project muxscope (claude), conversation_key k1";
+    let references = "Ask @Helper\n\nVendetta references:\n- @Helper: Vendetta agent in project vendetta (claude), conversation_key k1";
     assert_eq!(
         shown(&format!("{references}\n\n{photo}")).as_deref(),
         Some(references)
@@ -997,7 +997,7 @@ fn history_shows_owner_prompts_as_written() {
     assert_eq!(
         page.lines().next(),
         Some(
-            r#"Sent from the Muxscope page "Arms \"+\" core" (/pages/2026-10-29-arms (v2).html):"#
+            r#"Sent from the Vendetta page "Arms \"+\" core" (/pages/2026-10-29-arms (v2).html):"#
         )
     );
     assert_eq!(
@@ -1015,8 +1015,8 @@ fn history_shows_owner_prompts_as_written() {
         Some("Arms \"+\" core")
     );
     assert_eq!(
-        shown("Sent from the Muxscope page nowhere\nhi").as_deref(),
-        Some("Sent from the Muxscope page nowhere\nhi")
+        shown("Sent from the Vendetta page nowhere\nhi").as_deref(),
+        Some("Sent from the Vendetta page nowhere\nhi")
     );
 }
 
@@ -1412,7 +1412,7 @@ fn pages_send_text_with_their_title_and_file() {
         state.incoming.back().unwrap().text.as_deref(),
         Some(
             format!(
-                "Sent from the Muxscope page \"Arms + Core\" ({}):\nEZ curl 32.5x12",
+                "Sent from the Vendetta page \"Arms + Core\" ({}):\nEZ curl 32.5x12",
                 path.display()
             )
             .as_str()
@@ -1704,7 +1704,7 @@ fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
     let manager = topic(&mut app).thread.unwrap();
     let group = hub.lock().topic(&manager).unwrap().group.clone();
     let member = app
-        .create("▶ muxscope / member", group.as_deref())
+        .create("▶ vendetta / member", group.as_deref())
         .unwrap()
         .thread
         .unwrap();
@@ -1855,7 +1855,7 @@ fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
     let report = |machine: Option<wire::MachineState>| {
         vec![crate::app::BoundChat {
             topic: chat.clone(),
-            conversation_key: "muxscope:machine:v1/9:groceries/4:abcd".to_owned(),
+            conversation_key: "vendetta:machine:v1/9:groceries/4:abcd".to_owned(),
             machine: machine.map(|state| wire::AgentMachine {
                 name: "groceries".into(),
                 state,
@@ -2114,13 +2114,13 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         plot.display(),
         video.display()
     );
-    let anchor = muxscope_protocol::reference::reply_anchor(&text);
+    let anchor = vendetta_protocol::reference::reply_anchor(&text);
     for part in app.render_final(&text, &anchor).unwrap() {
         app.send(&destination, &part).unwrap();
     }
     app.send_image(
         &destination,
-        &muxscope_media::Image::read(&plot).unwrap(),
+        &vendetta_media::Image::read(&plot).unwrap(),
         None,
     )
     .unwrap();
@@ -2128,7 +2128,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         .pin_media(
             &destination,
             &anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &video,
         )
         .unwrap();
@@ -2168,7 +2168,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         app.pin_media(
             &destination,
             &anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &video
         )
         .unwrap(),
@@ -2225,7 +2225,7 @@ fn reply_media_is_kept_and_its_history_copy_matches_the_live_messages() {
         text: format!("Again [clip]({})", other.display()),
         key: 10,
         ts_ms: 1_700_000_000_500,
-        anchor: Some(muxscope_protocol::reference::reply_anchor("Again")),
+        anchor: Some(vendetta_protocol::reference::reply_anchor("Again")),
         files: vec![other.clone()],
         ..entry
     };
@@ -2263,7 +2263,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
     for shade in [1, 2] {
         app.send_image(
             &destination,
-            &muxscope_media::Image::from_bytes(png(shade)).unwrap(),
+            &vendetta_media::Image::from_bytes(png(shade)).unwrap(),
             None,
         )
         .unwrap();
@@ -2326,7 +2326,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
             .as_ref()
             .unwrap()
             .block()
-            .starts_with("Muxscope marks: ")
+            .starts_with("Vendetta marks: ")
     );
     assert!(update.photo.is_some() && update.reply_photo.is_none());
 }
@@ -2348,7 +2348,7 @@ fn an_image_the_store_cannot_keep_is_said_not_failed() {
     // A failure before anything shows is known: the reply goes on.
     app.send_image(
         &destination,
-        &muxscope_media::Image::from_bytes(bytes).unwrap(),
+        &vendetta_media::Image::from_bytes(bytes).unwrap(),
         None,
     )
     .unwrap();
@@ -2358,7 +2358,7 @@ fn an_image_the_store_cannot_keep_is_said_not_failed() {
     assert_eq!(shown[0].kind, Kind::Text);
     assert_eq!(
         shown[0].text,
-        "Image from the reply was not attached: Muxscope could not keep a copy."
+        "Image from the reply was not attached: Vendetta could not keep a copy."
     );
 }
 
@@ -2393,7 +2393,7 @@ fn history_copies_files_within_a_budget_per_tick_and_skips_refused_ones() {
             let text = format!("Reply {index} [file]({})", path.display());
             crate::HistoryEntry {
                 owner: false,
-                anchor: Some(muxscope_protocol::reference::reply_anchor(&text)),
+                anchor: Some(vendetta_protocol::reference::reply_anchor(&text)),
                 text,
                 ts_ms: 1_700_000_000_000 + index as i64,
                 key: index as u64,
@@ -2451,7 +2451,7 @@ fn a_reply_decides_its_videos_once() {
         .pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &first,
         )
         .unwrap();
@@ -2460,21 +2460,21 @@ fn a_reply_decides_its_videos_once() {
         app.pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &second
         )
         .unwrap_err(),
-        muxscope_media::video::Refusal::ReplyTooLarge
+        vendetta_media::video::Refusal::ReplyTooLarge
     );
     assert_eq!(
         app.pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &broken
         )
         .unwrap_err(),
-        muxscope_media::video::Refusal::Unsupported
+        vendetta_media::video::Refusal::Unsupported
     );
     // Between attempts, after a restart: the kept one is removed, the broken
     // one fixed. The reply still renders as it first did.
@@ -2486,7 +2486,7 @@ fn a_reply_decides_its_videos_once() {
         .pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &first,
         )
         .unwrap();
@@ -2495,21 +2495,21 @@ fn a_reply_decides_its_videos_once() {
         app.pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &broken
         )
         .unwrap_err(),
-        muxscope_media::video::Refusal::Unsupported
+        vendetta_media::video::Refusal::Unsupported
     );
     assert_eq!(
         app.pin_media(
             &destination,
             anchor,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
             &second
         )
         .unwrap_err(),
-        muxscope_media::video::Refusal::ReplyTooLarge
+        vendetta_media::video::Refusal::ReplyTooLarge
     );
 }
 
@@ -2542,7 +2542,7 @@ fn spoken_text_comes_back_from_history_exactly() {
         },
         name: "a.mp4".into(),
         sent_from: "/owned/a.mp4".into(),
-        pinned: format!("kept by Muxscope, not readable in your machine ({VIDEO})"),
+        pinned: format!("kept by Vendetta, not readable in your machine ({VIDEO})"),
         tracks: Vec::new(),
     };
     let block = crate::marks::render(
@@ -2558,8 +2558,8 @@ fn spoken_text_comes_back_from_history_exactly() {
     let said = [
         "first\n\n\n\nsecond",
         "earlier\n\nCurrent message:\nnow",
-        "Sent from the Muxscope page \"Plan\" (/p/plan.html):\nhi",
-        "say \"Muxscope marks: \" and\n\nMuxscope marks: the owner marked nothing",
+        "Sent from the Vendetta page \"Plan\" (/p/plan.html):\nhi",
+        "say \"Vendetta marks: \" and\n\nVendetta marks: the owner marked nothing",
         "line  \n  indented",
     ];
     let entries: Vec<crate::HistoryEntry> = said
@@ -2591,7 +2591,7 @@ fn spoken_text_comes_back_from_history_exactly() {
 
 #[test]
 fn reply_audio_is_kept_named_labelled_and_sounds_once() {
-    use muxscope_media::video::{Linked, Refusal};
+    use vendetta_media::video::{Linked, Refusal};
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
@@ -2608,7 +2608,7 @@ fn reply_audio_is_kept_named_labelled_and_sounds_once() {
     let alac = copy("tiny-alac.m4a", "whoosh-3.m4a");
     // An MP4 link without a video track is audio.
     let aac = copy("tiny.m4a", "whoosh-4.mp4");
-    let anchor = muxscope_protocol::reference::reply_anchor("samples");
+    let anchor = vendetta_protocol::reference::reply_anchor("samples");
     let soft = app
         .pin_media(&destination, &anchor, Linked::Audio, &wav)
         .unwrap();
@@ -2689,7 +2689,7 @@ fn history_tracks_are_decided_within_the_budget_per_tick() {
         text.push_str(&format!(" [t]({})", path.display()));
         paths.push(path);
     }
-    let anchor = muxscope_protocol::reference::reply_anchor(&text);
+    let anchor = vendetta_protocol::reference::reply_anchor(&text);
     let entries = vec![crate::HistoryEntry {
         owner: false,
         anchor: Some(anchor),
@@ -2716,7 +2716,7 @@ fn history_tracks_are_decided_within_the_budget_per_tick() {
 
 #[test]
 fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
-    use muxscope_media::video::Linked;
+    use vendetta_media::video::Linked;
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);
     let topic_id = hub.lock().snapshot_json()["topics"][0]["id"]
@@ -2732,7 +2732,7 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
         fs::write(&path, [video.as_slice(), extra].concat()).unwrap();
         let track = files.path().join(format!("{name}.narration.srt"));
         fs::copy(fixtures.join("tiny.narration.srt"), &track).unwrap();
-        let anchor = muxscope_protocol::reference::reply_anchor(name);
+        let anchor = vendetta_protocol::reference::reply_anchor(name);
         let blob = app
             .pin_media(&destination, &anchor, Linked::Video, &path)
             .unwrap();
@@ -2892,7 +2892,7 @@ fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_share
         "{groups:?}"
     );
     // A reference link to the sharer's key opens the shared chat.
-    let hash = muxscope_protocol::reference::conversation_hash("sharer-key");
+    let hash = vendetta_protocol::reference::conversation_hash("sharer-key");
     assert_eq!(state.chats.get(&hash), Some(&chat));
 }
 
@@ -2947,7 +2947,7 @@ fn the_badge_counts_unread_as_the_apps_do_and_reads_and_answers_clear_notices() 
             notice.subtitle.as_deref(),
             notice.message.as_deref()
         ),
-        ("tests", Some("muxscope"), Some(reply.as_str()))
+        ("tests", Some("vendetta"), Some(reply.as_str()))
     );
     assert_eq!(notice.badge, 1);
     let question = app

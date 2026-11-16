@@ -381,7 +381,7 @@ export function sharedWith(shares: ShareTo[] | undefined): string | undefined {
 
 /**
  * The machine name a typed project name becomes, as the worker folds it
- * (`muxscope_protocol::machine_name`): lowercase ASCII letters, digits, `_`,
+ * (`vendetta_protocol::machine_name`): lowercase ASCII letters, digits, `_`,
  * `.`, and `-` kept; every run of anything else, spaces included, one `-`;
  * trimmed of separators at either end; at most 63. `undefined` when nothing
  * usable is left. `fixtures/machine-names.json` holds the cases all three share.
@@ -400,7 +400,7 @@ export function folderName(path: string): string {
   return kit.machineFolderName(path.trim());
 }
 
-/** Names `muxscope instance add` takes: a lowercase letter, then lowercase letters, digits, dashes, and underscores, at most 32. */
+/** Names `vendetta instance add` takes: a lowercase letter, then lowercase letters, digits, dashes, and underscores, at most 32. */
 export function validPersonName(name: string): boolean {
   return kit.instanceNameProblem(name) === undefined;
 }
@@ -436,7 +436,7 @@ export function endedShares(before: ReceivedShare[] | undefined, after: Received
 /** What the toast says. */
 export const endedText = (ended: { by: string; what: string }): string => `${ended.by} stopped sharing ${ended.what} with you.`;
 
-/** Whether Muxscope's own toast says what one of these already said: a share of theirs ended. */
+/** Whether Vendetta's own toast says what one of these already said: a share of theirs ended. */
 export function repeatsEnded(text: string, recent: { by: string }[]): boolean {
   return recent.some((r) => text.startsWith(`${r.by} stopped sharing `));
 }

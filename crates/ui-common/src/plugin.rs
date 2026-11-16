@@ -1,7 +1,6 @@
 //! What a supervised presentation plugin needs: its config, the end-of-life
 //! signals from the worker, and a feed of agent changes from the control socket.
 use anyhow::{Context, Result};
-use muxscope_protocol::{AgentInfo, Client, Event, SOCKET_ENV, Topic, config_path};
 use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
@@ -9,6 +8,7 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol::{AgentInfo, Client, Event, SOCKET_ENV, Topic, config_path};
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 
@@ -133,7 +133,7 @@ impl Feed {
     pub fn agents(&mut self) -> Result<Vec<AgentInfo>> {
         let listing = self
             .client
-            .request(&muxscope_protocol::rpc::agents::ListAgents {})?;
+            .request(&vendetta_protocol::rpc::agents::ListAgents {})?;
         self.dirty = false;
         Ok(listing.agents)
     }

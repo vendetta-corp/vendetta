@@ -1,13 +1,13 @@
 //! Typed input pinned to one pane's exact process.
 use crate::{TerminalRef, Tmux};
 use anyhow::{Context, Result, ensure};
-use muxscope_host::KeyPress;
-use muxscope_protocol::process::process_start;
 use std::{
     io::Write,
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
 };
+use vendetta_host::KeyPress;
+use vendetta_protocol::process::process_start;
 
 pub struct Target {
     pane: String,
@@ -17,7 +17,7 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn new(pin: &muxscope_host::Pin) -> Result<Self> {
+    pub fn new(pin: &vendetta_host::Pin) -> Result<Self> {
         ensure!(!pin.start.is_empty(), "The preview pane has closed.");
         let pane = pin.location.pane().unwrap_or(&pin.location.target);
         ensure!(crate::exact_id(pane, '%'), "Invalid preview pane");
@@ -54,7 +54,7 @@ impl Target {
             REVISION.fetch_add(1, Ordering::Relaxed)
         );
         let command = format!(
-            "set-option -p -t {} @muxscope_input_revision {revision} ; {command}",
+            "set-option -p -t {} @vendetta_input_revision {revision} ; {command}",
             self.pane,
         );
         let output = tmux.call(&[
@@ -118,7 +118,7 @@ impl Target {
             "-p"
         };
         let name = format!(
-            "muxscope-input-{}-{}",
+            "vendetta-input-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

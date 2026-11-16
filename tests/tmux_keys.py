@@ -19,7 +19,7 @@ import time
 import owned_worker
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 
 
 def wait_for(predicate, description, timeout=15):
@@ -52,7 +52,7 @@ def desktop_key(tmux, env, config):
                 wire.extend(os.read(master, 65536))
             except OSError:
                 break
-        return b'MUXSCOPE' in wire
+        return b'VENDETTA' in wire
 
     try:
         wait_for(lambda: subprocess.run([*tmux, 'list-clients'], env=env, capture_output=True,
@@ -147,9 +147,9 @@ def layout_key(tmux, env, temp, config):
         subprocess.run([str(BINARY), '--config', str(config), 'shortcut', 'layout', '--key', 'alt+z',
                         '--window', str(os.getpid())], env=env, check=True, timeout=30)
         wait_for(lambda: shown() == ['keys', window, '0', agents[1]],
-                 lambda: f'muxscope:layout did not lay the agents out again: {shown()}')
+                 lambda: f'vendetta:layout did not lay the agents out again: {shown()}')
         press(['keys', window, '1', agents[1]], 'Alt+Z did not zoom the same agent again')
-        print('PASS Alt+Z and muxscope:layout toggle the Agents window between the agent in focus and all of them')
+        print('PASS Alt+Z and vendetta:layout toggle the Agents window between the agent in focus and all of them')
         # The zoomed agent exits: tmux lays out the rest itself, and Alt+Z zooms the one in focus.
         os.kill(int((temp / 'marks' / f'pid-{agents[1]}').read_text()), 15)
         wait_for(lambda: shown()[:3] == ['keys', window, '0'] and shown()[3] in (agents[0], agents[2]),
@@ -191,7 +191,7 @@ def layout_key(tmux, env, temp, config):
 
 def main():
     assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-tmux-keys-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-tmux-keys-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
         env['XDG_STATE_HOME'] = str(temp / 'state')
@@ -230,7 +230,7 @@ def main():
         untouched = server()
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
-                generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
+                generated = Path(env['XDG_STATE_HOME']) / 'vendetta/tmux/vendetta.conf'
                 wait_for(generated.exists, 'The host wrote no bindings file')
                 time.sleep(2.5)
                 assert 'bind-key' not in generated.read_text(), generated.read_text()

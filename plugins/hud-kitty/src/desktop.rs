@@ -2,15 +2,6 @@
 //! its lifecycle.
 use crate::config::Hud;
 use anyhow::{Context, Result};
-use muxscope_protocol::{
-    Client,
-    rpc::desktop::{ShownViewport, WindowViewports},
-};
-use muxscope_ui_common::{
-    desktop::Connection,
-    hyprland::{Monitor, Window, query_at},
-    process::process_start,
-};
 use std::{
     fs,
     io::{ErrorKind, Read},
@@ -18,6 +9,15 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
+};
+use vendetta_protocol::{
+    Client,
+    rpc::desktop::{ShownViewport, WindowViewports},
+};
+use vendetta_ui_common::{
+    desktop::Connection,
+    hyprland::{Monitor, Window, query_at},
+    process::process_start,
 };
 
 /// Placement is rechecked on desktop events, row and chooser changes, and at
@@ -296,7 +296,7 @@ impl Panel {
                     "--layer=overlay",
                     "--focus-policy=not-allowed",
                     "--exclusive-zone=-1",
-                    "--app-id=muxscope-hud-kitty",
+                    "--app-id=vendetta-hud-kitty",
                 ])
                 .arg(format!("--output-name={}", geometry.output))
                 .arg(format!("--listen-on=unix:{}", self.socket.display()))

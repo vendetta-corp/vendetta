@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers

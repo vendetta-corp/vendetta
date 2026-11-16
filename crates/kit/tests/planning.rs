@@ -1,10 +1,10 @@
 //! Replays `fixtures/kit/files.json` and `schedules.json`: project files,
 //! schedules, their runs, tasks, instants, and names as the iOS kit read and
 //! worded them.
-use muxscope_app_wire::ProjectFile;
-use muxscope_kit::{clock, files, schedules, tasks, words};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_app_wire::ProjectFile;
+use vendetta_kit::{clock, files, schedules, tasks, words};
 
 fn fixture(name: &str) -> Value {
     let path =

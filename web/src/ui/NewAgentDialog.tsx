@@ -180,7 +180,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         // A manager always waits for Start; an agent does when its project was named.
         picking && (
           <>
-            {managing && starting !== null && <span className="muted small dialog__note">It reads its brief before Muxscope answers.</span>}
+            {managing && starting !== null && <span className="muted small dialog__note">It reads its brief before Vendetta answers.</span>}
             {simple && starting !== null && firstMessage.trim() && <span className="muted small dialog__note">It gets your message once it is ready.</span>}
             <Button onClick={onClose}>{starting !== null ? "Close" : "Cancel"}</Button>
             <Button

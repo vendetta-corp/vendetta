@@ -2,16 +2,16 @@
 //! provenance is installed before providers or their hooks can run.
 use crate::{LaunchDestination, LaunchReceipt, Tmux, server_identity, server_parts};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::process::process_start;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::PathBuf,
 };
+use vendetta_protocol::process::process_start;
 
-pub const WINDOW_OPTION: &str = "@muxscope_agents";
-const METADATA: &str = "@muxscope_launch";
+pub const WINDOW_OPTION: &str = "@vendetta_agents";
+const METADATA: &str = "@vendetta_launch";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,13 +57,13 @@ impl Drop for Lock {
     }
 }
 pub(crate) fn lock() -> Result<Lock> {
-    let dir = muxscope_protocol::state_directory().join("managed-storage");
+    let dir = vendetta_protocol::state_directory().join("managed-storage");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&dir)?;
     let metadata = fs::symlink_metadata(&dir)?;
-    let uid = muxscope_protocol::process::uid();
+    let uid = vendetta_protocol::process::uid();
     ensure!(
         metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
         "Managed storage lock directory must be private and owned"
@@ -99,7 +99,7 @@ fn id(value: &str, prefix: char) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 pub(crate) fn nonce() -> Result<String> {
-    muxscope_protocol::process::uuid()
+    vendetta_protocol::process::uuid()
 }
 
 fn launch_environment(
@@ -116,7 +116,7 @@ fn launch_environment(
         return global_environment(public);
     }
     let server = public.server_key()?;
-    let root = muxscope_protocol::state_directory().join("managed-storage");
+    let root = vendetta_protocol::state_directory().join("managed-storage");
     // launch holds lock(), which creates and validates this private handoff directory.
     let path = root.join(format!("env-{}", nonce()?));
     let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
@@ -155,7 +155,7 @@ fn launch_environment(
         "/bin/sh",
         "-c",
         "(/usr/bin/env -0 && printf '\\0') | /usr/bin/dd of=\"$1\" conv=nocreat oflag=nofollow status=none",
-        "muxscope-environment",
+        "vendetta-environment",
         path.to_str().context("Non-UTF8 environment FIFO")?,
     ]);
     let LaunchDestination::Existing { session_id, .. } = destination else {
@@ -512,7 +512,7 @@ pub(crate) fn launch(
         LaunchDestination::Existing { session_id, .. } => {
             let windows = tmux.call(&[
                 "list-windows", "-t", session_id, "-F",
-                "#{window_id}\t#{window_index}\t#{@muxscope_agents}\t#{window_layout}\t#{window_linked_sessions}",
+                "#{window_id}\t#{window_index}\t#{@vendetta_agents}\t#{window_layout}\t#{window_linked_sessions}",
             ])?;
             let mut owned = None;
             let mut zero = false;
@@ -558,7 +558,7 @@ pub(crate) fn launch(
             }
         }
     }
-    let channel = format!("muxscope-launch-{}", nonce()?);
+    let channel = format!("vendetta-launch-{}", nonce()?);
     let socket_path = if tmux.socket.is_absolute() {
         tmux.socket.clone()
     } else {
@@ -578,7 +578,7 @@ pub(crate) fn launch(
             "/bin/sh",
             "-c",
             &gate,
-            "muxscope-launch",
+            "vendetta-launch",
             socket,
             &channel,
         ]
@@ -835,13 +835,13 @@ mod tests {
         };
         run(&["-f", "/dev/null", "new-session", "-d", "-s", "stale"]);
         let value = "wayland-1 \"$quoted\" `x` \\\nnext";
-        run(&["set-environment", "-g", "MUXSCOPE_TEST_DISPLAY", value]);
+        run(&["set-environment", "-g", "VENDETTA_TEST_DISPLAY", value]);
         run(&[
             "set-environment",
             "-t",
             "stale",
             "-r",
-            "MUXSCOPE_TEST_DISPLAY",
+            "VENDETTA_TEST_DISPLAY",
         ]);
         let environment = launch_environment(&tmux, &LaunchDestination::New { name: "fresh" });
         let _ = tmux.command().arg("kill-server").status();
@@ -849,7 +849,7 @@ mod tests {
         assert!(
             environment
                 .iter()
-                .any(|(key, found)| key == "MUXSCOPE_TEST_DISPLAY" && found == value)
+                .any(|(key, found)| key == "VENDETTA_TEST_DISPLAY" && found == value)
         );
         assert!(environment.iter().all(|(key, _)| key != "TMUX"));
     }
@@ -877,7 +877,7 @@ mod tests {
     fn names_and_foreign_windows_cannot_grant_provenance() {
         let record = saved();
         assert_eq!(project_at("", &record, 42, "123"), None);
-        assert_eq!(project_at("muxscope-managed", &record, 42, "123"), None);
+        assert_eq!(project_at("vendetta-managed", &record, 42, "123"), None);
         assert_eq!(
             project_at(
                 "v1-aaaaaaaa-1234-1234-1234-123456789abc",

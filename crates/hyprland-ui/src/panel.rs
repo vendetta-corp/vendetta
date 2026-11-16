@@ -10,8 +10,6 @@ use anyhow::{Context, Result};
 use gtk::{cairo, gdk, glib, prelude::*};
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use muxscope_ui_common::cards::{self, Position};
-use muxscope_ui_common::hyprland;
 use serde::Deserialize;
 use std::{
     cell::RefCell,
@@ -22,6 +20,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_ui_common::cards::{self, Position};
+use vendetta_ui_common::hyprland;
 
 /// How often the focused monitor is checked.
 const POLL: Duration = Duration::from_millis(250);
@@ -29,7 +29,7 @@ const POLL: Duration = Duration::from_millis(250);
 const TICK: Duration = Duration::from_millis(100);
 /// A directory where panels save a picture of each card, for tests and for
 /// checking a panel's look when no screen shows it.
-const SNAPSHOTS: &str = "MUXSCOPE_PANEL_SNAPSHOTS";
+const SNAPSHOTS: &str = "VENDETTA_PANEL_SNAPSHOTS";
 /// From the screen's edges and any bar to the cards.
 const EDGE: f64 = 16.0;
 /// Between stacked cards.
@@ -283,7 +283,7 @@ impl Panel {
             .resizable(false)
             .focusable(false)
             .build();
-        window.add_css_class("muxscope-panel");
+        window.add_css_class("vendetta-panel");
         window.init_layer_shell();
         window.set_namespace(Some(self.namespace));
         window.set_layer(match self.level {
@@ -851,7 +851,7 @@ fn fonts(theme: &Theme, font_size: f64, scope: &str) -> String {
 pub fn css(theme: &Theme, font_size: f64, opacity: f64) -> String {
     let rules = format!(
         "
-        window.muxscope-panel {{
+        window.vendetta-panel {{
             background: transparent;
             color: {on_surface};
         }}

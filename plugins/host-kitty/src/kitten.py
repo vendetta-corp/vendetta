@@ -1,4 +1,4 @@
-"""Muxscope inside Kitty: routes its keys and types into pinned windows.
+"""Vendetta inside Kitty: routes its keys and types into pinned windows.
 
 Runs in Kitty's own process, starts nothing to decide, and never blocks for long.
 `foreground_processes` is empty for a tmux client (Kitty's /proc parser splits on
@@ -79,7 +79,7 @@ def popup_command(window, command):
     size = get_os_window_size(window.os_window_id)
     panel = [
         'kitten', 'panel', '--layer=overlay', '--focus-policy=exclusive',
-        '--app-id=muxscope-popup', '-o', 'tab_bar_style=hidden',
+        '--app-id=vendetta-popup', '-o', 'tab_bar_style=hidden',
         '-o', 'confirm_os_window_close=0',
     ]
     geometry = hyprland_geometry(window)
@@ -113,7 +113,7 @@ def popup(boss, window, command, style):
         return 'panel'
     boss.call_remote_control(window, (
         'launch', '--type=overlay', f'--match=id:{window.id}',
-        '--var=muxscope_chooser=1', *command,
+        '--var=vendetta_chooser=1', *command,
     ))
     return 'overlay'
 
@@ -131,7 +131,7 @@ def forward(window, key):
 
 def route(boss, window, key, action, style, program):
     name = foreground(window)
-    if name in REMOTE or name in ('muxscope', 'muxscope-tui') or window.child_is_remote or window.ssh_kitten_cmdline():
+    if name in REMOTE or name in ('vendetta', 'vendetta-tui') or window.child_is_remote or window.ssh_kitten_cmdline():
         forward(window, key)
         return {'forwarded': name}
     place = viewport(boss, window)

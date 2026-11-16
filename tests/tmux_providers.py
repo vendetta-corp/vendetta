@@ -9,8 +9,8 @@ import time
 
 import owned_worker
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-SERVER = f'muxscope-providers-{os.getpid()}'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+SERVER = f'vendetta-providers-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR'):
     ENV.pop(key, None)
@@ -29,7 +29,7 @@ def wait_for(fn, message):
     raise AssertionError(message)
 
 
-with tempfile.TemporaryDirectory(prefix='muxscope-providers-') as temporary:
+with tempfile.TemporaryDirectory(prefix='vendetta-providers-') as temporary:
     temp = Path(temporary)
     ENV.update(XDG_STATE_HOME=str(temp / 'state'), XDG_RUNTIME_DIR=str(temp / 'runtime'))
     config = temp / 'config.toml'
@@ -53,12 +53,12 @@ while True:
                                    'python3', str(fixture), provider, f'{provider}-task', str(BINARY), str(temp / 'event.json'))
         socket = tmux('display-message', '-p', '#{socket_path}')
         base = [str(BINARY), '--socket', socket, '--config', str(config)]
-        # Muxscope reads tmux, and the chooser lists agents, through an owned worker.
+        # Vendetta reads tmux, and the chooser lists agents, through an owned worker.
         chooser_worker = temp / 'chooser-worker.toml'
         chooser_worker.write_text(f'[plugins.host-tmux]\nsocket = "{socket}"\n')
         listing = owned_worker.worker(BINARY, socket, chooser_worker, ENV, temp / 'chooser-worker.log')
         listing.__enter__()
-        hook_dir = temp / 'state/muxscope'
+        hook_dir = temp / 'state/vendetta'
         hook_dir.mkdir(parents=True, exist_ok=True)
 
         def snapshot():
@@ -116,7 +116,7 @@ while True:
         print('PASS runtime entry point detection and prompt-argument false-positive exclusion')
 
         chooser = tmux('new-window', '-d', '-t', 'providers:', '-n', 'chooser', '-P', '-F', '#{pane_id}',
-                       str(BINARY.with_name('muxscope-tui')), *base[1:])
+                       str(BINARY.with_name('vendetta-tui')), *base[1:])
 
         def screen():
             return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
@@ -140,10 +140,10 @@ while True:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
         wait_for(lambda: 'host-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
         for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini'), ('aider', 'Aider')):
-            wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@muxscope-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@muxscope-tab-label}'), f'{provider} tab mislabeled')
+            wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}'), f'{provider} tab mislabeled')
         tmux('respawn-pane', '-k', '-t', panes['claude'], 'sleep', '300')
         wait_for(lambda: 'claude' not in agents(), 'closed Claude remained live')
-        wait_for(lambda: not tmux('display-message', '-p', '-t', panes['claude'], '#{@muxscope-tab-label}'), 'stale Claude tab label')
+        wait_for(lambda: not tmux('display-message', '-p', '-t', panes['claude'], '#{@vendetta-tab-label}'), 'stale Claude tab label')
         print('PASS all new provider tab badges and closed-process cleanup')
     finally:
         if listing:

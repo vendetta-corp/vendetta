@@ -13,10 +13,10 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 target=${CARGO_TARGET_DIR:-$root/target}
-built="$target/wasm32-unknown-unknown/wasm/muxscope_kit.wasm"
+built="$target/wasm32-unknown-unknown/wasm/vendetta_kit.wasm"
 out="$web/src/kit/wasm"
 before=$(stat -c %Y "$built" 2>/dev/null || echo 0)
-cargo rustc --quiet --manifest-path "$root/Cargo.toml" -p muxscope-kit --lib --crate-type cdylib \
+cargo rustc --quiet --manifest-path "$root/Cargo.toml" -p vendetta-kit --lib --crate-type cdylib \
   --features wasm --target wasm32-unknown-unknown --profile wasm --locked
 # Nothing changed: keep what was generated, so watchers do not reload.
 [ -e "$out/kit_bg.wasm" ] && [ "$(stat -c %Y "$built")" = "$before" ] && exit 0

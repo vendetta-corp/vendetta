@@ -4,16 +4,16 @@
 //! transcript, so a history copy shows the same marks. Messaging words the
 //! apps' marks with it, and the chooser its own, so the agent reads the same.
 use crate::ui::Page;
-use muxscope_app_wire::{PageMark, PageMarkShown};
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write as _};
+use vendetta_app_wire::{PageMark, PageMarkShown};
 
 pub const MAX_MARKS: usize = 20;
 pub const MAX_NOTE: usize = 1000;
 /// The most lines past `line` one mark spans.
 pub const MAX_SPAN: u32 = 50;
 /// What the block begins with, after the owner's text and a blank line.
-pub const START: &str = "Muxscope page marks: ";
+pub const START: &str = "Vendetta page marks: ";
 /// The most of one line the agent is shown.
 const MAX_LINE: usize = 300;
 const MAX_ITEM: usize = 200;
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(reads, 1);
         assert_eq!(
             resolved.block,
-            "Muxscope page marks: the owner marked 2 places on pages. Act on each numbered note.\n\n\
+            "Vendetta page marks: the owner marked 2 places on pages. Act on each numbered note.\n\n\
              Mark 1 on \"change c-7f3a r3 · src/auth.rs\", old 41 to new 42\n\
              - Page: diff change-c7f3a-r3 \"h:2:0\" lines 1-3\n\
              - Lines:\n  -     let n = 2;\n  +     let n = 3;\n  +     loop {\n\

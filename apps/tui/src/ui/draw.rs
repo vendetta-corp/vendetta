@@ -26,7 +26,7 @@ impl App {
         let now = chrono::Utc::now().timestamp_millis();
         // Each row's marks: machine, shares, muted, kept, ephemeral. They fill one column as wide as
         // the most any shown row has, so ages and titles line up.
-        let marks = |entry: &muxscope_protocol::history::Entry| {
+        let marks = |entry: &vendetta_protocol::history::Entry| {
             let conversation = self.conversation(entry);
             let mut marks = Vec::new();
             if let Some(machine) = self.machine(entry.pid) {
@@ -101,7 +101,7 @@ impl App {
             } else {
                 format!("{}d", seconds / 86400)
             };
-            let detail = if entry.activity() == muxscope_protocol::history::Activity::Approval {
+            let detail = if entry.activity() == vendetta_protocol::history::Activity::Approval {
                 entry
                     .detail
                     .strip_prefix("Permission: ")
@@ -398,13 +398,13 @@ impl App {
         let actions = file.and_then(file_actions);
         let (title, lines) = match file {
             Some(file) => (
-                format!("{}'s muxscope.toml", file.project),
+                format!("{}'s vendetta.toml", file.project),
                 crate::project_file_ui::info(file, &self.icons, &trust, actions),
             ),
             None => (
-                "muxscope.toml".to_owned(),
+                "vendetta.toml".to_owned(),
                 vec![Line::raw(format!(
-                    "The worker no longer lists {}/muxscope.toml.",
+                    "The worker no longer lists {}/vendetta.toml.",
                     folder.trim_end_matches('/')
                 ))],
             ),
@@ -570,7 +570,7 @@ impl App {
             self.preview_area = Rect::default();
             frame.render_widget(
                 Paragraph::new(format!(
-                    "Muxscope · enlarge terminal to at least {min_width} × {min_height}"
+                    "Vendetta · enlarge terminal to at least {min_width} × {min_height}"
                 ))
                 .wrap(Wrap { trim: true }),
                 area,
@@ -621,7 +621,7 @@ impl App {
             .count();
         let running = agents.iter().filter(|a| a.state == State::Running).count();
         let mut header = vec![
-            Span::styled(" MUXSCOPE ", Style::default().fg(BLUE).bold()),
+            Span::styled(" VENDETTA ", Style::default().fg(BLUE).bold()),
             Span::raw(format!(
                 " {total_sessions} sessions   {} panes   ",
                 self.panes.len()
@@ -943,7 +943,7 @@ impl App {
                 legend.insert_str(
                     at,
                     &format!(
-                        "\n{} declared in a project's muxscope.toml: {} paused  {} failed  {} start uncertain\n  {} no longer managed  {} awaiting approval  {} waiting to start\nOn a project: {} file waiting for trust  {} invalid  {} missing",
+                        "\n{} declared in a project's vendetta.toml: {} paused  {} failed  {} start uncertain\n  {} no longer managed  {} awaiting approval  {} waiting to start\nOn a project: {} file waiting for trust  {} invalid  {} missing",
                         icon(Icon::Declared), icon(Icon::Paused), icon(Icon::Failed), icon(Icon::Uncertain),
                         icon(Icon::Superseded), icon(Icon::Awaiting), icon(Icon::Clock),
                         icon(Icon::Untrusted), icon(Icon::Invalid), icon(Icon::Missing),
@@ -1276,7 +1276,7 @@ impl App {
             }
             if let Some(file) = self.file_of_row(row) {
                 let mut spans = vec![Span::styled(
-                    format!("{} muxscope.toml  ", self.icons.get(Icon::Declared)),
+                    format!("{} vendetta.toml  ", self.icons.get(Icon::Declared)),
                     FG,
                 )];
                 let color = match file.icon() {
@@ -1656,23 +1656,23 @@ impl App {
         {
             let agent = &found;
             let state = match machine.state {
-                // The sharer's Muxscope, not the machine, is what does not answer.
+                // The sharer's Vendetta, not the machine, is what does not answer.
                 _ if machine.shared.as_ref().is_some_and(|shared| {
-                    shared.state == muxscope_protocol::SharedState::Unreachable
+                    shared.state == vendetta_protocol::SharedState::Unreachable
                 }) =>
                 {
                     format!(
-                        " · {}'s Muxscope is not reachable",
+                        " · {}'s Vendetta is not reachable",
                         machine
                             .shared
                             .as_ref()
                             .map_or("", |shared| shared.by.as_str())
                     )
                 }
-                muxscope_protocol::MachineState::Running => String::new(),
-                muxscope_protocol::MachineState::Stopped => " · stopped".into(),
-                muxscope_protocol::MachineState::Unreachable => " · unreachable".into(),
-                muxscope_protocol::MachineState::Unavailable => " · unavailable".into(),
+                vendetta_protocol::MachineState::Running => String::new(),
+                vendetta_protocol::MachineState::Stopped => " · stopped".into(),
+                vendetta_protocol::MachineState::Unreachable => " · unreachable".into(),
+                vendetta_protocol::MachineState::Unavailable => " · unavailable".into(),
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
@@ -1775,7 +1775,7 @@ impl App {
             lines.push(Line::raw(""));
             lines.push(Line::styled(
                 format!(
-                    "{} {declared} declared in a project's muxscope.toml: {} until you start {} again; a deleted conversation starts fresh.",
+                    "{} {declared} declared in a project's vendetta.toml: {} until you start {} again; a deleted conversation starts fresh.",
                     self.icons.get(Icon::Paused),
                     if declared == 1 { "it pauses" } else { "they pause" },
                     if declared == 1 { "it" } else { "them" },

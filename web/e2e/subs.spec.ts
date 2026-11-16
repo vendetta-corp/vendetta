@@ -7,7 +7,7 @@ async function open(page: Page, route = "#/topic/t4", features: { transcription?
   await fetch(`${MOCK}/reset`);
   if (features.transcription) await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
@@ -98,13 +98,13 @@ test("captions start off, follow the chosen track at the play head, and stay cho
   await tile.getByRole("button", { name: "Captions, On-screen text · EN" }).click();
   await page.getByRole("menuitemradio", { name: "Off" }).click();
   await expect(tile.getByTestId("captions")).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("muxscope.captionChoices"))).toBe("{}");
+  expect(await page.evaluate(() => localStorage.getItem("vendetta.captionChoices"))).toBe("{}");
   expect(errors).toEqual([]);
 });
 
 type Sent = { marks: Record<string, unknown>[]; attachments: { kind: string; marks?: number[] }[] };
 
-test("in Marks, suggests changes cue by cue, each with its frame, a spoken note on one, and sends them as Muxscope takes them", async ({ page }) => {
+test("in Marks, suggests changes cue by cue, each with its frame, a spoken note on one, and sends them as Vendetta takes them", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await open(page, "#/topic/t4", { transcription: true });
@@ -242,7 +242,7 @@ test("in Marks, suggests changes cue by cue, each with its frame, a spoken note 
   expect(errors).toEqual([]);
 });
 
-test("a cue mark Muxscope would refuse is caught before it goes", async ({ page }) => {
+test("a cue mark Vendetta would refuse is caught before it goes", async ({ page }) => {
   await open(page);
   const { tile } = await subtitled(page);
   const marks = await editor(page, tile);

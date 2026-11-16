@@ -11,7 +11,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await fetch(`${MOCK}/reset`);
   for (const path of setup) expect((await fetch(`${MOCK}${path}`)).ok).toBe(true);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();
@@ -128,7 +128,7 @@ test("#16 New agent in a container project offers Claude alone and says it start
 test("#16 for a person who uses only the apps, New agent says nothing of terminals", async ({ page }) => {
   await fetch(`${MOCK}/empty`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();
   await page.getByRole("button", { name: "New agent" }).first().tap();
@@ -162,7 +162,7 @@ test("#21 #22 Add person refuses a name already here, and ends with the code and
   await name.fill("cara");
   await expect(add).toBeEnabled();
   await add.tap();
-  // Done brings their code, their Muxscope linked: never a red toast that it cannot be reached.
+  // Done brings their code, their Vendetta linked: never a red toast that it cannot be reached.
   await expect(sheet(page).getByText("Pairing code for cara")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(".toast--error")).toHaveCount(0);
 });
@@ -180,10 +180,10 @@ test("the pairing code's QR sits in the middle of its sheet", async ({ page }) =
 test("the pairing page asks a person for a link or code, the command only behind Set it up yourself", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await expect(page.getByText("Ask whoever set up Muxscope for you for a pairing link or code.")).toBeVisible();
-  await expect(page.getByText("muxscope messaging app pair")).toBeHidden();
+  await expect(page.getByText("Ask whoever set up Vendetta for you for a pairing link or code.")).toBeVisible();
+  await expect(page.getByText("vendetta messaging app pair")).toBeHidden();
   await page.getByText("Set it up yourself").tap();
-  await expect(page.getByText("muxscope messaging app pair")).toBeVisible();
+  await expect(page.getByText("vendetta messaging app pair")).toBeVisible();
 });
 
 test.describe("a short phone screen", () => {
@@ -201,7 +201,7 @@ test.describe("a short phone screen", () => {
 });
 
 test("a project page's Resume rows: on a phone nothing sits over the row's words; swiping offers Delete", async ({ page }) => {
-  await open(page, "#/project/muxscope");
+  await open(page, "#/project/vendetta");
   const resume = page.getByRole("region", { name: "Resume" });
   const row = resume.locator(".row").first();
   await row.scrollIntoViewIfNeeded();

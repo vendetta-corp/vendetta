@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import ShareQueue
 import UniformTypeIdentifiers
 
@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// the App Group for a chat or a new chat, and the chats it offers, which the
 /// app lists for it.
 extension AppModel {
-    /// Sends what the extension left. A chat's share goes once Muxscope is
+    /// Sends what the extension left. A chat's share goes once Vendetta is
     /// online, so it is never failed as offline; a new chat's opens the new
     /// chat screen with its files, caption, and project. Files are prepared
     /// as the composer prepares them: videos as videos, large files uploaded.

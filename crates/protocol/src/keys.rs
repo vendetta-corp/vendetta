@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 /// Length-prefixed, self-describing identity keys shared by the core and plugins.
 pub fn serialized_key(kind: &str, values: &[&str]) -> String {
-    let mut key = format!("muxscope:{kind}:v1");
+    let mut key = format!("vendetta:{kind}:v1");
     for value in values {
         let _ = write!(&mut key, "/{}:{}", value.len(), value);
     }
@@ -18,7 +18,7 @@ pub fn process_key(boot: &str, provider: &str, pid: u32, start: &str) -> String 
 /// The values of a [`serialized_key`] of `kind` with exactly `N` of them.
 fn serialized_parts<'a, const N: usize>(key: &'a str, kind: &str) -> Option<[&'a str; N]> {
     let mut rest = key
-        .strip_prefix("muxscope:")?
+        .strip_prefix("vendetta:")?
         .strip_prefix(kind)?
         .strip_prefix(":v1")?;
     let mut parts = [""; N];
@@ -66,7 +66,7 @@ pub fn conversation_key(
 
 /// A typed project name folded to a machine name, as clients preview it;
 /// the shared kit holds the rules (`fixtures/machine-names.json`).
-pub use muxscope_kit::names::{machine_name, valid_machine_name, valid_person_name};
+pub use vendetta_kit::names::{machine_name, valid_machine_name, valid_person_name};
 
 /// A key naming one of a machine's own process or conversation keys, which
 /// the host wraps around every key that machine reports. `None` for an
@@ -156,10 +156,10 @@ mod tests {
             Some(("/tmp/tmux:1", "omp", 42, "100"))
         );
         for bad in [
-            "muxscope:process:v1/1:s/3:omp/2:04/3:100",
-            "muxscope:process:v1/1:s/3:omp/1:0/3:100",
-            "muxscope:process:v1/1:s/3:omp/2:42/3:100/extra",
-            "muxscope:conversation:v1/3:omp/1:s",
+            "vendetta:process:v1/1:s/3:omp/2:04/3:100",
+            "vendetta:process:v1/1:s/3:omp/1:0/3:100",
+            "vendetta:process:v1/1:s/3:omp/2:42/3:100/extra",
+            "vendetta:conversation:v1/3:omp/1:s",
         ] {
             assert_eq!(process_identity(bad), None, "{bad}");
         }
@@ -183,7 +183,7 @@ mod tests {
         let conversation = conversation_key("boot", "claude", 170, "100", "s-1");
         for inner in [&process, &conversation] {
             let key = machine_key("groceries", inner).unwrap();
-            assert!(key.starts_with("muxscope:machine:v1/9:groceries/"));
+            assert!(key.starts_with("vendetta:machine:v1/9:groceries/"));
             assert_eq!(machine_identity(&key), Some(("groceries", inner.as_str())));
             assert_eq!(process_identity(&key), None);
             assert_eq!(key_provider(&key), Some(crate::Provider::Claude));
@@ -192,26 +192,26 @@ mod tests {
         }
         assert_eq!(key_provider(&process), Some(crate::Provider::Claude));
         assert_eq!(key_provider(&conversation), Some(crate::Provider::Claude));
-        assert_eq!(key_provider("muxscope:conversation:v1/4:nope/1:s"), None);
+        assert_eq!(key_provider("vendetta:conversation:v1/4:nope/1:s"), None);
         for name in ["", "Groceries", "-x", "a b", "a/b", &"a".repeat(64)] {
             assert_eq!(machine_key(name, &process), None, "{name:?}");
         }
         assert_eq!(machine_key("groceries", "not a key"), None);
         for bad in [
             format!(
-                "muxscope:machine:v1/9:groceries/{}:{process}x",
+                "vendetta:machine:v1/9:groceries/{}:{process}x",
                 process.len()
             ),
             format!(
-                "muxscope:machine:v1/9:Groceries/{}:{process}",
+                "vendetta:machine:v1/9:Groceries/{}:{process}",
                 process.len()
             ),
             format!(
-                "muxscope:machine:v1/09:groceries/{}:{process}",
+                "vendetta:machine:v1/09:groceries/{}:{process}",
                 process.len()
             ),
-            "muxscope:machine:v1/9:groceries/6:abcdef".to_owned(),
-            "muxscope:machine:v2/9:groceries/1:x".to_owned(),
+            "vendetta:machine:v1/9:groceries/6:abcdef".to_owned(),
+            "vendetta:machine:v2/9:groceries/1:x".to_owned(),
         ] {
             assert_eq!(machine_identity(&bad), None, "{bad}");
         }

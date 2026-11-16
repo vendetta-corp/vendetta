@@ -1,7 +1,7 @@
 //! Talking to an agent: its messages, progress, questions, approvals, prompts, and interrupts.
 
 use super::*;
-use muxscope_protocol::rpc::conversation::{
+use vendetta_protocol::rpc::conversation::{
     AnswerAgentApproval, AnswerAgentQuestion, ReadAgentHistory, ReadAgentMessages,
     ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage,
 };
@@ -87,7 +87,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         result
             .messages
             .iter()
-            .map(|message| muxscope_protocol::reference::reply_anchor(&message.text)),
+            .map(|message| vendetta_protocol::reference::reply_anchor(&message.text)),
     );
     let messages: Vec<_> = result
         .messages
@@ -324,7 +324,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         && crate::project_file::is_declared(&conversation, &process)
     {
         return Ok(json!({"id":args.id,"submitted":false,"rejected":true,
-                "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
+                "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
     }
     let valid_text = !args.text.trim().is_empty()
         && args.text.len() <= 64 * 1024

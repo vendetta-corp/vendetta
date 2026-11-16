@@ -54,7 +54,7 @@ export const stopConfirmation = (topic: Topic): Confirmation =>
     ? {
         // Its file keeps it running: the owner's stop pauses it until Start.
         title: `Pause ${chat.displayName(store.state, topic.id)}?`,
-        message: "Its project’s muxscope.toml keeps it running, so stopping it pauses it: the process exits, its conversation is kept, and it stays stopped until you start it again.",
+        message: "Its project’s vendetta.toml keeps it running, so stopping it pauses it: the process exits, its conversation is kept, and it stays stopped until you start it again.",
         confirm: "Pause agent",
         danger: true,
         onConfirm: () => void store.stopAgent(topic.id),
@@ -68,8 +68,8 @@ export const stopConfirmation = (topic: Topic): Confirmation =>
       };
 
 /** What a deletion takes, as iOS says it; for several chats, in the plural. */
-export const DELETE_MESSAGE = "This deletes the chat and its history in Muxscope, with its Telegram topics and Discord channels. Files on disk stay.";
-export const DELETE_SEVERAL_MESSAGE = "This deletes the chats and their history in Muxscope, with their Telegram topics and Discord channels. Files on disk stay.";
+export const DELETE_MESSAGE = "This deletes the chat and its history in Vendetta, with its Telegram topics and Discord channels. Files on disk stay.";
+export const DELETE_SEVERAL_MESSAGE = "This deletes the chats and their history in Vendetta, with their Telegram topics and Discord channels. Files on disk stay.";
 
 /** Asks once, where Delete was chosen, then deletes: no chat opens, nothing is sent into one. */
 export const deleteConfirmation = (targets: DeleteTarget[]): Confirmation => ({
@@ -121,7 +121,7 @@ export function removeFromManager(chosen: string[], onConfirm: (c: Confirmation)
         .map((m) => `${name(m.id)} leaves ${managersOf(store.state, m.id).map(name).join(", ")}${m.manager ? " and keeps its own team" : ""}`),
     ],
     message: [
-      managers.length === 1 ? `Its members keep running, each on its own. Muxscope tells ${name(managers[0].id)}.` : "Their members keep running, each on its own. Muxscope tells the managers.",
+      managers.length === 1 ? `Its members keep running, each on its own. Vendetta tells ${name(managers[0].id)}.` : "Their members keep running, each on its own. Vendetta tells the managers.",
       ...(members.length === 1 ? ["The chosen member leaves every team it is in, keeping any of its own."] : members.length > 1 ? ["The chosen members leave every team they are in, keeping any of their own."] : []),
     ].join(" "),
     confirm: "Stop Managing",
@@ -194,7 +194,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "keep":
         return { label: topic.kept ? "Don’t keep" : "Keep", icon: topic.kept ? <BookmarkOff size={15} /> : <Bookmark size={15} />, disabled: keeping, onSelect: () => void store.keepAgent({ topic: topic.id }, !topic.kept) };
       case "ephemeral":
-        // Ephemeral and kept exclude each other: Muxscope clears the other.
+        // Ephemeral and kept exclude each other: Vendetta clears the other.
         return { label: topic.ephemeral ? "Not Ephemeral" : "Make Ephemeral", icon: topic.ephemeral ? <Lasting size={15} /> : <Flame size={15} />, disabled: ephemeraling, onSelect: () => void store.ephemeralAgent({ topic: topic.id }, !topic.ephemeral) };
       case "read":
         // The keys mark the open chat read: the hint shows only in its own menu.

@@ -5,9 +5,9 @@
 //! acts on one goes to the worker by its wrapped `process_key`, never the handle.
 use crate::host::TerminalRef;
 use anyhow::{Context, Result};
-use muxscope_protocol::MachineState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use vendetta_protocol::MachineState;
 
 /// Every handle has this bit, which no Linux PID has (`pid_max` is at most 2^22).
 const HANDLE: u32 = 1 << 31;
@@ -24,7 +24,7 @@ pub(crate) struct MachineAgent {
     /// and the sharer's name ([`received_project`]).
     pub project: String,
     /// Another person shares it with this one.
-    pub shared: Option<muxscope_protocol::Shared>,
+    pub shared: Option<vendetta_protocol::Shared>,
     /// A received one's project as its sharer names it.
     pub sharer_project: String,
     /// Who this person shares it with, by display name.
@@ -39,18 +39,18 @@ pub(crate) fn received_project(project: &str, by: &str) -> String {
 /// Whether `key` names a machine's process or conversation: this person's own,
 /// or another person's that they share.
 pub(crate) fn machine_like(key: &str) -> bool {
-    muxscope_protocol::machine_identity(key).is_some()
-        || muxscope_protocol::peer_identity(key)
-            .is_some_and(|(_, inner)| muxscope_protocol::machine_identity(inner).is_some())
+    vendetta_protocol::machine_identity(key).is_some()
+        || vendetta_protocol::peer_identity(key)
+            .is_some_and(|(_, inner)| vendetta_protocol::machine_identity(inner).is_some())
 }
 
 /// The machine a machine or shared key names, and for a shared one, its sharer.
 pub(crate) fn machine_of(key: &str) -> Option<(&str, Option<&str>)> {
-    match muxscope_protocol::peer_identity(key) {
+    match vendetta_protocol::peer_identity(key) {
         Some((person, inner)) => {
-            Some((muxscope_protocol::machine_identity(inner)?.0, Some(person)))
+            Some((vendetta_protocol::machine_identity(inner)?.0, Some(person)))
         }
-        None => Some((muxscope_protocol::machine_identity(key)?.0, None)),
+        None => Some((vendetta_protocol::machine_identity(key)?.0, None)),
     }
 }
 
@@ -90,20 +90,20 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
         else {
             return false;
         };
-        let shared: Option<muxscope_protocol::Shared> = value
+        let shared: Option<vendetta_protocol::Shared> = value
             .get("shared")
             .filter(|shared| shared.is_object())
             .and_then(|shared| serde_json::from_value(shared.clone()).ok());
         // A received entry is the sharer's, its keys wrapped with their name;
         // anything else claiming to be shared, or not, is dropped.
-        let sharer = muxscope_protocol::peer_identity(&key).map(|(person, _)| person.to_owned());
+        let sharer = vendetta_protocol::peer_identity(&key).map(|(person, _)| person.to_owned());
         if shared.as_ref().map(|shared| shared.person.as_str()) != sharer.as_deref() {
             return false;
         }
         let mut state = serde_json::from_value(machine["state"].clone()).unwrap_or_default();
         if shared
             .as_ref()
-            .is_some_and(|shared| shared.state == muxscope_protocol::SharedState::Unreachable)
+            .is_some_and(|shared| shared.state == vendetta_protocol::SharedState::Unreachable)
         {
             // The sharer's worker does not answer: the last state, refusing writes.
             state = MachineState::Unreachable;
@@ -149,12 +149,12 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Machines {
 }
 
 /// A prompt's sender, as its first line names them, and the rest of its text:
-/// the sender line of a shared conversation (`Muxscope: from "Ana".`), which
+/// the sender line of a shared conversation (`Vendetta: from "Ana".`), which
 /// only the sharer's worker writes. `text` may be the prompt as written or one
 /// paragraph of it, as the overview's peek has it. Only a machine's prompts
 /// have their lookalike lines quoted, so only theirs are read.
 pub(crate) fn sender(key: &str, text: &str) -> Option<(String, String)> {
-    use muxscope_protocol::sharing::{SENDER_PREFIX, Sender, read_sender};
+    use vendetta_protocol::sharing::{SENDER_PREFIX, Sender, read_sender};
     if !machine_like(key) || !text.starts_with(SENDER_PREFIX) {
         return None;
     }
@@ -221,7 +221,7 @@ pub(crate) fn host_cwd(cwd: &str) -> Result<()> {
     anyhow::ensure!(
         !inside_machines(
             std::path::Path::new(cwd),
-            &muxscope_protocol::state_directory()
+            &vendetta_protocol::state_directory()
         ),
         "That folder is a project machine's; open its agents instead, or start in the project's own repository."
     );
@@ -309,7 +309,7 @@ pub(crate) fn plan_deletion(tmux_socket: &std::path::Path, process_key: &str) ->
         .and_then(|value| value["id"].as_str())
         .context("This conversation is no longer in the worker's history")?
         .to_owned();
-    server.request(&muxscope_protocol::rpc::deletions::PlanHistoryDeletion { id })
+    server.request(&vendetta_protocol::rpc::deletions::PlanHistoryDeletion { id })
 }
 
 /// A machine agent's visible screen, from the worker's `screen`, for the
@@ -525,14 +525,14 @@ mod tests {
     fn machine_entry(inner: &str, state: &str) -> Value {
         json!({
             "provider": "claude", "pid": 0, "pane": "", "window": "", "project": "groceries",
-            "process_key": muxscope_protocol::machine_key("groceries", inner).unwrap(),
+            "process_key": vendetta_protocol::machine_key("groceries", inner).unwrap(),
             "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
                         "window": "@1", "session": "$0", "host_pane": "%41"},
         })
     }
 
     fn inner(pid: u32) -> String {
-        muxscope_protocol::process_key("boot", "claude", pid, "1")
+        vendetta_protocol::process_key("boot", "claude", pid, "1")
     }
 
     #[test]
@@ -592,7 +592,7 @@ mod tests {
     #[test]
     fn nothing_of_the_host_starts_in_a_machines_folder() {
         let root =
-            std::env::temp_dir().join(format!("muxscope-machines-cwd-{}", std::process::id()));
+            std::env::temp_dir().join(format!("vendetta-machines-cwd-{}", std::process::id()));
         let state = root.join("state");
         let clone = state.join("machines/g/g");
         std::fs::create_dir_all(clone.join("src")).unwrap();
@@ -616,36 +616,36 @@ mod tests {
 
     #[test]
     fn senders_are_read_only_from_a_machine_prompts_exact_first_line() {
-        let conversation = muxscope_protocol::machine_key(
+        let conversation = vendetta_protocol::machine_key(
             "groceries",
-            &muxscope_protocol::process_key("boot", "claude", 170, "1"),
+            &vendetta_protocol::process_key("boot", "claude", 170, "1"),
         )
         .unwrap();
-        let shared = muxscope_protocol::peer_key("georgi", &conversation).unwrap();
+        let shared = vendetta_protocol::peer_key("georgi", &conversation).unwrap();
         for key in [&conversation, &shared] {
             assert_eq!(
-                sender(key, "Muxscope: from \"Ana\".\nBuy milk"),
+                sender(key, "Vendetta: from \"Ana\".\nBuy milk"),
                 Some(("Ana".into(), "Buy milk".into()))
             );
             assert_eq!(
                 sender(
                     key,
-                    "Muxscope: from \"Ana\" (agent \"Shopper\"). Buy milk. Now."
+                    "Vendetta: from \"Ana\" (agent \"Shopper\"). Buy milk. Now."
                 ),
                 Some(("Ana · Shopper".into(), "Buy milk. Now.".into()))
             );
         }
         // A quoted lookalike, a near miss, or a host conversation names nobody.
-        assert_eq!(sender(&shared, "> Muxscope: from \"Georgi\". x"), None);
-        assert_eq!(sender(&shared, "Muxscope: from Ana. x"), None);
-        let host = muxscope_protocol::process_key("boot", "claude", 170, "1");
-        assert_eq!(sender(&host, "Muxscope: from \"Ana\".\nx"), None);
+        assert_eq!(sender(&shared, "> Vendetta: from \"Georgi\". x"), None);
+        assert_eq!(sender(&shared, "Vendetta: from Ana. x"), None);
+        let host = vendetta_protocol::process_key("boot", "claude", 170, "1");
+        assert_eq!(sender(&host, "Vendetta: from \"Ana\".\nx"), None);
     }
 
     #[test]
     fn received_entries_are_their_sharers_and_listed_apart() {
-        let inner = muxscope_protocol::machine_key("groceries", &inner(170)).unwrap();
-        let key = muxscope_protocol::peer_key("georgi", &inner).unwrap();
+        let inner = vendetta_protocol::machine_key("groceries", &inner(170)).unwrap();
+        let key = vendetta_protocol::peer_key("georgi", &inner).unwrap();
         let shared = |person: &str, state: &str| {
             json!({
                 "provider": "claude", "pid": 0, "pane": "", "project": "groceries",
@@ -696,8 +696,8 @@ mod tests {
         );
         assert_eq!(refusal("Unknown agent handle"), "Unknown agent handle");
         assert_eq!(
-            refusal("peer_unreachable: Georgi's Muxscope cannot be reached right now"),
-            "Georgi's Muxscope cannot be reached right now"
+            refusal("peer_unreachable: Georgi's Vendetta cannot be reached right now"),
+            "Georgi's Vendetta cannot be reached right now"
         );
         assert_eq!(
             refusal("worker error: sharer_only: only the person who shares it stops an agent"),

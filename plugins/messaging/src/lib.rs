@@ -1,4 +1,4 @@
-//! Telegram and Discord messaging for Muxscope agents. The plugin reaches the
+//! Telegram and Discord messaging for Vendetta agents. The plugin reaches the
 //! core only through its control socket.
 
 mod apns;
@@ -31,7 +31,7 @@ pub mod service;
 mod telegram;
 mod web_push;
 
-use muxscope_credentials::TokenSource;
+use vendetta_credentials::TokenSource;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -43,8 +43,8 @@ use std::path::PathBuf;
 /// that may come and go.
 pub(crate) const VOICE_RECHECK: Duration = Duration::from_secs(10);
 
-const QUESTION_REPLY_PREFIX: &str = "Muxscope question reply:\n";
-const QUESTION_PREFIX: &str = "Muxscope question:\n";
+const QUESTION_REPLY_PREFIX: &str = "Vendetta question reply:\n";
+const QUESTION_PREFIX: &str = "Vendetta question:\n";
 
 /// Literal text with explicit UTF-16 bold ranges, never parsed as user Markdown.
 #[derive(Default)]
@@ -75,7 +75,7 @@ impl StyledText {
 /// else word, boundary behind an ellipsis line, and keeps a quote's marker and
 /// a thinking response's.
 fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
-    use muxscope_protocol::THINKING;
+    use vendetta_protocol::THINKING;
     const MARK: &str = "…\n";
     const QUOTE: &str = "> ";
     if text.encode_utf16().count() <= limit {
@@ -111,7 +111,7 @@ fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
     let quoted = start > line_start && text[line_start..].starts_with(QUOTE);
     // A cut at or inside a thinking response keeps it marked, ahead of the ellipsis.
     let thinking =
-        text[start..].starts_with(THINKING) || muxscope_protocol::inside_thinking(text, start);
+        text[start..].starts_with(THINKING) || vendetta_protocol::inside_thinking(text, start);
     if text[start..].starts_with(THINKING) {
         start += THINKING.len_utf8();
     }
@@ -140,7 +140,7 @@ pub struct Settings {
     pub telegram: Option<TelegramSettings>,
     pub discord: Option<DiscordSettings>,
     pub app: Option<AppSettings>,
-    pub(crate) progress: muxscope_protocol::ProgressContent,
+    pub(crate) progress: vendetta_protocol::ProgressContent,
     pub(crate) narration: NarrationSettings,
     pub idle_timeout: IdleTimeoutSettings,
     pub voice: VoiceSettings,
@@ -274,7 +274,7 @@ impl Settings {
     }
 }
 
-pub fn validate(settings: &Settings, master: &muxscope_protocol::Master) -> Result<()> {
+pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Result<()> {
     master.validate()?;
     settings.idle_timeout.validate()?;
     settings.voice.validate()?;
@@ -364,7 +364,7 @@ pub mod app_pairing {
     }
 }
 
-pub(crate) use muxscope_protocol::Destination;
+pub(crate) use vendetta_protocol::Destination;
 
 /// A consumed platform message ID, never message contents or a transient callback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,7 +671,7 @@ pub(crate) fn shared_project(person: &str, project: &str) -> String {
 /// The sharer's project and person, for a [`shared_project`].
 pub(crate) fn split_shared_project(project: &str) -> Option<(&str, &str)> {
     let (name, person) = project.rsplit_once(SHARED_PROJECT)?;
-    muxscope_protocol::valid_person_name(person).then_some((name, person))
+    vendetta_protocol::valid_person_name(person).then_some((name, person))
 }
 
 /// A project's name as people see it: a shared one with its sharer.
@@ -724,8 +724,8 @@ impl PersonNote {
     /// Whether a listed note is well formed: bounded text and names.
     pub(crate) fn valid(&self) -> bool {
         let person = |person: &crate::app_wire::NotePerson| {
-            muxscope_protocol::valid_person_name(&person.name)
-                && muxscope_protocol::sharing::valid_display_name(&person.display_name)
+            vendetta_protocol::valid_person_name(&person.name)
+                && vendetta_protocol::sharing::valid_display_name(&person.display_name)
         };
         !self.text.trim().is_empty()
             && self.text.chars().count() <= 4_000
@@ -879,7 +879,7 @@ pub(crate) trait Transport: Send {
     /// the router sets it around every turn's progress and a quiet turn's
     /// final reply.
     fn set_quiet(&mut self, _quiet: bool) {}
-    /// Whether this transport's clients open `muxscope://` references
+    /// Whether this transport's clients open `vendetta://` references
     /// themselves; for any other the router rewrites them first.
     fn native_references(&self) -> bool {
         false
@@ -922,7 +922,7 @@ pub(crate) trait Transport: Send {
     ) -> Result<()> {
         self.clear_keyboard(destination, message_id)
     }
-    fn download(&mut self, photo: &RemotePhoto) -> Result<muxscope_media::Image>;
+    fn download(&mut self, photo: &RemotePhoto) -> Result<vendetta_media::Image>;
     /// Return original bytes only; metadata is untrusted and errors must be sanitized.
     fn download_document(&mut self, _document: &RemoteDocument) -> Result<Vec<u8>> {
         anyhow::bail!("Document downloads are not supported by this transport")
@@ -933,11 +933,11 @@ pub(crate) trait Transport: Send {
     }
     /// Errors are displayed to the owner: return sanitized diagnostics only,
     /// never credential URLs, file identifiers, response bodies, or audio content.
-    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<muxscope_transcription::Audio>;
+    fn download_voice(&mut self, voice: &RemoteVoice) -> Result<vendetta_transcription::Audio>;
     fn send_image(
         &mut self,
         destination: &Destination,
-        image: &muxscope_media::Image,
+        image: &vendetta_media::Image,
         caption: Option<&str>,
     ) -> Result<()>;
     /// A router tick begins: budgets that bound one tick's work start over.
@@ -954,10 +954,10 @@ pub(crate) trait Transport: Send {
         &mut self,
         _destination: &Destination,
         _anchor: &str,
-        _kind: muxscope_media::video::Linked,
+        _kind: vendetta_media::video::Linked,
         _path: &std::path::Path,
-    ) -> std::result::Result<app_wire::BlobRef, muxscope_media::video::Refusal> {
-        Err(muxscope_media::video::Refusal::Unsupported)
+    ) -> std::result::Result<app_wire::BlobRef, vendetta_media::video::Refusal> {
+        Err(vendetta_media::video::Refusal::Unsupported)
     }
     /// Matches a reply's subtitle files (resolved, with their link's text) to
     /// its videos (resolved, with their place in `attached` when kept), keeps
@@ -1094,7 +1094,6 @@ pub(crate) trait Transport: Send {
 }
 
 use backend::Backend;
-use muxscope_protocol::Topic;
 use std::{
     sync::{
         Arc,
@@ -1103,6 +1102,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vendetta_protocol::Topic;
 
 pub struct Runtime {
     stop: Arc<AtomicBool>,
@@ -1134,8 +1134,8 @@ impl Platform {
     /// calls, for each device to show or hide; the others follow the settings.
     fn progress(
         &self,
-        mut progress: muxscope_protocol::ProgressContent,
-    ) -> muxscope_protocol::ProgressContent {
+        mut progress: vendetta_protocol::ProgressContent,
+    ) -> vendetta_protocol::ProgressContent {
         if let Self::App(..) = self {
             progress.tool_calls = true;
             progress.separate_responses = true;
@@ -1156,7 +1156,7 @@ impl Platform {
 /// Everything one running plugin needs besides its own settings table.
 pub struct Options {
     pub settings: Settings,
-    pub master: muxscope_protocol::Master,
+    pub master: vendetta_protocol::Master,
     /// The notification state directory holding router checkpoints.
     pub directory: PathBuf,
     /// The core's control socket.
@@ -1218,13 +1218,13 @@ impl Runtime {
                 .spawn(move || {
                     // Voice and speech run on their own threads. The router beats
                     // before each bounded operation, the longest a 60 s download.
-                    let heartbeat = Arc::new(muxscope_protocol::Heartbeat::new(
+                    let heartbeat = Arc::new(vendetta_protocol::Heartbeat::new(
                         format!("{name} messaging"),
                         ROUTER_WATCH,
                     ));
                     while !shutdown.load(Ordering::Acquire) {
                         heartbeat.beat();
-                        let connected = (|| -> Result<(router::Router, Backend, Arc<muxscope_protocol::Client>)> {
+                        let connected = (|| -> Result<(router::Router, Backend, Arc<vendetta_protocol::Client>)> {
                             let transport = platform.connect(shutdown.clone())?;
                             let holds_alerts = transport.holds_alerts();
                             let path = directory.join(format!(
@@ -1232,15 +1232,15 @@ impl Runtime {
                                 transport.platform(), transport.account(), transport.owner()
                             ));
                             let client = Arc::new(
-                                muxscope_protocol::Client::connect(&control, "messaging")?
+                                vendetta_protocol::Client::connect(&control, "messaging")?
                             );
                             // Subscribe before the first full read so no change is missed.
                             client.subscribe(&[Topic::Agents, Topic::Transcripts,
                                 Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
                                 Topic::Shares, Topic::Notes, Topic::People])?;
                             let backend = Backend::Client(client.clone());
-                            let transcriber = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging")?
-                                .map(|worker| Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>);
+                            let transcriber = vendetta_transcription::Worker::offered(&client, control.clone(), "messaging")?
+                                .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
                             let mut router = router::Router::open(path, backend.clone(), transport,
                                 master.project.clone(), shutdown.clone(), transcriber)?;
                             let options = client.call("launch_options", serde_json::json!({}))?;
@@ -1283,10 +1283,10 @@ impl Runtime {
                                     let seen = inbox.generation();
                                     if voice_checked.elapsed() >= VOICE_RECHECK {
                                         voice_checked = Instant::now();
-                                        if let Ok(client) = muxscope_protocol::Client::connect(&control, "messaging") {
-                                            if let Ok(offered) = muxscope_transcription::Worker::offered(&client, control.clone(), "messaging") {
+                                        if let Ok(client) = vendetta_protocol::Client::connect(&control, "messaging") {
+                                            if let Ok(offered) = vendetta_transcription::Worker::offered(&client, control.clone(), "messaging") {
                                                 router.offer_worker_transcription(offered.map(|worker| {
-                                                    Box::new(worker) as Box<dyn muxscope_transcription::Transcriber>
+                                                    Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>
                                                 }));
                                             }
                                             client.close();
@@ -1373,26 +1373,26 @@ const TICK: Duration = Duration::from_millis(500);
 /// runtime ends. A closed connection still wakes the router to notice it.
 /// The provider new sessions start with, as the worker's `launch_options`
 /// says; Claude when it cannot say.
-fn default_provider(options: &serde_json::Value) -> muxscope_protocol::Provider {
+fn default_provider(options: &serde_json::Value) -> vendetta_protocol::Provider {
     options["default_provider"]
         .as_str()
-        .and_then(muxscope_protocol::Provider::parse)
-        .unwrap_or(muxscope_protocol::Provider::Claude)
+        .and_then(vendetta_protocol::Provider::parse)
+        .unwrap_or(vendetta_protocol::Provider::Claude)
 }
 
 /// The providers the worker launches, as its `launch_options` lists them.
-fn launch_providers(options: &serde_json::Value) -> Vec<muxscope_protocol::Provider> {
+fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::Provider> {
     options["providers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| entry["provider"].as_str())
-        .filter_map(muxscope_protocol::Provider::parse)
+        .filter_map(vendetta_protocol::Provider::parse)
         .collect()
 }
 
 fn spawn_pump(
-    client: Arc<muxscope_protocol::Client>,
+    client: Arc<vendetta_protocol::Client>,
     inbox: Arc<Inbox>,
     shutdown: Arc<AtomicBool>,
 ) -> std::io::Result<thread::JoinHandle<()>> {
@@ -1450,7 +1450,7 @@ mod tests {
 
     #[test]
     fn the_app_always_gets_marked_thinking_and_tool_calls_and_the_others_follow_the_settings() {
-        let hidden = muxscope_protocol::ProgressContent {
+        let hidden = vendetta_protocol::ProgressContent {
             commentary: true,
             reasoning: false,
             tool_calls: false,
@@ -1486,12 +1486,12 @@ mod tests {
             Platform::Telegram(TelegramSettings {
                 owner_id: 1,
                 token: TokenSource::Env {
-                    env: "MUXSCOPE_TELEGRAM_TEST_TOKEN".into(),
+                    env: "VENDETTA_TELEGRAM_TEST_TOKEN".into(),
                 },
             }),
         ] {
             for reasoning in [false, true] {
-                let progress = platform.progress(muxscope_protocol::ProgressContent {
+                let progress = platform.progress(vendetta_protocol::ProgressContent {
                     reasoning,
                     ..hidden
                 });
@@ -1525,7 +1525,7 @@ mod tests {
         assert!(utf16_tail(&text, 50).starts_with("…\nword"));
     }
 
-    fn discord_settings() -> (Settings, muxscope_protocol::Master) {
+    fn discord_settings() -> (Settings, vendetta_protocol::Master) {
         (
             Settings {
                 discord: Some(DiscordSettings {
@@ -1534,18 +1534,18 @@ mod tests {
                     category_id: "456789012345678901".into(),
                     channel_id: "345678901234567890".into(),
                     token: TokenSource::Env {
-                        env: "MUXSCOPE_DISCORD_TEST_TOKEN".into(),
+                        env: "VENDETTA_DISCORD_TEST_TOKEN".into(),
                     },
                 }),
                 ..Settings::default()
             },
-            muxscope_protocol::Master::default(),
+            vendetta_protocol::Master::default(),
         )
     }
 
     #[test]
     fn the_listening_rewrite_is_messagings_own_and_checked() {
-        let master = muxscope_protocol::Master::default();
+        let master = vendetta_protocol::Master::default();
         let parse = |text: &str| -> Result<Settings> {
             let settings: Settings = toml::from_str(text)?;
             validate(&settings, &master)?;

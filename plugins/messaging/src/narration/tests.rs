@@ -105,7 +105,7 @@ fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Narrator) {
 fn replies_are_rewritten_for_listening_in_a_private_folder_never_as_agents() {
     let (directory, narrator) = rewriter(
         "input=$(cat); case \"$input\" in *'Reply:'*'**Done**'*) ;; *) exit 3;; esac; \
-             printf '%s' \"$MUXSCOPE_INTERNAL\" > marker; echo '  Done, spoken.  '",
+             printf '%s' \"$VENDETTA_INTERNAL\" > marker; echo '  Done, spoken.  '",
         10,
     );
     let (parts, result) = parts(&narrator, "**Done**");

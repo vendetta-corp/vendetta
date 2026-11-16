@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Muxscope Dictation</string>
+    <string>Vendetta Dictation</string>
     <key>CFBundleExecutable</key>
-    <string>muxscope-dictation-macos</string>
+    <string>vendetta-dictation-macos</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.gngeorgiev.muxscope.dictation</string>
+    <string>dev.gngeorgiev.vendetta.dictation</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Muxscope Dictation</string>
+    <string>Vendetta Dictation</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -27,7 +27,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Muxscope Dictation records speech only while you dictate and sends it to your configured transcription provider.</string>
+    <string>Vendetta Dictation records speech only while you dictate and sends it to your configured transcription provider.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
 </dict>

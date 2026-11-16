@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The Tailscale plugin against stand-ins: never the real tailscale, sudo, or tailnet.
 
-An owned worker supervises the real `muxscope-tailscale` with the stand-in
+An owned worker supervises the real `vendetta-tailscale` with the stand-in
 `tailscale` and `curl` (tests/stand_in_instances.py), whose `approved` file
-says which service names answer, and `muxscope instance` adds a person, a
+says which service names answer, and `vendetta instance` adds a person, a
 worker under the test's own account that the stand-in `systemctl` runs.
 Nothing runs sudo. Checked: the admin's port entry taken over and every
 other entry left alone; an instance served by port and by name through the
-plugin, never by `muxscope` itself; a name waiting for approval, with the
+plugin, never by `vendetta` itself; a name waiting for approval, with the
 one-time step, while the port address stays in use; the switch once it
 answers (kept in each worker's state, read back through `app_address`, and no
 config rewritten); the fallback to the port when it stops answering and on an
@@ -58,7 +58,7 @@ def target(control, id):
 
 def moved(state):
     """Where a worker's app address went, as its state keeps it."""
-    path = state / 'muxscope/app-address.json'
+    path = state / 'vendetta/app-address.json'
     return json.loads(path.read_text())['url'] if path.exists() else None
 
 
@@ -83,20 +83,20 @@ def scenario(fixture, control, admin_port):
     # The admin's existing port entry is taken over; its name waits.
     admin = wait('the admin target', lambda: (t := target(control, 'admin')) and
                  t.get('state') == 'waiting' and t)
-    check(admin['port_state'] == 'served' and admin['service'] == 'svc:muxscope', admin)
-    check(admin['host'] == 'muxscope.test.ts.net', admin)
+    check(admin['port_state'] == 'served' and admin['service'] == 'svc:vendetta', admin)
+    check(admin['host'] == 'vendetta.test.ts.net', admin)
     check(admin['url'] == f'wss://arch.test.ts.net:{admin_port}/v1', admin)
     check(admin['note'].endswith(f'Until then: https://arch.test.ts.net:{admin_port}/'), admin['note'])
     # A Service is defined before its host can be approved (tailscale.com/kb/1552).
-    check(admin['note'].startswith('muxscope.test.ts.net is waiting for approval. First define svc:muxscope at '
+    check(admin['note'].startswith('vendetta.test.ts.net is waiting for approval. First define svc:vendetta at '
                                    'https://login.tailscale.com/admin/services (Advertise, then Define a '
-                                   'Service: name muxscope, endpoint tcp:443). Then approve arch as its host '
+                                   'Service: name vendetta, endpoint tcp:443). Then approve arch as its host '
                                    'there, or, once for every name, add the policy snippet'),
           admin['note'])
-    check('"svc:muxscope": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
+    check('"svc:vendetta": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
           admin)
     others_kept()
-    check(serve()['Services']['svc:muxscope']['Web']['muxscope.test.ts.net:443']['Handlers']['/']
+    check(serve()['Services']['svc:vendetta']['Web']['vendetta.test.ts.net:443']['Handlers']['/']
           ['Proxy'] == f'http://127.0.0.1:{admin_port}', serve())
 
     # An instance: served by the plugin, at its port and its name.
@@ -106,13 +106,13 @@ def scenario(fixture, control, admin_port):
     logged = fixture.commands()
     check(not [c for c in logged if 'sudo' in c], f'sudo ran: {logged}')
     check(f'tailscale serve --bg --https={port} http://127.0.0.1:{port}' in logged, logged)
-    check(any(c.startswith('tailscale serve --service=svc:muxscope-ana --https=443') for c in logged),
+    check(any(c.startswith('tailscale serve --service=svc:vendetta-ana --https=443') for c in logged),
           logged)
     others_kept()
     port_url = f'wss://arch.test.ts.net:{port}/v1'
-    name_url = 'wss://muxscope-ana.test.ts.net/v1'
+    name_url = 'wss://vendetta-ana.test.ts.net/v1'
     check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
-    config = fixture.root_of('ana') / 'config/muxscope/config.toml'
+    config = fixture.root_of('ana') / 'config/vendetta/config.toml'
     check(f'public_url = "{port_url}"' in config.read_text(), config.read_text())
     their_config = config.read_text()
     their_state = fixture.root_of('ana') / 'state'
@@ -121,15 +121,15 @@ def scenario(fixture, control, admin_port):
                r['address']['state'] == 'waiting' and r)
     check(row['web'] == f'https://arch.test.ts.net:{port}/', row)
     note = row['address']['note']
-    check('muxscope-ana.test.ts.net is waiting for approval' in note and
+    check('vendetta-ana.test.ts.net is waiting for approval' in note and
           f'Until then: https://arch.test.ts.net:{port}/' in note, note)
     policy = row['address']['policy']
-    check('"svc:muxscope": ["tag:server"]' in policy and '"svc:muxscope-ana": ["tag:server"]' in policy
-          and '"dst": ["svc:muxscope", "svc:muxscope-ana"], "ip": ["tcp:443"]' in policy, policy)
+    check('"svc:vendetta": ["tag:server"]' in policy and '"svc:vendetta-ana": ["tag:server"]' in policy
+          and '"dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]' in policy, policy)
     listed = fixture.run('list').stdout
     check('waiting for approval' in listed and listed.count('"autoApprovers"') == 1
-          and listed.startswith('You: muxscope.test.ts.net is waiting'), listed)
-    check('Define a Service, with endpoint tcp:443: svc:muxscope, svc:muxscope-ana.' in listed, listed)
+          and listed.startswith('You: vendetta.test.ts.net is waiting'), listed)
+    check('Define a Service, with endpoint tcp:443: svc:vendetta, svc:vendetta-ana.' in listed, listed)
     # Wrapped between words: each address stays whole on one line, the admin's with its port.
     lines = listed.splitlines()
     check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{admin_port}/') for line in lines), listed)
@@ -139,7 +139,7 @@ def scenario(fixture, control, admin_port):
     check(app_row['address']['state'] == 'waiting' and app_row['address']['note'] == note, app_row)
 
     # Approved: the name answers, and becomes their address; the port stays served.
-    (base / 'approved').write_text('muxscope-ana.test.ts.net\n')
+    (base / 'approved').write_text('vendetta-ana.test.ts.net\n')
     sync()
     wait('ana switched', lambda: moved(their_state) == name_url)
     check(config.read_text() == their_config, 'their config was rewritten')
@@ -147,29 +147,29 @@ def scenario(fixture, control, admin_port):
     # Her worker gives her messaging the new address.
     ana = owned_worker.Control(dict(
         fixture.person_env('ana'),
-        XDG_RUNTIME_DIR=str(Path(fixture.env['XDG_RUNTIME_DIR']) / 'muxscope/people/ana')),
+        XDG_RUNTIME_DIR=str(Path(fixture.env['XDG_RUNTIME_DIR']) / 'vendetta/people/ana')),
         name='app')
     wait('her worker has it', lambda: ana.call('app_address')['url'] == name_url)
     row = fixture.listed()['ana']
-    check(row['address']['state'] == 'answering' and row['web'] == 'https://muxscope-ana.test.ts.net/',
+    check(row['address']['state'] == 'answering' and row['web'] == 'https://vendetta-ana.test.ts.net/',
           row)
     check(f'the port address https://arch.test.ts.net:{port}/ keeps working' in row['address']['note'], row)
     check(serve()['Web'][f'arch.test.ts.net:{port}']['Handlers']['/']['Proxy'] ==
           f'http://127.0.0.1:{port}', 'the port entry went')
 
     # The admin's name approved too: their own address in use follows.
-    (base / 'approved').write_text('muxscope-ana.test.ts.net\nmuxscope.test.ts.net\n')
+    (base / 'approved').write_text('vendetta-ana.test.ts.net\nvendetta.test.ts.net\n')
     sync()
     wait('the admin switched',
-         lambda: control.call('app_address')['url'] == 'wss://muxscope.test.ts.net/v1')
-    check(moved(Path(fixture.env['XDG_STATE_HOME'])) == 'wss://muxscope.test.ts.net/v1',
+         lambda: control.call('app_address')['url'] == 'wss://vendetta.test.ts.net/v1')
+    check(moved(Path(fixture.env['XDG_STATE_HOME'])) == 'wss://vendetta.test.ts.net/v1',
           'not kept in the admin state')
     check(fixture.config.read_text() == admin_config, 'the admin config was rewritten')
     check(control.call('app_address')['port'] == admin_port, control.call('app_address'))
     check(f'arch.test.ts.net:{admin_port}' in serve()['Web'], 'the admin port entry went')
 
     # The name stops answering: after three misses, back to the port.
-    (base / 'approved').write_text('muxscope.test.ts.net\n')
+    (base / 'approved').write_text('vendetta.test.ts.net\n')
     sync()
     time.sleep(1)
     check(moved(their_state) == name_url, f'one miss switched back: {moved(their_state)}')
@@ -205,29 +205,29 @@ def scenario(fixture, control, admin_port):
     logged = fixture.commands()
     check(not [c for c in logged if 'sudo' in c], f'sudo ran: {logged}')
     now = serve()
-    check('svc:muxscope-ana' not in now.get('Services', {}), now)
+    check('svc:vendetta-ana' not in now.get('Services', {}), now)
     check(f'arch.test.ts.net:{port}' not in now['Web'], now)
-    check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:muxscope' in now['Services'], now)
+    check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:vendetta' in now['Services'], now)
     check(f'arch.test.ts.net:{blocked}' in now['Web'], 'another entry went')
     others_kept()
     # Gone from the plugin's status and from the policy snippet, the admin's name kept.
     status = control.call('tailnet')
     check(not any(t['id'] == 'instance:ana' for t in status['targets']), status)
-    check('svc:muxscope-ana' not in (status.get('policy') or ''), status.get('policy'))
-    check('"svc:muxscope": ["tag:server"]' in (status.get('policy') or ''), status.get('policy'))
-    owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'muxscope/tailscale/owned.json').read_text())
-    check('svc:muxscope-ana' not in owned['services'] and port not in owned['ports'], owned)
+    check('svc:vendetta-ana' not in (status.get('policy') or ''), status.get('policy'))
+    check('"svc:vendetta": ["tag:server"]' in (status.get('policy') or ''), status.get('policy'))
+    owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'vendetta/tailscale/owned.json').read_text())
+    check('svc:vendetta-ana' not in owned['services'] and port not in owned['ports'], owned)
     print('tailscale: ok')
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/muxscope'))
+    parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/vendetta'))
     options = parser.parse_args()
     binary = Path(options.binary).resolve()
-    plugin = binary.parent / 'muxscope-tailscale'
+    plugin = binary.parent / 'vendetta-tailscale'
     check(plugin.exists(), f'build {plugin} first')
-    check((binary.parent / 'muxscope-messaging').exists(), 'build muxscope-messaging first')
+    check((binary.parent / 'vendetta-messaging').exists(), 'build vendetta-messaging first')
     with tempfile.TemporaryDirectory(prefix='mx-tailscale-', dir=HERE.parent / 'target') as base:
         base = Path(base)
         fixture = Fixture(base, binary)
@@ -246,8 +246,8 @@ def main():
                 f'public_url = "wss://arch.test.ts.net:{admin_port}/v1"\n\n'
                 '[plugins.tailscale]\n'
                 f'command = ["{plugin}"]\n'
-                'admin = "muxscope"\n'
-                'prefix = "muxscope-"\n'
+                'admin = "vendetta"\n'
+                'prefix = "vendetta-"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
                 f'curl = "{base}/bin/curl"\n\n'
                 '[people]\nmaster = false\n')

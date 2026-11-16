@@ -332,7 +332,7 @@ mod tests {
         let dir = crate::test_support::tempdir().unwrap();
         let socket = dir.path().join("owned.sock");
         let hosts = &crate::host::tests::hosts(socket.clone());
-        let created = muxscope_tmux::Tmux {
+        let created = vendetta_tmux::Tmux {
             socket: socket.clone(),
         }
         .command()
@@ -341,7 +341,7 @@ mod tests {
         .unwrap();
         assert!(created.success());
         // Older tmux makes the dot an underscore.
-        let name = muxscope_tmux::Tmux {
+        let name = vendetta_tmux::Tmux {
             socket: socket.clone(),
         }
         .call(&["list-sessions", "-F", "#{session_name}"])
@@ -364,7 +364,7 @@ mod tests {
             });
         dialog.name = "my".into();
         dialog.key(key(KeyCode::Enter), &Keys::default(), hosts);
-        let _ = muxscope_tmux::Tmux { socket }
+        let _ = vendetta_tmux::Tmux { socket }
             .command()
             .arg("kill-server")
             .status();

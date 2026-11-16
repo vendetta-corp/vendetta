@@ -74,7 +74,7 @@ pub fn member_spoken(names: &[String], also: bool) -> String {
     )
 }
 
-const LEAD: &str = "Muxscope team update: ";
+const LEAD: &str = "Vendetta team update: ";
 const CHAT: &str = ") [chat](";
 
 /// The update as Markdown for the apps; none when the text is not one.

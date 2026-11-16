@@ -89,7 +89,7 @@ describe("a manager's team model and effort", () => {
 
 describe("finding a project", () => {
   const projects = [
-    { name: "muxscope", cwd: "/home/me/projects/muxscope" },
+    { name: "vendetta", cwd: "/home/me/projects/vendetta" },
     { name: "peak-coach", cwd: "/home/me/projects/peak-coach" },
     { name: "homelab", cwd: "/home/me/infra/homelab" },
     { name: "coffee-roaster", cwd: "/home/me/projects/coffee-roaster" },
@@ -104,7 +104,7 @@ describe("finding a project", () => {
   });
 
   it("ranks name prefixes, then names containing it, then folders, each in the server's order, ignoring case", () => {
-    expect(names("co")).toEqual(["coffee-roaster", "Cobalt", "muxscope", "peak-coach"]);
+    expect(names("co")).toEqual(["coffee-roaster", "Cobalt", "peak-coach"]);
     expect(names("CO")).toEqual(names("co"));
     expect(names("infra")).toEqual(["homelab", "router-firmware"]);
     expect(names("~/infra")).toEqual(["homelab", "router-firmware"]);
@@ -130,7 +130,7 @@ describe("launchProjects", () => {
     expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["shop", "groceries", "garden"]);
     expect(launchProjects([], [container("groceries")])).toEqual([{ name: "groceries", cwd: "/home/nora/projects/groceries" }]);
   });
-  it("offers a project another person shares, named by its group, while their Muxscope is linked", () => {
+  it("offers a project another person shares, named by its group, while their Vendetta is linked", () => {
     const received = [
       { id: "s1", project: "qa-hello", group: "g7", by: "Test", person: "test", state: "linked" as const },
       { id: "s2", project: "trip", group: "g8", by: "Boris", person: "boris", state: "unreachable" as const },
@@ -172,9 +172,9 @@ describe("where an agent starts, as said", () => {
 describe("the new chat screen", () => {
   const p = (name: string, cwd = `/home/me/projects/${name}`, by?: string) => ({ name, cwd, ...(by ? { by } : {}) });
   it("starts where it was opened, else in conversations, else the first own project", () => {
-    const list = [p("shared", "/x", "Ana"), p("muxscope"), p("conversations")];
+    const list = [p("shared", "/x", "Ana"), p("vendetta"), p("conversations")];
     expect(defaultProject(list)?.name).toBe("conversations");
-    expect(defaultProject(list, "muxscope")?.name).toBe("muxscope");
+    expect(defaultProject(list, "vendetta")?.name).toBe("vendetta");
     expect(defaultProject([p("shared", "/x", "Ana"), p("dot")])?.name).toBe("dot");
     expect(defaultProject([p("talk", "/home/me/projects/conversations")])?.name).toBe("talk");
     expect(defaultProject([])).toBeUndefined();

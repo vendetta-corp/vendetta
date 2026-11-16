@@ -2,7 +2,7 @@
 
 ## Transcription
 
-The speech plugin (`muxscope-speech`) offers one speech-to-text service to the other
+The speech plugin (`vendetta-speech`) offers one speech-to-text service to the other
 plugins. Messaging uses it for Telegram, Discord, app, and web voice notes, and
 [dictation](#dictation) for everything you say into a shortcut. Pick a provider in
 `[plugins.speech.transcription]`; each provider's other keys are its own:
@@ -17,7 +17,7 @@ command = ["/home/YOU/.local/bin/transcribe"]  # such as a whisper.cpp wrapper
 
 | Provider | What it needs |
 |---|---|
-| `command` | `command`: literal argv of a local program that reads a 16-bit mono WAV recording on stdin and prints the transcript. `MUXSCOPE_TRANSCRIPTION_LANGUAGE` carries `language`. |
+| `command` | `command`: literal argv of a local program that reads a 16-bit mono WAV recording on stdin and prints the transcript. `VENDETTA_TRANSCRIPTION_LANGUAGE` carries `language`. |
 | `elevenlabs` | `token`: an ElevenLabs API key, such as `{ command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }`; optional `model` (default `scribe_v2`). |
 | `chatgpt` | `token`: a ChatGPT subscription access token (Codex's login, such as `{ command = ["omp", "token", "openai-codex"] }`), read for each recording. Uses Codex's dictation endpoint, never the paid API. |
 | `codex-lb` | `endpoint`, such as `http://127.0.0.1:2455/backend-api/transcribe`; optional `token` (the proxy key) and `prompt`. A remote endpoint must use HTTPS and needs a `token` and `allow_remote = true`. |
@@ -33,9 +33,9 @@ keeps audio or transcripts; dictation keeps a recording only until its text is d
 
 ### For people
 
-A person's Muxscope ([instance](instances.md)) whose own speech plugin lacks
+A person's Vendetta ([instance](instances.md)) whose own speech plugin lacks
 transcription or narration, or who runs none, uses yours, through your worker over its link to yours: your keys and tokens
-never leave your account. That is on unless you turn it off for them (`muxscope instance
+never leave your account. That is on unless you turn it off for them (`vendetta instance
 update NAME --services own`, or the switch on the apps' People screen); their own
 `[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
@@ -46,7 +46,7 @@ Your worker serves only people your registry gives voice: one transcription at a
 for each person, recordings up to 16 MiB, two readings open for each, closed after two
 idle minutes, pieces of at most 4,500 characters and 40,000 in a reading. It keeps
 and logs neither audio nor text, and retries nothing; if your worker cannot be reached,
-their voice notes are refused, as they would be without a service. Their Muxscope asks
+their voice notes are refused, as they would be without a service. Their Vendetta asks
 again every 10 seconds, so voice turns on for their apps once their link to you is up,
 whichever worker started first, and off when you stop giving it, with no restart.
 
@@ -108,7 +108,7 @@ the agent you used last. A terminal without an agent gets it pasted. Either way 
 is also on the clipboard. The `dictation` plugin records
 the microphone, transcribes through the speech plugin's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
-frontend copies and pastes. Muxscope ships a Hyprland frontend, and
+frontend copies and pastes. Vendetta ships a Hyprland frontend, and
 [a macOS app](../plugins/dictation-macos/README.md) that transcribes on the Mac and
 always pastes.
 
@@ -120,7 +120,7 @@ The agent is the one in the pane the focused terminal shows as recording starts,
 through whichever host runs there (tmux, Kitty, or tmux inside Kitty), or running in
 the terminal outside every host. With another app focused, such as a browser, it is
 the one in the pane of the terminal used most recently. When several agents could be
-it, or that pane has none, the transcript is pasted; `delivery = "paste"` always pastes. `muxscope-dictation toggle --master` sends to
+it, or that pane has none, the transcript is pasted; `delivery = "paste"` always pastes. `vendetta-dictation toggle --master` sends to
 Master instead, whatever has focus.
 
 ### Hyprland
@@ -137,7 +137,7 @@ offers `dictation:toggle`, `dictation:master`, while it records or transcribes
 # delivery = "paste"               # always paste; default "agent"
 
 [plugins.dictation.frontend]
-command = ["muxscope-dictation-hyprland"]
+command = ["vendetta-dictation-hyprland"]
 # paste_modifiers = "CTRL"                   # paste in most windows
 # terminal_paste_modifiers = "CTRL SHIFT"     # paste in a terminal
 # terminal_window_classes = ["kitty", "foot"] # replaces the built-in list of common terminals
@@ -152,12 +152,12 @@ command = ["muxscope-dictation-hyprland"]
 "dictation:retry" = "super+shift+r"     # only while a failed dictation is kept
 
 # [plugins.dictation.recording]
-# device = "pipewire:alsa_input.usb-Mic"   # from `muxscope-dictation devices`
+# device = "pipewire:alsa_input.usb-Mic"   # from `vendetta-dictation devices`
 # max_seconds = 1800                       # up to 7200
 ```
 
 A changed key applies within a second. To hold to talk instead, bind
-`muxscope-dictation start` to a key's press and `muxscope-dictation stop` to its release
+`vendetta-dictation start` to a key's press and `vendetta-dictation stop` to its release
 in Hyprland yourself.
 
 The HUD's dictation card, first in its column unless placed, shows the recording and where the
@@ -169,8 +169,8 @@ reads it after its current step. A failed session shows why, and the card leaves
 own. Each session's timings go to the worker's log: transcription after the stop, then
 the handover, split into reading the agent's state and the worker's `send_message`. A paste
 goes only into the window that had focus when recording began, and not when focus
-changed, for multiline text, or into a blocked class. `muxscope-dictation status`
-shows the plugin's state; `muxscope-dictation-hyprland doctor` checks that `hyprctl`
+changed, for multiline text, or into a blocked class. `vendetta-dictation status`
+shows the plugin's state; `vendetta-dictation-hyprland doctor` checks that `hyprctl`
 and `wl-copy` are there.
 
 ### Kept dictations
@@ -181,7 +181,7 @@ refuses it or is gone, the worker does not confirm the prompt, or the worker sto
 mid-recording, the card says **Kept to send again** and why. When transcription fails
 while you are still talking, recording goes on, and all of it is kept.
 
-`muxscope-dictation retry`, or the `dictation:retry` key, transcribes what was not
+`vendetta-dictation retry`, or the `dictation:retry` key, transcribes what was not
 transcribed yet and sends the newest kept dictation where it was meant to go: the same
 agent, found by its conversation, through the usual input checks; Master for `--master`;
 the clipboard for one that was to be pasted. An agent that cannot take it leaves the text
@@ -189,19 +189,19 @@ on the clipboard, and the recording stays. Nothing is sent again on its own. Whe
 worker did not confirm the last delivery, it may have arrived: `retry` says so, and sends
 only when you retry again within 10 seconds.
 
-`muxscope-dictation kept` lists them, newest first: name, time, length, where to, and
+`vendetta-dictation kept` lists them, newest first: name, time, length, where to, and
 why. `retry NAME` sends one, and `discard NAME` deletes it. They live in
-`$XDG_STATE_HOME/muxscope/dictation` (`~/.local/state/muxscope/dictation`), a private
+`$XDG_STATE_HOME/vendetta/dictation` (`~/.local/state/vendetta/dictation`), a private
 directory of the recording's WAV segments and the text of those already transcribed;
 the newest 20 stay, up to 1 GiB in all, for a week. The macOS app's sessions keep
 theirs there too, and `kept` lists them.
 
 ### Other desktops
 
-Muxscope ships dictation frontends for Hyprland and macOS only. A frontend for another
+Vendetta ships dictation frontends for Hyprland and macOS only. A frontend for another
 desktop is any program `[plugins.dictation.frontend] command` names. The plugin starts it
 for each session with the shortcut's environment; the table's other keys reach it as JSON
-in `MUXSCOPE_DICTATION_SETTINGS`, and `MUXSCOPE_DICTATION_PLUGIN` names the plugin's
+in `VENDETTA_DICTATION_SETTINGS`, and `VENDETTA_DICTATION_PLUGIN` names the plugin's
 executable, whose `cancel` subcommand a key can run. They talk one JSON object per line
 over the frontend's stdin and stdout, each line at most 256 KiB.
 

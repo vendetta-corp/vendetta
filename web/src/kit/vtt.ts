@@ -1,4 +1,4 @@
-// A video's subtitle tracks and the WebVTT subset Muxscope serves them as.
+// A video's subtitle tracks and the WebVTT subset Vendetta serves them as.
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -22,7 +22,7 @@ export function trackTitle(track: Wire.Subtitle): string {
 }
 
 /**
- * The normalized WebVTT Muxscope serves a track as: `WEBVTT`, a blank line,
+ * The normalized WebVTT Vendetta serves a track as: `WEBVTT`, a blank line,
  * then per cue its number, `hh:mm:ss.mmm --> hh:mm:ss.mmm`, and its text with
  * `&`, `<`, `>` escaped. Read leniently: ids, settings and other blocks are
  * skipped, and cues are numbered by their place. Not WebVTT is undefined.

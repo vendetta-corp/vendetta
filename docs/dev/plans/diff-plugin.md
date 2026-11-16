@@ -1,7 +1,7 @@
 # Diff plugin
 
 Agents publish their committed work as **changes**; the owner reads and comments on
-them in the apps, as they mark videos. `plugins/diff` (`muxscope-diff`) builds the
+them in the apps, as they mark videos. `plugins/diff` (`vendetta-diff`) builds the
 pages; core and the kit gain only generic pieces any plugin can use. Web first, iOS
 after on the same kit elements.
 
@@ -9,7 +9,7 @@ after on the same kit elements.
 
 - **A change** is a titled, owned view of one branch of one repo against a base:
   `{id, title, repo, branch, base, owner (conversation key), revisions, state}`. The
-  owning conversation opens and updates it through `muxscope diff`; nothing is
+  owning conversation opens and updates it through `vendetta diff`; nothing is
   inferred from agent activity alone.
 - **Commits come from the branch range**, `merge-base(base, branch)..branch`, read on
   every ref move. `--range A..B` freezes a change to explicit commits for work done
@@ -23,7 +23,7 @@ after on the same kit elements.
   runs `status`.
 - **The plugin reads repos through its own mirror.** Every repo it serves is fetched
   into one bare mirror per repo in its state (`<state>/plugins/diff/mirrors/HASH.git`),
-  the way `muxscope machine fetch` reads a clone: `git fetch file://REPO`, upload-pack
+  the way `vendetta machine fetch` reads a clone: `git fetch file://REPO`, upload-pack
   only, nothing run in the repo's own config or hooks. Each revision's tip is pinned
   as `refs/changes/ID/rN` in the mirror, so a change outlives its branch, a force
   push, and `git gc` in the repo. Diffs, merged state, and range-diffs all run in the
@@ -32,16 +32,16 @@ after on the same kit elements.
   host the same way (`<state>/machines/NAME/NAME`); a person's worker runs their own
   copy of the plugin over their own clones. Nothing runs git inside a container.
 - **Comments live in the transcript.** The owner's comments reach the agent as a
-  `Muxscope marks:` block in a chat message, the way video marks do, and are read
+  `Vendetta marks:` block in a chat message, the way video marks do, and are read
   back from the transcript to draw threads. The plugin stores only anchors and
   state (change, revision, path, side, line, mark number, message id, `open`,
-  `outdated`, `addressed`), never comment text, per the rule that Muxscope persists
+  `outdated`, `addressed`), never comment text, per the rule that Vendetta persists
   no messages.
 - **Kept forever.** Change records and mirrors are never pruned automatically.
   Deleting a conversation (auto-delete included) keeps its changes, listed under
   the agent's title as it was; the text of its comments goes with its transcript,
   their anchors stay. Agents close their own changes, managers their members';
-  only the owner's shell can `muxscope diff forget ID`, which removes one and its pins.
+  only the owner's shell can `vendetta diff forget ID`, which removes one and its pins.
 - **No highlighting** in the first version; each app may add its own later, by the
   file's extension.
 
@@ -55,10 +55,10 @@ changes with open comments; deletion and comment storage as above.
 
 ```json
 {"changes": {"c-7f3a": {
-  "title": "Login retry", "repo": {"path": "/home/u/projects/muxscope",
-  "machine": null, "remote": "https://git.example/u/muxscope.git"},
+  "title": "Login retry", "repo": {"path": "/home/u/projects/vendetta",
+  "machine": null, "remote": "https://git.example/u/vendetta.git"},
   "branch": "login-retry", "base": "main", "range": null,
-  "owner": "conv-…", "project": "muxscope", "created_ms": 0, "closed_ms": null,
+  "owner": "conv-…", "project": "vendetta", "created_ms": 0, "closed_ms": null,
   "state": "open",
   "revisions": [{"n": 1, "tip": "…", "merge_base": "…", "base_tip": "…",
     "commits": [{"sha": "…", "patch_id": "…", "subject": "…", "time_ms": 0}],
@@ -109,14 +109,14 @@ plus each live agent's repo for the enforcement check.
   action `pulls {repo, branch}` (the plugin calls it as any caller would). Checked when
   the branch first reaches the remote, then every 10 min while open. Forgejo and other
   hosts get commit links only.
-- `muxscope://page/diff/change:ID` opens a change in the apps; agents send it instead
+- `vendetta://page/diff/change:ID` opens a change in the apps; agents send it instead
   of a Forgejo link. The skill says so.
 
 ## Generic additions (core, kit, messaging)
 
 None of these name diffs.
 
-- **Plugin commands with a vouched caller.** `muxscope diff …` is a plugin command
+- **Plugin commands with a vouched caller.** `vendetta diff …` is a plugin command
   (plugin-commands brief). The command calls a new worker method
   `plugin_call {plugin, action, args}`, any caller, which reaches the plugin as
   provider calls do and adds `caller: {conversation_key, process_key, cwd, project,
@@ -129,7 +129,7 @@ None of these name diffs.
   the plugin publishes it or removes nothing, and the open fails after 10 s as
   `ui_page_unknown`. On-demand pages count separately (at most 32 per plugin); the
   plugin drops the least recently opened. The per-page bounds stay.
-- **Page links.** `muxscope://page/PLUGIN/PAGE` is a reference the apps open as
+- **Page links.** `vendetta://page/PLUGIN/PAGE` is a reference the apps open as
   `{page}`; a new `on` kind `{url: "https://…"}` opens an https link outside the app.
 - **Kit elements** (`crates/kit/src/ui.rs`, `web/src/kit/ui.ts`, web renderer, then iOS):
 
@@ -147,7 +147,7 @@ None of these name diffs.
   writes a note. Drafts stay on the device. Send goes as an ordinary `send` to the
   owning chat (the page's `chat` field, a topic) with marks
   `{number, page: {plugin, page, node, line?, end_line?}, note}`. Messaging checks the
-  node against the page it holds, and writes each into the `Muxscope marks:` block from
+  node against the page it holds, and writes each into the `Vendetta marks:` block from
   the node alone: its `item` text (the plugin sets it, e.g. `change c-7f3a r3 ·
   src/auth.rs at 3f2a1c9`), the line's side, number, and text. Messaging never parses
   a diff. The send shows in the chat as the owner's message with its marks, like a
@@ -185,7 +185,7 @@ and shown in place on its own.
 
 ## Command
 
-`muxscope diff` (the caller is the conversation; a manager may name a member's):
+`vendetta diff` (the caller is the conversation; a manager may name a member's):
 
 | Command | Does |
 |---|---|
@@ -201,13 +201,13 @@ and shown in place on its own.
 
 ## Enforcement
 
-- Skill (`integrations/skills/muxscope`): commit as you work; open a change for each
-  feature with `muxscope diff open`; keep it current; send its `muxscope://page/…`
+- Skill (`integrations/skills/vendetta`): commit as you work; open a change for each
+  feature with `vendetta diff open`; keep it current; send its `vendetta://page/…`
   link in your reply instead of a forge link; answer comment marks with new commits
-  on the same change and `muxscope diff addressed`.
-- Manager rule (agents.md team brief): managers check each member's `muxscope diff
+  on the same change and `vendetta diff addressed`.
+- Manager rule (agents.md team brief): managers check each member's `vendetta diff
   list --team` before reporting, and send the owner change links.
-- Muxscope checks: when a conversation's turn ends, its repo's current branch has
+- Vendetta checks: when a conversation's turn ends, its repo's current branch has
   commits beyond the base not in any open change of that conversation → a notice on
   its `agent:` page and the team page ("3 commits not in a change"), and, once per tip,
   a quiet prompt to the agent. Uncommitted work is never checked.
@@ -220,10 +220,10 @@ measures the plugin on this repo and a synthetic large one.
 
 Built (web first): the worker and kit generics, the plugin, page marks in messaging,
 the web renderer, PR links, the turn-end check, the skill and manager text, and
-`muxscope diff`. Left: machine agents' commands over their link; iOS.
+`vendetta diff`. Left: machine agents' commands over their link; iOS.
 
 **Worker and kit generics.** `plugin_call` with the caller, on-demand pages and
-`ui_wanted`, `{url}` and `muxscope://page/` links, kit `file_tree`, `diff_file`,
+`ui_wanted`, `{url}` and `vendetta://page/` links, kit `file_tree`, `diff_file`,
 `diff_hunk`, `thread` (types, `visible`, `apply`), `docs/protocol.md`,
 `docs/app-protocol.md`, `docs/dev/plugin-ui.md`. Depends on plugin commands landing.
 
@@ -243,7 +243,7 @@ index), threads, outdated mapping, `addressed`. Skill text for diff marks.
 
 ## Tests
 
-- Unit (`cargo test -p muxscope-diff`): range and revision bookkeeping across rebase,
+- Unit (`cargo test -p vendetta-diff`): range and revision bookkeeping across rebase,
   squash, amend, force push; every merged case including `partial`; lockfile and
   generated detection; budget splitting and the 16 KiB hunk split; line mapping for
   outdated comments; mark `item` parsing round trip.

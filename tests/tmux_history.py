@@ -22,13 +22,13 @@ import owned_worker
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/muxscope"
-TUI = BINARY.with_name('muxscope-tui')
-SERVER = f"codex-tui-muxscope-history-{os.getpid()}"
+BINARY = ROOT / "target/release/vendetta"
+TUI = BINARY.with_name('vendetta-tui')
+SERVER = f"codex-tui-vendetta-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}
 ENV.pop("TMUX", None)
 ENV.pop("OPENCODE_PERMISSION", None)
-ENV.pop("MUXSCOPE_NATIVE_FIXTURE", None)
+ENV.pop("VENDETTA_NATIVE_FIXTURE", None)
 # This scenario verifies gray archive rendering even under a colorless CI runner.
 ENV.pop("NO_COLOR", None)
 wire = bytearray()
@@ -81,7 +81,7 @@ fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 160, 0, 0))
 client = None
 client_name = None
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
+with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
     # Launch-time Claude workspace trust stays in the test's own config.
     ENV["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
     config = Path(temp) / "config.toml"
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         f"with open({str(launch_log)!r}, 'a') as log:\n"
         "    log.write(json.dumps(dict(provider=os.path.basename(sys.argv[0]), "
         "argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), "
-        "fixture_env=os.environ.get('MUXSCOPE_NATIVE_FIXTURE'), "
+        "fixture_env=os.environ.get('VENDETTA_NATIVE_FIXTURE'), "
         "pane=os.environ['TMUX_PANE'], server_key=server_key, target=target, opencode_permission=os.environ.get('OPENCODE_PERMISSION'))) + '\\n')\n"
         "while True:\n"
         "    if bridge is None:\n"
@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         client_name = wait_for(lambda: tmux("list-clients", "-F", "#{client_name}"), "no test client")
 
         # Do not alter HOME or provider session directories.
-        history_dir = Path(temp) / "state" / "muxscope" / "history"
+        history_dir = Path(temp) / "state" / "vendetta" / "history"
         history_dir.mkdir(parents=True)
         history_dir.parent.chmod(0o700)
         ENV["XDG_STATE_HOME"] = str(Path(temp) / "state")
@@ -208,7 +208,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             if compact:
                 wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
                 return
-            wait_for(lambda: "MUXSCOPE" in screen() and (height < 15 or re.search(r"Activity history\s+\d+/[1-9]\d*", screen())), "history did not load persisted activity")
+            wait_for(lambda: "VENDETTA" in screen() and (height < 15 or re.search(r"Activity history\s+\d+/[1-9]\d*", screen())), "history did not load persisted activity")
 
         def history_selected(position):
             wait_for(lambda: re.search(r"Activity history\s+" + str(position) + r"/", screen()), "wrong history selection")
@@ -306,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         open_history(width=40, height=24, compact=True)
         compact_screen = screen()
         assert "alpha" in compact_screen and "○ alpha:0" in compact_screen
-        for auxiliary in ("MUXSCOPE", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command", "question", "approval", "working", "paused"):
+        for auxiliary in ("VENDETTA", "Preview", "Projects / tabs / panes", "Activity history", "move", "exec_command", "question", "approval", "working", "paused"):
             assert auxiliary not in compact_screen, auxiliary
         key("g")
         key("Home")
@@ -327,13 +327,13 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         wait_for(lambda: "/permission" in screen() and "! alpha:0" in screen(), "compact search lost its query or activity")
         print("Phone-sized capture (40 × 24):\n" + screen())
         tmux("resize-window", "-t", chooser, "-x", "160", "-y", "44")
-        wait_for(lambda: "MUXSCOPE" in screen() and f"Preview · {second}" in screen(), "resize lost selected history target or preview")
+        wait_for(lambda: "VENDETTA" in screen() and f"Preview · {second}" in screen(), "resize lost selected history target or preview")
         tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
-        wait_for(lambda: "History" in screen() and "MUXSCOPE" not in screen(), "compact layout did not return")
+        wait_for(lambda: "History" in screen() and "VENDETTA" not in screen(), "compact layout did not return")
         key("Enter")
         wait_for(lambda: current().endswith(second), "compact history opened the wrong pane")
         open_history('[tui.compact]\nmode = "always"\n', compact=True)
-        assert "MUXSCOPE" not in screen() and "Preview" not in screen()
+        assert "VENDETTA" not in screen() and "Preview" not in screen()
         key("q")
         print("PASS compact startup, history hints, search, scrollable help, resizing, forced mode, and exact pane jump")
 
@@ -412,8 +412,8 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             assert launch["server_key"].rsplit(",", 3)[0] == socket, launch
             assert str(launch["pid"]) in tmux("list-panes", "-a", "-F", "#{pane_pid}").splitlines()
             assert physical(launch, "display-message", "-p", "-t", pane, "#{window_index}") == "0"
-            owner = physical(launch, "show-options", "-wqv", "-t", pane, "@muxscope_agents")
-            metadata = json.loads(physical(launch, "show-options", "-pqv", "-t", pane, "@muxscope_launch"))
+            owner = physical(launch, "show-options", "-wqv", "-t", pane, "@vendetta_agents")
+            metadata = json.loads(physical(launch, "show-options", "-pqv", "-t", pane, "@vendetta_launch"))
             assert owner.startswith("v1-") and metadata["owner"] == owner, metadata
             assert metadata["project"] == project, metadata
             assert metadata["pid"] == int(location[3]), metadata
@@ -426,7 +426,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
             key("Enter")
 
         def lifecycle_key(kind, *values):
-            return "muxscope:" + kind + ":v1" + "".join(f"/{len(value.encode())}:{value}" for value in values)
+            return "vendetta:" + kind + ":v1" + "".join(f"/{len(value.encode())}:{value}" for value in values)
 
         notifications = history_dir.parent / "notifications"
         notifications.mkdir(mode=0o700, exist_ok=True)
@@ -620,7 +620,7 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
                         "-F", "#{window_id}").splitlines())
             os.kill(launch["pid"], 0)
             physical(launch, "select-pane", "-t", launch["target"], "-T", title)
-            # Before its provider reports, the process Muxscope resumed is
+            # Before its provider reports, the process Vendetta resumed is
             # already that conversation: one live row, no exited one beside it.
             open_history('tui.focus = "history"\n')
             search_history(title)
@@ -649,12 +649,12 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         physical(prior_omp, "kill-pane", "-t", prior_omp["target"])
         native_args = ["--fixture-option", "two words", "$HOME; #{pane_id} | & *",
                        "$(printf must-not-expand)", '"quoted"', ""]
-        native_env = {"MUXSCOPE_NATIVE_FIXTURE": "restore value; $HOME #{pane_id}"}
+        native_env = {"VENDETTA_NATIVE_FIXTURE": "restore value; $HOME #{pane_id}"}
         inherited_env = "inherited restore value"
-        tmux("set-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE", inherited_env)
+        tmux("set-environment", "-g", "VENDETTA_NATIVE_FIXTURE", inherited_env)
         open_history('tui.focus = "history"\n[harnesses.omp]\nargs = '
-                     + json.dumps(native_args) + '\nenv = {MUXSCOPE_NATIVE_FIXTURE = '
-                     + json.dumps(native_env["MUXSCOPE_NATIVE_FIXTURE"]) + '}\n')
+                     + json.dumps(native_args) + '\nenv = {VENDETTA_NATIVE_FIXTURE = '
+                     + json.dumps(native_env["VENDETTA_NATIVE_FIXTURE"]) + '}\n')
         search_history("RestoreCase1Task")
         wait_for(lambda: "(exited)" in screen(), "restored process did not return to exited history")
         key("Enter")
@@ -663,9 +663,9 @@ with tempfile.TemporaryDirectory(prefix="muxscope-smoke-") as temp:
         assert relaunched["provider"] == "omp"
         assert_native_launch(relaunched, "omp", ["--resume", str(transcript)])
         assert relaunched["fixture_env"] == inherited_env, "later explicit overrides replaced the saved launch"
-        assert tmux("show-environment", "-g", "MUXSCOPE_NATIVE_FIXTURE") == (
-            "MUXSCOPE_NATIVE_FIXTURE=" + inherited_env), "restore changed tmux environment"
-        tmux("set-environment", "-gu", "MUXSCOPE_NATIVE_FIXTURE")
+        assert tmux("show-environment", "-g", "VENDETTA_NATIVE_FIXTURE") == (
+            "VENDETTA_NATIVE_FIXTURE=" + inherited_env), "restore changed tmux environment"
+        tmux("set-environment", "-gu", "VENDETTA_NATIVE_FIXTURE")
         assert relaunched["cwd"] == str(workdir), relaunched
         wait_for(lambda: opened(relaunched, "restore-origin-1"), "second restore did not navigate")
         assert_managed(relaunched, "restore-origin-1")

@@ -8,7 +8,7 @@ pub mod desktop;
 pub mod hyprland;
 pub mod icons;
 pub mod plugin;
-pub use muxscope_protocol::process;
+pub use vendetta_protocol::process;
 pub mod rank;
 pub mod runtime;
 pub mod safe_file;

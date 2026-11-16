@@ -1,6 +1,6 @@
 /// A reference the core could have issued for a final named `name`.
-fn final_reference(directory: &Path, name: &str) -> muxscope_protocol::FinalReference {
-    muxscope_protocol::FinalReference {
+fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::FinalReference {
+    vendetta_protocol::FinalReference {
         provider: "omp".into(),
         session_id: "session-a".into(),
         conversation: "conversation-a".into(),

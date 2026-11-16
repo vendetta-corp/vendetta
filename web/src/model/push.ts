@@ -6,7 +6,7 @@ export function unsupported(): string | undefined {
   if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window) return undefined;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
   const standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
-  if (ios && !standalone) return "On an iPhone, add Muxscope to the Home Screen first, then turn this on there.";
+  if (ios && !standalone) return "On an iPhone, add Vendetta to the Home Screen first, then turn this on there.";
   return "This browser has no push notifications.";
 }
 
@@ -57,7 +57,7 @@ export async function unsubscribe(): Promise<void> {
 export function onOpen(open: (topic: string | undefined) => void) {
   navigator.serviceWorker?.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as { type?: string; topic?: string | null } | undefined;
-    if (data?.type === "muxscope-open") open(data.topic ?? undefined);
+    if (data?.type === "vendetta-open") open(data.topic ?? undefined);
   });
 }
 

@@ -4,7 +4,7 @@
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model. The main loop runs a shell command that asks for
 permission; then it starts a background subagent whose shell command asks after
-the main turn has ended. While each dialog is open Muxscope lists the agent as
+the main turn has ended. While each dialog is open Vendetta lists the agent as
 needing approval and refuses input; the test declines each dialog with Escape,
 as the owner would in the terminal, and the session reads idle again. Nothing is
 ever approved.
@@ -22,7 +22,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 ROOT_PROMPT = 'SYNTHETIC ROOT PERMISSION PROMPT'
 SUB_PROMPT = 'SYNTHETIC SUBAGENT PERMISSION PROMPT'
@@ -66,7 +66,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-permission-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-permission-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -86,7 +86,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(root / 'state'), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -128,7 +128,7 @@ def main():
             tmux('send-keys', '-t', 'permission', 'Escape')
             wait(lambda: DIALOG not in screen(), lambda: f'The dialog {reason} stayed open:\n{screen()}')
 
-        agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+        agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = call('send_message', {'id': agent['id'], 'text': ROOT_PROMPT})
         assert receipt.get('submitted') is True, receipt
         asks('in the main loop')

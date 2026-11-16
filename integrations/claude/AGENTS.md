@@ -24,12 +24,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   calls in flight of subagents Claude lists as working join its tool calls, as
   a shown line only. Claude's own forks never count.
   After Escape in its terminal Claude drops the Mod's prompts until someone
-  types there; Muxscope refuses with that reason and never works around it.
+  types there; Vendetta refuses with that reason and never works around it.
   A live session's cost and its account's limits come from its Mod's reading
   of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload;
-  until then a band above Claude's prompt shows them, marked sent from Muxscope.
+  until then a band above Claude's prompt shows them, marked sent from Vendetta.
   The Mod reports each accepted prompt read once it joins or enters Claude's input, and
   dropped when Claude refuses it (after Escape), by its command id; never sent again.
   A helper restart or a stale Mod is never activity: an unknown record keeps the
@@ -66,9 +66,9 @@ has real Claude Code with the installed Mod continue a turn its synthetic model 
 and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
 subagent reads idle and takes the next prompt once it ends.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
-session started by hand is renamed before its first Muxscope prompt's turn ends.
+session started by hand is renamed before its first Vendetta prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
-session takes Muxscope input again, untouched, after its Mod is rewritten mid-turn.
+session takes Vendetta input again, untouched, after its Mod is rewritten mid-turn.
 They also run `python3 tests/claude_idle_reload.py`, which checks an idle session reads idle
 again, untouched, after its Mod is rewritten (also while its terminal shows the transcript),
 its binary is replaced, its helper exits with requests unanswered, and its worker restarts.
@@ -81,7 +81,7 @@ Bridge helper or native record changes also run `python3 tests/claude_activity_t
 checks an idle session keeps its activity time across a reinstall and worker restart and a killed
 helper, and that replaced helpers' records are removed.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
-which checks Claude lists the `muxscope` skill and its system prompt points at it once.
+which checks Claude lists the `vendetta` skill and its system prompt points at it once.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
 second, and is read once.
@@ -89,7 +89,7 @@ Claude Mod approval changes also run `python3 tests/claude_approval.py`, which h
 supervised stand-in for the app decline and approve a real Claude permission dialog.
 Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
 which checks an open permission dialog, the session's or a background subagent's,
-reads as an approval that refuses Muxscope input, and idle once declined in the terminal,
+reads as an approval that refuses Vendetta input, and idle once declined in the terminal,
 and `python3 tests/claude_background.py`, which checks a turn that ends while its background
 subagent works reads idle at once, with no working line, runs a prompt sent meanwhile, and
 reads idle again after the subagent's report wakes it into a new turn.

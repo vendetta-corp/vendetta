@@ -1,23 +1,23 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use muxscope_messaging::{Options, Runtime, app_pairing, config, router::recovery, service};
-use muxscope_protocol::{Client, SOCKET_ENV, services::Endpoint};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
+use vendetta_messaging::{Options, Runtime, app_pairing, config, router::recovery, service};
+use vendetta_protocol::{Client, SOCKET_ENV, services::Endpoint};
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-messaging",
-    bin_name = "muxscope messaging",
+    name = "vendetta-messaging",
+    bin_name = "vendetta messaging",
     version,
-    about = "Telegram, Discord, and native app messaging for Muxscope; started by the notification worker"
+    about = "Telegram, Discord, and native app messaging for Vendetta; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -83,7 +83,7 @@ extern "C" fn on_terminate(_: i32) {
 }
 
 fn main() {
-    muxscope_protocol::few_arenas();
+    vendetta_protocol::few_arenas();
     if let Err(error) = run() {
         eprintln!("Error: {error:#}");
         std::process::exit(1);
@@ -100,8 +100,8 @@ fn run() -> Result<()> {
 }
 
 fn recover(command: RecoveryCommand) -> Result<()> {
-    let directory = muxscope_protocol::notifications_directory();
-    muxscope_protocol::private_state_directory(&directory)?;
+    let directory = vendetta_protocol::notifications_directory();
+    vendetta_protocol::private_state_directory(&directory)?;
     match command {
         RecoveryCommand::List => {
             println!(
@@ -116,8 +116,8 @@ fn recover(command: RecoveryCommand) -> Result<()> {
             without_replay,
         } => {
             ensure!(without_replay, "Retirement requires --without-replay");
-            let _launch = muxscope_protocol::launch_lock(&directory)?;
-            let _worker = muxscope_protocol::lock_state_file(&directory, "worker.lock")?.context(
+            let _launch = vendetta_protocol::launch_lock(&directory)?;
+            let _worker = vendetta_protocol::lock_state_file(&directory, "worker.lock")?.context(
                 "Notification worker is active; stop it before retiring a messaging operation",
             )?;
             let inspection = recovery::retire(&directory, &checkpoint, &revision, &operation)?;
@@ -128,8 +128,8 @@ fn recover(command: RecoveryCommand) -> Result<()> {
 }
 
 fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
-    let directory = muxscope_protocol::notifications_directory();
-    muxscope_protocol::private_state_directory(&directory)?;
+    let directory = vendetta_protocol::notifications_directory();
+    vendetta_protocol::private_state_directory(&directory)?;
     match command {
         AppCommand::Pair { json } => {
             let loaded = config::load(config)?;
@@ -137,7 +137,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 .settings
                 .app
                 .context("Configure [plugins.messaging.app] before pairing a device")?;
-            if let Some(url) = muxscope_protocol::socket_path()
+            if let Some(url) = vendetta_protocol::socket_path()
                 .ok()
                 .and_then(|control| service::address_in_use(&control))
             {
@@ -145,7 +145,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
             }
             let code = app_pairing::begin(&directory)?;
             let link = format!(
-                "muxscope://pair?url={}&code={code}",
+                "vendetta://pair?url={}&code={code}",
                 percent_encode(&app.public_url)
             );
             if json {
@@ -153,7 +153,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                     .duration_since(std::time::UNIX_EPOCH)?
                     .as_millis() as u64
                     + app_pairing::ttl_minutes() * 60_000;
-                let web_url = muxscope_protocol::web_base(&app.public_url)
+                let web_url = vendetta_protocol::web_base(&app.public_url)
                     .unwrap_or_else(|| app.public_url.clone());
                 println!(
                     "{}",
@@ -174,7 +174,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
             println!("Server: {}", app.public_url);
             println!("Pairing code: {}", grouped.join("-"));
             println!(
-                "Scan this in the Muxscope app within {} minutes. The code works once.",
+                "Scan this in the Vendetta app within {} minutes. The code works once.",
                 app_pairing::ttl_minutes()
             );
         }
@@ -235,7 +235,7 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
         .with_context(|| {
             format!("{SOCKET_ENV} is not set; this plugin is started by the worker")
         })?;
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     // SAFETY: the handler only stores to an atomic flag.
     unsafe {
         unsafe extern "C" {
@@ -251,8 +251,8 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
         })?;
     let health = Client::connect(&control, "messaging")?;
     health.call("report_health", serde_json::json!({"state":"starting"}))?;
-    let directory = muxscope_protocol::notifications_directory();
-    muxscope_protocol::private_state_directory(&directory)?;
+    let directory = vendetta_protocol::notifications_directory();
+    vendetta_protocol::private_state_directory(&directory)?;
     let endpoint = loaded.settings.app.as_ref().map(|app| Endpoint {
         listen: app.listen.to_string(),
         public_url: app.public_url.clone(),

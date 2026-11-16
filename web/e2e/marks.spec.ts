@@ -10,7 +10,7 @@ const SHOTS = process.env.MARKS_SHOTS;
 async function open(page: Page, route = "#/") {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online").first()).toBeAttached();
@@ -239,8 +239,8 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
           request.onerror = () => resolve(undefined);
         });
       // The chat engine's saved form: each chat's messages as JSON.
-      const state = (await read("muxscope-state", "kv", "chat")) as { chats?: Record<string, string> } | undefined;
-      const sends = await read("muxscope-marks", "kv", "sends");
+      const state = (await read("vendetta-state", "kv", "chat")) as { chats?: Record<string, string> } | undefined;
+      const sends = await read("vendetta-marks", "kv", "sends");
       const chats = Object.values(state?.chats ?? {}).map((chat) => JSON.parse(chat) as { marks?: unknown[]; delivery?: string }[]);
       return !!sends && chats.some((list) => list.some((m) => m.marks?.length && m.delivery === "failed"));
     });
@@ -279,7 +279,7 @@ test("zooms with the wheel and pinches, and a selected box moves and resizes", a
   await expect(stage).toHaveAttribute("data-zoom", "1.00");
   await editor.getByTestId("marks-close").click();
   const draft = await page.evaluate(async () => {
-    const request = indexedDB.open("muxscope-marks");
+    const request = indexedDB.open("vendetta-marks");
     const db: IDBDatabase = await new Promise((resolve) => (request.onsuccess = () => resolve(request.result)));
     const get = db.transaction("kv").objectStore("kv").get("drafts");
     return new Promise<Record<string, { marks: { region: { rect: { x: number; y: number; w: number; h: number } } }[] }>>((resolve) => (get.onsuccess = () => resolve(get.result)));
@@ -439,7 +439,7 @@ test("a mark's note is spoken: held on the mic, sent as its voice, and shown wit
   await fetch(`${MOCK}/features?transcription=true`);
   const { chat } = await (async () => {
     await page.goto("/");
-    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.goto("/#/topic/t4");
     await page.reload();
     await expect(page.locator(".link-dot.link-online")).toBeVisible();
@@ -480,7 +480,7 @@ test("without transcription the mic is dimmed and says why", async ({ page }) =>
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=false`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
@@ -489,7 +489,7 @@ test("without transcription the mic is dimmed and says why", async ({ page }) =>
   const editor = await openEditor(page, chat);
   await drag(page, [0.3, 0.3], [0.6, 0.6]);
   await editor.getByRole("button", { name: "Voice notes unavailable" }).click();
-  await expect(page.locator(".toast")).toHaveText("Voice notes need transcription in Muxscope. Type the note instead.");
+  await expect(page.locator(".toast")).toHaveText("Voice notes need transcription in Vendetta. Type the note instead.");
 });
 
 test("a marked reply reads its video once for all its frames, and offers Retry when that fails", async ({ page }) => {
@@ -514,7 +514,7 @@ test("a marked reply reads its video once for all its frames, and offers Retry w
   // Both frames from one read of the video, on the URL the editor already held.
   expect(frames.filter((f) => f.type === "media").length - before).toBeLessThanOrEqual(1);
 
-  // In a fresh page, nothing kept: Muxscope refuses the URL, and the frames say Retry, never gone.
+  // In a fresh page, nothing kept: Vendetta refuses the URL, and the frames say Retry, never gone.
   await fetch(`${MOCK}/fail?request=media.undefined&message=Busy`);
   await page.reload();
   const again = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Marks" }).last();
@@ -532,7 +532,7 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
@@ -595,7 +595,7 @@ test("a dropped marked prompt is resent whole, inline and from its menu: marks, 
   await fetch(`${MOCK}/reset`);
   await fetch(`${MOCK}/features?transcription=true`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();

@@ -77,7 +77,7 @@ describe("project files", () => {
     expect(reasonText("start_uncertain: the pane never showed")).toBe("start_uncertain: the pane never showed");
     expect(reasonText("start_uncertain")).toBe("start uncertain");
     expect(reasonText(undefined)).toBeUndefined();
-    expect(changedRefusal("changed: /home/demo/api's muxscope.toml changed since it was shown; look at it again")).toBe(true);
+    expect(changedRefusal("changed: /home/demo/api's vendetta.toml changed since it was shown; look at it again")).toBe(true);
     expect(changedRefusal("That folder is not trusted")).toBe(false);
   });
 

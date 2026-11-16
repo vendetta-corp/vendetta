@@ -14,8 +14,8 @@ import owned_worker
 from fixtures import waiting  # noqa: E402
 
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
 
 # Detach twice so no tmux server is an ancestor, then hold a pty for the agent.
 LAUNCHER = r'''
@@ -52,7 +52,7 @@ while True:
 
 
 def cli(env, *arguments):
-    """`muxscope ARGUMENTS`, as an agent's shell runs it."""
+    """`vendetta ARGUMENTS`, as an agent's shell runs it."""
     return subprocess.run([str(BINARY), *arguments], env=env, capture_output=True, text=True, timeout=30)
 
 
@@ -65,10 +65,10 @@ def main():
     env = {**os.environ}
     for key in ('TMUX', 'TMUX_PANE'):
         env.pop(key, None)
-    with tempfile.TemporaryDirectory(prefix='muxscope-hostless-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-hostless-') as temporary:
         temp = Path(temporary)
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         hooks.mkdir(parents=True, mode=0o700)
         env['XDG_STATE_HOME'] = str(state)
         # Owned fakes stand in for the terminal and the provider; nothing real starts.
@@ -129,7 +129,7 @@ def main():
             entries = rpc.call('list_history')['entries']
             assert any(entry['conversation_key'] == key and entry['title'] == 'Plain agent'
                        for entry in entries), entries
-            rpc.call('rename_agent', {'conversation_key': 'muxscope:conversation:v1/5:codex/7:missing',
+            rpc.call('rename_agent', {'conversation_key': 'vendetta:conversation:v1/5:codex/7:missing',
                                       'name': 'Nobody'}, error=True)
             rpc.call('rename_agent', {'conversation_key': key, 'name': ''})
             wait_for(lambda: named(agent['title']), 'an empty name did not restore the title')
@@ -217,7 +217,7 @@ def main():
                 assert cli(env, 'alert', '--cancel', str(id)).returncode == 0
             assert cli(env, 'alert', '--cancel', str(timer_id)).returncode != 0
             assert cli(env, 'timer', '2d').returncode != 0
-            print('PASS muxscope alert and timer set alerts through the worker for the root chat, and cancel them')
+            print('PASS vendetta alert and timer set alerts through the worker for the root chat, and cancel them')
 
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)
@@ -239,7 +239,7 @@ def main():
             assert not Path(f'/proc/{pid}').exists() or \
                 Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z'
             pid = None
-            print('PASS muxscope agent close stops the exact process without a host')
+            print('PASS vendetta agent close stops the exact process without a host')
         finally:
             stack.close()
             if rpc is not None:
@@ -249,7 +249,7 @@ def main():
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            assert not Path(socket).exists(), 'Muxscope started a tmux server'
+            assert not Path(socket).exists(), 'Vendetta started a tmux server'
 
 
 if __name__ == '__main__':

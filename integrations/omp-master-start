@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the master once, only on the tmux socket Muxscope's config names."""
+"""Start the master once, only on the tmux socket Vendetta's config names."""
 import fcntl
 import os
 from pathlib import Path
@@ -13,21 +13,21 @@ def main():
         raise ValueError('Expected the originating tmux socket')
     socket = sys.argv[1]
     home = Path.home()
-    config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'muxscope'
+    config_dir = Path(os.environ.get('XDG_CONFIG_HOME', str(home / '.config'))) / 'vendetta'
     config = tomllib.loads((config_dir / 'config.toml').read_text())
-    # Without one, tmux's own default server, as Muxscope assumes.
+    # Without one, tmux's own default server, as Vendetta assumes.
     tmpdir = os.environ.get('TMUX_TMPDIR', '')
     default = Path(tmpdir if tmpdir.startswith('/') else '/tmp') / f'tmux-{os.getuid()}/default'
     configured_socket = config.get('plugins', {}).get('host-tmux', {}).get('socket', str(default))
     if Path(socket).resolve() != Path(configured_socket).resolve():
         return 0
-    profile = home / '.omp/profiles/muxscope-master/agent'
+    profile = home / '.omp/profiles/vendetta-master/agent'
     with (profile / 'master-start.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
-        command = [str(home / '.local/bin/muxscope'), '--socket', socket, 'master-start']
+        command = [str(home / '.local/bin/vendetta'), '--socket', socket, 'master-start']
         return subprocess.run(command, stdout=subprocess.DEVNULL).returncode
 
 

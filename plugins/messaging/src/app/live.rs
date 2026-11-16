@@ -4,7 +4,7 @@
 
 use super::{App, State, wire};
 use crate::Destination;
-use muxscope_kit::live::{Content, ProjectRow, Summary, Tone};
+use vendetta_kit::live::{Content, ProjectRow, Summary, Tone};
 
 /// An agent's or plugin's activity as the app shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,7 +37,7 @@ pub(crate) struct Lanes {
     pub needs: Vec<LaneAgent>,
     pub working: Vec<LaneAgent>,
     pub projects: Vec<crate::router::ProjectCount>,
-    pub usage: Vec<muxscope_kit::live::Usage>,
+    pub usage: Vec<vendetta_kit::live::Usage>,
 }
 
 fn approval_text(approval: &wire::Approval) -> String {
@@ -111,9 +111,9 @@ impl State {
         let projects: Vec<ProjectRow> = lanes
             .projects
             .iter()
-            .take(muxscope_kit::live::MAX_PROJECTS)
+            .take(vendetta_kit::live::MAX_PROJECTS)
             .map(|row| ProjectRow {
-                name: line(&row.name, muxscope_kit::live::MAX_PROJECT_NAME),
+                name: line(&row.name, vendetta_kit::live::MAX_PROJECT_NAME),
                 color: row.color,
                 needs: row.needs,
                 working: row.working,
@@ -126,7 +126,7 @@ impl State {
             let asked = first.topic.as_deref().and_then(|topic| self.asks(topic));
             match asked {
                 Some(text) if preview && !text.trim().is_empty() => {
-                    line(&text, muxscope_kit::live::MAX_SUBTITLE)
+                    line(&text, vendetta_kit::live::MAX_SUBTITLE)
                 }
                 _ if first.approval => "Approval waiting".into(),
                 _ => "Question waiting".into(),
@@ -145,7 +145,7 @@ impl State {
             .first()
             .map_or_else(|| "All quiet".to_owned(), |row| row.name.clone());
         let content = Content {
-            title: line(&title, muxscope_kit::live::MAX_TITLE),
+            title: line(&title, vendetta_kit::live::MAX_TITLE),
             subtitle,
             icon: Some(icon.into()),
             tone: Some(tone),
@@ -276,8 +276,8 @@ mod tests {
             None,
             "nothing before the overview is read"
         );
-        let group = app.create_group("muxscope").unwrap();
-        let asks = app.create("? muxscope / migration", Some(&group)).unwrap();
+        let group = app.create_group("vendetta").unwrap();
+        let asks = app.create("? vendetta / migration", Some(&group)).unwrap();
         // A chat's name says nothing to the status: the overview does.
         let stale = app
             .create("▶ dot / Setting Up World of Warcraft", Some(&group))
@@ -303,7 +303,7 @@ mod tests {
             working,
         };
         let busy: Vec<_> = vec![
-            row("muxscope", Some(6), 1, 0),
+            row("vendetta", Some(6), 1, 0),
             row("team", Some(2), 0, 2),
             row("dot", Some(0), 0, 1),
             row("fit", None, 0, 1),
@@ -328,7 +328,7 @@ mod tests {
             })
         );
         let names: Vec<_> = content.projects.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["muxscope", "team", "dot", "fit"]);
+        assert_eq!(names, ["vendetta", "team", "dot", "fit"]);
         assert_eq!(
             (content.projects[0].color, content.projects[0].needs),
             (Some(6), 1)
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(content.more, Some(2));
         assert_eq!(content.subtitle.as_deref(), Some("Run the migration now?"));
         assert_eq!(content.topic.as_deref(), Some(topic.as_str()));
-        muxscope_kit::live::validate(&content, 0).unwrap();
+        vendetta_kit::live::validate(&content, 0).unwrap();
         assert!(serde_json::to_vec(&content).unwrap().len() < 1024);
         let private = hub.lock().live_status(false).unwrap().content;
         assert_eq!(private.subtitle.as_deref(), Some("Question waiting"));
@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn agents_own_activities_carry_their_chat() {
         let (_directory, hub, mut app) = app();
-        let group = app.create_group("muxscope").unwrap();
+        let group = app.create_group("vendetta").unwrap();
         let coach = app.create("✓ fit / coach", Some(&group)).unwrap();
         let listed = crate::router::LiveListed {
             id: "agent:coach".into(),

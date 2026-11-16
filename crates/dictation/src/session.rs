@@ -15,7 +15,6 @@ use crate::{
     recorder::Recorder,
 };
 use anyhow::{Result, anyhow, bail};
-use muxscope_transcription::{Audio, Transcriber};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
@@ -26,6 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_transcription::{Audio, Transcriber};
 
 /// How often a listening frontend hears the time and level.
 const TICK: Duration = Duration::from_millis(33);
@@ -66,7 +66,7 @@ pub trait Recipient {
     /// instead, and an error means the wanted agent cannot have it.
     fn pick(&mut self) -> Result<Option<String>, String>;
     /// An error the worker may have acted on is
-    /// [`muxscope_protocol::Uncertain`].
+    /// [`vendetta_protocol::Uncertain`].
     fn submit(&mut self, text: &str) -> Result<Taken>;
     /// Where the text is meant to go, kept with a recording that fails.
     fn destination(&mut self) -> Destination;
@@ -504,7 +504,7 @@ impl Run<'_> {
         let sent = match agent {
             Ok(agent) => match self.recipient.submit(&text) {
                 Ok(taken) => Ok((agent, taken)),
-                Err(error) if muxscope_protocol::uncertain(&error) => Err((
+                Err(error) if vendetta_protocol::uncertain(&error) => Err((
                     format!(
                         "The worker did not confirm that {agent} got the transcript, \
                          so it may have arrived"

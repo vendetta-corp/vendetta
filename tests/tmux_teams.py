@@ -28,10 +28,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
-for name in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'MUXSCOPE_NATIVE_FIXTURE', 'NO_COLOR'):
+for name in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE', 'NO_COLOR'):
     ENV.pop(name, None)
 
 # A process named like Codex that keeps what it is sent in its own log.
@@ -82,11 +82,11 @@ def main():
     client = None
     client_name = None
     stack = contextlib.ExitStack()
-    with tempfile.TemporaryDirectory(prefix='muxscope-teams-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-teams-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         ENV['XDG_STATE_HOME'] = str(state)
@@ -500,7 +500,7 @@ def main():
                 assert (temp / f'{name}.log').read_bytes() == b'', f'{name} was sent input'
             # Made a sub-manager, Worker one got its brief and nothing else.
             brief = (temp / 'one.log').read_text(errors='replace')
-            assert brief.count('You are a Muxscope manager') == 1, brief
+            assert brief.count('You are a Vendetta manager') == 1, brief
             assert "member of Lead task's team" in brief and 'not muted' in brief, brief
         finally:
             stack.close()

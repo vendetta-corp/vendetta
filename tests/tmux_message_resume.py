@@ -69,7 +69,7 @@ def main():
             return openai_model.text(reply, reasoning='Owned final reasoning 11.')
         return openai_model.text(reply)
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-message-resume-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-message-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'master-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
@@ -77,7 +77,7 @@ def main():
         server = openai_model.serve(reply)
         (root / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
-        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'muxscope-smoke': {
+        (root / 'agent/models.yml').write_text(json.dumps({'providers': {'vendetta-smoke': {
             'baseUrl': server.base_url, 'apiKey': 'owned-synthetic-key',
             'api': 'openai-completions', 'models': [{
                 'id': 'fixture', 'name': 'Owned local fixture', 'reasoning': False, 'input': ['text'],
@@ -90,7 +90,7 @@ def main():
                        '--thinking', 'off', '--approval-mode', 'write',
                        '--system-prompt', 'Owned loopback fixture.',
                        '-e', str(ROOT / 'integrations/omp.ts'),
-                       '--provider', 'muxscope-smoke', '--model', 'fixture']
+                       '--provider', 'vendetta-smoke', '--model', 'fixture']
         for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name
             wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
@@ -107,7 +107,7 @@ def main():
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         socket = str(root / 'tmux.sock')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
-        project = 'muxscope-message-resume'
+        project = 'vendetta-message-resume'
 
         def pane_location(pane, transport=None):
             return subprocess.check_output((transport or tmux) + [
@@ -122,10 +122,10 @@ def main():
             assert attached == '0', (name, attached)
             assert agent['project'] == logical_project, agent
             owner = subprocess.check_output(transport + [
-                'show-options', '-wqv', '-t', agent['pane'], '@muxscope_agents'],
+                'show-options', '-wqv', '-t', agent['pane'], '@vendetta_agents'],
                 env=env, text=True).strip()
             metadata = json.loads(subprocess.check_output(transport + [
-                'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
+                'show-options', '-pqv', '-t', agent['pane'], '@vendetta_launch'],
                 env=env, text=True))
             assert owner.startswith('v1-') and metadata['owner'] == owner, metadata
             assert metadata['project'] == logical_project and metadata['pid'] == int(pid), metadata
@@ -155,7 +155,7 @@ def main():
             wait_for(lambda: hook_pane not in subprocess.check_output(
                 tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(),
                 'Owned hook fixture did not exit')
-            records = [entry for path in (root / 'state/muxscope/history').glob('*.json')
+            records = [entry for path in (root / 'state/vendetta/history').glob('*.json')
                        for entry in json.loads(path.read_text())
                        if entry.get('session_id') == 'owned-hook-location']
             assert len(records) == 1, records
@@ -195,19 +195,19 @@ def main():
             assert original.keys() == set(identities), original
             assert [original[identity].split(':', 1)[0] for identity in identities] == ['2', '3'], original
             prompt = 'Resume only this owned conversation. Literal #{pane_id}; once.'
-            smoke_env = {**env, 'MUXSCOPE_RESUME_SMOKE_SOCKET': socket,
-                         'MUXSCOPE_RESUME_SMOKE_STATE': str(root / 'router-state.json'),
-                         'MUXSCOPE_RESUME_SMOKE_PROMPT': prompt,
-                         'MUXSCOPE_RESUME_SMOKE_REPLY': 'OWNED_RESUME_CONFIRMED_3',
-                         'MUXSCOPE_RESUME_SMOKE_SESSION_IDS': json.dumps(identities),
-                         'MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
-                         'MUXSCOPE_RESUME_SMOKE_REBOOT': '1',
-                         'MUXSCOPE_MASTER_START_SMOKE': '1'}
+            smoke_env = {**env, 'VENDETTA_RESUME_SMOKE_SOCKET': socket,
+                         'VENDETTA_RESUME_SMOKE_STATE': str(root / 'router-state.json'),
+                         'VENDETTA_RESUME_SMOKE_PROMPT': prompt,
+                         'VENDETTA_RESUME_SMOKE_REPLY': 'OWNED_RESUME_CONFIRMED_3',
+                         'VENDETTA_RESUME_SMOKE_SESSION_IDS': json.dumps(identities),
+                         'VENDETTA_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
+                         'VENDETTA_RESUME_SMOKE_REBOOT': '1',
+                         'VENDETTA_MASTER_START_SMOKE': '1'}
             # The worker starts the Master from its own [master.start].
             owned = root.resolve()
-            (root / 'config/muxscope').mkdir(parents=True, exist_ok=True)
-            (root / 'config/muxscope/config.toml').write_text(
-                '[master]\nproject = "muxscope-owned-master"\n[master.start]\n'
+            (root / 'config/vendetta').mkdir(parents=True, exist_ok=True)
+            (root / 'config/vendetta/config.toml').write_text(
+                '[master]\nproject = "vendetta-owned-master"\n[master.start]\n'
                 f'cwd = {json.dumps(str(owned / "master-project"))}\n'
                 f'command = [{json.dumps(str(owned / "bin/omp"))}]\n')
             # The test is the messaging plugin of an owned worker on this tmux socket. It
@@ -252,11 +252,11 @@ def main():
                        for text in steer_text), 'Running steer was lost or duplicated'
             all_live = call('list_agents')['agents']
             live = [agent for agent in all_live if agent['project'] == project]
-            masters = [agent for agent in all_live if agent['project'] == 'muxscope-owned-master']
+            masters = [agent for agent in all_live if agent['project'] == 'vendetta-owned-master']
             assert len(masters) == 1, masters
             assert len(live) == 1 and live[0]['session_id'] == identities[0], live
             native_socket = assert_managed(live[0], project)
-            assert assert_managed(masters[0], 'muxscope-owned-master') == native_socket
+            assert assert_managed(masters[0], 'vendetta-owned-master') == native_socket
             assert masters[0]['tmux_session_id'] != live[0]['tmux_session_id']
             for index, expected in ((11, 'Owned General Master startup prompt.'),
                                     (13, 'Owned General Master reused prompt.')):
@@ -271,7 +271,7 @@ def main():
                 env=env, text=True).strip()
             assert master_cwd == str(root / 'master-project'), 'Master started in wrong directory'
             master_env = Path(f'/proc/{masters[0]["pid"]}/environ').read_bytes().split(b'\0')
-            assert b'MUXSCOPE_MASTER_CWD=' + str(root / 'master-project').encode() in master_env
+            assert b'VENDETTA_MASTER_CWD=' + str(root / 'master-project').encode() in master_env
             wait_for(lambda: 'OWNED_RESUME_CONFIRMED_14' in subprocess.check_output(
                 tmux_control.physical_tmux(masters[0]) + ['capture-pane', '-p', '-t', masters[0]['pane']], env=env, text=True),
                 'Master did not render its General-chat reply')
@@ -288,7 +288,7 @@ def main():
             assert subprocess.run(tmux + ['has-session', '-t', '=' + project],
                                   env=env, capture_output=True).returncode == 0, \
                 'Topic restore did not recreate its native project session'
-            assert subprocess.run(tmux + ['has-session', '-t', '=muxscope-owned-master'],
+            assert subprocess.run(tmux + ['has-session', '-t', '=vendetta-owned-master'],
                                   env=env, capture_output=True).returncode == 0, \
                 'Master startup did not create its native project session'
             print('PASS real topic prompt after server restart: only selected conversation resumed, '

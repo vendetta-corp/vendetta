@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check `muxscope agent`, the CLI agents control other agents with, against real OMP.
+"""Check `vendetta agent`, the CLI agents control other agents with, against real OMP.
 
 Real OMP on an owned tmux server asks through its native `ask` tool; the test
 stands in for the agent that launched it and answers with the CLI, through an
@@ -57,7 +57,7 @@ def main():
             return openai_model.tool_call(f'owned-ask-{len(requests)}', 'ask', {'questions': QUESTIONS})
         return openai_model.text(f'OWNED_QUESTION_REPLY_{len(requests)}')
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-agent-cli-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-agent-cli-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()
@@ -82,7 +82,7 @@ def main():
                    TERM='xterm-256color')
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
-        target = 'muxscope-agent-cli'
+        target = 'vendetta-agent-cli'
         command = [args.omp, '--cwd', str(directory / 'project'),
                    '--session-dir', str(directory / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,ask', '--thinking', 'off',
@@ -119,7 +119,7 @@ def main():
             assert 'id' not in agent, 'A connection handle left its connection'
             idle = cli('question', key)
             assert idle == {'question_pending': False, 'question': None, 'images_supported': True}, idle
-            assert 'No live agent' in cli('read', 'muxscope:process:v1/1:x', code=1)
+            assert 'No live agent' in cli('read', 'vendetta:process:v1/1:x', code=1)
             print('PASS agents are named by their keys; a connection handle never leaves its command')
 
             assert cli('send', key, stdin=ANSWER_PROMPT + '\n\n')['submitted'] is True

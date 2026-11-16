@@ -1,6 +1,6 @@
 // A marked prompt the agent dropped, sent again whole: its marks, the pictures
 // that show them, drawn again from the media as sent, and its spoken clips
-// while Muxscope still serves them. Nothing goes if any part is missing.
+// while Vendetta still serves them. Nothing goes if any part is missing.
 import { type DraftMark, fromWireMark, isAudioFile, markPictures, numberedDraft } from "../kit/marks";
 import type { Message } from "../kit/models";
 import type { PreparedPicture } from "../model/marks";
@@ -17,7 +17,7 @@ function gone(): false {
   return false;
 }
 
-/** A clip's audio: kept in this browser, else as Muxscope serves it. */
+/** A clip's audio: kept in this browser, else as Vendetta serves it. */
 async function clipData(id: string): Promise<globalThis.Blob | undefined> {
   if (id.startsWith("local-")) return store.marks.file(id);
   const url = await store.blobUrl(id);

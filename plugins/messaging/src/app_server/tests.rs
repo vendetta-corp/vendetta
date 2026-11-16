@@ -43,7 +43,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
     std::fs::create_dir_all(&web).unwrap();
     std::fs::write(
         web.join("index.html"),
-        "<!doctype html><title>Muxscope</title>",
+        "<!doctype html><title>Vendetta</title>",
     )
     .unwrap();
     let settings = crate::AppSettings {
@@ -164,9 +164,9 @@ fn pair(fixture: &Fixture) -> (Client, String, Value) {
 fn long_frames_go_deflated() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     for index in 0..30 {
-        app.create(&format!("✓ muxscope / Agent {index}"), Some(&group))
+        app.create(&format!("✓ vendetta / Agent {index}"), Some(&group))
             .unwrap();
     }
     let code = crate::app_devices::store_for(&fixture.directory)
@@ -213,7 +213,7 @@ fn the_web_client_is_served_beside_the_endpoint() {
     let mut response = String::new();
     page.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
-    assert!(response.ends_with("<title>Muxscope</title>"));
+    assert!(response.ends_with("<title>Vendetta</title>"));
     let mut state = TcpStream::connect(fixture.address).unwrap();
     state
         .write_all(b"GET /../devices.json HTTP/1.1\r\n\r\n")
@@ -297,8 +297,8 @@ fn unpaired_devices_see_nothing() {
 fn paired_devices_resume_send_and_receive() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
-    let destination = app.create("✓ muxscope / tests", Some(&group)).unwrap();
+    let group = app.create_group("vendetta").unwrap();
+    let destination = app.create("✓ vendetta / tests", Some(&group)).unwrap();
     let topic = destination.thread.clone().unwrap();
     let (mut socket, token, snapshot) = pair(&fixture);
     assert_eq!(snapshot["topics"][0]["title"], "tests");
@@ -357,9 +357,9 @@ fn paired_devices_resume_send_and_receive() {
 fn uploads_round_trip_and_invalid_media_is_rejected() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let topic = app
-        .create("✓ muxscope / tests", Some(&group))
+        .create("✓ vendetta / tests", Some(&group))
         .unwrap()
         .thread
         .unwrap();
@@ -391,9 +391,9 @@ fn uploads_round_trip_and_invalid_media_is_rejected() {
 fn a_voice_note_is_as_long_as_the_server_measures_it() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let topic = app
-        .create("✓ muxscope / tests", Some(&group))
+        .create("✓ vendetta / tests", Some(&group))
         .unwrap()
         .thread
         .unwrap();
@@ -522,7 +522,7 @@ fn serve_control(
                 let params = frame["params"].clone();
                 let response = if method == "hello" {
                     Some(Ok(
-                        json!({"protocol":muxscope_protocol::PROTOCOL,"tmux_socket":"/x"}),
+                        json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":"/x"}),
                     ))
                 } else if method == "service_call" && params["method"] == "offer" {
                     // The start's question whether the speech service narrates: no test's.
@@ -1239,22 +1239,22 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
     assert_eq!(
         listed,
         [
-            ("agents", "muxscope"),
+            ("agents", "vendetta"),
             ("compact", "builtin"),
-            ("delete", "muxscope"),
-            ("help", "muxscope"),
-            ("keep", "muxscope"),
-            ("mute", "muxscope"),
-            ("new", "muxscope"),
-            ("photo", "muxscope"),
-            ("queue", "muxscope"),
-            ("read", "muxscope"),
+            ("delete", "vendetta"),
+            ("help", "vendetta"),
+            ("keep", "vendetta"),
+            ("mute", "vendetta"),
+            ("new", "vendetta"),
+            ("photo", "vendetta"),
+            ("queue", "vendetta"),
+            ("read", "vendetta"),
             ("skill:writer", "skill"),
-            ("status", "muxscope"),
-            ("stop", "muxscope"),
-            ("todo", "muxscope"),
-            ("unkeep", "muxscope"),
-            ("unmute", "muxscope"),
+            ("status", "vendetta"),
+            ("stop", "vendetta"),
+            ("todo", "vendetta"),
+            ("unkeep", "vendetta"),
+            ("unmute", "vendetta"),
         ]
     );
     let photo = commands.iter().find(|c| c["name"] == "photo").unwrap();
@@ -1322,14 +1322,14 @@ fn interrupt_ends_a_chats_turn_and_reports_refusals_without_sending() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let mut chats = std::collections::HashMap::new();
     let mut bound = Vec::new();
     for name in [
         "ok", "idle", "refused", "lost", "approval", "asking", "gone",
     ] {
         let thread = app
-            .create(&format!("▶ muxscope / {name}"), Some(&group))
+            .create(&format!("▶ vendetta / {name}"), Some(&group))
             .unwrap()
             .thread
             .unwrap();
@@ -1475,14 +1475,14 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let mut chats = std::collections::HashMap::new();
     let mut bound = Vec::new();
     for name in [
         "ok", "refused", "lost", "twins", "approval", "asking", "gone", "busy",
     ] {
         let thread = app
-            .create(&format!("▶ muxscope / {name}"), Some(&group))
+            .create(&format!("▶ vendetta / {name}"), Some(&group))
             .unwrap()
             .thread
             .unwrap();
@@ -1498,7 +1498,7 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
         chats.insert(name, thread);
     }
     let unbound = app
-        .create("✓ muxscope / unbound", Some(&group))
+        .create("✓ vendetta / unbound", Some(&group))
         .unwrap()
         .thread
         .unwrap();
@@ -1607,9 +1607,9 @@ fn stop_ends_a_chats_exact_agent_on_one_connection_and_reports_refusals() {
 fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let topic = app
-        .create("✓ muxscope / tests", Some(&group))
+        .create("✓ vendetta / tests", Some(&group))
         .unwrap()
         .thread
         .unwrap();
@@ -1754,9 +1754,9 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
         "It is working, asking, or waiting on an approval; wait for it, or interrupt it first. Nothing was deleted."
     );
     // Another person's agent, an unbound chat, and nothing named never reach the worker.
-    let peer = muxscope_protocol::peer_key(
+    let peer = vendetta_protocol::peer_key(
         "ana",
-        &muxscope_protocol::serialized_key("conversation", &["claude", "abc"]),
+        &vendetta_protocol::serialized_key("conversation", &["claude", "abc"]),
     )
     .unwrap();
     for (request, args) in [
@@ -1850,10 +1850,10 @@ fn project_colours_reach_the_app_and_drop_what_it_cannot_draw() {
 fn mentions_add_a_references_block_for_names_still_in_the_text() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
-    let other = app.create("✓ muxscope / ✳ Helper", Some(&group)).unwrap();
+    let group = app.create_group("vendetta").unwrap();
+    let other = app.create("✓ vendetta / ✳ Helper", Some(&group)).unwrap();
     let helper = other.thread.clone().unwrap();
-    let destination = app.create("✓ muxscope / tests", Some(&group)).unwrap();
+    let destination = app.create("✓ vendetta / tests", Some(&group)).unwrap();
     let topic = destination.thread.clone().unwrap();
     std::fs::write(
         fixture.directory.join("messaging-app-owner.json"),
@@ -1872,7 +1872,7 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
     let message = next_of(&mut socket, "message")["message"].clone();
     assert_eq!(
         message["text"],
-        "ask @Helper\n\nMuxscope references:\n- @Helper: Muxscope agent in project muxscope (claude), conversation_key k1"
+        "ask @Helper\n\nVendetta references:\n- @Helper: Vendetta agent in project vendetta (claude), conversation_key k1"
     );
     write(
         &mut socket,
@@ -1886,7 +1886,7 @@ fn mentions_add_a_references_block_for_names_still_in_the_text() {
 fn photo_mentions_name_the_album_member_the_agent_gets() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let destination = app.create("✓ muxscope / tests", None).unwrap();
+    let destination = app.create("✓ vendetta / tests", None).unwrap();
     let topic = destination.thread.clone().unwrap();
     let (mut socket, _token, _snapshot) = pair(&fixture);
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
@@ -1902,16 +1902,16 @@ fn photo_mentions_name_the_album_member_the_agent_gets() {
     let message = next_of(&mut socket, "message")["message"].clone();
     assert_eq!(
         message["text"],
-        "Circle @Photo 3 like @Photo 1\n\nMuxscope references:\n- @Photo 1: album member 1, a photo attached to this message\n- @Photo 3: album member 3, a photo attached to this message"
+        "Circle @Photo 3 like @Photo 1\n\nVendetta references:\n- @Photo 1: album member 1, a photo attached to this message\n- @Photo 3: album member 3, a photo attached to this message"
     );
     // The kit shows each as the message's own photo.
-    let (_, links) = muxscope_kit::mentions::shown(message["text"].as_str().unwrap()).unwrap();
+    let (_, links) = vendetta_kit::mentions::shown(message["text"].as_str().unwrap()).unwrap();
     assert_eq!(
         links
             .iter()
             .map(|link| link.link.as_str())
             .collect::<Vec<_>>(),
-        ["muxscope://photo/1", "muxscope://photo/3"]
+        ["vendetta://photo/1", "vendetta://photo/3"]
     );
     write(
         &mut socket,
@@ -1922,7 +1922,7 @@ fn photo_mentions_name_the_album_member_the_agent_gets() {
     let message = next_of(&mut socket, "message")["message"].clone();
     assert_eq!(
         message["text"],
-        "Look at @Photo 1\n\nMuxscope references:\n- @Photo 1: the photo attached to this message"
+        "Look at @Photo 1\n\nVendetta references:\n- @Photo 1: the photo attached to this message"
     );
     // A number that is a file, or past the attachments, is refused.
     for (client, number) in [("c", "2"), ("d", "4")] {
@@ -2004,7 +2004,7 @@ fn machine_entry(state: &str) -> Value {
         "id": "h1", "provider": "claude", "title": "Groceries", "project": "groceries",
         "state": "idle", "pid": 0, "pane": "", "window": "", "tmux_session_id": "",
         "sessions": [], "updated_ms": 5,
-        "conversation_key": "muxscope:machine:v1/9:groceries/4:abcd",
+        "conversation_key": "vendetta:machine:v1/9:groceries/4:abcd",
         "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
                     "window": "@1", "session": "$0", "host_pane": null},
     })
@@ -2013,7 +2013,7 @@ fn machine_entry(state: &str) -> Value {
 #[test]
 fn machine_agents_carry_their_machine() {
     let entries = history_entries(&json!([machine_entry("stopped"), {
-        "id": "h2", "provider": "omp", "title": "Local", "project": "muxscope",
+        "id": "h2", "provider": "omp", "title": "Local", "project": "vendetta",
         "state": "idle", "updated_ms": 4, "conversation_key": "local", "pane": "%1",
     }]));
     assert_eq!(
@@ -2153,7 +2153,7 @@ fn media_urls_say_gone_only_for_removed_copies_and_end_on_revocation() {
         let staged = crate::media_store::Store::stage_media(
             media.directory(),
             &source,
-            muxscope_media::video::Linked::Video,
+            vendetta_media::video::Linked::Video,
         )
         .unwrap();
         let video = media.commit(staged, None).unwrap();
@@ -2164,7 +2164,7 @@ fn media_urls_say_gone_only_for_removed_copies_and_end_on_revocation() {
             let mut writer = encoder.write_header().unwrap();
             writer.write_image_data(&[1]).unwrap();
         }
-        let image = muxscope_media::Image::from_bytes(png).unwrap();
+        let image = vendetta_media::Image::from_bytes(png).unwrap();
         let removed = media.pin_image(&image, None, None, false).unwrap();
         media.remove(&removed);
         (video, removed)
@@ -2408,9 +2408,9 @@ fn videos_and_large_documents_upload_in_pieces_and_send_as_kept_files() {
     use std::io::{Read, Write};
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("muxscope").unwrap();
+    let group = app.create_group("vendetta").unwrap();
     let topic = app
-        .create("✓ muxscope / tests", Some(&group))
+        .create("✓ vendetta / tests", Some(&group))
         .unwrap()
         .thread
         .unwrap();

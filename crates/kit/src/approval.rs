@@ -3,8 +3,8 @@
 //! lines it takes out and puts in, why the provider asks, and once answered
 //! one quiet line saying how it ended. Approvals in a row show as one group.
 use crate::markdown::{self, ToolKind};
-use muxscope_app_wire::{Approval, ApprovalDecision};
 use serde::{Deserialize, Serialize};
+use vendetta_app_wire::{Approval, ApprovalDecision};
 
 /// Lines a command or an edit shows before it is opened.
 pub const FOLDED_LINES: usize = 4;

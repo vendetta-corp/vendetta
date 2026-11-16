@@ -1,8 +1,8 @@
 use super::*;
 
 fn directory() -> PathBuf {
-    let nonce = muxscope_protocol::process::uuid().unwrap();
-    let path = std::env::temp_dir().join(format!("muxscope-master-start-{nonce}"));
+    let nonce = vendetta_protocol::process::uuid().unwrap();
+    let path = std::env::temp_dir().join(format!("vendetta-master-start-{nonce}"));
     private_directory(&path).unwrap();
     path
 }
@@ -11,7 +11,7 @@ fn live_receipt() -> Receipt {
     let pid = std::process::id();
     let start = crate::codex::process_start(pid);
     assert!(!start.is_empty());
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     Receipt {
         target: "$1:@2.%3".into(),
         server: format!("/tmp/master-test.sock,{pid},{start},{}", boot.trim()),
@@ -29,7 +29,7 @@ fn previous_boot_receipt_retries_even_with_reused_live_pid() {
             guard.claim("Master").unwrap();
         }
         let mut receipt = live_receipt();
-        let previous = muxscope_protocol::process::uuid().unwrap();
+        let previous = vendetta_protocol::process::uuid().unwrap();
         let (server, current) = receipt.server.rsplit_once(',').unwrap();
         assert_ne!(previous.trim(), current);
         receipt.server = format!("{server},{}", previous.trim());

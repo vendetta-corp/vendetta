@@ -4,11 +4,11 @@ use serde_json::{Value, json};
 
 pub(crate) const FLAG: u64 = 1 << 15;
 pub(crate) const MAX_TEXT_UNITS: usize = 4000;
-pub(crate) const AGENT_MARKER: &str = "-# Muxscope · Agent panel";
-pub(crate) const DASHBOARD_MARKER: &str = "-# Muxscope · Control dashboard";
-pub(crate) const VIEW_MARKER: &str = "-# Muxscope · Dashboard view";
-pub(crate) const INACTIVE_MARKER: &str = "-# Muxscope · Inactive dashboard";
-pub(crate) const QUESTION_MARKER: &str = "-# Muxscope · Question";
+pub(crate) const AGENT_MARKER: &str = "-# Vendetta · Agent panel";
+pub(crate) const DASHBOARD_MARKER: &str = "-# Vendetta · Control dashboard";
+pub(crate) const VIEW_MARKER: &str = "-# Vendetta · Dashboard view";
+pub(crate) const INACTIVE_MARKER: &str = "-# Vendetta · Inactive dashboard";
+pub(crate) const QUESTION_MARKER: &str = "-# Vendetta · Question";
 
 pub(crate) fn text(value: impl Into<String>) -> Value {
     json!({"type": 10, "content": value.into()})
@@ -243,7 +243,7 @@ mod tests {
                 container(
                     vec![
                         text("Keep the full question."),
-                        json!({"type": 1, "components": [{"type": 3, "custom_id": "muxscope:select",
+                        json!({"type": 1, "components": [{"type": 3, "custom_id": "vendetta:select",
                     "options": [{"label": "hidden option", "value": "hidden value"}]}]}),
                     ],
                     None,

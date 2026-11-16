@@ -1,4 +1,4 @@
-//! The owner's marks on photos, videos, and audio: notes as Muxscope counts
+//! The owner's marks on photos, videos, and audio: notes as Vendetta counts
 //! and refuses them, places on a picture (normalized 0 to 1 from its top
 //! left), strokes as sent, times as they read, and which video frames can be
 //! marked.
@@ -25,12 +25,12 @@ pub const MAX_NOTE: usize = 1000;
 pub const MAX_POINTS: usize = 64;
 pub const MAX_STROKE_WIDTH: f64 = 0.25;
 
-/// A note's length as Muxscope counts it: Unicode scalars, not characters.
+/// A note's length as Vendetta counts it: Unicode scalars, not characters.
 pub fn note_length(note: &str) -> usize {
     note.chars().count()
 }
 
-/// A note cut to what Muxscope takes, by scalars.
+/// A note cut to what Vendetta takes, by scalars.
 pub fn fitted(note: &str) -> &str {
     match note.char_indices().nth(MAX_NOTE) {
         Some((at, _)) => &note[..at],
@@ -38,7 +38,7 @@ pub fn fitted(note: &str) -> &str {
     }
 }
 
-/// As Muxscope refuses them: control characters (category Cc) but newline.
+/// As Vendetta refuses them: control characters (category Cc) but newline.
 /// Joiners and other format characters, as in joined emoji, are fine.
 pub fn has_control(note: &str) -> bool {
     note.chars().any(|c| c != '\n' && c.is_control())
@@ -283,14 +283,14 @@ pub fn voice_problem(clips: &[(i64, i64)], max_seconds: i64) -> Option<String> {
 }
 
 /// Where frames can be marked: an exact frame at the very end usually can't
-/// be read, so times stop one frame before it, within the length Muxscope gives.
+/// be read, so times stop one frame before it, within the length Vendetta gives.
 pub mod frames {
     fn rate(fps: f64) -> f64 {
         fps.max(1.0)
     }
 
     /// The last time that can be marked; `duration` is what the player
-    /// knows (0 for nothing), `duration_ms` what Muxscope gave.
+    /// knows (0 for nothing), `duration_ms` what Vendetta gave.
     pub fn last(duration: f64, duration_ms: Option<i64>, fps: f64) -> f64 {
         let known = [
             (duration > 0.0).then_some(duration),

@@ -10,7 +10,7 @@ request. The rest of the layer is [Plugin UI](plugin-ui.md); the first user is
   2,000 characters), such as a commit or pull request on a git host.
 - A `button` with `back: true` goes back to the page this one was opened from, such as
   a commit's to Commits; an app with its own back button leaves it out.
-- `muxscope://page/PLUGIN/PAGE`, in a chat message's Markdown, is a link the apps open
+- `vendetta://page/PLUGIN/PAGE`, in a chat message's Markdown, is a link the apps open
   as that plugin's `{page: PAGE}`.
 
 ## Elements
@@ -51,8 +51,8 @@ so Esc goes back past it; `short` labels when the full ones do not fit; and no `
 buttons, since Esc goes back.
 
 The chooser draws them as the apps do, unified, and sends its marks as the
-agent's prompt; the kit words that block (`muxscope_kit::page_marks`) for
-messaging and the chooser alike, and `muxscope_kit::diffs` reads hunks, trees, and
+agent's prompt; the kit words that block (`vendetta_kit::page_marks`) for
+messaging and the chooser alike, and `vendetta_kit::diffs` reads hunks, trees, and
 drafts.
 
 ## Pages on request

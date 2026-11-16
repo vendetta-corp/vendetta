@@ -23,9 +23,9 @@ import owned_worker
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='muxscope-managed-ui-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-managed-ui-') as temporary:
         root = Path(temporary)
         fake_bin = root / 'bin'
         fake_bin.mkdir()
@@ -37,7 +37,7 @@ def main():
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
                    CLAUDE_CONFIG_DIR=str(root / 'claude-config'))
-        for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE'):
+        for name in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(name, None)
         for provider in ('codex', 'omp', 'claude', 'opencode'):
             executable = fake_bin / provider
@@ -45,7 +45,7 @@ def main():
                 'import ctypes, json, os, sys, tty\n'
                 f'ctypes.CDLL(None).prctl(15, {provider.encode()!r}, 0, 0, 0)\n'
                 f'with open({str(launches)!r}, "a") as log:\n'
-                f'    log.write(json.dumps(dict(provider={provider!r}, argv=sys.argv[1:], cwd=os.getcwd(), pane=os.environ["TMUX_PANE"], tmux=os.environ["TMUX"], pid=os.getpid(), profile=os.environ.get("MUXSCOPE_SESSION_PROFILE"))) + "\\n")\n'
+                f'    log.write(json.dumps(dict(provider={provider!r}, argv=sys.argv[1:], cwd=os.getcwd(), pane=os.environ["TMUX_PANE"], tmux=os.environ["TMUX"], pid=os.getpid(), profile=os.environ.get("VENDETTA_SESSION_PROFILE"))) + "\\n")\n'
                 'tty.setraw(0)\nos.write(1, b"MANAGED UI FIXTURE READY")\n'
                 f'with open({str(received)!r}, "ab", buffering=0) as log:\n'
                 '    while True:\n        data = os.read(0, 4096)\n        if not data: break\n        log.write(data)\n')
@@ -126,7 +126,7 @@ def main():
             ordinary_pane, ordinary_pid = tmux(
                 'display-message', '-p', '-t', '=alpha:', '#{pane_id}\x1f#{pane_pid}').split('\x1f')
             chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-x', '120', '-y', '32',
-                           str(binary.with_name("muxscope-tui")), '--socket', socket, '--config', str(config))
+                           str(binary.with_name("vendetta-tui")), '--socket', socket, '--config', str(config))
             wait(lambda: 'alpha' in screen(), 'project not rendered')
             key('Home', 'n')
             wait(lambda: 'New agent' in screen() and re.search(r'Project\s+alpha', screen()), 'new agent did not seed project')
@@ -156,7 +156,7 @@ def main():
             assert '--model=fixture-model' in first['argv'] and '--thinking=low' in first['argv'], first
             assert set(project_tabs.splitlines()) < set(tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}').splitlines())
             project_tabs = tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}')
-            metadata = json.loads(native(first, 'show-options', '-p', '-v', '-t', first['pane'], '@muxscope_launch'))
+            metadata = json.loads(native(first, 'show-options', '-p', '-v', '-t', first['pane'], '@vendetta_launch'))
             assert metadata['project'] == 'alpha', metadata
             assert first['tmux'].split(',')[0] == socket
             assert str(first['pid']) in tmux('list-panes', '-a', '-F', '#{pane_pid}').splitlines()
@@ -184,7 +184,7 @@ def main():
             second = records()[1]
             assert native(second, 'display-message', '-p', '-t', second['pane'], '#{session_name}:#{window_index}') == 'beta:0'
             wait(lambda: 'alpha' in screen() and 'beta' in screen(), 'logical projects not separately rendered')
-            assert '▾ muxscope-managed' not in screen(), screen()
+            assert '▾ vendetta-managed' not in screen(), screen()
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
             ordinary = tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', '=beta:', '-n', 'ordinary', '/bin/sh')
             wait(lambda: 'ordinary' in screen(), 'ordinary project window did not appear')
@@ -216,7 +216,7 @@ def main():
             client_name = attach('alpha')
             other_client = attach('alpha')
             # Reopen chooser with an explicit public client so Enter is exact.
-            tmux('respawn-pane', '-k', '-t', chooser, str(binary.with_name("muxscope-tui")), '--socket', socket,
+            tmux('respawn-pane', '-k', '-t', chooser, str(binary.with_name("vendetta-tui")), '--socket', socket,
                  '--client', client_name, '--config', str(config))
             wait(lambda: 'beta' in screen(), 'managed projects missing after chooser reopen')
             key('/')

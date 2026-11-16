@@ -58,7 +58,7 @@ export function createMarks(deps: MarkDeps) {
     return media;
   }
 
-  /** Why Muxscope refuses these marks, else undefined: the server's rules. */
+  /** Why Vendetta refuses these marks, else undefined: the server's rules. */
   function problem(frame: J, media: Map<string, J>): string | undefined {
     const marks: J[] = frame.marks;
     if (!Array.isArray(marks) || marks.length < 1 || marks.length > MAX_MARKS) return `Send 1 to ${MAX_MARKS} marks`;
@@ -126,7 +126,7 @@ export function createMarks(deps: MarkDeps) {
       if (counts[i] > 1 || (placed && counts[i] !== 1)) return "Each mark with a place is on exactly one picture";
     }
     if (clips.length) {
-      if (!deps.features.transcription) return "Voice marks need [transcription] in the Muxscope config";
+      if (!deps.features.transcription) return "Voice marks need [transcription] in the Vendetta config";
       const spokenMarks = clips.flatMap((c) => c.marks ?? []);
       if (new Set(spokenMarks).size !== spokenMarks.length) return "At most one recording per mark";
       if (clips.filter((c) => !c.marks?.length).length > 1) return "At most one spoken reply";
@@ -177,7 +177,7 @@ export function createMarks(deps: MarkDeps) {
     deps.out(ws, JSON.stringify({ type: "sent", client_id: frame.client_id, id: owner.id }));
     deps.emit({ type: "message", message: owner });
     deps.later(() => deps.emit({ type: "delivered", id: owner.id }), 200);
-    // `/fail?request=marks.transcribe` fails a spoken send's transcription: Muxscope rejects it whole.
+    // `/fail?request=marks.transcribe` fails a spoken send's transcription: Vendetta rejects it whole.
     if (spoken.length && deps.failures["marks.transcribe"]) {
       deps.later(() => deps.emit({ type: "outcome", topic, id: owner.id, outcome: "rejected" }), 700);
       return true;
@@ -238,7 +238,7 @@ export function createMarks(deps: MarkDeps) {
       return new Response(Buffer.from(picture.data, "base64"), { headers: { "Content-Type": picture.mime } });
     }
     if (url.pathname === "/drop-marked") {
-      // The agent dropped the last marked prompt Muxscope accepted, as Claude does after Escape.
+      // The agent dropped the last marked prompt Vendetta accepted, as Claude does after Escape.
       if (!lastOwner) return new Response("none", { status: 404 });
       lastOwner.outcome = "accepted";
       lastOwner.receipt = "dropped";

@@ -1,7 +1,7 @@
 //! Which provider a process is, from its name and command line.
 
-use muxscope_protocol::Provider;
 use std::path::Path;
+use vendetta_protocol::Provider;
 
 pub(crate) fn is_omp_service(command_line: &[u8]) -> bool {
     let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
@@ -135,7 +135,7 @@ pub fn process_provider(name: &str, command_line: &[u8]) -> Option<Provider> {
     if name.starts_with("python") {
         return if Path::new(python_entrypoint(command_line)?)
             .file_name()
-            .is_some_and(|s| s == "aider" || s == "muxscope-aider")
+            .is_some_and(|s| s == "aider" || s == "vendetta-aider")
         {
             Some(Provider::Aider)
         } else {
@@ -234,13 +234,13 @@ mod tests {
             Some(Provider::Aider)
         );
         assert_eq!(
-            process_provider("python3", b"python3\0/home/me/.local/bin/muxscope-aider\0"),
+            process_provider("python3", b"python3\0/home/me/.local/bin/vendetta-aider\0"),
             Some(Provider::Aider)
         );
         assert_eq!(
             process_provider(
                 "python3",
-                b"python3\0-I\0-B\0/home/me/.local/bin/muxscope-aider\0"
+                b"python3\0-I\0-B\0/home/me/.local/bin/vendetta-aider\0"
             ),
             Some(Provider::Aider)
         );
@@ -249,14 +249,14 @@ mod tests {
             ("node", b"node\0-e\0require('gemini')\0".as_slice()),
             ("bash", b"bash\0-c\0claude\0".as_slice()),
             ("python3", b"python3\0-c\0aider\0".as_slice()),
-            ("python3", b"python3\0-c\0muxscope-aider\0".as_slice()),
+            ("python3", b"python3\0-c\0vendetta-aider\0".as_slice()),
             (
                 "python3",
-                b"python3\0/tmp/tool.py\0muxscope-aider\0".as_slice(),
+                b"python3\0/tmp/tool.py\0vendetta-aider\0".as_slice(),
             ),
-            ("python3", b"python3\0/tmp/muxscope-aider.py\0".as_slice()),
-            ("python3", b"python3\0-I\0-c\0muxscope-aider\0".as_slice()),
-            ("python3", b"python3\0-B\0-m\0muxscope-aider\0".as_slice()),
+            ("python3", b"python3\0/tmp/vendetta-aider.py\0".as_slice()),
+            ("python3", b"python3\0-I\0-c\0vendetta-aider\0".as_slice()),
+            ("python3", b"python3\0-B\0-m\0vendetta-aider\0".as_slice()),
             ("node", b"node\0/tmp/claude-code/cli.js\0".as_slice()),
         ] {
             assert_eq!(process_provider(name, args), None);

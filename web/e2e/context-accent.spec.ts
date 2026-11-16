@@ -35,7 +35,7 @@ for (const mode of ["light", "dark"] as const) {
     await expect.poll(() => context(page)).toBe(team);
 
     // In no team: its project's, the project page's own.
-    await go(page, "#/project/muxscope");
+    await go(page, "#/project/vendetta");
     await expect.poll(() => context(page)).not.toBeNull();
     const project = await context(page);
     expect(project).not.toBe(team);

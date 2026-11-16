@@ -49,7 +49,7 @@ import { grabFrames, seekExact, spoiledSource, still, videoSource } from "./mark
 import { AudioStage, Scrubber, markers, peaksOf } from "./MarkTimeline";
 import { AudioBubble, claimSound } from "./Media";
 
-export const NO_VOICE = "Voice notes need transcription in Muxscope. Type the note instead.";
+export const NO_VOICE = "Voice notes need transcription in Vendetta. Type the note instead.";
 
 /** What the editor shares with parts others add to it, such as a video's cues. */
 export interface MarkEditorState {
@@ -928,7 +928,7 @@ function ClipPlayer({ clip }: { clip: VoiceClip }) {
 
 /**
  * Hold to speak, as in the message box, or tap to keep recording until
- * tapped again; dimmed where Muxscope can't transcribe. `limit` is the
+ * tapped again; dimmed where Vendetta can't transcribe. `limit` is the
  * seconds the send's other recordings leave.
  */
 function MicButton({ transcription, limit, onRecorded, onActive, label }: { transcription: boolean; limit: number; onRecorded: (clip: VoiceClip) => void; onActive?: (active: boolean) => void; label: string }) {

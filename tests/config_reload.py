@@ -4,12 +4,12 @@
 Two scripted plugins run under an owned worker with no tmux server. Checks:
 turning a plugin off in the file stops it and on starts it; a change to one
 plugin's table restarts it alone; an invalid edit changes nothing, the worker
-logs it and tells the owner, and `muxscope config check` and `config reload`
-fail with it; rapid edits are one reload; `muxscope config reload` applies the
+logs it and tells the owner, and `vendetta config check` and `config reload`
+fail with it; rapid edits are one reload; `vendetta config reload` applies the
 file at once; a tmux socket change restarts the worker in place.
 
 After cargo build --release --locked:
-    python3 tests/config_reload.py [--binary target/release/muxscope]
+    python3 tests/config_reload.py [--binary target/release/vendetta]
 """
 import argparse
 import json
@@ -52,9 +52,9 @@ def call(env, method, params=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-config-reload-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-config-reload-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -62,9 +62,9 @@ def main():
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        env.pop('MUXSCOPE_CONFIG', None)
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        config = Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml'
+        env.pop('VENDETTA_CONFIG', None)
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         script = root / 'plugin.py'
         script.write_text(PLUGIN)
         starts = root / 'starts.log'
@@ -95,7 +95,7 @@ def main():
             except OSError:
                 return False
 
-        def muxscope(*arguments):
+        def vendetta(*arguments):
             return subprocess.run([str(binary), *arguments], env=env, capture_output=True,
                                   text=True, timeout=60)
 
@@ -129,9 +129,9 @@ def main():
             assert len(started('one')) == 3, 'An invalid file changed a plugin'
             alerts = call(env, 'alerts')['result']['alerts']
             assert any('config.toml was not applied' in json.dumps(item) for item in alerts), alerts
-            checked = muxscope('config', 'check')
+            checked = vendetta('config', 'check')
             assert checked.returncode != 0 and 'refresh_ms' in checked.stderr, checked
-            reloaded = muxscope('config', 'reload')
+            reloaded = vendetta('config', 'reload')
             assert reloaded.returncode != 0 and 'refresh_ms' in reloaded.stderr, reloaded
             print('PASS an invalid edit changes nothing, is logged, reaches the owner, and fails check and reload')
 
@@ -141,17 +141,17 @@ def main():
             wait_for(lambda: len(started('one')) == 4, 'Rapid edits were not applied')
             time.sleep(3)
             assert len(started('one')) == 4, f'Rapid edits restarted it {len(started("one")) - 3} times'
-            assert muxscope('config', 'check').returncode == 0
+            assert vendetta('config', 'check').returncode == 0
             print('PASS rapid edits are one reload')
 
-            unchanged = muxscope('config', 'reload')
+            unchanged = vendetta('config', 'reload')
             assert unchanged.returncode == 0 and 'unchanged' in unchanged.stdout, unchanged
             # Written in place, and asked for before the watcher's quiet second ends.
             config.write_text(source(setting=20))
-            reloaded = muxscope('config', 'reload')
+            reloaded = vendetta('config', 'reload')
             assert reloaded.returncode == 0 and 'restarted one' in reloaded.stdout, reloaded
             wait_for(lambda: len(started('one')) == 5, 'The asked reload did not restart the plugin')
-            print('PASS muxscope config reload applies the file at once')
+            print('PASS vendetta config reload applies the file at once')
 
             pid = worker.pid
             save(source(setting=20, socket='other.sock'))
@@ -161,11 +161,11 @@ def main():
                      'The restarted worker did not start its plugins')
             assert worker.poll() is None and worker.pid == pid, 'The worker did not restart in place'
             assert not alive(two), 'A plugin outlived the worker that restarted'
-            wait_for(lambda: muxscope('config', 'reload').returncode == 0,
+            wait_for(lambda: vendetta('config', 'reload').returncode == 0,
                      'The restarted worker does not reload')
             print('PASS a tmux socket change restarts the worker in place')
         finally:
-            stopped = muxscope('notify', 'stop')
+            stopped = vendetta('notify', 'stop')
             try:
                 worker.wait(timeout=30)
             except subprocess.TimeoutExpired:

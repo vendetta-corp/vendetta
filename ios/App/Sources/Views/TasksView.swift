@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// The Master's personal tasks from the hub. Every change goes through the

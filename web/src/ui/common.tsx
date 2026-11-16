@@ -66,7 +66,7 @@ export const stateTone: Record<AgentState, string> = {
   exited: "quiet",
 };
 
-/** Muxscope's mark: a terminal split into panes, with one of them live. */
+/** Vendetta's mark: a terminal split into panes, with one of them live. */
 export function Logo({ size = 16 }: { size?: number }) {
   return (
     <svg className="logo" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
@@ -336,14 +336,14 @@ export function MachineMark({ machine, className, named = true }: { machine?: Ag
 }
 
 /**
- * An agent its project's muxscope.toml declares: "declared", and "paused" or
+ * An agent its project's vendetta.toml declares: "declared", and "paused" or
  * "failed" while it waits for the owner's Start. Failure alone takes colour.
  */
 export function DeclaredMark({ declared, state, reason, className }: { declared?: { paused: boolean; failed?: string }; state?: string; reason?: string; className?: string }) {
   if (!declared && !state) return null;
   const shown = state ?? (declared?.failed ? "failed" : declared?.paused ? "paused" : undefined);
   const why = reasonText(reason ?? declared?.failed);
-  const title = `Declared in its project’s muxscope.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
+  const title = `Declared in its project’s vendetta.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
   return (
     <span className={cx("team-tag", "declared-mark", shown === "failed" && "is-failed", className)} title={title}>
       declared
@@ -359,7 +359,7 @@ export function DeletesIn({ deletesMs, className }: { deletesMs?: number; classN
   // Simple mode leaves auto-delete's countdown to Advanced.
   if (!text || simple) return null;
   return (
-    <span className={cx("deletes-in", className)} title={`Muxscope deletes this conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
+    <span className={cx("deletes-in", className)} title={`Vendetta deletes this conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
       {text}
     </span>
   );

@@ -38,11 +38,11 @@ const keyOf = (a: J): string => a.conversation_key || a.id;
 /** What a project file the overview lists needs from the owner, as the app words it. */
 function fileLine(file: J): string {
   const pending = file.pending?.length ?? 0;
-  if (file.state === "untrusted" && file.error) return `muxscope.toml does not check; fix it before trusting its folder: ${file.error}`;
-  if (file.state === "untrusted") return "muxscope.toml waits for you to trust its folder";
-  if (file.state === "invalid") return `muxscope.toml is invalid${file.error ? `: ${file.error}` : ""}`;
-  if (file.state === "missing") return "muxscope.toml is missing; what it declared runs on";
-  return `${pending} added to muxscope.toml wait${pending === 1 ? "s" : ""} for your approval`;
+  if (file.state === "untrusted" && file.error) return `vendetta.toml does not check; fix it before trusting its folder: ${file.error}`;
+  if (file.state === "untrusted") return "vendetta.toml waits for you to trust its folder";
+  if (file.state === "invalid") return `vendetta.toml is invalid${file.error ? `: ${file.error}` : ""}`;
+  if (file.state === "missing") return "vendetta.toml is missing; what it declared runs on";
+  return `${pending} added to vendetta.toml wait${pending === 1 ? "s" : ""} for your approval`;
 }
 
 function verdict(o: J): string {

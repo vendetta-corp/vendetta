@@ -1,9 +1,9 @@
-//! `muxscope://conversation/…` links in agent Markdown: found for the app's
+//! `vendetta://conversation/…` links in agent Markdown: found for the app's
 //! `refs`, and rewritten for chat services, which cannot open them.
 
-use muxscope_protocol::reference::{self, Reference};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{borrow::Cow, collections::HashSet, ops::Range};
+use vendetta_protocol::reference::{self, Reference};
 
 /// Each reference in the text, as written and parsed, in order and without
 /// repeats: Markdown link targets and bare links, never inside code.
@@ -87,7 +87,7 @@ enum Spot<'a> {
     Bare { range: Range<usize> },
 }
 
-/// Visits each link, and each bare `muxscope://` token outside links and
+/// Visits each link, and each bare `vendetta://` token outside links and
 /// code, in source order.
 fn walk(text: &str, mut visit: impl FnMut(Spot<'_>)) {
     let mut code = 0usize;
@@ -128,9 +128,9 @@ fn walk(text: &str, mut visit: impl FnMut(Spot<'_>)) {
     }
 }
 
-/// The bare `muxscope://` tokens in a span of the source.
+/// The bare `vendetta://` tokens in a span of the source.
 fn bare(text: &str, span: Range<usize>) -> Vec<Range<usize>> {
-    const SCHEME: &str = "muxscope://";
+    const SCHEME: &str = "vendetta://";
     let source = &text[span.clone()];
     let lower = source.to_ascii_lowercase();
     let mut found = Vec::new();
@@ -167,12 +167,12 @@ mod tests {
     fn references_come_from_links_and_bare_text_once_never_from_code() {
         let text = format!(
             "See [the fix]({}) and {}. Again [here]({}).\n\n`{}`\n\n```\n{}\n```\n\
-             [web](https://example.com) muxscope://pair?x=1 <{}>",
+             [web](https://example.com) vendetta://pair?x=1 <{}>",
             reply(),
             chat(),
             reply(),
-            "muxscope://conversation/ffffffffffffffffffffffffffffffff",
-            "muxscope://conversation/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "vendetta://conversation/ffffffffffffffffffffffffffffffff",
+            "vendetta://conversation/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
             chat(),
         );
         let found = find(&text);

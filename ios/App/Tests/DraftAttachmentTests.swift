@@ -1,8 +1,8 @@
-import MuxscopeKit
+import VendettaKit
 import UIKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A chat's unsent attachments stay on this device with its draft, across
 /// leaving the chat and a relaunch, until the message goes.

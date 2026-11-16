@@ -1,4 +1,4 @@
-//! The HUD on macOS: the Muxscope app draws the cards this process serves.
+//! The HUD on macOS: the Vendetta app draws the cards this process serves.
 use crate::{config, renderer};
 use anyhow::Result;
 

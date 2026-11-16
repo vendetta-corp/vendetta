@@ -12,8 +12,8 @@ async function open(page: Page, setup: string[]) {
   await page.goto("/");
   // Advanced, as the person switched it in Settings.
   await page.evaluate(() => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    localStorage.setItem("muxscope.simple", "false");
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    localStorage.setItem("vendetta.simple", "false");
   });
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();

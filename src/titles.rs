@@ -1,6 +1,5 @@
 //! Terminal titles and Codex conversation names.
 
-use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -8,6 +7,7 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::Path,
 };
+use vendetta_protocol::Provider;
 
 #[derive(Default)]
 pub struct Titles {
@@ -43,7 +43,7 @@ pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &s
     }
 }
 
-pub use muxscope_protocol::omp_title as omp;
+pub use vendetta_protocol::omp_title as omp;
 
 /// A pane's title as its program set it, or empty: tmux titles every pane
 /// with the host's name until its program sets one.
@@ -334,21 +334,21 @@ mod tests {
     #[test]
     fn claude_titles_drop_the_status_glyph_it_cycles() {
         assert_eq!(
-            muxscope_protocol::claude_title("✳ Fix the login form"),
+            vendetta_protocol::claude_title("✳ Fix the login form"),
             "Fix the login form"
         );
         assert_eq!(
-            muxscope_protocol::claude_title("✻ Fix the login form"),
+            vendetta_protocol::claude_title("✻ Fix the login form"),
             "Fix the login form"
         );
         assert_eq!(
-            muxscope_protocol::claude_title("· Fix the login form"),
+            vendetta_protocol::claude_title("· Fix the login form"),
             "Fix the login form"
         );
-        assert_eq!(muxscope_protocol::claude_title("✳"), "✳");
-        assert_eq!(muxscope_protocol::claude_title("*nix tools"), "*nix tools");
+        assert_eq!(vendetta_protocol::claude_title("✳"), "✳");
+        assert_eq!(vendetta_protocol::claude_title("*nix tools"), "*nix tools");
         assert_eq!(
-            muxscope_protocol::claude_title("Fix ✳ glyphs"),
+            vendetta_protocol::claude_title("Fix ✳ glyphs"),
             "Fix ✳ glyphs"
         );
     }

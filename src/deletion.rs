@@ -7,16 +7,16 @@ use crate::{
     host::{Host, Hosts},
 };
 use anyhow::Result;
-pub(crate) use muxscope_protocol::deletion::{Deletion, Kind};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
 };
+pub(crate) use vendetta_protocol::deletion::{Deletion, Kind};
 
 /// A plan for `targets` and `entries`, with the topics and chats bound to each.
 pub(crate) fn planned(
     server: &str,
-    targets: Vec<(Kind, muxscope_protocol::pane::TerminalRef)>,
+    targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
     panes: &[crate::host::Pane],
     entries: Vec<crate::history::Entry>,
 ) -> Result<Deletion> {

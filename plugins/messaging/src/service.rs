@@ -4,8 +4,6 @@
 //! read from its own checkpoints, so the core never reads them.
 
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
-use muxscope_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +14,8 @@ use std::{
     thread,
     time::Duration,
 };
+use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
+use vendetta_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
 
 /// This plugin's service name.
 pub(crate) const SERVICE: &str = "messaging";
@@ -207,7 +207,7 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file()
-            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.uid() == vendetta_protocol::process::uid()
             && metadata.mode() & 0o077 == 0
             && metadata.len() <= MAX_CHECKPOINT,
         "Unsafe messaging checkpoint {}",

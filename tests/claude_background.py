@@ -4,7 +4,7 @@
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. The session's turn starts a
 background subagent and ends with its reply while the subagent runs a slow
-shell command. Muxscope lists the session as idle at once, as any finished
+shell command. Vendetta lists the session as idle at once, as any finished
 turn (its managers hear of it then), with no working line; a prompt sent
 meanwhile runs as one typed then would. The subagent's report later wakes
 the session into an ordinary new turn, idle again once it ends. Nothing
@@ -25,7 +25,7 @@ import owned_worker  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC BACKGROUND PROMPT about the owned fixture'
 LAUNCHED = 'SYNTHETIC SUBAGENT LAUNCHED'
@@ -98,7 +98,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-background-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-background-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     control = None
@@ -120,7 +120,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(state), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -146,7 +146,7 @@ def main():
                 agent = claude()
                 return agent if agent and agent['state'] == expected else None
 
-            agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+            agent = wait(lambda: state('idle'), lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
             receipt = control.call('send_message', {'id': agent['id'], 'text': PROMPT})
             assert receipt.get('submitted') is True, receipt
             wait(lambda: LAUNCHED in screen(), lambda: f'The subagent was not launched:\n{screen()}', timeout=60)

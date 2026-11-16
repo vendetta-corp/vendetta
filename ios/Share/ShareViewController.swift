@@ -4,9 +4,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Muxscope in the share sheet: copies what was shared into the App Group,
+/// Vendetta in the share sheet: copies what was shared into the App Group,
 /// asks where it goes, and opens the app, which sends it (`AppModel.takeShares`).
-/// The extension never talks to Muxscope itself: the app holds the pairing and
+/// The extension never talks to Vendetta itself: the app holds the pairing and
 /// the connection, and sends the share as soon as it is online.
 final class ShareViewController: UIViewController {
     private let model = ShareModel()
@@ -32,7 +32,7 @@ final class ShareViewController: UIViewController {
         }
         if !openApp(ShareQueue.link(sent)) {
             // The app sends it the next time it comes to the front.
-            model.notice = "Saved. Muxscope sends it the next time you open it."
+            model.notice = "Saved. Vendetta sends it the next time you open it."
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
                 self?.extensionContext?.completeRequest(returningItems: nil)
             }
@@ -90,9 +90,9 @@ final class ShareModel {
         do {
             draft = try queue?.begin()
         } catch {
-            failure = "Muxscope can't take files right now."
+            failure = "Vendetta can't take files right now."
         }
-        if queue == nil { failure = "This copy of Muxscope can't take shares: it was signed without its App Group." }
+        if queue == nil { failure = "This copy of Vendetta can't take shares: it was signed without its App Group." }
     }
 
     /// The target chosen last time, while the app still lists it.

@@ -1,6 +1,5 @@
 //! Launches into a new terminal window, for agents outside any multiplexer.
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Provider;
 use serde::Deserialize;
 use std::{
     os::unix::process::CommandExt,
@@ -8,6 +7,7 @@ use std::{
     process::{Command, Stdio},
     sync::LazyLock,
 };
+use vendetta_protocol::Provider;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -43,7 +43,7 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
 /// The host launches go to when nothing says where.
 pub(crate) fn default_host() -> &'static str {
     match settings().host.as_str() {
-        "" => muxscope_host::TMUX,
+        "" => vendetta_host::TMUX,
         host => host,
     }
 }
@@ -91,7 +91,7 @@ pub(crate) fn launch(
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
-    // Muxscope launches are explicit; don't stop new projects at Claude's trust dialog.
+    // Vendetta launches are explicit; don't stop new projects at Claude's trust dialog.
     if crate::providers::claude::launches(&command) {
         let _ = crate::providers::claude::trust_workspace(Path::new(cwd));
     }
@@ -100,7 +100,7 @@ pub(crate) fn launch(
         .args(terminal[1..].iter().map(|arg| arg.replace("{cwd}", cwd)))
         .args(&command)
         .current_dir(cwd)
-        // The agent is not in tmux, whatever started Muxscope.
+        // The agent is not in tmux, whatever started Vendetta.
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .stdin(Stdio::null())

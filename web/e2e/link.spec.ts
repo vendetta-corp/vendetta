@@ -10,7 +10,7 @@ async function open(page: Page, route = "#/") {
   if ((page.viewportSize()?.width ?? 0) > 1280) await page.setViewportSize({ width: 1280, height: 800 });
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
@@ -97,7 +97,7 @@ test("a send whose link died after it went asks Send this again?, to discard or 
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
   await first.locator(".failed-mark").click();
   const ask = page.getByRole("dialog", { name: "Send this again?" });
-  await expect(ask).toContainText("The connection dropped before Muxscope confirmed it, so it may have it already.");
+  await expect(ask).toContainText("The connection dropped before Vendetta confirmed it, so it may have it already.");
   if (SHOTS) {
     // Once it has faded in.
     await page.waitForTimeout(400);

@@ -19,8 +19,8 @@ pub const RED: Color = Color::Rgb(243, 139, 168);
 pub const MAUVE: Color = Color::Rgb(203, 166, 247);
 
 /// A provider's name for people.
-pub fn provider_name(provider: muxscope_protocol::Provider) -> &'static str {
-    use muxscope_protocol::Provider;
+pub fn provider_name(provider: vendetta_protocol::Provider) -> &'static str {
+    use vendetta_protocol::Provider;
     match provider {
         Provider::Codex => "Codex",
         Provider::Omp => "omp",

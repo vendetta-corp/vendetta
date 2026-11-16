@@ -465,13 +465,13 @@ fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &mut R
 #[ignore = "requires an owned loopback Bot API and synthetic snapshot fixture"]
 fn personal_telegram_projection_send_smoke() {
     use super::super::Transport;
-    let endpoint = std::env::var("MUXSCOPE_HUB_PREVIEW_ENDPOINT").unwrap();
-    let path = std::env::var("MUXSCOPE_HUB_PREVIEW_SNAPSHOT").unwrap();
+    let endpoint = std::env::var("VENDETTA_HUB_PREVIEW_ENDPOINT").unwrap();
+    let path = std::env::var("VENDETTA_HUB_PREVIEW_SNAPSHOT").unwrap();
     let snapshot = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let projection = personal_projection(Ok(snapshot));
     let settings = super::super::TelegramSettings {
         owner_id: 42,
-        token: muxscope_credentials::TokenSource::Env {
+        token: vendetta_credentials::TokenSource::Env {
             env: "UNUSED_SYNTHETIC_HUB_TOKEN".into(),
         },
     };
@@ -840,16 +840,16 @@ fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
 #[test]
 fn personal_reminder_markers_require_an_explicit_leading_correlation() {
     assert_eq!(
-        reminder_marker("[muxscope-schedule abc-123]\nReminder"),
+        reminder_marker("[vendetta-schedule abc-123]\nReminder"),
         Some(("abc-123", "Reminder"))
     );
-    assert_eq!(reminder_marker("Quoted [muxscope-schedule abc-123]"), None);
-    assert_eq!(reminder_marker("[muxscope-schedule ]\nReminder"), None);
+    assert_eq!(reminder_marker("Quoted [vendetta-schedule abc-123]"), None);
+    assert_eq!(reminder_marker("[vendetta-schedule ]\nReminder"), None);
     assert_eq!(
-        reminder_marker("[muxscope-schedule abc 123]\nReminder"),
+        reminder_marker("[vendetta-schedule abc 123]\nReminder"),
         None
     );
-    let echo = "[muxscope-schedule abc-123]\nReminder";
+    let echo = "[vendetta-schedule abc-123]\nReminder";
     assert_eq!(strip_reminder_marker(echo, None), echo);
     assert_eq!(strip_reminder_marker(echo, Some("other")), echo);
     assert_eq!(strip_reminder_marker(echo, Some("abc-123")), "Reminder");
@@ -865,7 +865,7 @@ fn personal_assistant_marker_without_input_association_does_not_suppress_output(
         hub_snapshot("echo", 1).to_string(),
     )
     .unwrap();
-    let echo = "[muxscope-schedule not-owned]\nOrdinary response quoting a marker.";
+    let echo = "[vendetta-schedule not-owned]\nOrdinary response quoting a marker.";
     harness.lock().batches.insert(
         Some("baseline".into()),
         batch("finished", &[("final", echo)], false),
@@ -1171,10 +1171,10 @@ struct FakeTranscriber {
     text: String,
 }
 
-impl muxscope_transcription::Transcriber for FakeTranscriber {
+impl vendetta_transcription::Transcriber for FakeTranscriber {
     fn transcribe(
         &self,
-        _audio: muxscope_transcription::Audio,
+        _audio: vendetta_transcription::Audio,
         _stop: &AtomicBool,
     ) -> Result<String> {
         let mut harness = self.harness.lock();
@@ -1585,7 +1585,7 @@ impl Transport for FakeTransport {
             .cloned()
             .context("Missing document")
     }
-    fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<muxscope_media::Image> {
+    fn download(&mut self, photo: &super::super::RemotePhoto) -> Result<vendetta_media::Image> {
         self.0.lock().photo_downloads += 1;
         let bytes = self
             .0
@@ -1594,12 +1594,12 @@ impl Transport for FakeTransport {
             .get(&photo.id)
             .cloned()
             .context("Unknown fixture photo")?;
-        muxscope_media::Image::from_bytes(bytes)
+        vendetta_media::Image::from_bytes(bytes)
     }
     fn download_voice(
         &mut self,
         voice: &super::super::RemoteVoice,
-    ) -> Result<muxscope_transcription::Audio> {
+    ) -> Result<vendetta_transcription::Audio> {
         let mut harness = self.0.lock();
         harness.voice_downloads += 1;
         if harness.oversized_voice {
@@ -1612,12 +1612,12 @@ impl Transport for FakeTransport {
             .get(&voice.id)
             .cloned()
             .context("Unknown fixture voice")?;
-        muxscope_transcription::Audio::from_bytes(bytes)
+        vendetta_transcription::Audio::from_bytes(bytes)
     }
     fn send_image(
         &mut self,
         destination: &Destination,
-        image: &muxscope_media::Image,
+        image: &vendetta_media::Image,
         caption: Option<&str>,
     ) -> Result<()> {
         let mut harness = self.0.lock();
@@ -1708,10 +1708,10 @@ struct GatedTranscriber {
     limits: Arc<Mutex<Vec<u32>>>,
 }
 
-impl muxscope_transcription::Transcriber for GatedTranscriber {
+impl vendetta_transcription::Transcriber for GatedTranscriber {
     fn transcribe(
         &self,
-        audio: muxscope_transcription::Audio,
+        audio: vendetta_transcription::Audio,
         stop: &AtomicBool,
     ) -> Result<String> {
         Ok(self.transcribe_up_to(audio, 1800, stop)?.text)
@@ -1719,10 +1719,10 @@ impl muxscope_transcription::Transcriber for GatedTranscriber {
 
     fn transcribe_up_to(
         &self,
-        _audio: muxscope_transcription::Audio,
+        _audio: vendetta_transcription::Audio,
         max_seconds: u32,
         stop: &AtomicBool,
-    ) -> Result<muxscope_transcription::Transcript> {
+    ) -> Result<vendetta_transcription::Transcript> {
         // An unopened gate gives up after a minute, so a test of what
         // happens meanwhile fails rather than hangs.
         let opened = Instant::now();
@@ -1735,7 +1735,7 @@ impl muxscope_transcription::Transcriber for GatedTranscriber {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.limits.lock().push(max_seconds);
-        Ok(muxscope_transcription::Transcript {
+        Ok(vendetta_transcription::Transcript {
             text: self.text.clone(),
             seconds: self.heard.min(max_seconds),
             cut: self.cut,
@@ -1938,7 +1938,7 @@ fn input_behind_a_voice_note_is_described_truly_when_full_and_after_a_restart() 
         router.tick().unwrap();
     }
     assert!(sent_texts(&harness).iter().any(|text| {
-        text.starts_with("Muxscope is still transcribing your voice note, and 16 more messages")
+        text.starts_with("Vendetta is still transcribing your voice note, and 16 more messages")
     }));
     // A restart reports what waited behind the voice note as unsent.
     drop(router);
@@ -2952,7 +2952,7 @@ fn local_request(
         provider: topic.provider.to_string(),
         conversation_key: topic.conversation_key.clone(),
         process_key: topic.process_key.clone(),
-        topics: vec![muxscope_protocol::TopicRef {
+        topics: vec![vendetta_protocol::TopicRef {
             account: router.transport.account().into(),
             owner: router.transport.owner().into(),
             destination: topic.destination.clone().unwrap(),
@@ -4208,7 +4208,7 @@ fn open_with(
                     .map(|agent| agent["pane"] != "");
                 ensure!(
                     terminal == Some(true) || (terminal.is_some() && args["check_input"] == true),
-                    "This agent has no terminal that Muxscope can type into."
+                    "This agent has no terminal that Vendetta can type into."
                 );
                 if let Some(agents) = harness.after_read.take() {
                     harness.agents = agents;
@@ -4999,7 +4999,7 @@ fn reset_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     router.master_project = "project".into();
     {
         let mut h = harness.lock();
-        h.agents[0]["process_key"] = json!(muxscope_protocol::process_key(
+        h.agents[0]["process_key"] = json!(vendetta_protocol::process_key(
             "owned-socket",
             "omp",
             123,
@@ -5307,7 +5307,7 @@ fn conversation_reset_identity_loss_replacement_and_conflicts_cannot_create_topi
                 harness.lock().agents = vec![next];
             }
             "replacement" => {
-                next["process_key"] = json!(muxscope_protocol::process_key(
+                next["process_key"] = json!(vendetta_protocol::process_key(
                     "owned-socket",
                     "omp",
                     124,
@@ -5524,8 +5524,8 @@ fn master_reset_checkpoint_rejects_unbounded_or_unpinned_authority() {
     }
     for process in [
         "unknown",
-        "muxscope:process:v1/1:s/3:omp/1:0/1:1",
-        "muxscope:process:v1/1:s/3:omp/1:1/0:",
+        "vendetta:process:v1/1:s/3:omp/1:0/1:1",
+        "vendetta:process:v1/1:s/3:omp/1:1/0:",
     ] {
         let mut changed = original.clone();
         changed["topics"][0]["process_key"] = json!(process);
@@ -6668,10 +6668,10 @@ fn rejected_history_input_does_not_block_new_prompts_or_replay_after_restart() {
 
 #[test]
 fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
-    let old_key = muxscope_protocol::process_key(&server, "omp", 41, "1");
-    let new_key = muxscope_protocol::process_key(&server, "omp", 42, "2");
+    let old_key = vendetta_protocol::process_key(&server, "omp", 41, "1");
+    let new_key = vendetta_protocol::process_key(&server, "omp", 42, "2");
     let (directory, harness, mut router) = fixture("idle");
     harness.lock().agents[0]["process_key"] = json!(old_key);
     router.tick().unwrap();
@@ -6728,10 +6728,10 @@ fn exited_input_process_recovers_without_replay_or_manual_checkpoint_cleanup() {
 #[test]
 fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty() {
     let pid = std::process::id();
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/recovery.sock,1,1,{}", boot.trim());
-    let previous = muxscope_protocol::process_key(&server, "omp", pid, "1");
-    let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
+    let previous = vendetta_protocol::process_key(&server, "omp", pid, "1");
+    let current = vendetta_protocol::process_key(&server, "omp", pid, "2");
     for pending in [
         Pending::Interrupt { sequence: 1 },
         Pending::Terminate { sequence: 1 },
@@ -6930,11 +6930,11 @@ fn replies(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
 /// An agent in the project machine `groceries`, as the host worker lists
 /// it: wrapped keys, pid 0, no host tmux fields, and `machine`.
 fn machine_agent(state: &str, pid: u32) -> Value {
-    let process = muxscope_protocol::process_key("boot", "claude", pid, "9");
-    let conversation = muxscope_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
+    let process = vendetta_protocol::process_key("boot", "claude", pid, "9");
+    let conversation = vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m");
     json!({"id":format!("machine-{pid}"),"provider":"claude",
-            "conversation_key":muxscope_protocol::machine_key("groceries", &conversation).unwrap(),
-            "process_key":muxscope_protocol::machine_key("groceries", &process).unwrap(),
+            "conversation_key":vendetta_protocol::machine_key("groceries", &conversation).unwrap(),
+            "process_key":vendetta_protocol::machine_key("groceries", &process).unwrap(),
             "session_id":"session-m","project":"groceries","title":"Shopping","state":state,
             "pid":0,"server_key":"","tmux_session_id":"","window":"","pane":"","sessions":[],
             "cwd":"/state/machines/groceries/groceries",
@@ -7068,7 +7068,7 @@ fn photo_reads_a_machine_agents_file_inside_its_machine() {
 
 fn machine_reference() -> Value {
     json!({"provider":"claude","session_id":"session-m",
-            "conversation":muxscope_protocol::conversation_key("boot", "claude", 170, "9", "session-m"),
+            "conversation":vendetta_protocol::conversation_key("boot", "claude", 170, "9", "session-m"),
             "path":"/agent/.claude/projects/x/session-m.jsonl","record_id":"r1",
             "digest":"a".repeat(64),"offset":0,"device":1,"inode":2,"machine":"groceries"})
 }
@@ -7103,7 +7103,7 @@ fn a_machine_reply_brings_its_images_and_never_names_a_file_here() {
     let reference = router.state.topics[0].final_reference.clone().unwrap();
     assert_eq!(reference.machine.as_deref(), Some("groceries"));
     // A machine reference that names another machine is not this agent's.
-    let mut other: muxscope_protocol::FinalReference =
+    let mut other: vendetta_protocol::FinalReference =
         serde_json::from_value(machine_reference()).unwrap();
     other.machine = Some("other".into());
     let agent: Agent = serde_json::from_value(machine_agent("idle", 170)).unwrap();
@@ -7126,7 +7126,7 @@ fn a_machine_replys_pages_are_copied_here_under_its_name() {
             &[(
                 "r1",
                 &format!(
-                    "See [the plan](file:///agent/.local/state/muxscope/pages/plan.html), \
+                    "See [the plan](file:///agent/.local/state/vendetta/pages/plan.html), \
                          [mine](file://{}) and [gone](file:///p/missing.html).",
                     host_page.display()
                 ),
@@ -8024,7 +8024,7 @@ fn omp_tool_images_reach_telegram_topic_without_text_or_replay() {
     let transport = super::super::telegram::Telegram::connect_for_test(
         &super::super::TelegramSettings {
             owner_id: 42,
-            token: muxscope_credentials::TokenSource::Env {
+            token: vendetta_credentials::TokenSource::Env {
                 env: "UNUSED_IMAGE_SMOKE_TOKEN".into(),
             },
         },
@@ -8613,13 +8613,13 @@ fn photo_album_byte_limits_reject_before_any_native_dispatch() {
             let mut member = photo_album_member(sequence, destination.clone());
             let mut bytes = image_bytes();
             if matches!(boundary, "exact-total" | "total") && sequence <= 2 {
-                bytes.resize(muxscope_media::MAX_IMAGE_BYTES, 0);
+                bytes.resize(vendetta_media::MAX_IMAGE_BYTES, 0);
             } else if boundary == "actual-image" && sequence == 2 {
-                bytes.resize(muxscope_media::MAX_IMAGE_BYTES + 1, 0);
+                bytes.resize(vendetta_media::MAX_IMAGE_BYTES + 1, 0);
             }
             if boundary == "reported-image" && sequence == 2 {
                 member.photo.as_mut().unwrap().size =
-                    Some(muxscope_media::MAX_IMAGE_BYTES as u64 + 1);
+                    Some(vendetta_media::MAX_IMAGE_BYTES as u64 + 1);
             }
             if boundary != "download" || sequence != 2 {
                 harness
@@ -10579,7 +10579,7 @@ fn todo_restart_and_uncertain_send_never_replay_native_plan() {
 #[test]
 fn todo_command_reads_full_plan_when_progress_disabled_without_provider_input() {
     let (_directory, harness, mut router) = fixture("idle");
-    router.configure_progress(muxscope_protocol::ProgressContent {
+    router.configure_progress(vendetta_protocol::ProgressContent {
         commentary: false,
         reasoning: false,
         tool_calls: false,
@@ -10676,7 +10676,7 @@ fn selected_transcript_progress_edits_once_and_keeps_finals_separate() {
     for commentary in [false, true] {
         for reasoning in [false, true] {
             let (_directory, harness, mut router) = fixture("idle");
-            router.configure_progress(muxscope_protocol::ProgressContent {
+            router.configure_progress(vendetta_protocol::ProgressContent {
                 commentary,
                 reasoning,
                 tool_calls: false,
@@ -11310,9 +11310,9 @@ fn uncertain_resume_is_never_relaunched_or_replayed_across_restart() {
 #[test]
 fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
     let pid = std::process::id();
-    let boot = muxscope_protocol::process::boot_id();
+    let boot = vendetta_protocol::process::boot_id();
     let server = format!("/tmp/resume-recovery.sock,1,1,{}", boot.trim());
-    let current = muxscope_protocol::process_key(&server, "omp", pid, "2");
+    let current = vendetta_protocol::process_key(&server, "omp", pid, "2");
     for guard in [
         "none",
         "live",
@@ -11325,7 +11325,7 @@ fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
         let previous = if guard == "live" {
             current.clone()
         } else {
-            muxscope_protocol::process_key(
+            vendetta_protocol::process_key(
                 &if guard == "socket" {
                     format!("/tmp/other.sock,1,1,{}", boot.trim())
                 } else {
@@ -11690,12 +11690,12 @@ fn resumed_readiness_cancellation_or_identity_race_never_submits() {
 #[ignore = "requires parent-owned real OMP loopback fixtures"]
 fn router_resume_owned_control_smoke() {
     let get = |name| std::env::var(name).expect(name);
-    let socket = PathBuf::from(get("MUXSCOPE_RESUME_SMOKE_SOCKET"));
-    let state_path = PathBuf::from(get("MUXSCOPE_RESUME_SMOKE_STATE"));
-    let prompt = get("MUXSCOPE_RESUME_SMOKE_PROMPT");
-    let reply = get("MUXSCOPE_RESUME_SMOKE_REPLY");
-    let ids: Vec<String> = serde_json::from_str(&get("MUXSCOPE_RESUME_SMOKE_SESSION_IDS")).unwrap();
-    let target_id = get("MUXSCOPE_RESUME_SMOKE_TARGET_SESSION_ID");
+    let socket = PathBuf::from(get("VENDETTA_RESUME_SMOKE_SOCKET"));
+    let state_path = PathBuf::from(get("VENDETTA_RESUME_SMOKE_STATE"));
+    let prompt = get("VENDETTA_RESUME_SMOKE_PROMPT");
+    let reply = get("VENDETTA_RESUME_SMOKE_REPLY");
+    let ids: Vec<String> = serde_json::from_str(&get("VENDETTA_RESUME_SMOKE_SESSION_IDS")).unwrap();
+    let target_id = get("VENDETTA_RESUME_SMOKE_TARGET_SESSION_ID");
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     assert!(ids.contains(&target_id));
@@ -11707,12 +11707,12 @@ fn router_resume_owned_control_smoke() {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with("muxscope-message-resume-")
+            .starts_with("vendetta-message-resume-")
     );
     assert_eq!(state_path.parent().unwrap().canonicalize().unwrap(), owned);
     let metadata = fs::symlink_metadata(&owned).unwrap();
     assert_eq!(metadata.mode() & 0o777, 0o700);
-    assert_eq!(metadata.uid(), muxscope_protocol::process::uid());
+    assert_eq!(metadata.uid(), vendetta_protocol::process::uid());
     let socket_metadata = fs::symlink_metadata(&socket).unwrap();
     assert!(!socket_metadata.file_type().is_symlink());
     assert_eq!(socket_metadata.uid(), metadata.uid());
@@ -11791,7 +11791,7 @@ fn router_resume_owned_control_smoke() {
     }
     assert!(router.discover().unwrap().is_empty());
     router.call("list_history", json!({})).unwrap();
-    if get("MUXSCOPE_RESUME_SMOKE_REBOOT") == "1" {
+    if get("VENDETTA_RESUME_SMOKE_REBOOT") == "1" {
         // The plugin has no tmux access; the driver restarts the owned server.
         fs::write(owned.join("kill-tmux-server"), "now").unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -12055,8 +12055,8 @@ fn router_resume_owned_control_smoke() {
     }));
     println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
     println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
-    if std::env::var("MUXSCOPE_MASTER_START_SMOKE").as_deref() == Ok("1") {
-        router.master_project = "muxscope-owned-master".into();
+    if std::env::var("VENDETTA_MASTER_START_SMOKE").as_deref() == Ok("1") {
+        router.master_project = "vendetta-owned-master".into();
         router.configure_master_start(true);
         let prior = router.discover().unwrap();
         harness
@@ -13484,7 +13484,7 @@ fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
     router
         .handle(&wizard_click(&harness, dest.clone(), "pinned"))
         .unwrap();
-    router.configure_sessions(muxscope_protocol::SessionSettings::default());
+    router.configure_sessions(vendetta_protocol::SessionSettings::default());
     router
         .handle(&wizard_click(&harness, dest, "Start"))
         .unwrap();
@@ -13776,7 +13776,7 @@ fn a_reply_reaches_its_chat_at_the_next_tick_however_many_chats_there_are() {
     assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
     // Other agents keep changing; their agents events must not bury a reply.
     for _ in 0..3 {
-        inbox.push(muxscope_protocol::Event::Agents);
+        inbox.push(vendetta_protocol::Event::Agents);
         router.tick().unwrap();
     }
     // The chat the rotation reaches last.
@@ -13795,10 +13795,10 @@ fn a_reply_reaches_its_chat_at_the_next_tick_however_many_chats_there_are() {
         )
     };
     harness.lock().calls.clear();
-    inbox.push(muxscope_protocol::Event::Transcript {
+    inbox.push(vendetta_protocol::Event::Transcript {
         process_key: process,
     });
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert!(
         harness
@@ -13860,7 +13860,7 @@ fn a_renamed_agent_s_chat_is_retitled_at_the_next_tick_however_many_chats_there_
     if let Some(handle) = router.handles.get_mut(&key) {
         handle.title = "Owner name".into();
     }
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert!(
         router.state.topics[far].name.ends_with("/ Owner name"),
@@ -13877,12 +13877,12 @@ fn a_renamed_exited_conversation_s_chat_is_retitled_at_the_next_tick() {
         .lock()
         .agents
         .retain(|agent| agent["conversation_key"] != key.as_str());
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     harness.lock().history = vec![json!({
         "conversation_key": key, "named": true, "title": "Owner name",
         "state": "exited", "provider": "omp"
     })];
-    inbox.push(muxscope_protocol::Event::History);
+    inbox.push(vendetta_protocol::Event::History);
     router.tick().unwrap();
     assert!(
         router.state.topics[far].name.ends_with("/ Owner name"),
@@ -13901,7 +13901,7 @@ fn exited_rename_settles(name: &str, discord: bool) {
         .agents
         .retain(|agent| agent["conversation_key"] != key.as_str());
     harness.lock().status_enabled = discord;
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     // Archived once under its own name first.
     for _ in 0..8 {
         router.tick().unwrap();
@@ -13910,7 +13910,7 @@ fn exited_rename_settles(name: &str, discord: bool) {
         "conversation_key": key, "named": true, "title": name,
         "state": "exited", "provider": "omp"
     })];
-    inbox.push(muxscope_protocol::Event::History);
+    inbox.push(vendetta_protocol::Event::History);
     let all: Vec<usize> = (0..router.state.topics.len()).collect();
     let agents = router.discover_observed().unwrap();
     assert!(
@@ -13933,7 +13933,7 @@ fn exited_rename_settles(name: &str, discord: bool) {
     assert_eq!(harness.lock().renamed.len(), renames, "renamed again");
     // The next rename puts it first again.
     harness.lock().history[0]["title"] = json!("Another name");
-    inbox.push(muxscope_protocol::Event::History);
+    inbox.push(vendetta_protocol::Event::History);
     let agents = router.discover_observed().unwrap();
     assert!(
         router.renamed_topics(&agents, &all, &[]).contains(&far),
@@ -13991,7 +13991,7 @@ fn a_chat_reports_each_listing_it_shows_once_it_read_what_the_agent_wrote() {
         harness.agents[0]["state"] = json!("idle");
         harness.agents[0]["updated_ms"] = json!(2);
     }
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert_eq!(replies(&harness), ["done"]);
     assert_eq!(
@@ -13999,13 +13999,13 @@ fn a_chat_reports_each_listing_it_shows_once_it_read_what_the_agent_wrote() {
         [json!({"conversation_key": "conversation-a", "updated_ms": 2})]
     );
     // Each listing once, however often the chat rereads it.
-    inbox.push(muxscope_protocol::Event::Transcript {
+    inbox.push(vendetta_protocol::Event::Transcript {
         process_key: "process-a".into(),
     });
     router.tick().unwrap();
     assert_eq!(reports(&harness).len(), 1);
     harness.lock().agents[0]["updated_ms"] = json!(3);
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert_eq!(reports(&harness).len(), 2);
     // Without the worker's hold, nothing is reported.
@@ -14036,7 +14036,7 @@ fn an_agents_event_rereads_only_the_agents_whose_listing_changed() {
     }
     harness.lock().calls.clear();
     harness.lock().agents[1]["title"] = json!("Renamed");
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     for _ in 0..4 {
         router.tick().unwrap();
     }
@@ -14086,19 +14086,19 @@ fn an_agents_event_asks_about_inactivity_only_for_agents_whose_listing_changed()
     );
     harness.lock().calls.clear();
     harness.lock().agents[1]["title"] = json!("Renamed");
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert_eq!(asked(&harness), [json!("live-b")]);
     // An agent its listing shows running is not asked at all.
     harness.lock().calls.clear();
     harness.lock().agents[0]["state"] = json!("running");
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert!(asked(&harness).is_empty(), "{:?}", asked(&harness));
     // A resync forgets every inspection.
     harness.lock().agents[0]["state"] = json!("idle");
     harness.lock().calls.clear();
-    inbox.push(muxscope_protocol::Event::Resync);
+    inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     let resynced = asked(&harness);
     assert!(
@@ -14129,12 +14129,12 @@ fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
     );
     router.tick().unwrap();
     assert!(replies(&harness).is_empty());
-    inbox.push(muxscope_protocol::Event::Transcript {
+    inbox.push(vendetta_protocol::Event::Transcript {
         process_key: "other-process".into(),
     });
     router.tick().unwrap();
     assert!(replies(&harness).is_empty());
-    inbox.push(muxscope_protocol::Event::Transcript {
+    inbox.push(vendetta_protocol::Event::Transcript {
         process_key: "process-a".into(),
     });
     router.tick().unwrap();
@@ -14153,7 +14153,7 @@ fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
     harness.lock().agents[0]["title"] = json!("Renamed");
     router.tick().unwrap();
     assert!(call_names(&harness).is_empty());
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     let names = call_names(&harness);
     assert!(names.contains(&"list_agents".to_owned()), "{names:?}");
@@ -14164,7 +14164,7 @@ fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
     assert_eq!(replies(&harness), ["hello"]);
 
     harness.lock().calls.clear();
-    inbox.push(muxscope_protocol::Event::Resync);
+    inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     assert!(call_names(&harness).contains(&"list_agents".to_owned()));
 }

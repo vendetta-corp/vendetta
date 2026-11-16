@@ -183,7 +183,7 @@ pub(super) fn parse<'a>(text: &'a str, bot: Option<&str>) -> Parsed<'a> {
 
 /// An app chat's commands: the agent's own, less the names this router
 /// handles itself, and the router's own that work from the app, with
-/// `source: "muxscope"`; by name. `/queue` is an OMP command, and OMP's
+/// `source: "vendetta"`; by name. `/queue` is an OMP command, and OMP's
 /// `/new` is this router's conversation reset.
 pub(crate) fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
     let omp = provider == "omp";
@@ -200,7 +200,7 @@ pub(crate) fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
                 "name": command.name,
                 "description": description,
                 "hint": command.argument.map(|argument| format!("<{argument}>")),
-                "source": "muxscope",
+                "source": "vendetta",
             }))
         });
     let reset = omp.then(|| {
@@ -208,7 +208,7 @@ pub(crate) fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
             "name": "new",
             "description": "reset the conversation in the same process and chat; idle, without arguments",
             "hint": null,
-            "source": "muxscope",
+            "source": "vendetta",
         })
     });
     let shadowed = |name: &str| {
@@ -276,20 +276,20 @@ mod tests {
         assert_eq!(
             names(&codex),
             [
-                ("agents", "muxscope"),
+                ("agents", "vendetta"),
                 ("compact", "builtin"),
-                ("delete", "muxscope"),
-                ("help", "muxscope"),
-                ("keep", "muxscope"),
-                ("mute", "muxscope"),
+                ("delete", "vendetta"),
+                ("help", "vendetta"),
+                ("keep", "vendetta"),
+                ("mute", "vendetta"),
                 ("new", "builtin"),
-                ("photo", "muxscope"),
-                ("read", "muxscope"),
-                ("status", "muxscope"),
-                ("stop", "muxscope"),
-                ("todo", "muxscope"),
-                ("unkeep", "muxscope"),
-                ("unmute", "muxscope"),
+                ("photo", "vendetta"),
+                ("read", "vendetta"),
+                ("status", "vendetta"),
+                ("stop", "vendetta"),
+                ("todo", "vendetta"),
+                ("unkeep", "vendetta"),
+                ("unmute", "vendetta"),
             ]
         );
         let status = codex.iter().find(|c| c["name"] == "status").unwrap();
@@ -301,12 +301,12 @@ mod tests {
         let queue = omp.iter().find(|c| c["name"] == "queue").unwrap();
         assert_eq!(queue["hint"], "<prompt>");
         let new = omp.iter().find(|c| c["name"] == "new").unwrap();
-        assert_eq!(new["source"], "muxscope");
+        assert_eq!(new["source"], "vendetta");
         assert_eq!(omp.iter().filter(|c| c["name"] == "new").count(), 1);
         // Every app command parses as this router's own, with its hint's argument.
         for command in &omp {
             let name = command["name"].as_str().unwrap();
-            if command["source"] != "muxscope" || name == "new" {
+            if command["source"] != "vendetta" || name == "new" {
                 continue;
             }
             let text = match command["hint"].as_str() {

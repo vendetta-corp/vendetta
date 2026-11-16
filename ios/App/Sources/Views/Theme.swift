@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// Shared look: avatars, bubble shapes, and the agent palette.

@@ -43,11 +43,11 @@ pub enum Provider {
 }
 
 impl Provider {
-    fn kind(self) -> muxscope_protocol::Provider {
+    fn kind(self) -> vendetta_protocol::Provider {
         match self {
-            Self::Codex => muxscope_protocol::Provider::Codex,
-            Self::Gemini => muxscope_protocol::Provider::Gemini,
-            Self::Aider => muxscope_protocol::Provider::Aider,
+            Self::Codex => vendetta_protocol::Provider::Codex,
+            Self::Gemini => vendetta_protocol::Provider::Gemini,
+            Self::Aider => vendetta_protocol::Provider::Aider,
         }
     }
 }
@@ -72,7 +72,7 @@ pub struct HookState {
 }
 
 pub fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 pub fn load() -> HashMap<u32, Vec<HookState>> {
@@ -99,7 +99,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
         };
         // Only absence proves death: permissions and transient read failures
         // must never remove the last known status of a live agent.
-        if !muxscope_protocol::process::alive(hook.pid) {
+        if !vendetta_protocol::process::alive(hook.pid) {
             let _ = fs::remove_file(path);
             continue;
         }
@@ -112,7 +112,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             }
             continue;
         }
-        if hook.provider == muxscope_protocol::Provider::Claude {
+        if hook.provider == vendetta_protocol::Provider::Claude {
             continue;
         }
         hooks.entry(hook.pid).or_default().push(hook);
@@ -244,7 +244,7 @@ fn hook_process_matches(provider: Provider, name: &str, command_line: &[u8]) -> 
         || (name.starts_with("python")
             && python_entrypoint(command_line)
                 .and_then(|script| std::path::Path::new(script).file_name())
-                .is_some_and(|script| script == "muxscope-aider"))
+                .is_some_and(|script| script == "vendetta-aider"))
 }
 
 fn hook_ancestor(
@@ -260,7 +260,7 @@ fn hook_ancestor(
         let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread")
             || name.starts_with("python")
         {
-            muxscope_protocol::process::command_line(pid).unwrap_or_default()
+            vendetta_protocol::process::command_line(pid).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -360,7 +360,7 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
             GEMINI_EVENTS,
             format!("'{executable}' hook --provider gemini >/dev/null 2>&1 || true"),
         ),
-        Provider::Aider => anyhow::bail!("Aider uses the opt-in muxscope-aider launcher"),
+        Provider::Aider => anyhow::bail!("Aider uses the opt-in vendetta-aider launcher"),
     };
     let mut changed = false;
     for event in events {
@@ -379,7 +379,7 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
             continue;
         }
         let handler = if provider == Provider::Gemini {
-            json!({"name":"muxscope","type":"command","command":command,"timeout":3000})
+            json!({"name":"vendetta","type":"command","command":command,"timeout":3000})
         } else {
             json!({"type":"command","command":command,"timeout":3})
         };
@@ -393,10 +393,10 @@ pub fn install_omp() -> Result<()> {
     let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
         .join(".omp/agent/extensions");
     install_extension_file(
-        &dir.join(".muxscope/interactive.ts"),
-        include_str!("../integrations/.muxscope/interactive.ts"),
+        &dir.join(".vendetta/interactive.ts"),
+        include_str!("../integrations/.vendetta/interactive.ts"),
     )?;
-    let path = dir.join("muxscope.ts");
+    let path = dir.join("vendetta.ts");
     install_extension_file(&path, include_str!("../integrations/omp.ts"))?;
     println!(
         "Installed {}. Restart omp and resume your conversation to load the extension.",
@@ -415,13 +415,13 @@ pub fn install_opencode() -> Result<()> {
     }
     .join("plugins");
     let helper_changed = install_extension_file(
-        &dir.join(".muxscope/interactive.ts"),
-        include_str!("../integrations/.muxscope/interactive.ts"),
+        &dir.join(".vendetta/interactive.ts"),
+        include_str!("../integrations/.vendetta/interactive.ts"),
     )?;
-    let path = dir.join("muxscope.ts");
+    let path = dir.join("vendetta.ts");
     let changed = install_extension_file(&path, include_str!("../integrations/opencode.ts"))?;
     if !changed && !helper_changed {
-        println!("Muxscope OpenCode plugin is already installed.");
+        println!("Vendetta OpenCode plugin is already installed.");
         return Ok(());
     }
     println!(
@@ -458,7 +458,7 @@ pub fn install(provider: Provider) -> Result<()> {
     let (variable, default_dir, filename) = match provider {
         Provider::Codex => (Some("CODEX_HOME"), ".codex", "hooks.json"),
         Provider::Gemini => (None, ".gemini", "settings.json"),
-        Provider::Aider => anyhow::bail!("Aider uses the opt-in muxscope-aider launcher"),
+        Provider::Aider => anyhow::bail!("Aider uses the opt-in vendetta-aider launcher"),
     };
     let dir = match variable.and_then(std::env::var_os) {
         Some(path) => PathBuf::from(path),
@@ -486,12 +486,12 @@ pub fn install(provider: Provider) -> Result<()> {
         .unwrap_or(json!({}));
     let exe = std::env::current_exe()?;
     if !merge(&mut value, &exe.to_string_lossy(), provider)? {
-        println!("Muxscope hooks are already installed.");
+        println!("Vendetta hooks are already installed.");
         return Ok(());
     }
     if let Some(raw) = previous {
         let backup = dir.join(format!(
-            "{filename}.muxscope-{}.bak",
+            "{filename}.vendetta-{}.bak",
             chrono::Utc::now().timestamp_millis()
         ));
         use std::io::Write;
@@ -503,7 +503,7 @@ pub fn install(provider: Provider) -> Result<()> {
             .write_all(&raw)?;
         println!("Backup: {}", backup.display());
     }
-    let tmp = dir.join(format!(".hooks.muxscope-{}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".hooks.vendetta-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -515,7 +515,7 @@ pub fn install(provider: Provider) -> Result<()> {
     println!("Installed observer hooks in {}.", path.display());
     match provider {
         Provider::Codex => println!(
-            "Open /hooks in Codex to review and trust the new muxscope hooks.\nAlready-running sessions are detected through their live processes and transcripts."
+            "Open /hooks in Codex to review and trust the new vendetta hooks.\nAlready-running sessions are detected through their live processes and transcripts."
         ),
         Provider::Gemini => println!(
             "Restart Gemini CLI or review /hooks to load the observer hooks. Disabled hooks and untrusted workspaces may prevent them from running; enable/trust settings were not changed."

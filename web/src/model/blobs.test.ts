@@ -20,9 +20,9 @@ vi.mock("idb-keyval", () => {
 
 import { BlobCache, DOWNLOADS_LIMIT, overLimit, persistStorage } from "./storage";
 
-const downloads = () => stores.get("muxscope-blobs") ?? new Map();
-const outbox = () => stores.get("muxscope-outbox") ?? new Map();
-const index = () => stores.get("muxscope-blob-index") ?? new Map();
+const downloads = () => stores.get("vendetta-blobs") ?? new Map();
+const outbox = () => stores.get("vendetta-outbox") ?? new Map();
+const index = () => stores.get("vendetta-blob-index") ?? new Map();
 const bytes = (n: number) => new Blob([new Uint8Array(n)]);
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
@@ -75,7 +75,7 @@ describe("attachments in this browser", () => {
 
   it("count downloads the index never saw", async () => {
     downloads().set("untracked", bytes(80));
-    stores.set("muxscope-blobs", downloads());
+    stores.set("vendetta-blobs", downloads());
     const cache = new BlobCache(100);
     cache.store("fresh", bytes(50));
     await settle();
@@ -83,7 +83,7 @@ describe("attachments in this browser", () => {
     expect([...downloads().keys()]).toEqual(["fresh"]);
   });
 
-  it("keep a voice note until Muxscope has it, then bound it as a download", async () => {
+  it("keep a voice note until Vendetta has it, then bound it as a download", async () => {
     const cache = new BlobCache(100);
     cache.store("b9", bytes(10), true);
     await settle();

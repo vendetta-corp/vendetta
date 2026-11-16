@@ -15,10 +15,10 @@ describe("a message's own photos named with @Photo N", () => {
 
   it("show as chips while the message goes, as the server's copy will", () => {
     const text = photoOutgoing("See @Photo 2", [{ kind: "agent", id: "t1" }, { kind: "photo", id: "2" }], 2);
-    expect(text).toBe("See @Photo 2\n\nMuxscope references:\n- @Photo 2: album member 2, a photo attached to this message");
+    expect(text).toBe("See @Photo 2\n\nVendetta references:\n- @Photo 2: album member 2, a photo attached to this message");
     const shown = JSON.parse(mentionShown(text)!) as { text: string; mentions: { link: string }[] };
     expect(shown.text).toBe("See @Photo 2");
-    expect(shown.mentions.map((m) => m.link)).toEqual(["muxscope://photo/2"]);
+    expect(shown.mentions.map((m) => m.link)).toEqual(["vendetta://photo/2"]);
     expect(photoOutgoing("plain", [], 0)).toBe("plain");
   });
 
@@ -39,10 +39,10 @@ describe("a message's own photos named with @Photo N", () => {
   });
 
   it("open the photo their link names", () => {
-    expect(photoLink("muxscope://photo/3")).toBe(3);
-    expect(photoLink("muxscope://photo/0")).toBeUndefined();
-    expect(photoLink("muxscope://photo/x")).toBeUndefined();
-    expect(photoLink("muxscope://task/3")).toBeUndefined();
+    expect(photoLink("vendetta://photo/3")).toBe(3);
+    expect(photoLink("vendetta://photo/0")).toBeUndefined();
+    expect(photoLink("vendetta://photo/x")).toBeUndefined();
+    expect(photoLink("vendetta://task/3")).toBeUndefined();
   });
 
   it("show as chips in the editor and read back as the text they are", () => {

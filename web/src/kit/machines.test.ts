@@ -9,7 +9,7 @@ const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", tit
 const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
 
 describe("project machines", () => {
-  test("a machine has a name Muxscope would give; a state this client does not know reads unreachable", () => {
+  test("a machine has a name Vendetta would give; a state this client does not know reads unreachable", () => {
     expect(parseMachine({ name: "groceries", state: "stopped" })).toEqual({ name: "groceries", state: "stopped" });
     expect(parseMachine({ name: "groceries", state: "rebooting" })).toEqual({ name: "groceries", state: "unreachable" });
     expect(parseMachine({ name: "groceries" })).toEqual({ name: "groceries", state: "unreachable" });

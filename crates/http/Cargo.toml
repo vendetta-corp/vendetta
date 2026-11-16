@@ -1,8 +1,8 @@
 [package]
-name = "muxscope-http"
+name = "vendetta-http"
 version = "0.1.0"
 edition = "2024"
-description = "The strict HTTP client settings Muxscope's mutating requests share"
+description = "The strict HTTP client settings Vendetta's mutating requests share"
 license = "AGPL-3.0-only"
 
 [dependencies]

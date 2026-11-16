@@ -10,9 +10,9 @@ use crate::machines::container::{CREATE_STEPS, REMOVE_STEPS, Source};
 use crate::mcp_control::Control;
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;
-use muxscope_protocol::Event;
 use serde_json::{Value, json};
 use std::{ffi::OsString, time::Duration};
+use vendetta_protocol::Event;
 
 const ADD_STEPS: [&str; 8] = [
     "record", "units", "folder", "worker", "serve", "ready", "image", "master",
@@ -68,7 +68,7 @@ fn publish(event: Event) {
 pub fn is_admin() -> bool {
     match crate::peers::peers() {
         Some(peers) => peers.directory().me.admin,
-        None => crate::peers::identity::directory(&muxscope_protocol::state_directory(), None)
+        None => crate::peers::identity::directory(&vendetta_protocol::state_directory(), None)
             .is_ok_and(|directory| directory.me.admin),
     }
 }
@@ -108,7 +108,7 @@ fn instance_name(args: &Value) -> Result<&str> {
 fn machine_name(args: &Value) -> Result<&str> {
     let name = text(args, "name")?;
     ensure!(
-        muxscope_protocol::valid_machine_name(name),
+        vendetta_protocol::valid_machine_name(name),
         "Not a machine name: {name}"
     );
     Ok(name)
@@ -222,7 +222,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_admin(name)?;
             let name = instance_name(args)?;
             let plan = jobs::run_now(
-                &jobs::muxscope(&["instance", "remove", name, "--plan"]),
+                &jobs::vendetta(&["instance", "remove", name, "--plan"]),
                 QUICK,
             )?;
             Ok(serde_json::from_str(&plan).context("The removal plan")?)
@@ -238,7 +238,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             let instance = instance_name(args)?;
             let display = text(args, "display_name")?;
             jobs::run_now(
-                &jobs::muxscope(&["instance", "rename", instance, display]),
+                &jobs::vendetta(&["instance", "rename", instance, display]),
                 QUICK,
             )?;
             if let Some(peers) = crate::peers::peers() {
@@ -292,7 +292,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 argv.insert(2, "--stop");
             }
             let job = jobs::begin(Kind::MachineRecreate, None, &name, &["recreate"])?;
-            jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+            jobs::run(&job.id, jobs::vendetta(&argv), SLOW, |_| {
                 publish(Event::Machines);
                 None
             })?;
@@ -308,7 +308,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             {
                 argv.push(reference);
             }
-            let said = jobs::run_now(&jobs::muxscope(&argv), QUICK)?;
+            let said = jobs::run_now(&jobs::vendetta(&argv), QUICK)?;
             publish(Event::Machines);
             Ok(json!({"name": machine, "said": said.trim()}))
         }
@@ -317,7 +317,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     result.map(Some)
 }
 
-/// Asks a person's Muxscope (or each of the admin's machines) to reload the
+/// Asks a person's Vendetta (or each of the admin's machines) to reload the
 /// Claude sessions that predate what is shared with them now. Each reloads
 /// once idle; nothing working, asking, or awaiting approval is interrupted.
 fn reload(person: &str) -> Result<Value> {
@@ -386,7 +386,7 @@ fn instance_add(args: &Value) -> Result<Value> {
     let display = args["display_name"].as_str();
     if let Some(display) = display {
         ensure!(
-            muxscope_protocol::sharing::valid_display_name(display),
+            vendetta_protocol::sharing::valid_display_name(display),
             "A display name is 1 to 40 characters with no quote, newline, or control character"
         );
     }
@@ -414,7 +414,7 @@ fn instance_add(args: &Value) -> Result<Value> {
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::InstanceAdd, None, &name, &ADD_STEPS)?;
     let added = name.clone();
-    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, move |ok| {
+    jobs::run(&job.id, jobs::vendetta(&argv), SLOW, move |ok| {
         if let Some(peers) = crate::peers::peers() {
             peers.reload();
         }
@@ -426,7 +426,7 @@ fn instance_add(args: &Value) -> Result<Value> {
             .into_iter()
             .find(|row| row["name"] == added.as_str())?["web"]
             .clone();
-        // The code to hand over comes with Done: their Muxscope is linked
+        // The code to hand over comes with Done: their Vendetta is linked
         // first, so the apps never show the new person unreachable.
         let pairing = first_pairing(&added);
         Some(json!({"name": added, "web_url": web, "pairing": pairing}))
@@ -449,7 +449,7 @@ fn instance_update(args: &Value) -> Result<Value> {
         name.as_deref().unwrap_or("all"),
         &UPDATE_STEPS,
     )?;
-    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+    jobs::run(&job.id, jobs::vendetta(&argv), SLOW, |_| {
         publish(Event::People);
         None
     })?;
@@ -469,7 +469,7 @@ pub(crate) fn share_capability(name: &str, capability: &str, on: bool) -> Result
         .with_context(|| format!("unknown_capability: {capability} is not one people take"))?;
     let name = name.to_owned();
     let (display, _) = crate::instances::given(&name)?
-        .with_context(|| format!("{name} is not a person Muxscope added"))?;
+        .with_context(|| format!("{name} is not a person Vendetta added"))?;
     let argv = [
         "instance",
         "update",
@@ -486,7 +486,7 @@ pub(crate) fn share_capability(name: &str, capability: &str, on: bool) -> Result
     );
     jobs::update(&job.id, |job| job.title = Some(title.clone()));
     job.title = Some(title);
-    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, |_| {
+    jobs::run(&job.id, jobs::vendetta(&argv), SLOW, |_| {
         publish(Event::People);
         None
     })?;
@@ -497,7 +497,7 @@ fn instance_remove(args: &Value) -> Result<Value> {
     let plan = text(args, "plan")?;
     let (name, _) = plan.split_once(':').context("Not a removal plan")?;
     ensure!(crate::instances::valid_name(name), "Not a removal plan");
-    let argv = jobs::muxscope(&[
+    let argv = jobs::vendetta(&[
         "instance",
         "remove",
         "--confirm",
@@ -551,7 +551,7 @@ fn project_create(args: &Value) -> Result<Value> {
 fn unfinished(name: &str) -> Result<()> {
     let config = crate::master_start::config_path().map(ToOwned::to_owned);
     let recorded =
-        crate::machines::projects::read(&muxscope_protocol::state_directory())?.contains_key(name);
+        crate::machines::projects::read(&vendetta_protocol::state_directory())?.contains_key(name);
     ensure!(
         !recorded || crate::machines::container::made(config, name)?,
         "{name} was never finished: finish creating it, or remove it"
@@ -576,7 +576,7 @@ fn resume_cut_off() {
     }
 }
 
-/// Whether a `muxscope machine project add` for `name` runs now.
+/// Whether a `vendetta machine project add` for `name` runs now.
 fn create_running(name: &str) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
@@ -607,7 +607,7 @@ fn create_job(
         memory.clone(),
         remote,
     )?;
-    let mut argv: Vec<OsString> = jobs::muxscope(&["machine", "project", "add"]);
+    let mut argv: Vec<OsString> = jobs::vendetta(&["machine", "project", "add"]);
     match &source {
         Source::Existing(folder) => {
             argv.push("--existing".into());
@@ -683,7 +683,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
     }
     argv.extend(["--", &name]);
     let job = jobs::begin(Kind::ProjectRemove, None, &name, &REMOVE_STEPS)?;
-    jobs::run(&job.id, jobs::muxscope(&argv), SLOW, move |removed| {
+    jobs::run(&job.id, jobs::vendetta(&argv), SLOW, move |removed| {
         // With the machine gone its conversations end as a confirmed manual
         // deletion: their chats and topics, each judged afresh, never replayed.
         if removed {
@@ -739,11 +739,11 @@ fn instance_pair(args: &Value) -> Result<Value> {
     link.call(&peers, "pair", json!({}), QUICK)
 }
 
-/// How long an added person's Muxscope has to link before their job ends
+/// How long an added person's Vendetta has to link before their job ends
 /// without a pairing code; the apps then offer a new one.
 const FIRST_LINK: Duration = Duration::from_secs(60);
 
-/// A new person's first pairing code, once their Muxscope links; none if it
+/// A new person's first pairing code, once their Vendetta links; none if it
 /// does not in time.
 fn first_pairing(name: &str) -> Option<Value> {
     let peers = crate::peers::peers()?;
@@ -772,12 +772,12 @@ fn linked(
         .with_context(|| format!("peer_unreachable: nobody called {person}"))?;
     ensure!(
         link.state() == crate::peers::link::State::Linked,
-        "peer_unreachable: {person}'s Muxscope cannot be reached right now"
+        "peer_unreachable: {person}'s Vendetta cannot be reached right now"
     );
     Ok(link)
 }
 
-/// The admin's call carried out in `instance`'s Muxscope, by its worker.
+/// The admin's call carried out in `instance`'s Vendetta, by its worker.
 fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Result<Value> {
     ensure!(
         name.starts_with("container_project") || name.starts_with("machine_"),
@@ -869,7 +869,7 @@ fn follow(local: String, theirs: String, instance: String) {
             }
         });
     if spawned.is_err() {
-        eprintln!("A job in another Muxscope is not followed");
+        eprintln!("A job in another Vendetta is not followed");
     }
 }
 

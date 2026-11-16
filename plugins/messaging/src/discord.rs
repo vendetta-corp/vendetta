@@ -4,11 +4,11 @@ use super::{
 };
 use super::{discord_components as components, presentation};
 use anyhow::{Result, anyhow, bail, ensure};
-use muxscope_media::{Image, MAX_IMAGE_BYTES};
-use muxscope_transcription::{Audio, MAX_AUDIO_BYTES};
+use vendetta_media::{Image, MAX_IMAGE_BYTES};
+use vendetta_transcription::{Audio, MAX_AUDIO_BYTES};
 
 /// A voice message's reported size within Discord's own upload ceiling is
-/// kept; past what Muxscope transcribes, the router tells the owner.
+/// kept; past what Vendetta transcribes, the router tells the owner.
 const MAX_VOICE_REFERENCE: usize = 500 * 1024 * 1024;
 use serde_json::{Value, json};
 use std::{
@@ -185,7 +185,7 @@ impl Discord {
             "Discord category and control channel IDs must be distinct"
         );
         ensure!(safe_token(&token), "Invalid Discord bot credential");
-        let config = muxscope_http::strict(HTTP_TIMEOUT).https_only(true).build();
+        let config = vendetta_http::strict(HTTP_TIMEOUT).https_only(true).build();
         Ok(Self {
             agent: ureq::Agent::new_with_config(config),
             token,
@@ -261,7 +261,7 @@ impl Discord {
             "channels:{}:{}:{}:{}:{}",
             self.bot, self.owner, self.guild, self.category, self.channel
         );
-        self.ownership_topic = format!("muxscope:{}", self.account);
+        self.ownership_topic = format!("vendetta:{}", self.account);
         self.pin_scope()?;
         Ok(())
     }
@@ -341,7 +341,7 @@ impl Discord {
                     request
                 };
                 let request = request
-                    .header("User-Agent", "Muxscope (Discord messaging, 0.1)")
+                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
                     .config()
                     .timeout_global(Some(remaining));
                 #[cfg(test)]
@@ -369,7 +369,7 @@ impl Discord {
                     request
                 };
                 let request = request
-                    .header("User-Agent", "Muxscope (Discord messaging, 0.1)")
+                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
                     .config()
                     .timeout_global(Some(remaining));
                 #[cfg(test)]
@@ -816,7 +816,7 @@ impl Discord {
 
     fn status_payload(&self, message: &Rendered) -> Result<Value> {
         ensure!(
-            message.payload["_muxscope_status"] == true,
+            message.payload["_vendetta_status"] == true,
             "Untrusted Discord status payload"
         );
         canonical_status(&message.payload, &self.guild)
@@ -1061,7 +1061,7 @@ impl Discord {
         };
         if interaction {
             if data["type"] != 3
-                || event["_muxscope_ack"] != true
+                || event["_vendetta_ack"] != true
                 || data["application_id"] != self.bot
             {
                 return Ok(None);
@@ -1991,7 +1991,7 @@ impl Transport for Discord {
         ensure!(voice.duration > 0, "Invalid Discord voice duration");
         if voice.size.is_some_and(|size| size > MAX_AUDIO_BYTES as u64) {
             return Err(crate::OversizedVoice(
-                "This voice message is over 32 MiB, more than Muxscope transcribes; send it in shorter parts".into(),
+                "This voice message is over 32 MiB, more than Vendetta transcribes; send it in shorter parts".into(),
             )
             .into());
         }
@@ -2039,7 +2039,7 @@ impl Transport for Discord {
         self.quiet(&mut payload, &channel);
         let expected_caption = components::text_content(&payload);
         let payload = serde_json::to_string(&payload)?;
-        let boundary = format!("muxscope-image-{:016x}", RandomState::new().hash_one(0_u8));
+        let boundary = format!("vendetta-image-{:016x}", RandomState::new().hash_one(0_u8));
         ensure!(
             !image
                 .bytes()
@@ -2326,7 +2326,7 @@ fn prepare_edit(payload: &mut Value, current: &Value) {
     if current["flags"].as_u64().unwrap_or(0) & components::FLAG == 0 {
         payload["content"] = Value::Null;
         payload["embeds"] = json!([]);
-        // Muxscope messages have no polls or stickers. Even sticker_ids: []
+        // Vendetta messages have no polls or stickers. Even sticker_ids: []
         // is an unsupported sticker edit and Discord rejects it with code 50080.
     }
 }
@@ -2633,7 +2633,7 @@ fn status_footer(message: &Value) -> bool {
             && embeds.iter().all(|embed| {
                 matches!(
                     embed["footer"]["text"].as_str(),
-                    Some("Muxscope agent status" | "Muxscope agent dashboard")
+                    Some("Vendetta agent status" | "Vendetta agent dashboard")
                 )
             })
     })
@@ -2769,8 +2769,8 @@ fn permission_bits(value: &Value) -> Result<u64> {
 fn question_prompt(value: &str) -> bool {
     value.starts_with(super::QUESTION_PREFIX)
         || value.starts_with(super::QUESTION_REPLY_PREFIX)
-        || value.starts_with("Muxscope question\\:\n")
-        || value.starts_with("Muxscope question reply\\:\n")
+        || value.starts_with("Vendetta question\\:\n")
+        || value.starts_with("Vendetta question reply\\:\n")
         || value
             .lines()
             .any(|line| line == components::QUESTION_MARKER)

@@ -65,7 +65,7 @@ fn look<'a>(
 }
 
 fn screen(view: &View, width: u16, height: u16) -> String {
-    let icons = IconSet::detect(muxscope_ui_common::icons::Icons::Text);
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let (teams, colors, answered) = (team::Roster::default(), HashMap::new(), HashSet::new());
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
@@ -89,7 +89,7 @@ fn screen(view: &View, width: u16, height: u16) -> String {
 }
 
 fn step(view: &mut View, direction: Direction) {
-    let icons = IconSet::detect(muxscope_ui_common::icons::Icons::Text);
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let (teams, colors, answered) = (team::Roster::default(), HashMap::new(), HashSet::new());
     view.step(direction, &look(&icons, &teams, &colors, &answered));
 }
@@ -139,7 +139,7 @@ fn a_required_node_it_cannot_draw_asks_for_an_update() {
     page.nodes.get_mut("mystery").unwrap()["required"] = json!(true);
     let shown = screen(&View::new(page, Filter::default()), 100, 10);
     assert!(
-        shown.contains("Update Muxscope to see this page."),
+        shown.contains("Update Vendetta to see this page."),
         "{shown}"
     );
 }
@@ -676,7 +676,7 @@ fn a_line_starts_a_mark_and_a_lazy_file_asks_for_its_lines() {
     // A pick across lines shows; a draft shows its number on its first line.
     view.marking = Some(("h:0:0".into(), 1));
     view.cursor = Some(3);
-    view.drafts.push(muxscope_kit::diffs::Draft {
+    view.drafts.push(vendetta_kit::diffs::Draft {
         node: "h:0:1".into(),
         line: Some(0),
         end_line: None,
@@ -706,7 +706,7 @@ fn test_look() -> Look<'static> {
     static COLORS: OnceLock<HashMap<(String, Option<String>), u8>> = OnceLock::new();
     static ANSWERED: OnceLock<HashSet<String>> = OnceLock::new();
     look(
-        ICONS.get_or_init(|| IconSet::detect(muxscope_ui_common::icons::Icons::Text)),
+        ICONS.get_or_init(|| IconSet::detect(vendetta_ui_common::icons::Icons::Text)),
         TEAMS.get_or_init(team::Roster::default),
         COLORS.get_or_init(HashMap::new),
         ANSWERED.get_or_init(HashSet::new),

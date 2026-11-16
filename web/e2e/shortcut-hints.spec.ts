@@ -100,7 +100,7 @@ test.describe("on a computer", () => {
     expect(await page.locator(".sidebar .row .key-hint--jump").allTextContents()).toEqual(before);
     // A project folded away: what comes after it moves up to the letters freed.
     const training = (await hint(row(page, "Training coach").first()).textContent())!;
-    await page.getByRole("button", { name: "Hide muxscope's agents" }).click();
+    await page.getByRole("button", { name: "Hide vendetta's agents" }).click();
     await expect(row(page, "Release notes")).toHaveCount(0);
     await expect(hint(row(page, "Training coach").first())).not.toHaveText(training);
     // The rows below slide up into the room: read where hints sit once they have.

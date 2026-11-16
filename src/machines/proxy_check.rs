@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The stand-in's answer, which Claude prints.
-pub const REPLY: &str = "MUXSCOPE PROXY CHECK OK";
+pub const REPLY: &str = "VENDETTA PROXY CHECK OK";
 
 /// What the stand-in saw: method, path, and the credential, if any.
 #[derive(Clone, Debug, PartialEq)]
@@ -222,7 +222,7 @@ impl Stand {
 /// A short private folder for the check's socket: Unix socket paths are
 /// short, and the state folder may be deep.
 pub fn scratch() -> std::path::PathBuf {
-    let base = muxscope_protocol::runtime_directory().unwrap_or_else(std::env::temp_dir);
+    let base = vendetta_protocol::runtime_directory().unwrap_or_else(std::env::temp_dir);
     base.join(format!("mxcheck-{}", std::process::id()))
 }
 
@@ -252,7 +252,7 @@ mod tests {
             &good[1..2]
                 .iter()
                 .map(|s| Seen {
-                    authorization: Some("Bearer muxscope-proxy".into()),
+                    authorization: Some("Bearer vendetta-proxy".into()),
                     ..s.clone()
                 })
                 .collect::<Vec<_>>(),

@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn actions_are_named_by_namespace_and_run_without_a_shell() {
         assert!(valid_name("dictation:toggle"));
-        assert!(valid_name("muxscope:chooser"));
+        assert!(valid_name("vendetta:chooser"));
         assert!(valid_name("host-kitty:open-2"));
         for bad in [
             "toggle",

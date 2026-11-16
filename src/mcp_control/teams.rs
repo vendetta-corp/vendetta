@@ -1,7 +1,7 @@
 //! Managers and their teams, mutes, and kept and ephemeral conversations.
 
 use super::*;
-use muxscope_protocol::rpc::teams::{
+use vendetta_protocol::rpc::teams::{
     AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents, SetManagers,
     SetTeamChoice, Team,
 };

@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// The home screen's two lists.
@@ -226,7 +226,7 @@ struct HomeDock: View {
     }
 }
 
-/// Muxscope's activity history, like the TUI's: live agents first, then exited
+/// Vendetta's activity history, like the TUI's: live agents first, then exited
 /// conversations newest first. Live ones open their chat; exited ones resume.
 struct HistoryList: View {
     @Environment(AppModel.self) private var model
@@ -253,7 +253,7 @@ struct HistoryList: View {
             } else if entries.isEmpty {
                 ContentUnavailableView(
                     "No History Yet", systemImage: "clock",
-                    description: Text("Conversations appear here once Muxscope sees them."))
+                    description: Text("Conversations appear here once Vendetta sees them."))
                     .quietListRows()
             }
             Group {
@@ -1218,7 +1218,7 @@ struct TeamChoicesSheet: View {
         switch result {
         case .success(let choices):
             editor.loaded(choices)
-            failure = model.launchOptions == nil ? "Muxscope did not list the providers." : nil
+            failure = model.launchOptions == nil ? "Vendetta did not list the providers." : nil
         case .failure(let error):
             failure = error.message
         }
@@ -1280,7 +1280,7 @@ struct ManagerPicker: View {
                     } header: {
                         Text("Agents")
                     } footer: {
-                        Text("The agent you choose manages them too; they keep their other managers. Muxscope tells it who joined.")
+                        Text("The agent you choose manages them too; they keep their other managers. Vendetta tells it who joined.")
                     }
                 }
                 if candidates.isEmpty {
@@ -1411,7 +1411,7 @@ struct ManagersSheet: View {
                 } header: {
                     Text("Agents")
                 } footer: {
-                    Text("It shows beneath each of its managers, and each hears what it does. Muxscope tells the managers added and removed.")
+                    Text("It shows beneath each of its managers, and each hears what it does. Vendetta tells the managers added and removed.")
                 }
             }
             .searchable(text: $query, prompt: "Agents")

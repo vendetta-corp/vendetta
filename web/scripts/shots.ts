@@ -21,8 +21,8 @@ for (const [width, height] of sizes) {
   page.on("console", (m) => m.type() === "error" && console.error("console", m.text()));
   await page.goto(base);
   await page.evaluate((prefs) => {
-    localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
-    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`muxscope.${k}`, v);
+    localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" }));
+    for (const [k, v] of Object.entries(prefs)) localStorage.setItem(`vendetta.${k}`, v);
   }, JSON.parse(process.env.PREFS ?? "{}"));
   for (const route of routes) {
     await page.goto(base + route);

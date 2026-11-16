@@ -2,14 +2,14 @@
 //! process says so: should it end without removing them, Hyprland drops them
 //! on its own within seconds, as the dictation cancel key did.
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_ui_common::{desktop::descendant, hyprland};
+use vendetta_ui_common::{desktop::descendant, hyprland};
 
 /// How often Hyprland checks that this process still holds the binds; it drops
 /// them after two checks pass without word.
 const CHECK_MS: u32 = 1_000;
-const STOP: &str = "if muxscope_shortcuts then muxscope_shortcuts.stop() end";
+const STOP: &str = "if vendetta_shortcuts then vendetta_shortcuts.stop() end";
 /// Fails once Hyprland lost the binds, as when its config reloads.
-const ALIVE: &str = r#"assert(muxscope_shortcuts, "gone").alive = true"#;
+const ALIVE: &str = r#"assert(vendetta_shortcuts, "gone").alive = true"#;
 
 /// Fails on a Hyprland whose Lua lacks what [`arm`] uses.
 const LUA: &str =
@@ -66,7 +66,7 @@ pub fn encode(binds: &[crate::Bind]) -> Result<String> {
 /// `alt+shift+a` as Hyprland names it: `ALT + SHIFT + A`.
 pub fn key(key: &str) -> Result<String> {
     ensure!(
-        muxscope_protocol::valid_key(key),
+        vendetta_protocol::valid_key(key),
         "Hyprland has no key {key}"
     );
     let mut parts: Vec<&str> = key.split('+').collect();
@@ -105,8 +105,8 @@ pub fn key(key: &str) -> Result<String> {
 /// Hyprland drops once their keepalive stops.
 fn arm(binds: &[Bind]) -> String {
     let mut lua = String::from(
-        "-- Muxscope's desktop-wide keys, kept by muxscope-shortcuts.\n\
-         if muxscope_shortcuts then muxscope_shortcuts.stop() end\n\
+        "-- Vendetta's desktop-wide keys, kept by vendetta-shortcuts.\n\
+         if vendetta_shortcuts then vendetta_shortcuts.stop() end\n\
          local shortcuts = { alive = true, binds = {} }\n",
     );
     for bind in binds {
@@ -125,9 +125,9 @@ end, {{ timeout = {CHECK_MS}, type = "repeat" }})
 function shortcuts.stop()
   for _, bind in ipairs(shortcuts.binds) do bind:remove() end
   timer:set_enabled(false)
-  if muxscope_shortcuts == shortcuts then muxscope_shortcuts = nil end
+  if vendetta_shortcuts == shortcuts then vendetta_shortcuts = nil end
 end
-muxscope_shortcuts = shortcuts
+vendetta_shortcuts = shortcuts
 "#
     ));
     lua
@@ -214,14 +214,14 @@ mod tests {
     fn only_quoted_values_reach_lua_and_the_shell() {
         let lua = encode(&[crate::Bind {
             key: "alt+s".into(),
-            run: vec!["/it's here/muxscope".into(), "shortcut".into()],
-            description: "Muxscope \"chooser\"".into(),
+            run: vec!["/it's here/vendetta".into(), "shortcut".into()],
+            description: "Vendetta \"chooser\"".into(),
         }])
         .unwrap();
         assert!(lua.contains(
-            r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/it'\\''s here/muxscope' 'shortcut'"), { description = "Muxscope \"chooser\"" })"#
+            r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/it'\\''s here/vendetta' 'shortcut'"), { description = "Vendetta \"chooser\"" })"#
         ), "{lua}");
-        assert!(lua.starts_with("-- Muxscope's") && lua.contains("timeout = 1000"));
+        assert!(lua.starts_with("-- Vendetta's") && lua.contains("timeout = 1000"));
         assert_eq!(lua_string("é\n"), r#""\195\169\010""#);
     }
 }

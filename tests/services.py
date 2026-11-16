@@ -35,14 +35,14 @@ import owned_worker  # noqa: E402
 from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 AUDIO = 16 * 1024 * 1024
 
 COMMON = r'''
 import base64, hashlib, json, os, socket, sys, threading, time
 log = open(sys.argv[1], 'a', buffering=1)
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 lock = threading.Lock()
 pending = {}
@@ -219,9 +219,9 @@ command = ["{sys.executable}", "{root / 'echo.py'}", "{echo_log}"]
 [plugins.caller]
 command = ["{sys.executable}", "{root / 'caller.py'}", "{caller_log}", "{request}"]
 ''')
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         env.update(XDG_STATE_HOME=str(root / 'state'), XDG_RUNTIME_DIR=str(root / 'run'),
-                   MUXSCOPE_CONFIG=str(config))
+                   VENDETTA_CONFIG=str(config))
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', 'p',
                         '-x', '100', '-y', '30'], env=env, check=True)

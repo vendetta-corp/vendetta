@@ -40,7 +40,7 @@ static CONFIGURATION: crate::config::Live<Configuration> = crate::config::Live::
 /// `socket` is the tmux server set in `[plugins.host-tmux]`; the Master's project
 /// is the Master only there.
 pub(crate) fn configure(
-    settings: &muxscope_protocol::Master,
+    settings: &vendetta_protocol::Master,
     socket: Option<&Path>,
     path: Option<PathBuf>,
 ) -> Result<()> {
@@ -87,7 +87,7 @@ pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
     config.project_for(socket)
 }
 
-pub(crate) use muxscope_protocol::MasterStart as Settings;
+pub(crate) use vendetta_protocol::MasterStart as Settings;
 
 /// What `start_master` launches: the configured `[master]` project and
 /// `[master.start]`, checked again now that the directory may have changed.
@@ -167,7 +167,7 @@ impl Receipt {
         {
             return false;
         }
-        let current = muxscope_protocol::process::boot_id();
+        let current = vendetta_protocol::process::boot_id();
         if current.is_empty() {
             return false;
         }
@@ -200,7 +200,7 @@ impl Guard {
         let meta = lock.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == muxscope_protocol::process::uid()
+                && meta.uid() == vendetta_protocol::process::uid()
                 && meta.mode() & 0o077 == 0,
             "Master lock must be a private owned regular file"
         );
@@ -271,7 +271,7 @@ impl Guard {
         let meta = file.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == muxscope_protocol::process::uid()
+                && meta.uid() == vendetta_protocol::process::uid()
                 && meta.mode() & 0o077 == 0
                 && meta.len() <= 64 * 1024,
             "Invalid Master launch receipt"
@@ -313,7 +313,7 @@ fn private_directory(dir: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Master journal directory must be private, owned, and not a symlink"
     );

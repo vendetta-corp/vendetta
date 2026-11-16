@@ -1,13 +1,12 @@
 //! A host as its own process: it serves [`Backend`] on a private socket, one
 //! JSON line per request and per response, and any process of this user's
-//! Muxscope reaches it by a [`Remote`]. A connection lost after a request was
+//! Vendetta reaches it by a [`Remote`]. A connection lost after a request was
 //! written is uncertain: the host may have acted, so nothing here retries.
 use crate::{
     Backend, Input, LaunchDestination, LaunchReceipt, Pane, Pin, Root, Scope, Screen, Session,
     TerminalRef, Viewport,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use muxscope_protocol::Uncertain;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -21,6 +20,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use vendetta_protocol::Uncertain;
 
 /// A screen or a long paste fits; anything larger is refused.
 const MAX_LINE: u64 = 64 * 1024 * 1024;
@@ -137,7 +137,7 @@ struct Hello {
 
 /// The directory host sockets live in, for every state directory of this user.
 fn hosts_directory() -> Result<PathBuf> {
-    let control = muxscope_protocol::socket_path()?;
+    let control = vendetta_protocol::socket_path()?;
     let root = control
         .parent()
         .and_then(Path::parent)
@@ -148,13 +148,13 @@ fn hosts_directory() -> Result<PathBuf> {
 /// A shared host's socket: as short as the control socket's path, beside the
 /// others of its state directory.
 pub fn shared_socket(kind: &str) -> Result<PathBuf> {
-    let control = muxscope_protocol::socket_path()?;
+    let control = vendetta_protocol::socket_path()?;
     let name = control.file_stem().context("Invalid control socket")?;
     Ok(hosts_directory()?.join(format!("{}-{kind}.sock", name.to_string_lossy())))
 }
 
 /// Serve `backend` on this user's socket for its kind until the process ends,
-/// where every Muxscope process of this user finds it.
+/// where every Vendetta process of this user finds it.
 pub fn serve(backend: Arc<dyn Backend>) -> Result<PathBuf> {
     let path = shared_socket(&backend.kind())?;
     serve_at(&path, backend)?;
@@ -306,7 +306,7 @@ impl Remote {
     /// The hosts serving this user's directory. A socket no one answers is a
     /// host that is not running.
     pub fn discover() -> Vec<Self> {
-        let (Ok(directory), Ok(control)) = (hosts_directory(), muxscope_protocol::socket_path())
+        let (Ok(directory), Ok(control)) = (hosts_directory(), vendetta_protocol::socket_path())
         else {
             return Vec::new();
         };

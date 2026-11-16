@@ -1,5 +1,5 @@
 // The app's accent taken from the project or team on screen: a board colour made to
-// read on the app's pages, and what to draw on it. iOS repeats this in MuxscopeKit's
+// read on the app's pages, and what to draw on it. iOS repeats this in VendettaKit's
 // ContextAccent.swift; a later move to crates/kit can serve both.
 import { contrast, mix, projectColor } from "./colors";
 

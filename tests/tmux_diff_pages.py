@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The diff plugin's pages in the chooser, on an owned tmux server and worker
 with the real dashboard and diff plugins: a fixture agent in a fixture repo
-opens a change with `muxscope diff open`; the agent card's actions menu has
+opens a change with `vendetta diff open`; the agent card's actions menu has
 the plugin's Changes item, which opens the agent's changes; the change draws
 as a document: its file tree, its files' unified lines with their numbers,
 and the lockfile folded until Enter opens it; a line marked with `m` and a
@@ -53,11 +53,11 @@ while True:
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
-SERVER = f'muxscope-diff-pages-{os.getpid()}'
+BINARY = ROOT / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
+SERVER = f'vendetta-diff-pages-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
-for name in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'MUXSCOPE_SESSION_PROFILE'):
+for name in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'VENDETTA_SESSION_PROFILE'):
     ENV.pop(name, None)
 parser = argparse.ArgumentParser()
 parser.add_argument('--shots', type=Path, help='Write each checked screen here')
@@ -132,20 +132,20 @@ def stat_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-for name in ('muxscope', 'muxscope-tui', 'muxscope-dashboard', 'muxscope-diff'):
+for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-diff'):
     assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --release --locked'
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
 client = None
 chooser = None
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
+with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
     temp = Path(temp)
     state = temp / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
-    muxscope_state = state / 'muxscope'
-    muxscope_state.mkdir(parents=True)
-    muxscope_state.chmod(0o700)
+    vendetta_state = state / 'vendetta'
+    vendetta_state.mkdir(parents=True)
+    vendetta_state.chmod(0o700)
     state.chmod(0o700)
     config = temp / 'config.toml'
     try:
@@ -195,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
                       session_id=f'diff-pages-{pid}', state='idle', detail='Ready',
                       updated_ms=int(time.time() * 1000), title='Login fixer', project='login',
                       tab='agents', cwd=str(project), session_file='')
-        (muxscope_state / f'{pid}.json').write_text(json.dumps(record))
+        (vendetta_state / f'{pid}.json').write_text(json.dumps(record))
         control = owned_worker.Control(ENV, 'diff-pages-test')
         agent = wait_for(lambda: next((a for a in control.call('list_agents')['agents']
                                        if a.get('pid') == pid), None), 'the fixture agent listed')
@@ -206,12 +206,12 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
         # The agent opens a change, as its tool would.
         command_file.write_text(json.dumps([str(BINARY), 'diff', '--json', 'open', 'Retry the run']))
         result = temp / 'agent-result.json'
-        wait_for(result.exists, 'the agent running muxscope diff open')
+        wait_for(result.exists, 'the agent running vendetta diff open')
         ran = json.loads(result.read_text())
         assert ran['code'] == 0, ran
         change = json.loads(ran['out'])
         assert change['owner'] == agent['conversation_key'], change
-        print('PASS a fixture agent in the owned server opens a change with muxscope diff open')
+        print('PASS a fixture agent in the owned server opens a change with vendetta diff open')
 
         def open_chooser(*extra):
             global chooser
@@ -314,7 +314,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-diff-pages-') as temp:
         got = wait_for(lambda: received.exists() and 'Read tries from the config' in received.read_text()
                        and received.read_text(), 'the agent did not get the marks')
         assert 'Two things' in got, got
-        assert 'Muxscope page marks: the owner marked 1 place on pages. Act on each numbered note.' in got, got
+        assert 'Vendetta page marks: the owner marked 1 place on pages. Act on each numbered note.' in got, got
         assert '· app.rs", new 2' in got and '+     let tries = 3;' in got, got
         assert 'M send' not in screen(), 'the sent marks left the page'
         print('PASS M sends the marks with a message; the agent gets the block the apps send')

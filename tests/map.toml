@@ -10,7 +10,7 @@
 
 [before]
 release = "cargo build --release --locked"
-hud = "cargo build --release --locked -p muxscope-hud"
+hud = "cargo build --release --locked -p vendetta-hud"
 debug = "cargo build --locked"
 test-binary = "cargo test --workspace --locked --no-run"
 bun = "bun install --frozen-lockfile --ignore-scripts"
@@ -49,7 +49,7 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
-paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.muxscope/**", "tests/*.test.ts", "package.json", "bun.lock"]
+paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.vendetta/**", "tests/*.test.ts", "package.json", "bun.lock"]
 before = ["bun"]
 
 [[test]]
@@ -58,7 +58,7 @@ paths = ["integrations/claude/**"]
 
 [[test]]
 run = "python3 tests/aider_launcher.py"
-paths = ["integrations/muxscope-aider"]
+paths = ["integrations/vendetta-aider"]
 note = "Also an owned real `aider-chat==0.86.2` smoke run, with model traffic on a synthetic loopback fixture."
 
 # Chooser (docs/dev/chooser.md)
@@ -114,7 +114,7 @@ note = "The worker's and messaging's costs under an owned load, after cargo buil
 
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
-paths = ["src/mcp_control.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.muxscope/**", "crates/tmux/src/input.rs"]
+paths = ["src/mcp_control.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
 before = ["release"]
 needs = "omp"
 
@@ -203,7 +203,7 @@ before = ["release"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/tmux_schedule_control.py --binary target/release/muxscope"
+run = "python3 tests/tmux_schedule_control.py --binary target/release/vendetta"
 paths = ["src/scheduling.rs", "src/schedule_dispatch.rs", "src/agent_cli.rs"]
 before = ["release"]
 
@@ -255,7 +255,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/page_template.py"
-paths = ["integrations/skills/muxscope-pages/**", "src/pages.rs"]
+paths = ["integrations/skills/vendetta-pages/**", "src/pages.rs"]
 before = ["release"]
 needs = "Chrome"
 
@@ -334,7 +334,7 @@ before = ["release"]
 needs = "Docker or Podman"
 
 [[test]]
-run = "cargo test -p muxscope-kit --locked"
+run = "cargo test -p vendetta-kit --locked"
 paths = ["fixtures/kit/**"]
 
 [[test]]
@@ -376,26 +376,26 @@ note = "CI runs the app's tests and builds an unsigned IPA."
 
 [[test]]
 run = "ios/scripts/linux-check.sh"
-paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Muxscope.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
 note = "Exits 2 when they are missing."
 
 [[test]]
 run = "ios/scripts/linux-check.sh --isim"
-paths = ["ios/App/**", "ios/Packages/**", "ios/Muxscope.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "crates/kit/**", "crates/app-wire/**"]
-needs = "the above, isim, and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md)"
-note = "MuxscopeTests in isim, one test per process under MemoryMax=8G; `--isim MuxscopeTests/Class/testName` runs one."
+paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "crates/kit/**", "crates/app-wire/**"]
+needs = "the above, isim, and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "VendettaTests in isim, one test per process under MemoryMax=8G; `--isim VendettaTests/Class/testName` runs one."
 
 [[test]]
 run = "ios/scripts/isim-composer-queue.sh --build"
 paths = ["ios/App/Sources/Views/Composer.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/scripts/isim-composer-queue.sh"]
-needs = "isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
 note = "Each case is its own isim process under MemoryMax=8G."
 
 [[test]]
 run = "ios/scripts/isim-diff.sh --build"
-paths = ["ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/MarkedReply.swift", "ios/App/Sources/Model/MockDiff.swift", "ios/App/Sources/Model/PluginUIModel.swift", "ios/Packages/MuxscopeKit/Sources/MuxscopeKit/DiffUI.swift", "ios/scripts/isim-diff.sh"]
-needs = "isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
+paths = ["ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/MarkedReply.swift", "ios/App/Sources/Model/MockDiff.swift", "ios/App/Sources/Model/PluginUIModel.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/DiffUI.swift", "ios/scripts/isim-diff.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
 note = "Each case is its own isim process under MemoryMax=8G."
 
 # Claude (integrations/claude/AGENTS.md)
@@ -449,7 +449,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_owner_note.py"
-paths = ["src/claude_install.rs", "integrations/claude/**", "integrations/skills/muxscope/**"]
+paths = ["src/claude_install.rs", "integrations/claude/**", "integrations/skills/vendetta/**"]
 before = ["release"]
 needs = "claude"
 
@@ -650,7 +650,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"
-note = "muxscope NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and muxscope tui in an owned session."
+note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
 paths = ["src/plugin_commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/messaging/src/main.rs", "docs/plugins.md"]
 before = ["release"]
 

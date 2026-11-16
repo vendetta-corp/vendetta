@@ -45,10 +45,10 @@ const FILES: &[(&str, &str)] = &[
         ".claude-plugin/plugin.json",
         include_str!("../integrations/claude/.claude-plugin/plugin.json"),
     ),
-    // Claude lists the Mod's folder as the muxscope skill too.
+    // Claude lists the Mod's folder as the vendetta skill too.
     (
         "SKILL.md",
-        include_str!("../integrations/skills/muxscope/SKILL.md"),
+        include_str!("../integrations/skills/vendetta/SKILL.md"),
     ),
 ];
 
@@ -103,18 +103,18 @@ pub(crate) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         .map(remove_observers)
         .transpose()?
         .unwrap_or(false);
-    let destination = config.join("skills/muxscope");
+    let destination = config.join("skills/vendetta");
     let manifest = destination.join(".claude-plugin/plugin.json");
     if manifest.exists() {
         let current: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
         ensure!(
-            current["name"] == "muxscope",
+            current["name"] == "vendetta",
             "Refusing to replace an unrelated Claude plugin"
         );
     }
     let executable = executable
         .to_str()
-        .context("Muxscope executable path must be UTF-8")?;
+        .context("Vendetta executable path must be UTF-8")?;
     crate::hooks::install_extension_file(
         &destination.join("hooks/host.js"),
         &format!(
@@ -144,7 +144,7 @@ fn owned_observer(command: &str) -> bool {
         return false;
     };
     let path = PathBuf::from(path.replace("'\"'\"'", "'"));
-    path.is_absolute() && path.file_name().is_some_and(|name| name == "muxscope")
+    path.is_absolute() && path.file_name().is_some_and(|name| name == "vendetta")
 }
 
 fn remove_observers(settings: &mut Value) -> Result<bool> {
@@ -188,14 +188,14 @@ mod tests {
     fn cutover_preserves_unrelated_handlers_and_policy() {
         let foreign = json!({"type":"command","command":"my-observer --provider claude"});
         let mut settings = json!({
-            "enabledPlugins":{"muxscope@skills-dir":false,"other@skills-dir":true},
+            "enabledPlugins":{"vendetta@skills-dir":false,"other@skills-dir":true},
             "permissions":{"defaultMode":"manual"},
             "hooks":{"Stop":[{"matcher":"*","hooks":[foreign.clone(),
-                {"type":"command","command":"'/tmp/it'\"'\"'s here/muxscope' hook --provider claude >/dev/null 2>&1 || true"}]}]}
+                {"type":"command","command":"'/tmp/it'\"'\"'s here/vendetta' hook --provider claude >/dev/null 2>&1 || true"}]}]}
         });
         assert!(remove_observers(&mut settings).unwrap());
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"], json!([foreign]));
-        assert_eq!(settings["enabledPlugins"]["muxscope@skills-dir"], false);
+        assert_eq!(settings["enabledPlugins"]["vendetta@skills-dir"], false);
         assert_eq!(settings["permissions"]["defaultMode"], "manual");
         assert!(!remove_observers(&mut settings).unwrap());
     }

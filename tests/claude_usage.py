@@ -25,7 +25,7 @@ import owned_worker  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 # A synthetic subscription login: Claude reports limits only for one. The
 # token only ever reaches the loopback model.
 TOKEN = 'sk-ant-oat01-' + 'x' * 80
@@ -94,7 +94,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-usage-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-usage-'))
     server = anthropic_model.serve(reply, usage=(1000, 100), headers=LIMITS)
     socket = str(root / 'tmux.sock')
     control = None
@@ -121,7 +121,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), CLAUDE_CODE_OAUTH_TOKEN=TOKEN,
                    ANTHROPIC_BASE_URL=server.base_url,
-                   XDG_STATE_HOME=str(state), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         settings = json.loads((config / '.claude.json').read_text())
@@ -144,7 +144,7 @@ def main():
                              if agent['provider'] == 'claude'), None)
 
             agent = wait(lambda: (lambda a: a if a and a['state'] == 'idle' else None)(claude()),
-                         lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+                         lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
 
             def info():
                 return control.call('agent_info', {'id': agent['id']})

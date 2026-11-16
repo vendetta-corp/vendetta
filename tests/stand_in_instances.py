@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stand-in `systemctl`, `tailscale`, and `curl` for tests/instances.py and friends.
 
-Linked under those names in the test's MUXSCOPE_INSTANCE_BIN. Every call is
+Linked under those names in the test's VENDETTA_INSTANCE_BIN. Every call is
 logged to `log.jsonl` beside the test's folder (BASE, the parent of
-MUXSCOPE_INSTANCE_ROOT, which names only that folder here). `systemctl --user`
+VENDETTA_INSTANCE_ROOT, which names only that folder here). `systemctl --user`
 runs a person's units from the template units in the test's own
 `$XDG_CONFIG_HOME/systemd/user`, as the test's processes, never the owner's
 user manager. A `fail` file in BASE makes the first call containing its text
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-BASE = Path(os.environ.get('MUXSCOPE_INSTANCE_ROOT', '/nonexistent/root')).parent
+BASE = Path(os.environ.get('VENDETTA_INSTANCE_ROOT', '/nonexistent/root')).parent
 UNITS = BASE / 'units'
 
 

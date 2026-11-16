@@ -10,7 +10,7 @@ command = ["/home/you/bin/ci-hud", "--branch", "main"]   # argv, not a shell lin
 interval_seconds = 30             # run again this long after it exits; 1–86400
 ```
 
-The HUD starts the program with stdin closed and `MUXSCOPE_HUD_SECTION` set to the
+The HUD starts the program with stdin closed and `VENDETTA_HUD_SECTION` set to the
 section's name; its stderr goes to the worker's log. Each line it prints on stdout
 is one JSON section that replaces what the card shows. A program can print once and
 exit, to run again after `interval_seconds`, or keep running and print a line
@@ -26,7 +26,7 @@ whenever something changes. It ends with the HUD.
   "rows": [
     {
       "icons": [{"text": "●", "color": "#f38ba8"}],
-      "text": "muxscope main",
+      "text": "vendetta main",
       "detail": "failed 3m ago",
       "tooltip": "Build 1842",
       "command": ["xdg-open", "https://ci.example.com/builds/1842"]

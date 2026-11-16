@@ -1,10 +1,10 @@
 //! Replays `fixtures/kit/rows.json` and `window.json`: what a chat draws of
 //! its messages, as iOS's chat drew it.
-use muxscope_kit::chat::{self, Chat};
-use muxscope_kit::models::Message;
-use muxscope_kit::rows::{self, RowsOptions};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::chat::{self, Chat};
+use vendetta_kit::models::Message;
+use vendetta_kit::rows::{self, RowsOptions};
 
 fn fixture(name: &str) -> Value {
     let path =

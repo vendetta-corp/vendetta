@@ -1,10 +1,10 @@
 //! Replays `fixtures/kit/providers.json`, `sharing.json`, and
 //! `fixtures/machine-names.json`: what the iOS kit (and the worker, for
 //! machine names) did before they called this crate.
-use muxscope_kit::names;
-use muxscope_kit::providers::{self, EntryIn, Flow, FlowIn};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::names;
+use vendetta_kit::providers::{self, EntryIn, Flow, FlowIn};
 
 fn fixture(path: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -2,7 +2,7 @@
 
 ## Configuration
 
-`~/.config/muxscope/config.toml` holds every setting; the chooser, `muxscope tui`, reads its `[tui]` table each time it opens and says there what is wrong with it. Missing fields use defaults. [config.example.toml](../config.example.toml)
+`~/.config/vendetta/config.toml` holds every setting; the chooser, `vendetta tui`, reads its `[tui]` table each time it opens and says there what is wrong with it. Missing fields use defaults. [config.example.toml](../config.example.toml)
 lists the settings. Use `--config PATH`, before any subcommand, for another file.
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state directories.
 
@@ -15,8 +15,8 @@ says so in its log. A file with an error changes nothing: the worker keeps the l
 good config, logs the error, and sends you an alert.
 
 ```sh
-muxscope config check    # parse and validate the file without applying it
-muxscope config reload   # apply it now and print what changed
+vendetta config check    # parse and validate the file without applying it
+vendetta config reload   # apply it now and print what changed
 ```
 
 ```toml
@@ -154,14 +154,14 @@ filter = ["f"]
 
 - **Discovery:** agents are found among your processes by provider. Process ancestry
   places each in its tmux pane; agents outside tmux are grouped by git project,
-  unless their `XDG_STATE_HOME` or `HOME` names another Muxscope state directory.
-- **Status:** integrations write small status records to `~/.local/state/muxscope`.
+  unless their `XDG_STATE_HOME` or `HOME` names another Vendetta state directory.
+- **Status:** integrations write small status records to `~/.local/state/vendetta`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state.
 - **Codex fallback:** without hooks, Codex status comes from its rollout files.
 - **Quiet agents:** an agent never becomes idle just because it has gone quiet.
 
-`muxscope snapshot` prints the tmux panes and their agents as JSON. Its `source` field
+`vendetta snapshot` prints the tmux panes and their agents as JSON. Its `source` field
 shows where each state came from: `hook`, `extension`, `plugin`, `transcript`, or
 `process`.
 

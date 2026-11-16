@@ -8,10 +8,6 @@
 //! ends, it fails.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use muxscope_protocol::{
-    Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, ServiceCall,
-    ServiceDeclaration, valid_service_name,
-};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -22,8 +18,12 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use vendetta_protocol::{
+    Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, ServiceCall,
+    ServiceDeclaration, valid_service_name,
+};
 
-use muxscope_protocol::services::{
+use vendetta_protocol::services::{
     DEFAULT_ARGS, DEFAULT_CALLS, DEFAULT_DEADLINE, DEFAULT_RESULT, MAX_CALLS, MAX_DEADLINE,
     MAX_LIMITS, MAX_METHODS, MAX_PAYLOAD, MAX_PEOPLE_ARGS, MAX_SERVICES, RAISABLE_EVENTS,
 };

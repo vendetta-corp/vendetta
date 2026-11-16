@@ -1,6 +1,6 @@
 # Host protocol
 
-A host gives Muxscope a terminal or multiplexer. This page is the wire contract a host
+A host gives Vendetta a terminal or multiplexer. This page is the wire contract a host
 serves, so one can be written in any language. [Writing a host](plugins.md#writing-a-host)
 covers the plugin side: naming, config, and keys.
 
@@ -9,12 +9,12 @@ covers the plugin side: naming, config, and keys.
 The host serves a Unix socket at
 
 ```
-$XDG_RUNTIME_DIR/muxscope/hosts/<control socket's stem>-<KIND>.sock
+$XDG_RUNTIME_DIR/vendetta/hosts/<control socket's stem>-<KIND>.sock
 ```
 
-where the control socket is the worker's (`$XDG_RUNTIME_DIR/muxscope/control/<hash>.sock`,
-named to the plugin as `MUXSCOPE_CONTROL_SOCKET`), and `KIND` is the host's kind, such as `tmux`
-or `kitty`. The directory is mode 0700 and the socket 0600. Every Muxscope process of the
+where the control socket is the worker's (`$XDG_RUNTIME_DIR/vendetta/control/<hash>.sock`,
+named to the plugin as `VENDETTA_CONTROL_SOCKET`), and `KIND` is the host's kind, such as `tmux`
+or `kitty`. The directory is mode 0700 and the socket 0600. Every Vendetta process of the
 user finds hosts by listing that directory and sending `hello` to each socket with the
 right stem; a socket that does not answer is a host that is not running. A host refuses to
 start while another of its kind answers there, and removes a stale file.
@@ -44,7 +44,7 @@ you can, so an error means nothing happened.
   `KIND:ADDRESS,PID,START,BOOT`, where `PID` is the serving process, `START` its start
   time as `/proc` gives it, and `BOOT` the kernel's boot id. A host with nothing running
   answers `KIND:` alone. tmux identities have
-  no prefix and start with the socket's absolute path. Muxscope routes on the `KIND:`
+  no prefix and start with the socket's absolute path. Vendetta routes on the `KIND:`
   prefix and treats an identity of an ended lifetime as gone.
 - A **target** names a session, tab, or pane within one lifetime: `session`,
   `session:window`, or `session:window.pane`. A **location** is `{server, target}`.
@@ -69,7 +69,7 @@ you can, so an error means nothing happened.
 | Destination | `{"existing": {server, session_id}}` or `{"new": {name}}` |
 | LaunchReceipt | `{target, server_key, launch_token}`; `launch_token` may be `null`. |
 | Scope | `"session"`, `"window"`, or `"pane"` |
-| Placement | `{server, session, pane, project, tab, managed}`; `managed` is whether Muxscope launched the process, when the pane's root is exactly it, else `null`. |
+| Placement | `{server, session, pane, project, tab, managed}`; `managed` is whether Vendetta launched the process, when the pane's root is exactly it, else `null`. |
 
 ## Methods
 
@@ -111,11 +111,11 @@ A host that cannot do something answers an `error` saying so, except where the t
 
 ### The chooser's command line
 
-A host's chooser, history, and overview keys run `muxscope [--config FILE] tui`, then
+A host's chooser, history, and overview keys run `vendetta [--config FILE] tui`, then
 the chooser's own flags, in any order: `--socket TMUX` (the tmux server whose host it
 uses), `--client VIEWPORT` (the viewport it opens for, which it navigates), `--config
 FILE`, and `--focus history` (history key) or `--overview` (overview key). Each host
-builds it with `muxscope_host::keys::chooser_command`, and adds only what it alone knows,
+builds it with `vendetta_host::keys::chooser_command`, and adds only what it alone knows,
 such as tmux's `#{q:client_name}` or the Kitty window the key was pressed in.
 
 ## Lifecycle

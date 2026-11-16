@@ -1,16 +1,16 @@
-//! Kitty's `ls` as Muxscope's pane tree. Kitty has OS windows, tabs, and
+//! Kitty's `ls` as Vendetta's pane tree. Kitty has OS windows, tabs, and
 //! windows; a project is a Kitty session, else the git project of a window's
 //! folder, and an OS window adds nothing to the tree.
 use anyhow::{Context, Result};
-use muxscope_host::Pane;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
+use vendetta_host::Pane;
 
-/// The user variable naming the project of a window Muxscope launched.
-pub const PROJECT_VAR: &str = "muxscope_project";
+/// The user variable naming the project of a window Vendetta launched.
+pub const PROJECT_VAR: &str = "vendetta_project";
 /// Set on a chooser running as an overlay, which is no pane of the tree.
-pub const CHOOSER_VAR: &str = "muxscope_chooser";
+pub const CHOOSER_VAR: &str = "vendetta_chooser";
 
 #[derive(Debug, Deserialize)]
 pub struct OsWindow {
@@ -228,11 +228,11 @@ mod tests {
                 "is_active": true,
                 "windows": [
                     {"id": 7, "pid": 70, "title": "claude", "cwd": "/tmp", "is_active": true,
-                     "user_vars": {"muxscope_project": "site"}, "cmdline": ["/bin/fish"],
+                     "user_vars": {"vendetta_project": "site"}, "cmdline": ["/bin/fish"],
                      "foreground_processes": [{"pid": 71, "cmdline": ["/usr/bin/claude", "--x"]}],
                      "last_focused_at": 12.5},
                     {"id": 8, "pid": 80, "title": "chooser", "cwd": "/tmp",
-                     "user_vars": {"muxscope_chooser": "1"}, "cmdline": ["muxscope"]},
+                     "user_vars": {"vendetta_chooser": "1"}, "cmdline": ["vendetta"]},
                     {"id": 9, "pid": 90, "title": "shell", "cwd": "/", "session_name": "work",
                      "cmdline": ["/bin/fish"]}
                 ]

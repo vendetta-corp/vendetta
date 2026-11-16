@@ -645,9 +645,9 @@ export function chatOf(page: UiPage): string | undefined {
   return typeof chat === "string" && chat ? chat : undefined;
 }
 
-/** The plugin page a `muxscope://page/PLUGIN/PAGE` link names. */
+/** The plugin page a `vendetta://page/PLUGIN/PAGE` link names. */
 export function pageLink(href: string): { plugin: string; page: string } | undefined {
-  const match = /^muxscope:\/\/page\/([^/?#\s]+)\/([^/?#\s]+)$/i.exec(href.trim());
+  const match = /^vendetta:\/\/page\/([^/?#\s]+)\/([^/?#\s]+)$/i.exec(href.trim());
   if (!match) return undefined;
   try {
     return { plugin: decodeURIComponent(match[1]), page: decodeURIComponent(match[2]) };

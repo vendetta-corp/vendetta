@@ -47,7 +47,7 @@ export interface Credits {
 
 export interface AgentInfo {
   provider: string;
-  /** Muxscope reads this provider's records. */
+  /** Vendetta reads this provider's records. */
   supported: boolean;
   /** When the newest record read was written. */
   asOfMs?: number;

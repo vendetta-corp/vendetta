@@ -217,7 +217,7 @@ function ProjectStatusTag({ status }: { status: chat.ProjectStatus }) {
   );
 }
 
-/** What a project's muxscope.toml needs, beside its name wherever the project is listed. */
+/** What a project's vendetta.toml needs, beside its name wherever the project is listed. */
 function FileNeedTag({ need }: { need: FileNeed }) {
   return (
     <span className={cx("team-tag", "file-need", need === "invalid" && "is-alarm")} title={fileNeedSpoken(need)}>
@@ -820,7 +820,7 @@ export function Sidebar() {
     <nav className="sidebar" aria-label="Chats">
       <header className="sidebar__head">
         {/* No title shows: the counts take its place; the name stays for screen readers. */}
-        <h1 className="visually-hidden">Muxscope</h1>
+        <h1 className="visually-hidden">Vendetta</h1>
         <span className={cx("link-dot", `link-${link.kind}`)} title={link.kind === "online" ? "Connected" : link.kind === "refused" ? link.message : "Not connected"} role="img" aria-label={link.kind === "online" ? "Connected" : "Not connected"} />
         <StatusSummary />
         <div className="sidebar__actions">

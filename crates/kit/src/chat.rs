@@ -5,15 +5,15 @@
 //! in its own copy. Frames that carry no chat state (results, blobs, tasks,
 //! people) pass through for the app to read itself.
 use crate::models::{AgentState, Delivery, Message, Sender, Topic};
-use muxscope_app_wire as wire;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use vendetta_app_wire as wire;
 
 pub const ROOT: &str = "";
 pub const MAX_MESSAGES: usize = 1500;
 /// What a send says when nothing confirmed it: the connection that carried
-/// it dropped, or the app ended, before Muxscope said whether it took it.
+/// it dropped, or the app ended, before Vendetta said whether it took it.
 pub const UNCONFIRMED: &str = "Not confirmed";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 3;
@@ -1083,7 +1083,7 @@ impl Chat {
             if message.id.starts_with("local-") {
                 message.id = id.to_owned();
             }
-            // Muxscope took it, whatever this device last feared.
+            // Vendetta took it, whatever this device last feared.
             if message.delivery == Some(Delivery::Failed) {
                 message.delivery = Some(Delivery::Queued);
                 message.error = None;
@@ -1098,7 +1098,7 @@ impl Chat {
         }
     }
 
-    /// Sends still waiting to hear whether Muxscope took them become failed.
+    /// Sends still waiting to hear whether Vendetta took them become failed.
     /// Returns their client IDs.
     pub fn fail_unconfirmed(&mut self) -> Vec<String> {
         self.fail_unconfirmed_except(&[])

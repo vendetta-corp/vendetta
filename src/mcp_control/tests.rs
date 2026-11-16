@@ -244,7 +244,7 @@ fn a_prompt_record_names_its_conversation_hash_and_origin() {
     let (_dir, control) = plugin_control(true);
     let prompts = std::sync::Arc::new(std::sync::Mutex::new(crate::prompts::Prompts::default()));
     let mut control = control.prompts(prompts.clone());
-    let hash = muxscope_protocol::reference::prompt_hash("Daily run");
+    let hash = vendetta_protocol::reference::prompt_hash("Daily run");
     let origin = json!({"kind":"schedule","name":"daily"});
     control
         .call(
@@ -397,15 +397,15 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
     // Proven gone: a process of another boot, or a machine's whose project
     // is no longer recorded; never a key it cannot read.
     let earlier =
-        muxscope_protocol::process_key("00000000-0000-0000-0000-000000000000", "claude", 1, "1");
+        vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "claude", 1, "1");
     assert_eq!(
         control
             .call("process_gone", json!({"process_key": earlier}))
             .unwrap(),
         json!({"gone": true, "project_removed": false})
     );
-    let own = muxscope_protocol::process_key(
-        muxscope_ui_common::process::boot_id(),
+    let own = vendetta_protocol::process_key(
+        vendetta_ui_common::process::boot_id(),
         "claude",
         std::process::id(),
         &crate::codex::process_start(std::process::id()),
@@ -416,7 +416,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
             .unwrap(),
         json!({"gone": false, "project_removed": false})
     );
-    let machine = muxscope_protocol::machine_key("muxscope-test-removed", &earlier).unwrap();
+    let machine = vendetta_protocol::machine_key("vendetta-test-removed", &earlier).unwrap();
     assert_eq!(
         control
             .call("process_gone", json!({"process_key": machine}))
@@ -433,7 +433,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
 
 #[test]
 fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
-    let boot = muxscope_ui_common::process::boot_id();
+    let boot = vendetta_ui_common::process::boot_id();
     let pid = std::process::id();
     let start = codex::process_start(pid);
     let current = process_key(boot, "omp", pid, &start);
@@ -446,7 +446,7 @@ fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
     ));
     for invalid in [
         current.clone(),
-        "muxscope:process:v1/999999:missing".into(),
+        "vendetta:process:v1/999999:missing".into(),
         process_key("invalid-boot", "omp", pid, "1"),
         process_key(boot, "codex", pid, "1"),
         process_key(boot, "omp", pid, &format!("0{start}")),
@@ -472,7 +472,7 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
     // As listed while a wrapper ran, before it exec'd the provider: the
     // same pid and start, another executable.
     let id = control.handle(Identity {
-        boot: muxscope_ui_common::process::boot_id().to_owned(),
+        boot: vendetta_ui_common::process::boot_id().to_owned(),
         server: String::new(),
         pane: String::new(),
         pane_pid: 0,

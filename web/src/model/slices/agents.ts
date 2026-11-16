@@ -18,7 +18,7 @@ import { type AppStore, type Outgoing, type RequestOutcome, type ChatCommands, u
 import type { VoiceNote } from "../recorder";
 import { uploads as uploaded } from "../upload";
 
-/** Seconds a manager's start may take: Muxscope answers once the manager has taken its brief. */
+/** Seconds a manager's start may take: Vendetta answers once the manager has taken its brief. */
 export const MANAGER_TIMEOUT = 210;
 
 export class AgentsSlice {
@@ -33,7 +33,7 @@ export class AgentsSlice {
   }
 
   trustProject(this: AppStore, file: ProjectFile, trusted: boolean): Promise<RequestOutcome> {
-    return fileAction(this, file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}’s muxscope.toml` : `No longer trusting ${file.project}’s muxscope.toml`);
+    return fileAction(this, file.folder, "trust_project", { folder: file.folder, trusted, hash: file.hash }, trusted ? `Trusted ${file.project}’s vendetta.toml` : `No longer trusting ${file.project}’s vendetta.toml`);
   }
 
   approveProjectItem(this: AppStore, file: ProjectFile, kind: string, id: string): Promise<RequestOutcome> {
@@ -168,7 +168,7 @@ export class AgentsSlice {
   /**
    * Starts a new agent in a project's Agents window. Launches are never retried.
    * A manager also takes `members`, chats to put in its team, and `task`, the
-   * owner's request; Muxscope answers once it has its brief, which can take
+   * owner's request; Vendetta answers once it has its brief, which can take
    * minutes, so its row shows starting from the start.
    */
   async createAgent(this: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
@@ -183,7 +183,7 @@ export class AgentsSlice {
     if (args.effort) payload.effort = args.effort;
     // Its first message: the worker sends it once the agent takes input, and answers after.
     const prompt = args.prompt?.trim();
-    // Photos and files, or a voice note alone, go with the first message: Muxscope sends them in its chat once it takes input.
+    // Photos and files, or a voice note alone, go with the first message: Vendetta sends them in its chat once it takes input.
     // A voice note goes alone.
     const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
     if (files.some(uploaded)) {
@@ -224,7 +224,7 @@ export class AgentsSlice {
     return outcome;
   }
 
-  /** Adds the agent behind `manager` to the chats' managers, which Muxscope tells; they keep the others. Never retried. */
+  /** Adds the agent behind `manager` to the chats' managers, which Vendetta tells; they keep the others. Never retried. */
   async assignAgents(this: AppStore, manager: string, members: string[]): Promise<RequestOutcome> {
     const outcome = await this.call("agents", "assign", { manager, members }, 60);
     const name = displayName(this.state, manager);
@@ -359,7 +359,7 @@ export class AgentsSlice {
   }
 
   /** Sets a chat's picture for every app, or removes it with `null`; the chat's
-   *  topic event brings it. True once Muxscope took it; a failure is a toast. */
+   *  topic event brings it. True once Vendetta took it; a failure is a toast. */
   async setAvatar(this: AppStore, topic: string, choice: PictureChoice): Promise<boolean> {
     const outcome = await this.call("agents", "avatar", avatarArgs(topic, choice), 30);
     if (outcome.kind === "done") return true;
@@ -435,7 +435,7 @@ export class AgentsSlice {
   async stopAgent(this: AppStore, topic: string): Promise<RequestOutcome> {
     this.stopping = new Set(this.stopping).add(topic);
     this.changed();
-    // Muxscope answers once the agent has exited.
+    // Vendetta answers once the agent has exited.
     const outcome = await this.call("agents", "stop", { topic }, 60);
     const stopping = new Set(this.stopping);
     stopping.delete(topic);

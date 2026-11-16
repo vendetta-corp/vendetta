@@ -3,12 +3,12 @@
 use crate::{http, long::Segmented};
 use anyhow::{Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use muxscope_credentials::TokenSource;
 use serde::Deserialize;
 use std::{
     sync::atomic::AtomicBool,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+use vendetta_credentials::TokenSource;
 
 const ENDPOINT: &str = "https://chatgpt.com/backend-api/transcribe";
 const MAX_TOKEN_BYTES: usize = 16 * 1024;

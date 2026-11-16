@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The app transport shows an agent in a project machine, against a stand-in worker.
 
-After cargo build --release --locked -p muxscope-messaging:
+After cargo build --release --locked -p vendetta-messaging:
     python3 tests/app_machine.py
-Runs the real muxscope-messaging plugin as a stand-in worker's supervised
+Runs the real vendetta-messaging plugin as a stand-in worker's supervised
 plugin: the stand-in serves the control socket and lists one Claude agent of
 the machine `groceries` as the host worker does (wrapped keys, pid 0, no host
 tmux fields, `machine`). Pairs a device and checks that the agent's chat and
@@ -31,8 +31,8 @@ REFUSAL = 'machine_unreachable: The machine groceries cannot be reached.'
 
 
 def key(kind, *parts):
-    """`muxscope:KIND:v1/<len>:<part>/…`, as muxscope-protocol serializes keys."""
-    return f'muxscope:{kind}:v1' + ''.join(f'/{len(part.encode())}:{part}' for part in parts)
+    """`vendetta:KIND:v1/<len>:<part>/…`, as vendetta-protocol serializes keys."""
+    return f'vendetta:{kind}:v1' + ''.join(f'/{len(part.encode())}:{part}' for part in parts)
 
 
 PROCESS = key('process', 'boot-m', 'claude', '170', '9')
@@ -169,9 +169,9 @@ class StandIn:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
     plugin = parser.parse_args().binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-machine-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-machine-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -183,9 +183,9 @@ def main():
         config = root / 'config.toml'
         config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://example.invalid:{port}/v1"\n')
-        env['MUXSCOPE_CONFIG'] = str(config)
+        env['VENDETTA_CONFIG'] = str(config)
         worker = StandIn(root / 'control.sock')
-        env['MUXSCOPE_CONTROL_SOCKET'] = str(worker.path)
+        env['VENDETTA_CONTROL_SOCKET'] = str(worker.path)
         log = (root / 'plugin.log').open('w')
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT)
@@ -216,7 +216,7 @@ def main():
             history = client.until(lambda f: seen.append(f) or f.get('request') == 'h', 'history')
             entry = history['value']['entries'][0]
             assert entry['machine'] == {'name': 'groceries', 'state': 'running'}, entry
-            assert entry['conversation_key'].startswith('muxscope:machine:v1/9:groceries/'), entry
+            assert entry['conversation_key'].startswith('vendetta:machine:v1/9:groceries/'), entry
             print('PASS its history entry carries the machine and its wrapped key')
 
             worker.refuse = True

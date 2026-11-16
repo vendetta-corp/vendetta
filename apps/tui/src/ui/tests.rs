@@ -16,11 +16,11 @@ use super::*;
 fn team_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
-        icons: muxscope_ui_common::icons::Icons::Text,
+        icons: vendetta_ui_common::icons::Icons::Text,
         ..tree()
     });
-    app.icons = IconSet::detect(muxscope_ui_common::icons::Icons::Text);
-    let agent = |pid: u32, title: &str| muxscope_protocol::agent::Agent {
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let agent = |pid: u32, title: &str| vendetta_protocol::agent::Agent {
         provider: Provider::Omp,
         title: title.into(),
         pid,
@@ -714,7 +714,7 @@ fn members_stay_in_place_when_their_manager_is_not_shown() {
     assert_eq!(labels, ["other", "0: Fix B *", "project"]);
     // Its folded tab shows another agent that is not its member.
     let mut app = team_fixture();
-    let stranger = muxscope_protocol::agent::Agent {
+    let stranger = vendetta_protocol::agent::Agent {
         pid: 203,
         title: "Stranger".into(),
         ..app.panes[0].agents[0].clone()
@@ -844,12 +844,12 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         expand: Expand::Panes,
         ..tree()
     });
-    let agent = |pid: u32, session: &str, title: &str| muxscope_protocol::agent::Agent {
+    let agent = |pid: u32, session: &str, title: &str| vendetta_protocol::agent::Agent {
         provider: Provider::Claude,
         title: title.into(),
         pid,
         session_id: session.into(),
-        state: muxscope_protocol::State::Idle,
+        state: vendetta_protocol::State::Idle,
         question_pending: false,
         detail: String::new(),
         updated_ms: 0,
@@ -1124,7 +1124,7 @@ fn agents_are_found_by_the_state_the_legend_names() {
     for (pane, state) in [(1, State::Unknown), (2, State::Input)] {
         app.panes[pane]
             .agents
-            .push(muxscope_protocol::agent::Agent {
+            .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
                 provider: Provider::Claude,
                 title: format!("agent {pane}"),
@@ -1164,7 +1164,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
         app.config.master.project = "project".into();
         app.panes[agent]
             .agents
-            .push(muxscope_protocol::agent::Agent {
+            .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
                 provider: Provider::Claude,
                 title: "Master".into(),
@@ -1273,7 +1273,7 @@ fn tracked_panes() -> Vec<Pane> {
     panes()
         .into_iter()
         .map(|mut pane| {
-            pane.agents.push(muxscope_protocol::agent::Agent {
+            pane.agents.push(vendetta_protocol::agent::Agent {
                 question_pending: false,
                 provider: Provider::Codex,
                 title: "Agent task".into(),
@@ -1295,7 +1295,7 @@ fn projects_fixture() -> App {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: muxscope_ui_common::icons::Icons::Text,
+        icons: vendetta_ui_common::icons::Icons::Text,
         ..Config::default()
     });
     let mut panes = tracked_panes();
@@ -1331,7 +1331,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: muxscope_ui_common::icons::Icons::Text,
+        icons: vendetta_ui_common::icons::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -1351,7 +1351,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     assert_eq!(
         rows,
         [
-            ("muxscope.toml".to_owned(), Some(app.rows[shop].key.clone())),
+            ("vendetta.toml".to_owned(), Some(app.rows[shop].key.clone())),
             ("Lead".to_owned(), Some(file.clone())),
             ("Backend".to_owned(), Some(lead.clone())),
             ("web".to_owned(), Some(file.clone())),
@@ -1384,7 +1384,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     assert_eq!(confirm.decision, crate::project_file_ui::Decision::Trust);
     assert_eq!(confirm.hash, "h1");
     let screen = rendered(&mut app, 200, 50);
-    assert!(screen.contains("Trust shop's muxscope.toml?"), "{screen}");
+    assert!(screen.contains("Trust shop's vendetta.toml?"), "{screen}");
     assert!(
         screen.contains("Backend (backend) · Codex · in Lead's team, muted"),
         "{screen}"
@@ -1408,7 +1408,7 @@ fn project_files_show_their_state_and_declared_agents_nest_by_their_manager() {
     ))
     .unwrap();
     let web = app.teams.files[0].agents[2].clone();
-    app.teams.files[0].pending = vec![muxscope_protocol::project_file::Pending::agent(web)];
+    app.teams.files[0].pending = vec![vendetta_protocol::project_file::Pending::agent(web)];
     app.rebuild();
     assert!(app.rows.iter().all(|row| row.label != "Lead"));
     app.selected = row_of(&app, "Backend");
@@ -1436,7 +1436,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     let mut app = App::new(Config {
         view: View::All,
         sort: Sort::Name,
-        icons: muxscope_ui_common::icons::Icons::Text,
+        icons: vendetta_ui_common::icons::Icons::Text,
         ..tree()
     });
     app.panes = tracked_panes();
@@ -1456,7 +1456,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
     let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
     assert!(
-        screen.contains("▾ ≡ muxscope.toml  ⚿ Waiting for trust"),
+        screen.contains("▾ ≡ vendetta.toml  ⚿ Waiting for trust"),
         "{screen}"
     );
     assert!(screen.contains("Enter info"), "{screen}");
@@ -1465,11 +1465,11 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     // Folded by the fold key, to one row; the owner's choice is kept by
     // folder, for the loop to save.
     app.branch(false);
-    assert_eq!(beneath(&app), ["muxscope.toml"]);
+    assert_eq!(beneath(&app), ["vendetta.toml"]);
     assert_eq!(app.file_open.get(&folder), Some(&false));
     assert!(app.file_open_changed);
     let screen = rendered(&mut app, 200, 50);
-    assert!(screen.contains("▸ ≡ muxscope.toml"), "{screen}");
+    assert!(screen.contains("▸ ≡ vendetta.toml"), "{screen}");
     // Its trust key still decides from the folded row.
     app.project_file_mode();
     assert!(matches!(&app.mode, Mode::ProjectFile(confirm)
@@ -1487,17 +1487,17 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
     ))
     .unwrap();
     app.rebuild();
-    assert_eq!(beneath(&app), ["muxscope.toml"]);
+    assert_eq!(beneath(&app), ["vendetta.toml"]);
     app.selected = app.rows.iter().position(|row| row.key == key).unwrap();
     let screen = rendered(&mut app, 200, 50);
-    assert!(screen.contains("▸ ≡ muxscope.toml  Trusted"), "{screen}");
+    assert!(screen.contains("▸ ≡ vendetta.toml  Trusted"), "{screen}");
     // Enter shows what it declares, its schedule in words, and the action.
     let hosts = &crate::host::tests::hosts("/unused".into());
     assert_eq!(app.open_selected(hosts), None);
     assert!(matches!(&app.mode, Mode::FileInfo(shown) if *shown == folder));
     let screen = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
     for shown in [
-        "shop's muxscope.toml",
+        "shop's vendetta.toml",
         "Folder   /p/shop",
         "State    Trusted",
         "Lead (lead) · Claude Code · opus · ⚑ manages a team",
@@ -1656,7 +1656,7 @@ fn enter_on_a_project_goes_into_its_agents_and_one_with_none_opens() {
 fn projects_count_their_agents_by_state_beside_their_names() {
     let mut app = projects_fixture();
     app.panes[2].agents[0].state = State::Running;
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     app.update_history(vec![gone(&app.panes[0])]);
     app.rebuild();
     let alpha = app.project_rows()[0];
@@ -1701,7 +1701,7 @@ fn a_projects_live_agents_then_its_exited_ones_each_most_recent_first() {
     shell.pid = 500;
     shell.agents.clear();
     app.panes.push(shell);
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let exited = |tab: &str, title: &str, time: i64, pid: u32| {
         let mut entry = gone(&app.panes[0]);
         entry.tab = tab.into();
@@ -2056,10 +2056,10 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     assert!(matches!(app.mode, Mode::Normal) && !app.error.is_empty());
 }
 
-fn activity(pane: &Pane, state: State, time: i64) -> muxscope_protocol::history::Entry {
-    muxscope_protocol::history::Entry {
+fn activity(pane: &Pane, state: State, time: i64) -> vendetta_protocol::history::Entry {
+    vendetta_protocol::history::Entry {
         server: pane.server.clone(),
-        boot: muxscope_ui_common::process::boot_id().into(),
+        boot: vendetta_ui_common::process::boot_id().into(),
         managed: pane.managed_project.is_some(),
         pane: pane.id.clone(),
         tmux_session: pane.session.clone(),
@@ -2082,7 +2082,7 @@ fn activity(pane: &Pane, state: State, time: i64) -> muxscope_protocol::history:
 }
 
 /// An exited conversation in `pane`'s project, of another process.
-fn gone(pane: &Pane) -> muxscope_protocol::history::Entry {
+fn gone(pane: &Pane) -> vendetta_protocol::history::Entry {
     let mut entry = archived(pane);
     entry.pid = 999;
     entry.session_id = "gone".into();
@@ -2090,9 +2090,9 @@ fn gone(pane: &Pane) -> muxscope_protocol::history::Entry {
     entry
 }
 
-fn archived(pane: &Pane) -> muxscope_protocol::history::Entry {
+fn archived(pane: &Pane) -> vendetta_protocol::history::Entry {
     let mut entry = activity(pane, State::Input, 10);
-    entry.server = "/tmp/muxscope-test,100,1000".into();
+    entry.server = "/tmp/vendetta-test,100,1000".into();
     entry.tab = format!("{}: {}", pane.window_index, pane.window_name);
     entry.exited = true;
     entry
@@ -2133,13 +2133,13 @@ fn a_finished_deletion_says_what_it_did() {
         deletion_done(&deletion),
         "Closed 3 terminals and deleted 1 conversation"
     );
-    let topic = |thread: &str| -> muxscope_protocol::TopicRef {
+    let topic = |thread: &str| -> vendetta_protocol::TopicRef {
         serde_json::from_value(serde_json::json!(
             {"account": "a", "owner": "o", "destination": {"channel": "c", "thread": thread}}
         ))
         .unwrap()
     };
-    let place = |platform: &str| muxscope_protocol::deletion::Place {
+    let place = |platform: &str| vendetta_protocol::deletion::Place {
         platform: platform.into(),
         name: "project / Agent".into(),
     };
@@ -2230,13 +2230,13 @@ fn managed_window_does_not_claim_same_index_ordinary_archive() {
         expand: Expand::Panes,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let ordinary = panes().remove(0);
     app.history.push(archived(&ordinary));
     let mut managed = ordinary;
     managed.managed_project = Some("project".into());
     managed.session = "$9".into();
-    managed.session_name = "muxscope-managed".into();
+    managed.session_name = "vendetta-managed".into();
     managed.window = "@99".into();
     managed.id = "%99".into();
     app.panes.push(managed);
@@ -2261,7 +2261,7 @@ fn native_managed_archive_does_not_hide_or_claim_renumbered_ordinary_window() {
         expand: Expand::Panes,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let mut ordinary = panes().remove(0);
     ordinary.window_index = 0;
     let mut archive = archived(&ordinary);
@@ -2303,7 +2303,7 @@ fn project_shell_appearance_preserves_selection_tags_and_expansion() {
     let mut managed = panes().remove(0);
     managed.managed_project = Some("project".into());
     managed.session = "$9".into();
-    managed.session_name = "muxscope-managed".into();
+    managed.session_name = "agents-managed".into();
     managed.window = "@99".into();
     managed.id = "%99".into();
     app.panes.push(managed);
@@ -2346,7 +2346,7 @@ fn archives_replace_shell_tabs_without_becoming_live_targets() {
         relative_jumps: false,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     app.panes = panes();
     let entry = archived(&app.panes[0]);
     app.update_history(vec![entry.clone()]);
@@ -2402,7 +2402,7 @@ fn archives_replace_shell_tabs_without_becoming_live_targets() {
 #[test]
 fn archive_locations_survive_closed_projects_and_reused_tmux_ids() {
     let mut app = App::new(tree());
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let mut entry = archived(&panes()[0]);
     entry.tab = "7: editor".into();
     app.update_history(vec![entry.clone()]);
@@ -2440,7 +2440,7 @@ fn archive_locations_survive_closed_projects_and_reused_tmux_ids() {
 #[test]
 fn archive_refresh_and_deletion_preserve_other_conversations() {
     let mut app = App::new(tree());
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let first = archived(&panes()[0]);
     let mut second = archived(&panes()[2]);
     second.title = "Another task".into();
@@ -2473,7 +2473,7 @@ fn archive_refresh_and_deletion_preserve_other_conversations() {
 #[test]
 fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibility() {
     let mut app = App::new(tree());
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     app.config.history.enabled = false;
     app.config.history.events.clear();
     let entry = archived(&panes()[0]);
@@ -2507,7 +2507,7 @@ fn hiding_exited_conversations_empties_the_tree_and_history_of_them() {
         icons: crate::config::Icons::Text,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     app.update_history(vec![archived(&panes()[0])]);
     let archives = |app: &App| app.rows.iter().filter(|row| row.archive.is_some()).count();
     assert_eq!(app.history_rows.len(), 1);
@@ -2539,7 +2539,7 @@ fn an_ended_agent_on_a_page_is_restored_or_deleted_from_the_history() {
         icons: crate::config::Icons::Text,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     let mut other = archived(&panes()[0]);
     other.pid += 10;
     other.session_id = "other-session".into();
@@ -2575,7 +2575,7 @@ fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
         icons: crate::config::Icons::Text,
         ..tree()
     });
-    app.server = "/tmp/muxscope-test,200,2000".into();
+    app.server = "/tmp/vendetta-test,200,2000".into();
     app.config.history.enabled = false;
     app.update_history(vec![archived(&panes()[0])]);
     app.selected = 1;
@@ -2626,7 +2626,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         pane.id = format!("%{index}");
         pane.index = index as u32;
         pane.pid = 100 + index as u32;
-        pane.agents.push(muxscope_protocol::agent::Agent {
+        pane.agents.push(vendetta_protocol::agent::Agent {
             question_pending: false,
             provider,
             title: format!("{provider} task"),
@@ -2704,7 +2704,7 @@ fn compact_preserves_names_statuses_history_and_navigation_after_resizing() {
     assert_eq!(app.tree_area.height + app.history_area.height, 22);
     assert_eq!(app.tree_area.width, 40);
     for auxiliary in [
-        "MUXSCOPE",
+        "VENDETTA",
         "Projects / tabs / panes",
         "Activity history",
         "/tmp/project",
@@ -2717,7 +2717,7 @@ fn compact_preserves_names_statuses_history_and_navigation_after_resizing() {
     app.activate_hint(1);
     let target = app.selected_target();
     let text = rendered(&mut app, 160, 44);
-    assert!(text.contains("MUXSCOPE") && text.contains("Preview"));
+    assert!(text.contains("VENDETTA") && text.contains("Preview"));
     assert_eq!(app.selected_target(), target);
     app.focus = Focus::History;
     rendered(&mut app, 40, 24);
@@ -2764,13 +2764,13 @@ fn a_compact_chooser_says_why_the_worker_is_unavailable() {
     });
     app.panes = panes();
     app.rebuild();
-    app.worker_error = Some("The Muxscope worker is not running".into());
+    app.worker_error = Some("The Vendetta worker is not running".into());
     // Wide, the header says it; compact, the bottom line does.
-    assert!(rendered(&mut app, 160, 44).contains("The Muxscope worker is not running"));
+    assert!(rendered(&mut app, 160, 44).contains("The Vendetta worker is not running"));
     let compact = rendered(&mut app, 60, 20);
-    assert!(!compact.contains("MUXSCOPE"), "{compact}");
+    assert!(!compact.contains("VENDETTA"), "{compact}");
     assert!(
-        compact.contains("The Muxscope worker is not running"),
+        compact.contains("The Vendetta worker is not running"),
         "{compact}"
     );
     app.worker_error = None;
@@ -2789,7 +2789,7 @@ fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
     for (width, height) in [(20, 6), (32, 12), (80, 40), (160, 12)] {
         let text = rendered(&mut app, width, height);
         assert!(text.contains("Sessions") && text.contains("History"));
-        assert!(!text.contains("MUXSCOPE") && !text.contains("Preview"));
+        assert!(!text.contains("VENDETTA") && !text.contains("Preview"));
         assert!(app.tree_area.height > 0 && app.history_area.height > 0);
         assert!(!app.preview_visible(width, height));
     }
@@ -2806,9 +2806,9 @@ fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
     assert_eq!(app.tree_area.height, 23);
     assert_eq!(app.history_area, Rect::default());
     app.config.compact.mode = crate::config::CompactMode::Never;
-    assert!(rendered(&mut app, 40, 24).contains("MUXSCOPE"));
+    assert!(rendered(&mut app, 40, 24).contains("VENDETTA"));
     app.config.compact.mode = crate::config::CompactMode::Always;
-    assert!(!rendered(&mut app, 160, 44).contains("MUXSCOPE"));
+    assert!(!rendered(&mut app, 160, 44).contains("VENDETTA"));
 }
 
 #[test]
@@ -3126,7 +3126,7 @@ fn jump_hints_skip_commands_and_stay_unique_on_tall_terminals() {
 fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
     let mut app = App::new(tree());
     app.panes = panes();
-    app.panes[0].agents.push(muxscope_protocol::agent::Agent {
+    app.panes[0].agents.push(vendetta_protocol::agent::Agent {
         question_pending: false,
         provider: Provider::Codex,
         title: "Build the dashboard".into(),
@@ -3163,7 +3163,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
     ] {
         app.panes[pane]
             .agents
-            .push(muxscope_protocol::agent::Agent {
+            .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
                 provider: Provider::parse(provider).unwrap(),
                 title: "Task".into(),
@@ -3231,8 +3231,8 @@ fn expanded_tree_includes_every_session_window_and_pane() {
 fn finished_one_time_schedules_fold_under_a_browsable_group() {
     let mut app = App::new(tree());
     let record =
-        |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| muxscope_schedule::Record {
-            schedule: muxscope_schedule::Schedule {
+        |id: &str, cron: Option<&str>, at: Option<&str>, claimed: bool| vendetta_schedule::Record {
+            schedule: vendetta_schedule::Schedule {
                 id: id.into(),
                 cron: cron.map(Into::into),
                 at: at.map(Into::into),
@@ -3468,7 +3468,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
     std::fs::create_dir_all(cwd.join(".git")).unwrap();
     let other = dir.path().join("elsewhere");
     std::fs::create_dir(&other).unwrap();
-    let agent = |pid, cwd: &std::path::Path, state| muxscope_protocol::agent::Agent {
+    let agent = |pid, cwd: &std::path::Path, state| vendetta_protocol::agent::Agent {
         provider: Provider::Claude,
         title: format!("Plain terminal {pid}"),
         pid,
@@ -3539,16 +3539,16 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
 /// A machine agent as the worker lists it: pid 0, no host pane, and its
 /// wrapped keys, with `machine`.
 fn machine_value(inner_pid: u32, state: &str, machine_state: &str) -> serde_json::Value {
-    let inner = muxscope_protocol::process_key("boot", "claude", inner_pid, "1");
+    let inner = vendetta_protocol::process_key("boot", "claude", inner_pid, "1");
     serde_json::json!({
         "id": format!("a{inner_pid}"), "provider": "claude",
         "title": format!("Machine task {inner_pid}"), "pid": 0, "session_id": "s",
         "state": state, "question_pending": false, "detail": "", "updated_ms": 1,
-        "source": "hook", "cwd": "/home/me/.local/state/muxscope/machines/project/repo",
+        "source": "hook", "cwd": "/home/me/.local/state/vendetta/machines/project/repo",
         "project": "project", "pane": "", "window": "", "tmux_session_id": "",
         "sessions": [],
-        "process_key": muxscope_protocol::machine_key("project", &inner).unwrap(),
-        "conversation_key": muxscope_protocol::machine_key(
+        "process_key": vendetta_protocol::machine_key("project", &inner).unwrap(),
+        "conversation_key": vendetta_protocol::machine_key(
             "project",
             &format!("{inner}-conversation"),
         ),
@@ -3561,12 +3561,12 @@ fn machine_value(inner_pid: u32, state: &str, machine_state: &str) -> serde_json
 /// one: its keys wrapped with their name, and `shared`.
 fn received_value(mut value: serde_json::Value, state: &str) -> serde_json::Value {
     let wrap = |key: &serde_json::Value| {
-        muxscope_protocol::peer_key("georgi", key.as_str().unwrap()).unwrap()
+        vendetta_protocol::peer_key("georgi", key.as_str().unwrap()).unwrap()
     };
     let session = format!("s{}", value["machine"]["pid"]);
-    let inner: serde_json::Value = muxscope_protocol::machine_key(
+    let inner: serde_json::Value = vendetta_protocol::machine_key(
         "project",
-        &muxscope_protocol::serialized_key("conversation", &["claude", &session]),
+        &vendetta_protocol::serialized_key("conversation", &["claude", &session]),
     )
     .into();
     value["process_key"] = wrap(&value["process_key"]).into();
@@ -3603,7 +3603,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
     app.teams.machines = machines;
-    let mut entry: muxscope_protocol::history::Entry =
+    let mut entry: vendetta_protocol::history::Entry =
         serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
     app.update_history(vec![entry]);
@@ -3703,7 +3703,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
     assert!(app.share_refusal(Action::Close).is_some());
     for machine in app.teams.machines.values_mut() {
         if let Some(shared) = machine.shared.as_mut() {
-            shared.state = muxscope_protocol::SharedState::Unreachable;
+            shared.state = vendetta_protocol::SharedState::Unreachable;
         }
     }
     assert!(
@@ -3740,9 +3740,9 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         // A stopped machine's entries, from the host's copy, have no detail.
         "state": "idle", "updated_ms": 1, "title": "Ended in machine",
         "project": "project", "tab": "0: Agents", "exited": true,
-        "process_key": muxscope_protocol::machine_key(
+        "process_key": vendetta_protocol::machine_key(
             "project",
-            &muxscope_protocol::process_key("boot", "claude", 160, "1"),
+            &vendetta_protocol::process_key("boot", "claude", 160, "1"),
         ),
         "machine": {"name": "project", "state": "running", "pid": 160},
     })];
@@ -3758,7 +3758,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     app.panes = panes;
     app.teams = Teams::listed(&listed, &recorded);
     app.teams.machines = machines;
-    let mut entry: muxscope_protocol::history::Entry =
+    let mut entry: vendetta_protocol::history::Entry =
         serde_json::from_value(recorded[0].clone()).unwrap();
     entry.exited = true;
     app.update_history(vec![entry]);
@@ -3854,7 +3854,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
         .collect();
     assert_eq!(exited, [false]);
     still[0]["machine"] = serde_json::Value::Null;
-    still[0]["process_key"] = "muxscope:process:v1/elsewhere".into();
+    still[0]["process_key"] = "vendetta:process:v1/elsewhere".into();
     let exited: Vec<bool> = machine_entries_exited(&still, &listed)
         .map(|(_, e)| e)
         .collect();
@@ -3869,7 +3869,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
     let mut live = app.history[0].clone();
     live.exited = false;
     live.pid = app.unplaced[0].pid;
-    live.server = "muxscope-machine:project".into();
+    live.server = "vendetta-machine:project".into();
     let label = app.history_label(&live, false);
     assert!(
         !label.contains("(exited)") && label.contains("Machine task 170"),
@@ -3947,7 +3947,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
 fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place() {
     let receipt = serde_json::json!({
         "machine": {"name": "project", "state": "running"},
-        "process_key": "muxscope:machine:v1/7:project/5:inner",
+        "process_key": "vendetta:machine:v1/7:project/5:inner",
         "server_key": "inside,9", "target": "$9:@9.%9", "pane": "%9",
     });
     let mut asked = None;
@@ -3958,7 +3958,7 @@ fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
     .unwrap();
     assert_eq!(
         asked.as_deref(),
-        Some("muxscope:machine:v1/7:project/5:inner")
+        Some("vendetta:machine:v1/7:project/5:inner")
     );
     assert_eq!(
         (opened.server.as_str(), opened.target.as_str()),
@@ -3989,7 +3989,7 @@ fn a_machine_conversation_resumes_into_its_attach_pane_never_the_receipts_place(
 fn a_new_session_never_starts_in_a_machines_folder() {
     let mut app = App::new(tree());
     let mut panes = tracked_panes();
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     panes[0].cwd = state
         .join("machines/project/project")
         .to_string_lossy()

@@ -8,13 +8,13 @@ use crate::{
     mcp_messages::{MAX_MESSAGE_ID_BYTES, Message},
     titles::Titles,
 };
-use muxscope_protocol::Provider;
 use serde_json::Value;
 use std::{
     collections::HashMap,
     io::BufRead,
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Provider;
 
 pub(super) fn session_roots(home: Option<&Path>) -> Vec<PathBuf> {
     std::env::var_os("CODEX_HOME")

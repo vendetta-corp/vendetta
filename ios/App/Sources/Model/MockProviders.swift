@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 
@@ -10,7 +10,7 @@ import MuxscopeKit
 /// ("bad" is refused); Orbit connects by a flow this app does not know and
 /// has an action it skips; Beacon is connected, with an unknown symbol and a
 /// second project source; Relay and Chorus the admin gives (plugin
-/// `muxscope`, as the worker publishes them); Tide has a status this app does
+/// `vendetta`, as the worker publishes them); Tide has a status this app does
 /// not know.
 /// Off unless `-UITestProviders` (or MUX_PROVIDERS) is given, so the other
 /// fixtures stay as they are. MUX_PROVIDERS=connecting starts Lantern showing
@@ -30,7 +30,7 @@ final class MockProviders: @unchecked Sendable {
     }
 
     /// The plugin that publishes what the admin gives, as the worker does.
-    static let core = "muxscope"
+    static let core = "vendetta"
 
     var providers: [[String: JSON]] = []
     /// Bumped on each connect, so a cancelled code never completes later.
@@ -249,7 +249,7 @@ final class MockProviders: @unchecked Sendable {
     }
 }
 
-/// The worker's People switches, as plugin `muxscope` publishes them
+/// The worker's People switches, as plugin `vendetta` publishes them
 /// (docs/dev/plugin-ui-providers.md, "The worker's People switches"): its
 /// `given` contribution and `people-NAME` for each person (empty for
 /// `_machines`): a switch per capability with its note, busy while an update
@@ -351,7 +351,7 @@ final class MockGiven: @unchecked Sendable {
         guard let instance = MockSharing.shared.instance(person) else { return .failure(.init(message: "No such person.")) }
         let display = instance["display_name"]?.string ?? person
         if MockSharing.option("-UITestShareRefuse", "MUX_SHARE_REFUSE") != nil {
-            return .failure(.init(message: "\(display)'s Muxscope is not reachable."))
+            return .failure(.init(message: "\(display)'s Vendetta is not reachable."))
         }
         let value = on["args"]["on"].bool ?? true
         let title = "Turning \(capability.name) \(value ? "on" : "off") for \(display)"
@@ -604,7 +604,7 @@ final class MockSharedItems: @unchecked Sendable {
             return share(.object(all)).map { _ in [:] }
         case "reload":
             if MockSharing.shared.instance(person)?["link"]?.string == "unreachable" {
-                return .failure(Refusal(message: "Their Muxscope is not reachable."))
+                return .failure(Refusal(message: "Their Vendetta is not reachable."))
             }
             return .success(["notice": .string(Self.summary(reload(person)))])
         default:

@@ -7,8 +7,6 @@ use crate::{
     mcp_messages,
 };
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
-use muxscope_protocol::rpc::Id;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -19,8 +17,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Provider;
+use vendetta_protocol::rpc::Id;
 
-pub(crate) use muxscope_protocol::{
+pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
 
@@ -60,8 +60,8 @@ impl std::error::Error for Stale {}
 /// machine's process once its project is no longer a container project (its
 /// container went with it). Also whether that is why. Never a peer's.
 pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
-    if let Some((machine, _)) = muxscope_protocol::machine_identity(key) {
-        let state = muxscope_protocol::state_directory();
+    if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
+        let state = vendetta_protocol::state_directory();
         let recorded = crate::machines::projects::read(&state)?.contains_key(machine);
         return Ok((!recorded, !recorded));
     }
@@ -69,7 +69,7 @@ pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
         return Ok((false, false));
     };
     Ok((
-        boot != muxscope_ui_common::process::boot_id() || history::process_exited(pid, start),
+        boot != vendetta_ui_common::process::boot_id() || history::process_exited(pid, start),
         false,
     ))
 }
@@ -94,7 +94,7 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     previous != current
         && old_provider == provider
         && valid_boot(old_boot)
-        && boot == muxscope_ui_common::process::boot_id()
+        && boot == vendetta_ui_common::process::boot_id()
         && codex::process_start(pid) == start
         && (old_boot != boot || history::process_exited(old_pid, old_start))
 }
@@ -121,7 +121,7 @@ struct TmuxSession {
 /// How long an overview peek's missing transcript goes unsearched.
 const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The Master's name wherever Muxscope shows it, whatever its conversation's.
+/// The Master's name wherever Vendetta shows it, whatever its conversation's.
 pub(crate) const MASTER: &str = "Master";
 
 /// A history entry's process (boot, provider, pid, start) and conversation.
@@ -204,12 +204,12 @@ pub struct Control {
     relay: bool,
     /// Where accepted prompts are tracked until read or dropped.
     prompts: Option<std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>>,
-    /// What Muxscope sends in its own name (a brief, a team change or
+    /// What Vendetta sends in its own name (a brief, a team change or
     /// update), while it sends it.
     sending_as: Option<crate::prompts::Origin>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
-    /// How what Muxscope sends in its own name names its session.
+    /// How what Vendetta sends in its own name names its session.
     naming: Option<crate::claude_bridge::Naming>,
     /// This connection's handles for machine agents and entries.
     machine_handles: crate::machines::route::Handles,
@@ -651,7 +651,7 @@ impl Control {
         }
     }
 
-    /// Who is sending a prompt: Muxscope in its own name, else an agent
+    /// Who is sending a prompt: Vendetta in its own name, else an agent
     /// asking for itself, else the schedule or dictation the caller says it
     /// is, else the owner.
     fn prompt_origin(&mut self, claimed: Option<crate::prompts::Origin>) -> crate::prompts::Origin {
@@ -781,7 +781,7 @@ impl Control {
     }
 
     /// Each conversation as a manager's brief lists it, from the live agents
-    /// and the history; refuses one Muxscope does not know.
+    /// and the history; refuses one Vendetta does not know.
     fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::teams::Listed>> {
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
@@ -905,7 +905,7 @@ impl Control {
         self.tell(manager, text, true, "Team update", None)
     }
 
-    /// What Muxscope sends a manager never names it, but for the owner's
+    /// What Vendetta sends a manager never names it, but for the owner's
     /// request in its brief.
     fn tell(
         &mut self,
@@ -964,7 +964,7 @@ impl Control {
         refused
     }
 
-    /// How a prompt to `id` names its session: as Muxscope's own send says,
+    /// How a prompt to `id` names its session: as Vendetta's own send says,
     /// or, for a manager that started with no request, from this first
     /// prompt anyone else sends it. Never over the owner's name.
     fn naming_for(&self, id: &str, text: &str) -> Option<Named> {
@@ -987,7 +987,7 @@ impl Control {
     }
 
     /// After a prompt was taken: a waiting manager is named, by its Mod for
-    /// Claude, else by Muxscope from the request.
+    /// Claude, else by Vendetta from the request.
     fn named(&mut self, named: Option<Named>, provider: Provider) {
         let Some(named) = named else {
             return;
@@ -1001,7 +1001,7 @@ impl Control {
         if !provider.has_mod()
             && let crate::claude_bridge::Naming::From(text) = &named.naming
         {
-            let text = muxscope_protocol::sharing::without_sender(text);
+            let text = vendetta_protocol::sharing::without_sender(text);
             let _ = crate::names::request(&named.conversation, &crate::names::from_request(text));
         }
     }
@@ -1144,7 +1144,7 @@ impl Control {
         started: &str,
         prompt: &str,
         provider: Provider,
-        images: &[muxscope_media::Image],
+        images: &[vendetta_media::Image],
     ) -> (String, std::result::Result<(), String>) {
         let (key, ready) = self.await_input(receipt, started, "agent");
         let id = match ready {
@@ -1188,7 +1188,7 @@ impl Control {
         (key, sent)
     }
 
-    /// A manager's team as `muxscope agent team` shows it.
+    /// A manager's team as `vendetta agent team` shows it.
     fn team(&mut self, manager: &str) -> Result<Value> {
         let teams = crate::teams::current();
         // A process key its team moved on from, once the provider named the
@@ -1588,7 +1588,7 @@ impl Control {
         }
         crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
         Ok(serde_json::to_value(
-            muxscope_protocol::rpc::teams::Muted {
+            vendetta_protocol::rpc::teams::Muted {
                 agents: conversations,
                 muted,
             },
@@ -1629,7 +1629,7 @@ impl Control {
             }
             if crate::project_file::declared(&conversation).is_some() {
                 return Ok(rejected(
-                    "Its project's muxscope.toml declares it; only the owner deletes it",
+                    "Its project's vendetta.toml declares it; only the owner deletes it",
                 ));
             }
         } else if self.master_conversation(&conversation)? {
@@ -1740,7 +1740,7 @@ impl Control {
             "keeps conversations",
             false,
         )?;
-        Ok(serde_json::to_value(muxscope_protocol::rpc::teams::Kept {
+        Ok(serde_json::to_value(vendetta_protocol::rpc::teams::Kept {
             agents: conversations,
             kept,
         })?)
@@ -1758,7 +1758,7 @@ impl Control {
             true,
         )?;
         Ok(serde_json::to_value(
-            muxscope_protocol::rpc::teams::Ephemeral {
+            vendetta_protocol::rpc::teams::Ephemeral {
                 agents: conversations,
                 ephemeral,
             },
@@ -1882,7 +1882,7 @@ impl Control {
 
     fn identity(pane: Option<&Pane>, agent: &Agent) -> Identity {
         Identity {
-            boot: muxscope_ui_common::process::boot_id().to_owned(),
+            boot: vendetta_ui_common::process::boot_id().to_owned(),
             server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
             pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
             pane_pid: pane.map_or(0, |pane| pane.pid),
@@ -1893,7 +1893,7 @@ impl Control {
             start: codex::process_start(agent.pid),
             provider: agent.provider,
             session_id: agent.session_id.clone(),
-            executable: muxscope_protocol::process::executable(agent.pid).unwrap_or_default(),
+            executable: vendetta_protocol::process::executable(agent.pid).unwrap_or_default(),
         }
     }
 
@@ -2032,7 +2032,7 @@ impl Control {
             live,
             |agent| {
                 history::session_file(
-                    muxscope_ui_common::process::boot_id(),
+                    vendetta_ui_common::process::boot_id(),
                     agent.provider.as_str(),
                     agent.pid,
                     &codex::process_start(agent.pid),
@@ -2247,7 +2247,7 @@ impl Control {
             && (identity.pane.is_empty()
                 || (!identity.pane_start.is_empty()
                     && codex::process_start(identity.pane_pid) == identity.pane_start))
-            && muxscope_protocol::process::executable(identity.pid).unwrap_or_default()
+            && vendetta_protocol::process::executable(identity.pid).unwrap_or_default()
                 == identity.executable;
         if !same {
             return Err(Stale.into());
@@ -2373,7 +2373,7 @@ impl Control {
             "Cannot establish control process ancestry"
         );
         ensure!(
-            muxscope_protocol::process::foreground(agent.pid)
+            vendetta_protocol::process::foreground(agent.pid)
                 .context("The agent's process is gone")?,
             InputBlockReason::NotForeground
         );
@@ -2501,7 +2501,7 @@ impl Control {
             // A schedule or a shell is no owner either.
             if !self.is_owner() {
                 return Ok(json!({"id":id,"terminated":false,"rejected":true,
-                    "reason":"declared: its project's muxscope.toml keeps it running; only the owner stops it"}));
+                    "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
             }
             let paused = crate::project_file::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
@@ -2630,7 +2630,7 @@ impl Control {
         let identity = self.agents.get(id).context("Agent identity unavailable")?;
         let provider = identity.provider.as_str();
         Ok((
-            muxscope_protocol::conversation_key(
+            vendetta_protocol::conversation_key(
                 &identity.boot,
                 provider,
                 identity.pid,
@@ -2643,7 +2643,7 @@ impl Control {
 
     fn close_idle_agent(
         &mut self,
-        args: muxscope_protocol::rpc::agents::CloseIdleAgent,
+        args: vendetta_protocol::rpc::agents::CloseIdleAgent,
     ) -> Result<Value> {
         let id = &args.id;
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
@@ -2860,9 +2860,9 @@ impl Control {
                 }
                 // Agents constantly start short-lived children. One that exited
                 // since the process listing cannot be an untracked live agent.
-                let command = match muxscope_protocol::process::command_line(pid) {
+                let command = match vendetta_protocol::process::command_line(pid) {
                     Some(command) => command,
-                    None if !muxscope_protocol::process::alive(pid) => continue,
+                    None if !vendetta_protocol::process::alive(pid) => continue,
                     None => bail!("A pane process is unreadable during scheduling discovery"),
                 };
                 if let Some(provider) = crate::providers::detect::process_provider(name, &command) {
@@ -3040,8 +3040,8 @@ impl Control {
             "server_key":pane.server, "project":project, "created":created})
     }
 
-    /// Calls a typed method ([`muxscope_protocol::rpc`]) as [`Self::call`] does.
-    pub(crate) fn request<R: muxscope_protocol::rpc::Request>(
+    /// Calls a typed method ([`vendetta_protocol::rpc`]) as [`Self::call`] does.
+    pub(crate) fn request<R: vendetta_protocol::rpc::Request>(
         &mut self,
         request: &R,
     ) -> Result<R::Reply> {
@@ -3231,11 +3231,11 @@ fn activity_len(provider: Provider, path: &Path, len: u64) -> Result<u64> {
     Ok(start + end as u64)
 }
 
-struct AgentProcess(muxscope_protocol::process::Pinned);
+struct AgentProcess(vendetta_protocol::process::Pinned);
 
 impl AgentProcess {
     fn pin(pid: u32) -> io::Result<Self> {
-        muxscope_protocol::process::Pinned::pin(pid).map(Self)
+        vendetta_protocol::process::Pinned::pin(pid).map(Self)
     }
 
     fn terminate(&self) -> Result<()> {

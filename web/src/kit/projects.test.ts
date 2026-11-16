@@ -9,7 +9,7 @@ import type * as Wire from "./wire";
 const topic = (id: string, state: Wire.TopicState, group: string, fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id, title: id, state, group, master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
 
 /**
- * muxscope: lead (a manager) with a and b beneath it, c running, d exited.
+ * vendetta: lead (a manager) with a and b beneath it, c running, d exited.
  * shop: cart idle, x asking, and lead's member y running there. The Master tops it all.
  */
 function world(): chat.ChatState {
@@ -20,7 +20,7 @@ function world(): chat.ChatState {
     device: "d1",
     features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
     groups: [
-      { id: "g1", name: "muxscope" },
+      { id: "g1", name: "vendetta" },
       { id: "g2", name: "shop" },
     ],
     topics: [
@@ -45,8 +45,8 @@ const entry = (id: string, project: string, state: HistoryEntry["state"], update
 
 describe("the projects view", () => {
   const history = [
-    entry("h-d", "muxscope", "exited", 900, "d"),
-    entry("h-old", "muxscope", "exited", 100),
+    entry("h-d", "vendetta", "exited", 900, "d"),
+    entry("h-old", "vendetta", "exited", 100),
     entry("h-garden", "garden", "exited", 500),
     entry("h-attic", "attic", "exited", 800),
     entry("h-live", "shop", "idle", 1000, "cart"),
@@ -55,12 +55,12 @@ describe("the projects view", () => {
   it("counts each project's agents by state as the tree lists them, members with their manager", () => {
     const state = world();
     const summaries = projectSummaries(state, chat.tree(state), history);
-    const muxscope = summaries.find((p) => p.name === "muxscope")!;
+    const vendetta = summaries.find((p) => p.name === "vendetta")!;
     // lead's member y runs in shop but is listed, and counted, beneath lead.
-    expect(muxscope.counts).toEqual({ idle: 1, running: 3, approval: 1 });
+    expect(vendetta.counts).toEqual({ idle: 1, running: 3, approval: 1 });
     // d's chat and one conversation only history knows.
-    expect(muxscope.exited).toBe(2);
-    expect(muxscope.attention).toBe(1);
+    expect(vendetta.exited).toBe(2);
+    expect(vendetta.attention).toBe(1);
     const shop = summaries.find((p) => p.name === "shop")!;
     expect(shop.counts).toEqual({ idle: 1, question: 1 });
     expect(shop.exited).toBe(0);
@@ -80,33 +80,33 @@ describe("the projects view", () => {
     expect(projectSummaries(state, tree, history).some((p) => p.section?.topics.some((t) => t.master))).toBe(false);
   });
 
-  it("lists a project only its muxscope.toml names, and says what each project's file needs from the owner", () => {
+  it("lists a project only its vendetta.toml names, and says what each project's file needs from the owner", () => {
     const state = world();
     const files = parseProjectFiles([
       { folder: "/p/shop", project: "shop", hash: "a", state: "trusted", trusted: true, pending: [{ kind: "agent", id: "docs" }] },
       { folder: "/p/api", project: "api", hash: "b", state: "untrusted", trusted: false },
       { folder: "/p/api-wt", project: "api", hash: "c", state: "invalid", trusted: true, error: "bad" },
-      { folder: "/p/muxscope", project: "muxscope", hash: "d", state: "trusted", trusted: true },
+      { folder: "/p/vendetta", project: "vendetta", hash: "d", state: "trusted", trusted: true },
       { folder: "/p/garden", project: "garden", hash: "e", state: "untrusted", trusted: false, error: "bad" },
     ]);
     const summaries = projectSummaries(state, chat.tree(state), history, files);
     expect(summaries.at(-1)).toMatchObject({ name: "api", fileNeed: "trust", counts: {}, exited: 0 });
     expect(summaries.filter((p) => p.name === "api")).toHaveLength(1);
     expect(summaries.find((p) => p.name === "shop")?.fileNeed).toBe("approval");
-    expect(summaries.find((p) => p.name === "muxscope")?.fileNeed).toBeUndefined();
+    expect(summaries.find((p) => p.name === "vendetta")?.fileNeed).toBeUndefined();
     // An untrusted file that does not check is one to fix, not to trust.
     expect(summaries.find((p) => p.name === "garden")?.fileNeed).toBe("invalid");
   });
 
-  it("counts unread messages of chats that are not muted, as Muxscope's own badge does", () => {
+  it("counts unread messages of chats that are not muted, as Vendetta's own badge does", () => {
     const base = world();
     const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "news", format: "plain" });
     const [state] = chat.apply(base, { type: "messages", seq: 2, messages: [message("11", "c"), message("12", "a"), message("13", "a"), message("14", "x")] });
     const [muted] = chat.apply(state, { type: "topic", seq: 3, topic: { ...topic("a", "running", "g1", { managers: ["lead"], created_ms: 10 }), muted: true } });
-    const muxscope = (s: chat.ChatState) => projectSummaries(s, chat.tree(s), history).find((p) => p.name === "muxscope")!;
-    expect(muxscope(state).unread).toBe(3);
+    const vendetta = (s: chat.ChatState) => projectSummaries(s, chat.tree(s), history).find((p) => p.name === "vendetta")!;
+    expect(vendetta(state).unread).toBe(3);
     // a's two still show on its own row, never in its project's.
-    expect(muxscope(muted).unread).toBe(1);
+    expect(vendetta(muted).unread).toBe(1);
     expect(chat.unread(muted, "a")).toBe(2);
     expect(chat.totalUnread(muted)).toBe(2);
   });
@@ -116,14 +116,14 @@ describe("the projects view", () => {
     const all = projectSummaries(state, chat.tree(state), history);
     expect(matchingProjects(all, "SHO").map((p) => p.name)).toEqual(["shop"]);
     expect(matchingProjects(all, "  ")).toHaveLength(all.length);
-    expect(countsLabel(all.find((p) => p.name === "muxscope")!, stateLabel)).toBe("1 approval required, 3 running, 1 ready, 2 exited");
+    expect(countsLabel(all.find((p) => p.name === "vendetta")!, stateLabel)).toBe("1 approval required, 3 running, 1 ready, 2 exited");
     expect(countsLabel({ counts: {}, exited: 0 }, stateLabel)).toBe("No agents");
     expect(countsLabel({ counts: { starting: 1 }, exited: 0 }, stateLabel)).toBe("1 starting");
   });
 });
 
 describe("a project's page search", () => {
-  const rows = () => chat.tree(world()).sections.find((s) => s.title === "muxscope")!.rows;
+  const rows = () => chat.tree(world()).sections.find((s) => s.title === "vendetta")!.rows;
   const ids = (found: chat.TreeRow[]) => found.map((r) => `${r.depth}${r.topic.id}`);
 
   it("keeps every row for no query, and matches names in any case", () => {
@@ -150,7 +150,7 @@ describe("a project's page search", () => {
     // b, in lead's team, manages y.
     const [state] = chat.apply(world(), { type: "topic", seq: 2, topic: topic("b", "approval", "g1", { managers: ["lead"], manager: true, created_ms: 20 }) });
     const [sub] = chat.apply(state, { type: "topic", seq: 3, topic: topic("y", "running", "g2", { managers: ["b"], created_ms: 70 }) });
-    const nested = chat.tree(sub).sections.find((s) => s.title === "muxscope")!.rows;
+    const nested = chat.tree(sub).sections.find((s) => s.title === "vendetta")!.rows;
     expect(ids(nested)).toEqual(["0c", "0lead", "1b", "2y", "1a", "0d"]);
     expect(ids(matchingRows(nested, "y"))).toEqual(["0lead", "1b", "2y"]);
     expect(ids(matchingRows(nested, "b"))).toEqual(["0lead", "1b", "2y"]);

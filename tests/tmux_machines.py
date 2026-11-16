@@ -2,7 +2,7 @@
 """The chooser with a real project machine, on owned containers and tmux only.
 
 As in tests/machines.py: an owned host worker on an owned tmux server links an
-owned machine (`muxscope-test-*` container, volumes, and image) whose Claude
+owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it. The chooser, in an owned client,
 lists the machine's agent under its project with the machine badge, previews its
 screen read-only, opens it in the host attach pane through focus_machine_agent,
@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import BINARY, RELAY, Owner, machine_agents, proxy_fixture, run, wait  # noqa: E402
 
-TUI = BINARY.with_name('muxscope-tui')
+TUI = BINARY.with_name('vendetta-tui')
 
 
 def main():
@@ -43,12 +43,12 @@ def main():
     runtime = options.runtime
     assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
-    prefix = f'muxscope-test-{os.getpid()}-'
+    prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-tui-machines-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-tui-machines-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ, TERM='xterm-256color')
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG', 'NO_COLOR'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG', 'NO_COLOR'):
         env.pop(variable, None)
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxt-'))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
@@ -59,11 +59,11 @@ def main():
     (scratch / 'relay.py').write_text(RELAY)
     config = scratch / 'config.toml'
     model, proxy_table = proxy_fixture(scratch)
-    # Its keys: the server distinguishes Shift+Enter only once Muxscope binds keys there.
+    # Its keys: the server distinguishes Shift+Enter only once Vendetta binds keys there.
     config.write_text(owned_worker.tmux_table(tmux_socket) + owned_worker.TMUX_KEYS + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -140,7 +140,7 @@ listen = "{relay_socket}"
             command += ['--focus', focus]
         state['chooser'] = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'chooser', *command)
         tmux('switch-client', '-c', client_name, '-t', state['chooser'])
-        shown(lambda s: 'MUXSCOPE' in s, 'the chooser to open')
+        shown(lambda s: 'VENDETTA' in s, 'the chooser to open')
 
     def select_agent(_title=None):
         """Selects the machine agent's tree row by its jump hint."""
@@ -158,11 +158,11 @@ listen = "{relay_socket}"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
-        tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        clone = scratch / 'state/muxscope/machines' / name / name
+        clone = scratch / 'state/vendetta/machines' / name / name
         inside = [runtime, 'exec', container]
-        wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
+        wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
         print('PASS owned machine created')
 
@@ -195,9 +195,9 @@ listen = "{relay_socket}"
 
 
             def debug():
-                panes = run([*inside, 'tmux', '-L', 'muxscope', 'list-panes', '-a', '-F',
+                panes = run([*inside, 'tmux', '-L', 'vendetta', 'list-panes', '-a', '-F',
                              '#{pane_id} #{pane_dead} #{pane_current_command} #{pane_start_command}'], check=False).stdout
-                captures = ''.join(run([*inside, 'tmux', '-L', 'muxscope', 'capture-pane', '-p', '-t', pane.split()[0]],
+                captures = ''.join(run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t', pane.split()[0]],
                                        check=False).stdout[-1500:] for pane in panes.splitlines())
                 return (f'machine panes:\n{panes}\n{captures}\nagents: {json.dumps(machine_agents(owner))[:2000]}'
                         f'\nworker log:\n{(scratch / "worker.log").read_text()[-3000:]}')
@@ -217,7 +217,7 @@ listen = "{relay_socket}"
                 return [a for a in machine_agents(owner) if key is None or a['process_key'] == key]
 
             def inner_active_pane():
-                return run([*inside, 'tmux', '-L', 'muxscope', 'display-message', '-p', '-t', name,
+                return run([*inside, 'tmux', '-L', 'vendetta', 'display-message', '-p', '-t', name,
                             '#{pane_id}']).stdout.strip()
 
             def host_attach_panes():
@@ -242,9 +242,9 @@ listen = "{relay_socket}"
             print('PASS the interactive preview key says it is not in machines yet')
 
             # Another pane selected inside the machine: Enter must select the agent's again.
-            run([*inside, 'tmux', '-L', 'muxscope', 'split-window', '-d', '-t', name, 'sleep 3600'])
-            run([*inside, 'tmux', '-L', 'muxscope', 'select-pane', '-t', f'{name}:.1'])
-            run([*inside, 'tmux', '-L', 'muxscope', 'resize-pane', '-Z', '-t', f'{name}:.1'], check=False)
+            run([*inside, 'tmux', '-L', 'vendetta', 'split-window', '-d', '-t', name, 'sleep 3600'])
+            run([*inside, 'tmux', '-L', 'vendetta', 'select-pane', '-t', f'{name}:.1'])
+            run([*inside, 'tmux', '-L', 'vendetta', 'resize-pane', '-Z', '-t', f'{name}:.1'], check=False)
             assert inner_active_pane() != agent['machine']['pane']
             select_agent(title)
             key('Enter')

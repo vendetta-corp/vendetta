@@ -5,13 +5,13 @@
 use crate::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use crate::providers::{resume_arguments, safe_session_id, session_metadata};
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Provider;
 
 #[derive(Deserialize, Serialize)]
 struct SavedLaunch {
@@ -106,7 +106,7 @@ fn resume_store() -> Result<PathBuf> {
     let meta = fs::symlink_metadata(&dir)?;
     ensure!(
         meta.is_dir()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0,
         "Launch journal must be private and owned"
     );
@@ -152,7 +152,7 @@ fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Opti
     let meta = file.metadata()?;
     ensure!(
         meta.is_file()
-            && meta.uid() == muxscope_protocol::process::uid()
+            && meta.uid() == vendetta_protocol::process::uid()
             && meta.mode() & 0o077 == 0
             && meta.len() <= 1024 * 1024,
         "Invalid private launch snapshot"
@@ -171,7 +171,7 @@ fn process_launch_name(server: &str, pid: u32, start: &str) -> String {
     )
 }
 
-/// The conversation Muxscope resumed in this exact pane root process, as
+/// The conversation Vendetta resumed in this exact pane root process, as
 /// its launch recorded it. Reads only: no journal means none.
 pub(crate) fn resumed_session(
     server: &str,
@@ -203,7 +203,7 @@ fn resumed_session_in(
         .filter(|id| safe_session_id(id))
 }
 
-/// What launched a process through Muxscope: another agent's conversation,
+/// What launched a process through Vendetta: another agent's conversation,
 /// or a schedule.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Origin {
@@ -217,7 +217,7 @@ impl Origin {
     }
 }
 
-/// What launched this exact pane root process through Muxscope, as its
+/// What launched this exact pane root process through Vendetta, as its
 /// launch recorded it; also once it has ended.
 pub(crate) fn origin(server: &str, pid: u32, start: &str) -> Origin {
     origin_in(
@@ -304,7 +304,7 @@ impl ResumeGuard {
         let meta = lock.metadata()?;
         ensure!(
             meta.is_file()
-                && meta.uid() == muxscope_protocol::process::uid()
+                && meta.uid() == vendetta_protocol::process::uid()
                 && meta.mode() & 0o077 == 0,
             "Invalid private resume lock"
         );
@@ -916,7 +916,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
     Ok(())
 }
 
-/// Place a checked launch. Muxscope launches are explicit, so a new project
+/// Place a checked launch. Vendetta launches are explicit, so a new project
 /// does not stop at Claude's workspace trust dialog.
 fn place<H: Host + ?Sized>(
     host: &H,

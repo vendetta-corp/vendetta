@@ -1,7 +1,7 @@
 //! Dictation without a desktop: the microphone, one recording session, and
 //! the line protocol a desktop frontend speaks to show it and deliver the
 //! text. Hyprland, macOS, and any other desktop live in their frontends;
-//! transcription is any [`muxscope_transcription::Transcriber`]. A recording
+//! transcription is any [`vendetta_transcription::Transcriber`]. A recording
 //! whose text was not delivered stays in the [`kept`] store to send again.
 pub mod frontend;
 pub mod kept;
@@ -20,7 +20,7 @@ pub const MAX_SECONDS: u64 = 2 * 60 * 60;
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Recording {
-    /// A microphone ID or name from `muxscope-dictation devices`; the default
+    /// A microphone ID or name from `vendetta-dictation devices`; the default
     /// input otherwise.
     pub device: Option<String>,
     /// At this length the recording stops and is transcribed.

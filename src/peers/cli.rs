@@ -1,10 +1,10 @@
-//! `muxscope share`: this person's shares, and the people they can share
+//! `vendetta share`: this person's shares, and the people they can share
 //! with, through the worker. Agents use it as people use their apps.
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use muxscope_protocol::Client;
 use serde_json::{Value, json};
+use vendetta_protocol::Client;
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
@@ -42,9 +42,9 @@ fn request(command: Command) -> (&'static str, Value) {
 /// the outcome is uncertain.
 pub fn command(command: Command) -> Result<()> {
     let (method, params) = request(command);
-    let socket = muxscope_protocol::socket_path()?;
+    let socket = vendetta_protocol::socket_path()?;
     let client = Client::connect(&socket, "cli")
-        .context("The Muxscope worker is not running; start it with `muxscope notify start`")?;
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")?;
     match client.call(method, params) {
         Ok(value) => {
             println!("{}", serde_json::to_string_pretty(&value)?);
@@ -52,7 +52,7 @@ pub fn command(command: Command) -> Result<()> {
         }
         Err(error) => {
             eprintln!("{error:#}");
-            std::process::exit(if muxscope_protocol::uncertain(&error) {
+            std::process::exit(if vendetta_protocol::uncertain(&error) {
                 2
             } else {
                 1

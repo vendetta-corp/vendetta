@@ -2,36 +2,36 @@
 
 A plugin is a separate program that the [worker](notifications.md) starts, keeps
 running, and stops with itself. It can be written in any language. It reaches
-Muxscope only through the worker's private control socket, where it reads what
+Vendetta only through the worker's private control socket, where it reads what
 agents are doing and asks the worker to act. The worker makes every check, so a
 plugin can ask but never decide.
 
-## Plugins that ship with Muxscope
+## Plugins that ship with Vendetta
 
 | Plugin | What it does | Turn it on with | Guide |
 |---|---|---|---|
 | `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
-| `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Muxscope app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
-| `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `muxscope-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
+| `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Vendetta app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
+| `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `vendetta-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
 | `host-kitty` | Kitty as a terminal host: chooser, panes, launches, shortcuts | `[plugins.host-kitty]` | [Terminals](terminals.md#kitty) |
-| `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Muxscope and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
+| `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Vendetta and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
-| `github` | Your own GitHub account, connected from Settings → Connections (or `muxscope providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
+| `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](changes.md) |
-| `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`muxscope.TAILNET`, `muxscope-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
+| `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 
-`./install.sh` puts them beside `muxscope`. On Linux, `hud` is built only when GTK 4
+`./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
 
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
-them: `muxscope-dictation-hyprland`, which the dictation plugin starts for each
+them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
 yourself.
 
@@ -51,7 +51,7 @@ different thing: they run inside an agent to report its status. See
 [plugins.claude-proxy.git.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
-env = { PROTON_PASS_AGENT_REASON = "Muxscope git proxy" }  # set for the command only
+env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" }  # set for the command only
 push = true                                    # false: clone and fetch only
 ```
 
@@ -67,7 +67,7 @@ Change the command to change the token; the plugin restarts with it.
 
 Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a
 `gitconfig` beside `claude.sock`. The `gitconfig` sends each listed host's `https://`,
-`ssh://git@`, and `git@HOST:` remotes to `http://muxscope-git/HOST/` through `git.sock`
+`ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
 git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,
 `git-receive-pack`) for `OWNER/REPO` on a listed host. It drops the client's
@@ -84,7 +84,7 @@ and size, never a header or body. See [machines](machines.md#your-git-login) and
 The same plugin reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
 and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
 and shares the ones you pick, one by one, with each person, everyone, or your own
-container projects: People in the apps, or `muxscope instance pick`. Nothing is shared
+container projects: People in the apps, or `vendetta instance pick`. Nothing is shared
 until you pick it.
 
 ```toml
@@ -105,7 +105,7 @@ until you pick it.
   with its command and environment, an HTTP one reached with its `headers` (or what its
   `headersHelper` prints within 10 seconds). A server that won't start shows as unavailable ("Couldn't start") in
   your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
-  YOUR side", and it starts for them once it can. The target's Claude runs `muxscope mcp-bridge SOCKET`, its tools
+  YOUR side", and it starts for them once it can. The target's Claude runs `vendetta mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
   with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.
@@ -115,7 +115,7 @@ until you pick it.
   changed server is restarted and the bridge tells Claude to list its tools again; a
   removed one goes, and once it has been gone a minute it is unpicked everywhere, so adding
   it back shares it with no one until you pick it again. A running conversation gets a newly shared server only once reloaded:
-  People's "Reload their sessions" (or `muxscope instance reload NAME`) runs
+  People's "Reload their sessions" (or `vendetta instance reload NAME`) runs
   `/reload-plugins --force` in each of their sessions that predate it, once idle, never one
   working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
   from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
@@ -129,8 +129,8 @@ until you pick it.
 
 ```toml
 [plugins.tailscale]
-# admin = "muxscope-arch"       # your name; default muxscope-HOST; "" serves you by port only
-# prefix = "muxscope-arch-"     # each person's: svc:muxscope-arch-ana; "" serves them by port only
+# admin = "vendetta-arch"       # your name; default vendetta-HOST; "" serves you by port only
+# prefix = "vendetta-arch-"     # each person's: svc:vendetta-arch-ana; "" serves them by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
 ```
@@ -143,15 +143,15 @@ machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-servic
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine. A Service name belongs to
 the whole tailnet, so the default names carry this machine's tailnet name (HOST in
-`HOST.tailnet.ts.net`): `muxscope-arch` and `muxscope-arch-ana` on `arch`.
+`HOST.tailnet.ts.net`): `vendetta-arch` and `vendetta-arch-ana` on `arch`.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
-`muxscope instance list` and People in the apps say so, naming each one:
+`vendetta instance list` and People in the apps say so, naming each one:
 
 1. Define each name, once: in the admin console's
    [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
-   Service, with its name (`muxscope-arch`, `muxscope-arch-ana`, …) and the endpoint `tcp:443`. A
+   Service, with its name (`vendetta-arch`, `vendetta-arch-ana`, …) and the endpoint `tcp:443`. A
    host's advertisement shows for approval only once its Service is defined.
 2. Approve this machine as each name's host there, or add the snippet they show to the
    tailnet policy, once for every current name: its `autoApprovers` approve this
@@ -160,12 +160,12 @@ machine as its host. Until then the address in use stays the port's, and
 ```json
 "autoApprovers": {
   "services": {
-    "svc:muxscope-arch": ["tag:server"],
-    "svc:muxscope-arch-ana": ["tag:server"]
+    "svc:vendetta-arch": ["tag:server"],
+    "svc:vendetta-arch-ana": ["tag:server"]
   }
 },
 "grants": [
-  {"src": ["autogroup:member"], "dst": ["svc:muxscope-arch", "svc:muxscope-arch-ana"], "ip": ["tcp:443"]}
+  {"src": ["autogroup:member"], "dst": ["svc:vendetta-arch", "svc:vendetta-arch-ana"], "ip": ["tcp:443"]}
 ]
 ```
 
@@ -186,7 +186,7 @@ The plugin changes only what it serves for a target (`tailscale/owned.json` in t
 directory), takes over an existing port entry that already proxies to the target, and
 never touches another entry. When an instance goes, so do its port and its name. An
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
-ports work as before. Muxscope itself never runs `tailscale`: without the plugin,
+ports work as before. Vendetta itself never runs `tailscale`: without the plugin,
 nothing serves a person's endpoint beyond this computer, and `instance add` says so.
 
 ### GitHub
@@ -202,10 +202,10 @@ homepage; the callback is unused, such as `http://127.0.0.1/`), then tick **Enab
 Flow**. `instance add` and `update` give people the same `client_id` while the plugin runs
 (it declares it as a setting people take); each person connects their own account.
 
-Connect from Settings → Connections, or `muxscope providers connect github`, which prints
+Connect from Settings → Connections, or `vendetta providers connect github`, which prints
 GitHub's code and address. The token, with scope `repo`, stays in your state folder
 (`github/account.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
-Muxscope. While connected, `https://github.com/`, `ssh://git@github.com/`, and
+Vendetta. While connected, `https://github.com/`, `ssh://git@github.com/`, and
 `git@github.com:` remotes go through your token for your git and your machines' (the
 worker includes the plugin's `gitconfig`), New project lists your repositories, and a new
 machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
@@ -216,9 +216,9 @@ at `https://HOST/api/v3`, and the OAuth App made there.
 ### Providers
 
 A plugin can be a **provider**: something a person connects (an account, a key) which
-then serves the rest of Muxscope. It shows itself with [plugin UI](dev/plugin-ui.md): a
+then serves the rest of Vendetta. It shows itself with [plugin UI](dev/plugin-ui.md): a
 `connections` contribution whose page holds a `provider` node (status, a connect flow, its
-actions), and a `new_project` contribution for a project source; devices and `muxscope
+actions), and a `new_project` contribution for a project source; devices and `vendetta
 providers` act on them with `ui_call`, which the plugin reads with `ui_take` and answers
 with `ui_reply`. A provider that serves a git host declares it with `set_providers`
 (`git_host`), serves git on sockets in the folders `provider_targets` names, and the worker
@@ -226,7 +226,7 @@ includes them. See [protocol](protocol.md#providers); the GitHub plugin is one.
 
 ### Services
 
-A plugin can **serve** methods the rest of Muxscope calls: the worker, other plugins, the
+A plugin can **serve** methods the rest of Vendetta calls: the worker, other plugins, the
 chooser, and agents. It declares them with `set_services`, naming who may call each
 (`plugin`, `owner`, `master`, `any`; the worker always may), a deadline, and size bounds;
 the worker checks every caller and carries each call as a `service_call` event the plugin
@@ -264,10 +264,10 @@ protocol](protocol.md#plugin-ui) the methods; `tests/plugin_ui.py` runs a script
 
 ## Turning one on
 
-Each plugin is a table in `~/.config/muxscope/config.toml`:
+Each plugin is a table in `~/.config/vendetta/config.toml`:
 
 ```toml
-[plugins.host-tmux]       # enough for a plugin that ships with Muxscope
+[plugins.host-tmux]       # enough for a plugin that ships with Vendetta
 
 [plugins.alert-log]
 command = ["/home/you/bin/alert-log", "--verbose"]  # argv, not a shell line
@@ -276,15 +276,15 @@ path = "~/alerts.log"     # every other key belongs to the plugin
 ```
 
 Names start with a lowercase letter and hold lowercase letters, digits, and hyphens, up
-to 64 characters. `command` is required for a plugin Muxscope does not ship.
+to 64 characters. `command` is required for a plugin Vendetta does not ship.
 
 More keys are the plugin's manifest, which the core reads before it runs it. Set them
-only for a plugin Muxscope does not ship; Muxscope sets its own plugins':
+only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 
 ```toml
 host_only = true          # works on this computer's terminals or desktop, or serves you alone:
-                          # a person's Muxscope (docs/instances.md) refuses to run it
-delivers_alerts = true    # it calls deliver_notifications: `muxscope notify test` fails
+                          # a person's Vendetta (docs/instances.md) refuses to run it
+delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails
                           # while it is enabled and not running
 exposes = true            # a role, below
 proxies = true            # a role, below
@@ -293,13 +293,13 @@ live_keys = true          # it reads its [plugins.NAME.keys] again itself when t
                           # a change to them alone does not restart it
 ```
 
-`[[plugins.NAME.commands]]` is manifest too: the `muxscope` commands it registers
+`[[plugins.NAME.commands]]` is manifest too: the `vendetta` commands it registers
 ([below](#commands)).
 
 ### Commands
 
-A plugin can add commands to `muxscope`: `muxscope NAME ARGS...` runs it, in place of
-`muxscope`, with the same terminal, stdin, stdout, and stderr, and exits with its code.
+A plugin can add commands to `vendetta`: `vendetta NAME ARGS...` runs it, in place of
+`vendetta`, with the same terminal, stdin, stdout, and stderr, and exits with its code.
 Declare each in its table:
 
 ```toml
@@ -307,41 +307,41 @@ Declare each in its table:
 command = ["/home/you/bin/notes"]
 
 [[plugins.notes.commands]]
-name = "notes"                 # muxscope notes ...
-description = "Your notes"     # one line, for muxscope --help
+name = "notes"                 # vendetta notes ...
+description = "Your notes"     # one line, for vendetta --help
 args = ["cli"]                 # after the plugin's command; default none
 ```
 
-`muxscope notes add milk` runs `/home/you/bin/notes cli add milk`, after any
-`--config`, `--socket`, and `--client` given to `muxscope` ahead of the name.
-`muxscope notes --help` is the plugin's help. Commands come from the config on disk, so
-they work while the worker is stopped, and only an enabled plugin's. `muxscope --help`
-lists them under their own heading. A name `muxscope` has built in, or one two plugins
-claim, registers nothing; `muxscope config check` and the worker's log say so.
+`vendetta notes add milk` runs `/home/you/bin/notes cli add milk`, after any
+`--config`, `--socket`, and `--client` given to `vendetta` ahead of the name.
+`vendetta notes --help` is the plugin's help. Commands come from the config on disk, so
+they work while the worker is stopped, and only an enabled plugin's. `vendetta --help`
+lists them under their own heading. A name `vendetta` has built in, or one two plugins
+claim, registers nothing; `vendetta config check` and the worker's log say so.
 
-Muxscope's own: `muxscope tui`, the chooser, on unless `[plugins.tui] enabled = false`,
-`muxscope messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
-`[plugins.messaging]` is on, and `muxscope diff` ([changes](changes.md)) while
+Vendetta's own: `vendetta tui`, the chooser, on unless `[plugins.tui] enabled = false`,
+`vendetta messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
+`[plugins.messaging]` is on, and `vendetta diff` ([changes](changes.md)) while
 `[plugins.diff]` is on.
 
 ### Roles
 
-A role lets one plugin take over a job Muxscope's own plugin does, such as exposing your
+A role lets one plugin take over a job Vendetta's own plugin does, such as exposing your
 app through Cloudflare Tunnel or Caddy in place of Tailscale. At most one enabled plugin
-holds each role, so turn Muxscope's off (`enabled = false`) when yours takes it.
+holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 
-| Key | Muxscope's | The plugin may call |
+| Key | Vendetta's | The plugin may call |
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
-| `serves_apps` | `messaging` | Nothing new. A person's Muxscope ([instances](instances.md)) sets its `[plugins.NAME.app]` `listen` and `public_url`, and pairs their devices by running its command with `--config FILE app pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `messaging` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its `[plugins.NAME.app]` `listen` and `public_url`, and pairs their devices by running its command with `--config FILE app pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
 ([Configuration](configuration.md#configuration)). Check the plugin's state:
 
 ```sh
-muxscope notify status
+vendetta notify status
 ```
 
 | State | Meaning |
@@ -351,7 +351,7 @@ muxscope notify status
 | `unavailable` | It exited and is waiting to restart, could not start, or reported this itself. |
 
 A plugin's stderr goes to the worker's log,
-`~/.local/state/muxscope/notifications/worker.log`, which each `notify start` empties,
+`~/.local/state/vendetta/notifications/worker.log`, which each `notify start` empties,
 or to the journal under a service manager.
 
 Plugins run as you, with your permissions and no sandbox. Enable only programs you
@@ -365,10 +365,10 @@ Often something smaller will do:
 |---|---|
 | Show your own data in the HUD | A [command section](hud-sections.md): a program that prints JSON |
 | Support dictation on another desktop | A [dictation frontend](voice.md#other-desktops) |
-| Let an agent see and drive other agents | [`muxscope agent`](master.md) |
-| Run a prompt later or on a schedule | [`muxscope schedule`](scheduling.md) |
-| Run an agent when a service calls a URL | [Webhooks](webhooks.md), which ship with Muxscope |
-| Sound an alert on your apps from a script | [`muxscope alert`](apps.md) |
+| Let an agent see and drive other agents | [`vendetta agent`](master.md) |
+| Run a prompt later or on a schedule | [`vendetta schedule`](scheduling.md) |
+| Run an agent when a service calls a URL | [Webhooks](webhooks.md), which ship with Vendetta |
+| Sound an alert on your apps from a script | [`vendetta alert`](apps.md) |
 
 Write a plugin for something that should keep running with the worker and react to
 your agents, such as a new chat platform or a status light.
@@ -380,11 +380,11 @@ nothing else. Save it as `alert-log.py`:
 
 ```python
 #!/usr/bin/env python3
-"""A Muxscope plugin that writes a line to a file for each alert."""
+"""A Vendetta plugin that writes a line to a file for each alert."""
 import json, os, socket, sys, threading, tomllib
 
 # The worker names its config file; this table is the plugin's own to read.
-with open(os.environ["MUXSCOPE_CONFIG"], "rb") as file:
+with open(os.environ["VENDETTA_CONFIG"], "rb") as file:
     settings = tomllib.load(file)["plugins"]["alert-log"]
 path = os.path.expanduser(settings["path"])
 
@@ -398,7 +398,7 @@ def exit_with_worker():
 threading.Thread(target=exit_with_worker, daemon=True).start()
 
 control = socket.socket(socket.AF_UNIX)
-control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile(encoding="utf-8")
 last_request = 0
 events = []  # Events that arrived while waiting for a response.
@@ -451,8 +451,8 @@ the file's folder:
 
 ```sh
 root=$(mktemp -d)
-mkdir -p "$root/config/muxscope" "$root/state" "$root/run"
-cat > "$root/config/muxscope/config.toml" <<EOF
+mkdir -p "$root/config/vendetta" "$root/state" "$root/run"
+cat > "$root/config/vendetta/config.toml" <<EOF
 [master]
 socket = "$root/tmux.sock"
 
@@ -462,13 +462,13 @@ path = "$root/alerts.log"
 EOF
 export XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/run"
 
-muxscope notify start
+vendetta notify start
 sleep 2
-muxscope notify status   # plugins: alert-log=running
-muxscope notify test
+vendetta notify status   # plugins: alert-log=running
+vendetta notify test
 sleep 1
-cat "$root/alerts.log"   # 1793... Muxscope test
-muxscope notify stop
+cat "$root/alerts.log"   # 1793... Vendetta test
+vendetta notify stop
 ```
 
 To keep it, add the `[plugins.alert-log]` table to your own config and restart your
@@ -484,7 +484,7 @@ runs this example, and is a starting point for a test of your own.
 - **Starts it** with the `command` argv, and no shell parsing, once for each enabled
   plugin. Write logs to stderr, since `notify start` discards stdout. The working
   directory is whatever the worker's was, so don't rely on it.
-- **Gives it** `MUXSCOPE_CONTROL_SOCKET`, the socket to connect to; `MUXSCOPE_CONFIG`,
+- **Gives it** `VENDETTA_CONTROL_SOCKET`, the socket to connect to; `VENDETTA_CONFIG`,
   the config file it loaded; and stdin, a pipe that stays open for as long as the worker
   lives.
 - **Trusts it** by pid and start time, as the kernel reports them for the connection.
@@ -508,7 +508,7 @@ runs this example, and is a starting point for a test of your own.
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
 under `label` (else the plugin's name), never as yours, and the agent reads it as a
-prompt like any other. A plugin's own command, run by an agent (`muxscope NAME`),
+prompt like any other. A plugin's own command, run by an agent (`vendetta NAME`),
 reaches it with `plugin_call`, which says which agent asks.
 
 Being supervised keeps other clients from these methods by accident. It is not a
@@ -517,7 +517,7 @@ security boundary, since anything running as you can do what you can.
 
 ## Rules for a plugin
 
-Muxscope's own plugins follow these.
+Vendetta's own plugins follow these.
 
 - **Subscribe, then read.** Events say what changed, never the new data. Subscribe
   before your first read and reread on each event; `resync` means events were lost, so
@@ -545,21 +545,21 @@ Muxscope's own plugins follow these.
 
 ## Writing one in Rust
 
-`muxscope-protocol` has the client and the wire types, and `muxscope-ui-common` adds
+`vendetta-protocol` has the client and the wire types, and `vendetta-ui-common` adds
 the rest of what a plugin's main loop needs. They are not on crates.io, so depend on a
 checkout:
 
 ```toml
 [dependencies]
 anyhow = "1"
-muxscope-protocol = { path = "../muxscope/crates/protocol" }
-muxscope-ui-common = { path = "../muxscope/crates/ui-common" }
+vendetta-protocol = { path = "../vendetta/crates/protocol" }
+vendetta-ui-common = { path = "../vendetta/crates/ui-common" }
 ```
 
 ```rust
 use anyhow::{Result, ensure};
-use muxscope_protocol::{Heartbeat, State, exit_on_panic};
-use muxscope_ui_common::plugin::{Feed, terminating, watch_termination};
+use vendetta_protocol::{Heartbeat, State, exit_on_panic};
+use vendetta_ui_common::plugin::{Feed, terminating, watch_termination};
 use std::time::Duration;
 
 fn main() -> Result<()> {
@@ -583,9 +583,9 @@ fn main() -> Result<()> {
 }
 ```
 
-For other methods, `muxscope_protocol::Client` has `call`, `call_timeout`, `subscribe`,
+For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
-`muxscope_ui_common::plugin::load_config` parses the config file the worker named.
+`vendetta_ui_common::plugin::load_config` parses the config file the worker named.
 [plugins/host-tmux](../plugins/host-tmux/src/main.rs) is the smallest real plugin to read.
 
 ## Troubleshooting
@@ -596,28 +596,28 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 | `report_health is only available to supervised plugins` | The process that connected is not the one the worker started: `exec` it, or run it from the worker rather than by hand. |
 | `unavailable` | It exited. The worker's log says why. |
 | The connection closes with no response | A malformed frame, a field the protocol does not have, or an unknown `subscribe` topic. |
-| `muxscope` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Muxscope does not ship, a manifest key on one it does, two enabled plugins with the same role, or a `host_only` plugin in a person's config. |
+| `vendetta` refuses the config | A bad plugin name, an empty `command`, no `command` for a plugin Vendetta does not ship, a manifest key on one it does, two enabled plugins with the same role, or a `host_only` plugin in a person's config. |
 
-## Adding one to Muxscope
+## Adding one to Vendetta
 
-1. Put the crate in `plugins/<name>`, with a binary named `muxscope-<name>`. Add it to
+1. Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`. Add it to
    `default-members` in `Cargo.toml` unless it needs system libraries.
 2. Add the name and its manifest to `SHIPPED` in `src/plugins.rs`, so that it needs no
    `command`.
 3. Install the binary from `install.sh`.
 4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
-   one Muxscope does not ship, its manifest keys), as
+   one Vendetta does not ship, its manifest keys), as
    [the tmux host's](../plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a host
 
-A host gives Muxscope a terminal or multiplexer: it lists panes, reads and types into
-them, launches in them, and shows them. Name the program `muxscope-host-NAME` and put it
-beside `muxscope`.
+A host gives Vendetta a terminal or multiplexer: it lists panes, reads and types into
+them, launches in them, and shows them. Name the program `vendetta-host-NAME` and put it
+beside `vendetta`.
 
 A host is a plugin that serves a Unix socket at
-`$XDG_RUNTIME_DIR/muxscope/hosts/<control socket's name>-NAME.sock`, mode 0600 in a 0700
+`$XDG_RUNTIME_DIR/vendetta/hosts/<control socket's name>-NAME.sock`, mode 0600 in a 0700
 directory, with one JSON line per request and per response:
 
 ```json
@@ -628,12 +628,12 @@ directory, with one JSON line per request and per response:
 
 [Host protocol](hosts.md) is the wire contract: identities, types, and every method.
 Rust hosts implement `Backend` in [crates/host](../crates/host/src/lib.rs) and call
-`muxscope_host::rpc::serve`.
+`vendetta_host::rpc::serve`.
 
 The rules:
 
 - Server identities are `NAME:ADDRESS,PID,START,BOOT`, and a viewport's ID starts with
-  `NAME:` too. Muxscope routes on that prefix.
+  `NAME:` too. Vendetta routes on that prefix.
 - A location of an ended lifetime is refused, never reinterpreted.
 - `input` types only if the pane's root process is still the pinned pid and start time,
   checked where nothing can replace it before the write.
@@ -645,7 +645,7 @@ The rules:
 - `shortcut` takes a desktop-wide key pressed while one of its windows has focus, as its
   own key there; `float` runs a command floating over whatever window has focus. Both say
   false when they cannot.
-- It binds Muxscope's shortcuts in its terminal from `[plugins.host-NAME.keys]`, and binds
-  them again when the table changes, without a restart; `muxscope_host::keys::Applied`
-  notices the change and writes the terminal's file in Muxscope's state directory. Forward
+- It binds Vendetta's shortcuts in its terminal from `[plugins.host-NAME.keys]`, and binds
+  them again when the table changes, without a restart; `vendetta_host::keys::Applied`
+  notices the change and writes the terminal's file in Vendetta's state directory. Forward
   a key only to a connection to another machine or to an open chooser.

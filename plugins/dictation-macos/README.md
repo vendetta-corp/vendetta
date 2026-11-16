@@ -1,24 +1,24 @@
-# Muxscope Dictation for macOS
+# Vendetta Dictation for macOS
 
 A menu-bar app for macOS 13+. Press a shortcut and talk; press it again and the
 transcript is pasted into the window you were in. Each dictation runs the bundled
-`muxscope-dictation session`, which records the microphone and transcribes with the
+`vendetta-dictation session`, which records the microphone and transcribes with the
 [`[transcription]`](../../docs/voice.md#transcription) you configure. Dictation needs no
-Muxscope worker or tmux.
+Vendetta worker or tmux.
 
-When Muxscope's worker runs on the Mac with `[plugins.hud]`, the app also draws
+When Vendetta's worker runs on the Mac with `[plugins.hud]`, the app also draws
 the [HUD](../../docs/hud.md#desktop-hud): one card per section, over every window,
-from `muxscope-hud`'s socket. A dictation then shows as the HUD's first card, as
+from `vendetta-hud`'s socket. A dictation then shows as the HUD's first card, as
 wide and as opaque as the others, with the rest below it.
 
 With `[plugins.shortcuts]`, the app also holds the [desktop-wide keys](../../docs/terminals.md#anywhere-on-the-desktop)
-`muxscope-shortcuts` serves as global hotkeys, and says which was pressed and which app was
+`vendetta-shortcuts` serves as global hotkeys, and says which was pressed and which app was
 in front; the plugin runs the action. A key another app already holds is left out, and the
 keys go when the worker does.
 
 ## Limits
 
-The app works on its own, even when a Muxscope worker runs on the Mac: it always pastes,
+The app works on its own, even when a Vendetta worker runs on the Mac: it always pastes,
 never submits to an agent or Master, and transcribes with its own `[transcription]`, not
 the worker's [speech plugin](../../docs/voice.md#transcription). Submitting to agents is
 the Linux `dictation` plugin's.
@@ -31,21 +31,21 @@ then build on the architecture you will run:
 ```sh
 plugins/dictation-macos/scripts/build-app.sh
 plugins/dictation-macos/scripts/install.sh
-open "$HOME/Applications/Muxscope Dictation.app"
+open "$HOME/Applications/Vendetta Dictation.app"
 ```
 
-The app is built to `plugins/dictation-macos/dist/Muxscope Dictation.app`.
-`MUXSCOPE_DICTATION_BUILD_ARCH` may be `arm64` or `x86_64`; its Rust target must
+The app is built to `plugins/dictation-macos/dist/Vendetta Dictation.app`.
+`VENDETTA_DICTATION_BUILD_ARCH` may be `arm64` or `x86_64`; its Rust target must
 be installed. `install.sh` installs into `~/Applications` (or
-`MUXSCOPE_DICTATION_INSTALL_ROOT`) and keeps a timestamped backup of the previous
+`VENDETTA_DICTATION_INSTALL_ROOT`) and keeps a timestamped backup of the previous
 app beside it.
 
-The build signs with a keychain identity named `Muxscope Dictation Local Code
+The build signs with a keychain identity named `Vendetta Dictation Local Code
 Signing` when one exists, so macOS keeps its permissions across rebuilds. Create it
 in Keychain Access with **Certificate Assistant → Create a Certificate**, choosing
 **Self Signed Root** and **Code Signing**. Without it the build signs ad hoc, and
 macOS may ask for permissions again after each rebuild.
-`MUXSCOPE_DICTATION_LOCAL_CODESIGN_IDENTITY` names a different local identity.
+`VENDETTA_DICTATION_LOCAL_CODESIGN_IDENTITY` names a different local identity.
 `CODESIGN_IDENTITY` signs with any other identity, using the hardened runtime and a
 secure timestamp; set `CODESIGN_TIMESTAMP=none` for an identity without Apple's
 timestamp service, such as another self-signed one:
@@ -58,13 +58,13 @@ CODESIGN_IDENTITY="Developer ID Application: Example (TEAMID)" \
 ## Transcription
 
 Put a `[transcription]` table in
-`~/Library/Application Support/Muxscope/dictation.toml`, with the keys described in
+`~/Library/Application Support/Vendetta/dictation.toml`, with the keys described in
 [Transcription](../../docs/voice.md#transcription), and optionally `[recording]`:
 
 ```sh
-mkdir -p "$HOME/Library/Application Support/Muxscope"
+mkdir -p "$HOME/Library/Application Support/Vendetta"
 install -m 600 plugins/dictation-macos/examples/dictation.toml \
-  "$HOME/Library/Application Support/Muxscope/dictation.toml"
+  "$HOME/Library/Application Support/Vendetta/dictation.toml"
 ```
 
 ```toml
@@ -81,7 +81,7 @@ Each dictation reads the file afresh. The app starts with a minimal `PATH`, so n
 commands by absolute path. List the microphones `device` can name with:
 
 ```sh
-"$HOME/Applications/Muxscope Dictation.app/Contents/Helpers/muxscope-dictation" devices
+"$HOME/Applications/Vendetta Dictation.app/Contents/Helpers/vendetta-dictation" devices
 ```
 
 ## Permissions
@@ -103,7 +103,7 @@ paste. While listening, Enter also submits and Escape cancels, without focusing 
 overlay. The menu-bar waveform also has Toggle and Cancel.
 
 The app's own settings live in
-`~/Library/Application Support/Muxscope/dictation-macos.json` (**Open
+`~/Library/Application Support/Vendetta/dictation-macos.json` (**Open
 Configuration Folder** in the menu); quit and reopen the app after editing it. All
 keys are optional:
 
@@ -123,7 +123,7 @@ keys are optional:
   "appearance": {
     "scale": 1
   },
-  "session_config_file": "~/Library/Application Support/Muxscope/dictation.toml"
+  "session_config_file": "~/Library/Application Support/Vendetta/dictation.toml"
 }
 ```
 

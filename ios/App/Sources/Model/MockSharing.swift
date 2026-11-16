@@ -1,11 +1,11 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 #if DEBUG
 
 /// The mock's sharing world, as web/mock/sharing.ts has it: this device's person
 /// is the admin, Georgi; Ana shares her container project recipes and Boris
-/// his trip, his Muxscope out of reach; Georgi shares groceries with Ana and
+/// his trip, his Vendetta out of reach; Georgi shares groceries with Ana and
 /// garden with Boris. Shares are whole projects, in full.
 /// Off unless `-UITestSharing` (or MUX_SHARING) is given, so the other fixtures
 /// stay as they are. More launch arguments (or MUX_NOT_ADMIN, MUX_PEER,
@@ -15,7 +15,7 @@ import MuxscopeKit
 ///   -UITestJobFail image          the next job fails at that step
 ///   -UITestRevokeAfter 4          Ana ends the recipes share after 4 seconds
 ///   -UITestPromptAfter 4          Ana prompts Grocery list after 4 seconds
-///   -UITestShareRefuse            flipping a People switch is refused: their Muxscope is out of reach (MUX_SHARE_REFUSE)
+///   -UITestShareRefuse            flipping a People switch is refused: their Vendetta is out of reach (MUX_SHARE_REFUSE)
 ///   -UITestNoteAfter 4            Ana writes Georgi a note in Grocery list after 4 seconds (MUX_NOTE_AFTER)
 final class MockSharing: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockSharing()
@@ -91,9 +91,9 @@ final class MockSharing: @unchecked Sendable {
                 "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
                 "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
                 "address": [
-                    "state": "waiting", "service": "svc:muxscope-ana", "web_url": "https://host.tailnet.ts.net:8798/",
-                    "note": "muxscope-ana.tailnet.ts.net is waiting for approval. First define svc:muxscope-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name muxscope-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
-                    "policy": "\"autoApprovers\": {\"services\": {\"svc:muxscope-ana\": [\"tag:server\"]}},\n\"grants\": [{\"src\": [\"autogroup:member\"], \"dst\": [\"svc:muxscope-ana\"], \"ip\": [\"tcp:443\"]}]",
+                    "state": "waiting", "service": "svc:vendetta-ana", "web_url": "https://host.tailnet.ts.net:8798/",
+                    "note": "vendetta-ana.tailnet.ts.net is waiting for approval. First define svc:vendetta-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name vendetta-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
+                    "policy": "\"autoApprovers\": {\"services\": {\"svc:vendetta-ana\": [\"tag:server\"]}},\n\"grants\": [{\"src\": [\"autogroup:member\"], \"dst\": [\"svc:vendetta-ana\"], \"ip\": [\"tcp:443\"]}]",
                 ],
             ],
             [
@@ -240,7 +240,7 @@ final class MockSharing: @unchecked Sendable {
     func refusal(_ topic: String?, sharerOnly: Bool = false) -> (reason: String, message: String)? {
         guard Self.on, let topic, let share = receivedShare(topic: topic), let person = share["person"]?.string else { return nil }
         let by = share["by"]?.string ?? ""
-        if stateOf(person) != "linked" { return ("peer_unreachable", "\(by)'s Muxscope is not reachable; nothing was sent.") }
+        if stateOf(person) != "linked" { return ("peer_unreachable", "\(by)'s Vendetta is not reachable; nothing was sent.") }
         if sharerOnly { return ("sharer_only", "Only \(by), who shares this project, can do that.") }
         return nil
     }
@@ -251,7 +251,7 @@ final class MockSharing: @unchecked Sendable {
         if frame["action"] == "create", Self.on, let group = args["group"].string,
             let share = received.first(where: { $0["group"]?.string == group }), stateOf(share["person"]?.string ?? "") != "linked"
         {
-            return ("peer_unreachable", "\(share["by"]?.string ?? "")'s Muxscope is not reachable; nothing was started.")
+            return ("peer_unreachable", "\(share["by"]?.string ?? "")'s Vendetta is not reachable; nothing was started.")
         }
         let shared: Set<String> = ["info", "commands", "interrupt", "resume", "mute"]
         let sharerOnly: Set<String> = ["stop", "delete", "rename", "keep", "avatar", "assign", "release", "managers"]
@@ -311,13 +311,13 @@ final class MockSharing: @unchecked Sendable {
         case "claude": return "Connect Claude"
         case "create": return "Create the machine"
         case "recreate": return "Recreate the machine"
-        case "restart": return person ? "Restart their Muxscope" : "Start it after a reboot"
+        case "restart": return person ? "Restart their Vendetta" : "Start it after a reboot"
         case "ready": return kind == "instance_add" ? "Mark them ready" : "Ready"
         case "record": return "Record them"
         case "removing": return "Mark them as leaving"
-        case "units": return "Set up the services that run their Muxscope"
+        case "units": return "Set up the services that run their Vendetta"
         case "folder": return removing ? "Remove or keep their folder" : "Write their folder and settings"
-        case "worker": return removing ? "Stop their Muxscope" : "Start their Muxscope"
+        case "worker": return removing ? "Stop their Vendetta" : "Start their Vendetta"
         case "serve": return removing ? "Take back their address" : "Give them their address"
         case "master": return "Make their Master"
         case "machines": return removing ? "Remove their containers and volumes" : "Move their stopped machines to the new image"
@@ -572,7 +572,7 @@ final class MockSharing: @unchecked Sendable {
                 MockGiven.shared.added(name)
                 self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
                 self.projects[name] = []
-                // As the worker: Done carries the first code once their Muxscope linked;
+                // As the worker: Done carries the first code once their Vendetta linked;
                 // "slowstart" stands for one that did not link in time.
                 if name != "slowstart",
                     let at = self.jobs.firstIndex(where: { $0["kind"]?.string == "instance_add" && $0["target"]?.string == name })
@@ -590,7 +590,7 @@ final class MockSharing: @unchecked Sendable {
         case "pair":
             guard let found = instance(name) else { return fail("unknown", "No such person.") }
             let display = found["display_name"]?.string ?? name
-            if found["link"]?.string != "linked" { return fail("peer_unreachable", "\(display)'s Muxscope is not reachable.") }
+            if found["link"]?.string != "linked" { return fail("peer_unreachable", "\(display)'s Vendetta is not reachable.") }
             let code = String(("PAIR" + name.uppercased() + String(repeating: "X", count: 16)).prefix(20))
             let url = found["web_url"]?.string ?? ""
             ok([
@@ -613,7 +613,7 @@ final class MockSharing: @unchecked Sendable {
                 "plan": .string("plan-\(name)"),
                 "lines": [
                     .string("\(display)'s folder goes: their conversations, chats, paired devices, and their container projects with their clones."),
-                    .string("Their Muxscope and the services that run it"),
+                    .string("Their Vendetta and the services that run it"),
                     .string("Their containers and volumes"),
                     .string("Shares to and from \(display)"),
                     .string("Their Claude and git access"),
@@ -660,7 +660,7 @@ final class MockSharing: @unchecked Sendable {
             guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
             guard let found = instance(owner) else { return fail("unknown", "No such person.") }
             if found["link"]?.string != "linked" {
-                return fail("peer_unreachable", "\(found["display_name"]?.string ?? owner)'s Muxscope is not reachable.")
+                return fail("peer_unreachable", "\(found["display_name"]?.string ?? owner)'s Vendetta is not reachable.")
             }
         }
         let list = projects[owner, default: []]
@@ -776,7 +776,7 @@ final class MockSharing: @unchecked Sendable {
             guard let index else { return fail("unknown", "No such container project.") }
             let project = list[index]
             let repo = project["repo"]?.string ?? ""
-            // As the worker's: its volumes and clone always go; the folder Muxscope made goes too,
+            // As the worker's: its volumes and clone always go; the folder Vendetta made goes too,
             // one the person brought only when asked; what would be lost is said first.
             let folderOptional = project["origin"]?.string == "existing"
             let deleteFolder = !folderOptional || args["delete_folder"] == true
@@ -790,7 +790,7 @@ final class MockSharing: @unchecked Sendable {
             if !ending.isEmpty { lines.append("Shares that end: \(ending.joined(separator: ", "))") }
             lines.append(
                 deleteFolder
-                    ? (folderOptional ? "Your folder \(repo), as you asked" : "Its folder \(repo), which Muxscope made")
+                    ? (folderOptional ? "Your folder \(repo), as you asked" : "Its folder \(repo), which Vendetta made")
                     : "Your folder \(repo) stays")
             var warnings: [String] = []
             if deleteFolder && name == "garden" {
@@ -866,7 +866,7 @@ final class MockSharing: @unchecked Sendable {
         case "leave":
             guard let share = received.first(where: { $0["id"] == args["id"] }) else { return fail("share_none", "This is not shared with you.") }
             if stateOf(share["person"]?.string ?? "") != "linked" {
-                return fail("peer_unreachable", "\(share["by"]?.string ?? "")'s Muxscope is not reachable.")
+                return fail("peer_unreachable", "\(share["by"]?.string ?? "")'s Vendetta is not reachable.")
             }
             endReceived(socket, share["id"]?.string ?? "")
             ok([:])

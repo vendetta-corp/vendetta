@@ -64,7 +64,7 @@ describe("MediaGrants", () => {
 
   it("forgets a refusal, so the next play asks again", async () => {
     const { g, asked, at } = grants((_, n) => (n === 1 ? { kind: "uncertain", message: "late" } : url("/ok", at.now + 3_600_000)));
-    expect(await g.grant("m-a")).toEqual({ kind: "refused", message: "Muxscope didn't answer." });
+    expect(await g.grant("m-a")).toEqual({ kind: "refused", message: "Vendetta didn't answer." });
     expect((await g.grant("m-a")).kind).toBe("url");
     expect(asked.length).toBe(2);
   });

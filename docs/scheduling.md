@@ -2,40 +2,40 @@
 
 ![The web client's schedules: a schedule's timing, agent, prompt, and run history](images/web-schedules.png)
 
-Muxscope can send a prompt on a cron schedule, once at a set time, or on demand, when
+Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when
 you run it or a [webhook](webhooks.md) does, without crontab or systemd timers. Each occurrence starts **a new agent**, goes to **the
 same agent** each time, or targets **an existing conversation**. A project's
-[`muxscope.toml`](project-file.md) can declare schedules too; those follow the file.
+[`vendetta.toml`](project-file.md) can declare schedules too; those follow the file.
 
 ```sh
 # Weekdays 09:30 Berlin time, new Claude agent each time.
-muxscope schedule add --id review --cron '30 9 * * 1-5' \
+vendetta schedule add --id review --cron '30 9 * * 1-5' \
   --timezone Europe/Berlin --new --provider claude \
   --cwd /abs/project --tmux-session project \
   --prompt 'Review this project without changing files.'
 
 # One agent for every run: started by the first, prompted again by each later one.
-muxscope schedule add --id standup --cron '0 9 * * 1-5' \
+vendetta schedule add --id standup --cron '0 9 * * 1-5' \
   --timezone Europe/Berlin --reuse --provider claude \
   --cwd /abs/project --tmux-session project \
   --prompt 'Summarize what changed since your last summary.'
 
-# Resume this exact conversation (`muxscope snapshot` lists those in tmux) every day at 09:00 UTC.
-muxscope schedule add --id daily --cron '0 9 * * *' \
+# Resume this exact conversation (`vendetta snapshot` lists those in tmux) every day at 09:00 UTC.
+vendetta schedule add --id daily --cron '0 9 * * *' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Report the next useful step.'
 
 # Once.
-muxscope schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
+vendetta schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
 
-muxscope schedule start    # detached worker
-muxscope schedule status
-muxscope schedule list
-muxscope schedule history --id review
-muxscope schedule run-now --id review   # a real run, not a dry run
-muxscope schedule disable --id review   # also: enable, remove
+vendetta schedule start    # detached worker
+vendetta schedule status
+vendetta schedule list
+vendetta schedule history --id review
+vendetta schedule run-now --id review   # a real run, not a dry run
+vendetta schedule disable --id review   # also: enable, remove
 # `schedule update` takes the same options as `add`.
 ```
 
@@ -70,7 +70,7 @@ muxscope schedule disable --id review   # also: enable, remove
 - Switching a schedule to `--reuse` (in the editor too) takes the newest agent its own
   earlier runs started, while that conversation is still there and ran in the
   schedule's folder, instead of starting another. `--reuse-from KEY` reuses the
-  conversation of that key instead (`muxscope agent list` and `history` show keys),
+  conversation of that key instead (`vendetta agent list` and `history` show keys),
   from the same provider and folder; its provider is the schedule's when you give
   none. Both answer with the `conversation` they took.
 - A resume that can't be verified, or a startup that hits a dialog or question,
@@ -81,7 +81,7 @@ or uncertain run disables that schedule until you check `schedule history` and t
 agent, then run:
 
 ```sh
-muxscope schedule enable --id ID --acknowledge-uncertain
+vendetta schedule enable --id ID --acknowledge-uncertain
 ```
 
 History keeps the latest 1,000 runs. A successful run means the prompt was
@@ -90,7 +90,7 @@ submitted, not that the task is done.
 **Worker:**
 
 - `install.sh` runs it at login: through
-  [integrations/muxscope-schedule.service](../integrations/muxscope-schedule.service)
+  [integrations/vendetta-schedule.service](../integrations/vendetta-schedule.service)
   on Linux with a systemd user manager, and through launchd on macOS. Those restart it,
   so stop it with `systemctl --user` or `launchctl`; `schedule stop` and the screen's
   **w** only last a few seconds.

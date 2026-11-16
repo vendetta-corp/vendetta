@@ -2,12 +2,11 @@
 //! conversation each shows, whether its agent is muted, and whether it is
 //! kept from auto-delete or when that deletes it), `/mute`, `/unmute`,
 //! `/keep`, and `/unkeep`, and references rewritten for transports whose
-//! clients cannot open `muxscope://` links.
+//! clients cannot open `vendetta://` links.
 
 use super::{Agent, Router, Topic, bounded};
 use crate::{Chat, Destination};
 use anyhow::Result;
-use muxscope_protocol::reference::{self, Reference};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -15,6 +14,7 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
+use vendetta_protocol::reference::{self, Reference};
 
 /// How long a mute or keep made here stands against listings that do not
 /// show it yet.

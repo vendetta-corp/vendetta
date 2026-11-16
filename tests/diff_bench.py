@@ -31,7 +31,7 @@ import owned_worker  # noqa: E402
 from app_transport import wait_for  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
 
 
@@ -115,7 +115,7 @@ class Plugin:
     @staticmethod
     def owned(proc, env):
         try:
-            if not (proc / 'cmdline').read_bytes().split(b'\0')[0].endswith(b'muxscope-diff'):
+            if not (proc / 'cmdline').read_bytes().split(b'\0')[0].endswith(b'vendetta-diff'):
                 return False
             return env['XDG_STATE_HOME'].encode() in (proc / 'environ').read_bytes()
         except OSError:
@@ -240,11 +240,11 @@ def main():
     args = parser.parse_args()
     global DEPTH
     DEPTH = args.depth
-    assert BINARY.exists() and (BINARY.parent / 'muxscope-diff').exists(), 'Build first: cargo build --release --locked'
+    assert BINARY.exists() and (BINARY.parent / 'vendetta-diff').exists(), 'Build first: cargo build --release --locked'
     results = {}
-    with tempfile.TemporaryDirectory(prefix='muxscope-diff-bench-', dir=Path.home() / '.cache') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-diff-bench-', dir=Path.home() / '.cache') as temporary:
         root = Path(temporary)
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
@@ -254,8 +254,8 @@ def main():
         os.chmod(runtime, 0o700)
         env['XDG_RUNTIME_DIR'] = runtime
         tmux = Path(runtime) / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "bench-master"\n[plugins.diff]\nnudge = false\n')
         repos = []
         if args.only in (None, 'self'):
@@ -285,7 +285,7 @@ def main():
         finally:
             log.flush()
             for line in (root / 'worker.log').read_text().splitlines():
-                if 'muxscope-diff:' in line:
+                if 'vendetta-diff:' in line:
                     print(line[:300], file=sys.stderr)
             subprocess.run(command + ['stop'], env=env, capture_output=True, timeout=30)
             try:

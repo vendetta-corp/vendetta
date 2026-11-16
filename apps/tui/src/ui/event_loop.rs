@@ -57,10 +57,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     watcher = Some(crate::server::watch(
                         worker_hosts.socket(),
                         &[
-                            muxscope_protocol::Topic::Agents,
-                            muxscope_protocol::Topic::History,
-                            muxscope_protocol::Topic::ProjectFiles,
-                            muxscope_protocol::Topic::Resync,
+                            vendetta_protocol::Topic::Agents,
+                            vendetta_protocol::Topic::History,
+                            vendetta_protocol::Topic::ProjectFiles,
+                            vendetta_protocol::Topic::Resync,
                         ],
                     )?);
                     read_at = None;
@@ -99,7 +99,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     teams.files_error = files_error.clone();
                     history = machine_entries_exited(&recorded, &listed)
                         .filter_map(|(value, exited)| {
-                            let mut entry: muxscope_protocol::history::Entry =
+                            let mut entry: vendetta_protocol::history::Entry =
                                 serde_json::from_value(value.clone()).ok()?;
                             // Whether it exited is the worker's observation, not stored.
                             entry.exited = exited;
@@ -177,9 +177,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         watcher = Some(crate::server::watch(
                             &socket,
                             &[
-                                muxscope_protocol::Topic::Tasks,
-                                muxscope_protocol::Topic::Services,
-                                muxscope_protocol::Topic::Resync,
+                                vendetta_protocol::Topic::Tasks,
+                                vendetta_protocol::Topic::Services,
+                                vendetta_protocol::Topic::Resync,
                             ],
                         )?);
                     }
@@ -190,8 +190,8 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     watcher
                         .call(
                             "service_call",
-                            serde_json::json!({"service": muxscope_protocol::tasks::SERVICE,
-                                "method": muxscope_protocol::tasks::PROJECTION}),
+                            serde_json::json!({"service": vendetta_protocol::tasks::SERVICE,
+                                "method": vendetta_protocol::tasks::PROJECTION}),
                         )
                         .map(Some)
                 })()
@@ -755,10 +755,10 @@ fn save_file_open(open: &HashMap<String, bool>) {
 }
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
-fn worker_schedules(socket: &std::path::Path) -> Result<muxscope_schedule::Snapshot> {
+fn worker_schedules(socket: &std::path::Path) -> Result<vendetta_schedule::Snapshot> {
     let value = crate::server::shared(socket)?
-        .request(&muxscope_protocol::rpc::schedules::ScheduleSnapshot {})?;
-    Ok(muxscope_schedule::Snapshot {
+        .request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})?;
+    Ok(vendetta_schedule::Snapshot {
         records: serde_json::from_value(value["records"].clone())?,
         running: value["running"] == true,
         runs: serde_json::from_value(value["runs"].clone())?,
@@ -815,7 +815,7 @@ fn announce(
     stop: &std::sync::atomic::AtomicBool,
     wake: &mpsc::SyncSender<()>,
 ) {
-    use muxscope_protocol::{Event, Topic, rpc::desktop::ChooserShown};
+    use vendetta_protocol::{Event, Topic, rpc::desktop::ChooserShown};
     let me = std::process::id();
     while !stop.load(std::sync::atomic::Ordering::Acquire) {
         let connection = crate::server::watch(socket, &[Topic::Choosers]).and_then(|server| {

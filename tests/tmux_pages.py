@@ -29,7 +29,7 @@ import owned_worker
 NOTES = r'''
 import json, os, socket, sys, threading, time
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 lock = threading.Lock()
 pending, events, counter = {}, [], [0]
@@ -75,9 +75,9 @@ while True:
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
-SERVER = f'codex-tui-muxscope-pages-{os.getpid()}'
+BINARY = ROOT / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
+SERVER = f'codex-tui-vendetta-pages-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('NO_COLOR', None)
@@ -125,7 +125,7 @@ def stat_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-for name in ('muxscope', 'muxscope-tui', 'muxscope-dashboard'):
+for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard'):
     assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --release --locked'
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 200, 0, 0))
@@ -133,7 +133,7 @@ client = None
 client_name = None
 chooser = None
 stack = contextlib.ExitStack()
-with tempfile.TemporaryDirectory(prefix='muxscope-pages-') as temp:
+with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
     state = Path(temp) / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
     config = Path(temp) / 'config.toml'
@@ -158,9 +158,9 @@ with tempfile.TemporaryDirectory(prefix='muxscope-pages-') as temp:
                                   preexec_fn=controlling_terminal)
         client_name = wait_for(lambda: tmux('list-clients', '-F', '#{client_name}'), 'no test client')
 
-        muxscope_state = state / 'muxscope'
-        muxscope_state.mkdir(parents=True)
-        muxscope_state.chmod(0o700)
+        vendetta_state = state / 'vendetta'
+        vendetta_state.mkdir(parents=True)
+        vendetta_state.chmod(0o700)
         notes = Path(temp) / 'notes.py'
         notes.write_text(NOTES)
         worker_config = Path(temp) / 'worker.toml'
@@ -184,7 +184,7 @@ with tempfile.TemporaryDirectory(prefix='muxscope-pages-') as temp:
                           session_id=f'pages-{target.lstrip("%")}', state=state_name, detail='',
                           updated_ms=when, title=title, project=project, tab='agents',
                           cwd=temp, session_file='')
-            (muxscope_state / f'{pid}.json').write_text(json.dumps(record))
+            (vendetta_state / f'{pid}.json').write_text(json.dumps(record))
 
         def open_chooser(*extra, width=200, height=50):
             global chooser

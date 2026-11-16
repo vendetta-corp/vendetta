@@ -1,9 +1,9 @@
 //! Desktop-wide keys, supervised by the notification worker. The worker and
-//! its plugins offer actions by name, such as `muxscope:chooser` or
+//! its plugins offer actions by name, such as `vendetta:chooser` or
 //! `dictation:toggle`, and `[plugins.shortcuts.keys]` gives them keys. A key is
 //! bound while its action is offered, again within a second of a change to
 //! either, and the keys end with this plugin: on Hyprland in its Lua state, and
-//! again after Hyprland reloads its config; on macOS by the Muxscope app.
+//! again after Hyprland reloads its config; on macOS by the Vendetta app.
 //! It also serves the `desktop` service the worker asks to bring a window
 //! forward (`focus_window`) and to say which has focus (`focused_window`).
 mod hyprland;
@@ -11,12 +11,6 @@ mod macos;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use muxscope_host::keys::Applied;
-use muxscope_protocol::{
-    Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
-    rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
-};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +18,12 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use vendetta_host::keys::Applied;
+use vendetta_protocol::{
+    Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
+    rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
+};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 /// How often Hyprland hears that the binds are still wanted, and the config is
 /// checked for changes.
@@ -33,12 +33,12 @@ const PRESS: Duration = Duration::from_millis(30);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-shortcuts",
+    name = "vendetta-shortcuts",
     version,
-    about = "Desktop-wide keys for Muxscope; started by the notification worker"
+    about = "Desktop-wide keys for Vendetta; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -219,7 +219,7 @@ fn serve_call(client: &Client, desktop: &mut Desktop, call: u64) {
     };
     // A caller gone by now is no fault of this plugin's.
     if let Err(error) = client.call("service_reply", reply) {
-        eprintln!("muxscope-shortcuts: reply to {}: {error:#}", taken.method);
+        eprintln!("vendetta-shortcuts: reply to {}: {error:#}", taken.method);
     }
 }
 
@@ -232,7 +232,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let (path, _) = muxscope_protocol::config_path(cli.config.clone());
+    let (path, _) = vendetta_protocol::config_path(cli.config.clone());
     let config: Config = load_config(cli.config.as_deref())?;
     let platform = config
         .plugins
@@ -240,13 +240,13 @@ fn run() -> Result<()> {
         .platform
         .unwrap_or(Platform::Auto)
         .resolve();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let mut desktop = Desktop::start(platform)?;
     let client = Client::from_env("shortcuts")?;
     client.subscribe(&[Topic::Actions, Topic::ServiceCalls, Topic::Resync])?;
     client.call("set_services", json!({ "services": declaration() }))?;
-    let saved = muxscope_protocol::state_directory().join(match platform {
+    let saved = vendetta_protocol::state_directory().join(match platform {
         Platform::Macos => "shortcuts/macos.json",
         _ => "shortcuts/hyprland.lua",
     });
@@ -306,7 +306,7 @@ fn run() -> Result<()> {
                 .map(|error| format!("{error:#}"))
                 .unwrap_or_default();
             if !message.is_empty() && message != reported {
-                eprintln!("muxscope-shortcuts: {message}");
+                eprintln!("vendetta-shortcuts: {message}");
             }
             reported = message;
         }
@@ -328,7 +328,7 @@ impl Health {
         }
         let state = match &reason {
             Some(reason) => {
-                eprintln!("muxscope-shortcuts: unavailable: {reason}");
+                eprintln!("vendetta-shortcuts: unavailable: {reason}");
                 "unavailable"
             }
             None => "running",
@@ -360,11 +360,11 @@ fn render(
     let mut missing = Vec::new();
     for (name, key) in keys {
         ensure!(
-            muxscope_protocol::valid_name(name),
+            vendetta_protocol::valid_name(name),
             "plugins.shortcuts.keys names actions as namespace:action, not {name}"
         );
         ensure!(
-            muxscope_protocol::valid_key(key),
+            vendetta_protocol::valid_key(key),
             "plugins.shortcuts.keys.\"{name}\" names keys as alt+s or super+shift+g, not {key}"
         );
         if let Some((other, _)) = keys
@@ -382,7 +382,7 @@ fn render(
         };
         if let Some(other) = offering.next() {
             eprintln!(
-                "muxscope-shortcuts: {name} is {}'s; {} offers it too",
+                "vendetta-shortcuts: {name} is {}'s; {} offers it too",
                 offer.plugin, other.plugin
             );
         }
@@ -406,7 +406,7 @@ fn render(
     }
     if !missing.is_empty() {
         eprintln!(
-            "muxscope-shortcuts: nothing offers {} yet",
+            "vendetta-shortcuts: nothing offers {} yet",
             missing.join(", ")
         );
     }
@@ -423,7 +423,7 @@ mod tests {
         let config = directory.path().join("config.toml");
         std::fs::write(
             &config,
-            "[plugins.shortcuts.keys]\n\"muxscope:chooser\" = 'alt+s'\n\
+            "[plugins.shortcuts.keys]\n\"vendetta:chooser\" = 'alt+s'\n\
              \"dictation:toggle\" = 'super+shift+ctrl+alt+g'\n\"dictation:cancel\" = 'escape'\n\
              \"kitty:chooser\" = 'super+s'\n",
         )
@@ -438,38 +438,38 @@ mod tests {
         };
         let offered = [
             offer(
-                "muxscope",
-                "muxscope:chooser",
-                &["/bin/muxscope", "shortcut", "chooser", "--key", KEY],
+                "vendetta",
+                "vendetta:chooser",
+                &["/bin/vendetta", "shortcut", "chooser", "--key", KEY],
             ),
             offer(
                 "dictation",
                 "dictation:toggle",
-                &["/bin/muxscope-dictation", "toggle"],
+                &["/bin/vendetta-dictation", "toggle"],
             ),
             offer(
                 "host-kitty",
                 "kitty:chooser",
-                &["/bin/muxscope", "--host", "kitty"],
+                &["/bin/vendetta", "--host", "kitty"],
             ),
         ];
         let mut absent = BTreeSet::new();
         let binds = render(Some(&config), &offered, &mut absent).unwrap();
         let lua = Platform::Hyprland.encode(&binds).unwrap();
         assert!(
-            lua.contains(r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/bin/muxscope' 'shortcut' 'chooser' '--key' 'alt+s'")"#),
+            lua.contains(r#"hl.bind("ALT + S", hl.dsp.exec_cmd("'/bin/vendetta' 'shortcut' 'chooser' '--key' 'alt+s'")"#),
             "{lua}"
         );
         assert!(lua.contains(
-            r#"hl.bind("SUPER + SHIFT + CTRL + ALT + G", hl.dsp.exec_cmd("'/bin/muxscope-dictation' 'toggle'")"#
+            r#"hl.bind("SUPER + SHIFT + CTRL + ALT + G", hl.dsp.exec_cmd("'/bin/vendetta-dictation' 'toggle'")"#
         ));
         assert!(lua.contains(
-            r#"hl.bind("SUPER + S", hl.dsp.exec_cmd("'/bin/muxscope' '--host' 'kitty'")"#
+            r#"hl.bind("SUPER + S", hl.dsp.exec_cmd("'/bin/vendetta' '--host' 'kitty'")"#
         ));
         // Not offered now: no key, and noted once.
         assert!(!lua.contains("Escape"), "{lua}");
         assert!(absent.contains("dictation:cancel"));
-        // The Mac app gets the same keys, as Muxscope writes them.
+        // The Mac app gets the same keys, as Vendetta writes them.
         let mac = Platform::Macos.encode(&binds).unwrap();
         assert_eq!(
             serde_json::from_str::<Vec<Bind>>(&mac).unwrap(),
@@ -477,9 +477,9 @@ mod tests {
             "{mac}"
         );
         for bad in [
-            "\"muxscope:chooser\" = 'alt+s'\n\"kitty:chooser\" = 'alt+s'",
+            "\"vendetta:chooser\" = 'alt+s'\n\"kitty:chooser\" = 'alt+s'",
             "\"chooser\" = 'alt+s'",
-            "\"muxscope:chooser\" = 'Alt+S'",
+            "\"vendetta:chooser\" = 'Alt+S'",
             "togle = 1",
         ] {
             std::fs::write(&config, format!("[plugins.shortcuts.keys]\n{bad}\n")).unwrap();

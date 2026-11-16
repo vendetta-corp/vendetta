@@ -1,6 +1,5 @@
 use super::*;
 use crate::codex::State;
-use muxscope_protocol::{MAX_ANSWER_TEXT, Provider};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -10,6 +9,7 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
+use vendetta_protocol::{MAX_ANSWER_TEXT, Provider};
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_NONCE: &str = "fedcba9876543210fedcba9876543210";
@@ -532,7 +532,7 @@ fn distinguishes_absent_socket_from_symlink_or_regular_file() {
 fn verifies_kernel_peer_pid_and_owner() {
     let fixture = Fixture::new();
     let (stream, _other) = UnixStream::pair().unwrap();
-    let owner = muxscope_protocol::process::uid();
+    let owner = vendetta_protocol::process::uid();
     assert!(verify_peer(&stream, &fixture.client.identity, owner).is_ok());
     assert!(verify_peer(&stream, &fixture.client.identity, owner.wrapping_add(1)).is_err());
     let mut identity = fixture.client.identity;

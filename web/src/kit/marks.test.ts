@@ -121,7 +121,7 @@ describe("pictures", () => {
   });
 });
 
-describe("checks mirror Muxscope's", () => {
+describe("checks mirror Vendetta's", () => {
   it("say what is wrong", () => {
     let d = draft();
     expect(draftProblem(d, [video, photo])).toBe("Add a mark first.");

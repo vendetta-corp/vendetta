@@ -34,10 +34,10 @@ export const historyEntries = (): J[] => {
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running"));
   const ended = empty ? [] : process.env.MOCK_DEMO ? demoEnded : [
     // An agent still starting: no activity yet.
-    { id: "history-starting", provider: "claude", project: "muxscope", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
+    { id: "history-starting", provider: "claude", project: "vendetta", title: "Claude", state: "starting", updated_ms: 0, conversation_key: "k-starting" },
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
     // Auto-delete removes it within the day.
-    { id: "history-triage", provider: "codex", project: "muxscope", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
+    { id: "history-triage", provider: "codex", project: "vendetta", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
     // Auto-delete skips its project.
     { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
     // A project only history knows: none of its conversations has a chat.
@@ -107,16 +107,16 @@ function agentInfo(topic: string, at: number): J {
 const cmd = (name: string, description: string, source = "builtin", hint: string | null = null): J => ({ name, description, hint, source });
 
 /** Messaging's own commands that work from the app, which replace the provider's of the same name. */
-const muxscopeCommands = [
-  cmd("mute", "Stop this chat notifying you, but for its alerts", "muxscope"),
-  cmd("unmute", "Let this chat notify you again", "muxscope"),
-  cmd("keep", "Never auto-delete this conversation", "muxscope"),
-  cmd("unkeep", "Let auto-delete remove this conversation once stopped", "muxscope"),
-  cmd("photo", "Send an image file from the agent's machine to this chat", "muxscope", "<path>"),
-  cmd("queue", "Queue a prompt for after the agent's turn", "muxscope", "<prompt>"),
+const vendettaCommands = [
+  cmd("mute", "Stop this chat notifying you, but for its alerts", "vendetta"),
+  cmd("unmute", "Let this chat notify you again", "vendetta"),
+  cmd("keep", "Never auto-delete this conversation", "vendetta"),
+  cmd("unkeep", "Let auto-delete remove this conversation once stopped", "vendetta"),
+  cmd("photo", "Send an image file from the agent's machine to this chat", "vendetta", "<path>"),
+  cmd("queue", "Queue a prompt for after the agent's turn", "vendetta", "<prompt>"),
 ];
 
-/** What `agents commands` answers for each fixture chat: the provider's commands that run from a chat message, then Muxscope's, by name. */
+/** What `agents commands` answers for each fixture chat: the provider's commands that run from a chat message, then Vendetta's, by name. */
 function agentCommands(topic: string): J {
   const provider = providers[topic] ?? "claude";
   const lists: Record<string, { live: boolean; commands: J[] }> = {
@@ -140,7 +140,7 @@ function agentCommands(topic: string): J {
         cmd("mcp__github__summarize_pr", "Summarize a pull request's changes and discussion", "mcp", "<repo> <number>"),
       ],
     },
-    // Codex: Muxscope's table of its commands, pasted into its pane.
+    // Codex: Vendetta's table of its commands, pasted into its pane.
     codex: {
       live: false,
       commands: [
@@ -171,7 +171,7 @@ function agentCommands(topic: string): J {
     },
   };
   const list = lists[provider] ?? { live: false, commands: [] };
-  return { live: list.live, commands: [...list.commands, ...muxscopeCommands].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+  return { live: list.live, commands: [...list.commands, ...vendettaCommands].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
 }
 
 /** A live agent's newest prompts and replies, as one plain paragraph each. */
@@ -378,7 +378,7 @@ export function handleAgents(ws: any, frame: J) {
     case "rename": {
       const topic = topics[frame.args?.topic];
       if (!topic) return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
-      if (topic.declared) return fail("named_in_file: its project's muxscope.toml names it; rename it there");
+      if (topic.declared) return fail("named_in_file: its project's vendetta.toml names it; rename it there");
       const name = String(frame.args?.name ?? "").trim();
       topic.original ??= topic.title;
       topic.title = name || topic.original;
@@ -496,7 +496,7 @@ export function handleAgents(ws: any, frame: J) {
       // As the server: the owner trusts a folder once; its agents start.
       const file = projectFiles.find((f) => f.folder === frame.args?.folder);
       if (!file || typeof frame.args?.trusted !== "boolean") return fail("Unknown project folder");
-      if (frame.args.trusted && file.error) return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
+      if (frame.args.trusted && file.error) return fail(`${file.folder}'s vendetta.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
       if (frame.args.trusted && frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
       file.state = frame.args.trusted ? "trusted" : "untrusted";
       file.trusted = Boolean(frame.args.trusted);
@@ -517,7 +517,7 @@ export function handleAgents(ws: any, frame: J) {
     case "approve_project_item": {
       // As the server: an id a trusted file added runs once approved.
       const file = projectFiles.find((f) => f.folder === frame.args?.folder);
-      if (file?.state === "invalid") return fail(`${file.folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
+      if (file?.state === "invalid") return fail(`${file.folder}'s vendetta.toml does not check, so nothing in it can be trusted or approved: ${file.error}`);
       if (!file || file.state !== "trusted") return fail("That folder is not trusted");
       if (frame.args?.hash !== file.hash) return fail("changed: the file changed since it was shown");
       file.pending = (file.pending ?? []).filter((p: J) => !(p.kind === frame.args?.kind && p.id === frame.args?.id));
@@ -621,7 +621,7 @@ export function handleAgents(ws: any, frame: J) {
             later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
           }, 1500);
         if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
-        // A manager's team is recorded at launch; Muxscope answers once it has taken its brief.
+        // A manager's team is recorded at launch; Vendetta answers once it has taken its brief.
         join(topics[topicId], team.filter((m) => topics[m.id]));
         later(() => {
           if (!topics[topicId]) return;

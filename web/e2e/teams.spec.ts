@@ -12,15 +12,15 @@ test("nests a manager's team beneath it, marks the manager, and never the Master
   await expect(manager.locator(".team-tag--manager")).toHaveAttribute("title", "Manager of 2 agents");
   await expect(row(page, "Master").locator(".team-tag")).toHaveCount(0);
   // Its members come right beneath it, one level in.
-  const listed = await projectGroup(page, "muxscope")
+  const listed = await projectGroup(page, "vendetta")
     .locator(".row")
     .evaluateAll((rows) => rows.map((r) => ({ title: r.querySelector(".row__title")?.textContent, member: r.classList.contains("row--member"), x: r.getBoundingClientRect().x })));
   const at = listed.findIndex((r) => r.title === "Fix the HUD resize");
   expect(listed.slice(at + 1, at + 3).map((r) => r.title).sort()).toEqual(["Resumed audit", "Web client parity"]);
   expect(listed.slice(at + 1, at + 3).every((r) => r.member && r.x > listed[at].x)).toBe(true);
   // The project's own page nests them the same way.
-  await page.locator(".project__toggle", { hasText: "muxscope" }).click();
-  const agents = page.getByRole("main", { name: "muxscope" }).getByRole("region", { name: "Agents" });
+  await page.locator(".project__toggle", { hasText: "vendetta" }).click();
+  const agents = page.getByRole("main", { name: "vendetta" }).getByRole("region", { name: "Agents" });
   await expect(agents.locator(".row--member")).toHaveCount(2);
   await expect(agents.locator(".row", { hasText: "Fix the HUD resize" }).locator(".team-tag--manager")).toBeVisible();
 });
@@ -51,7 +51,7 @@ test("tags managers wherever their names show, and members wherever they are not
   // A member's manager goes on the metadata line, so its own name keeps the first.
   await expect(history("Web client parity").locator(".row__subtitle .team-tag--member")).toContainText("Fix the HUD resize");
   await expect(history("Web client parity").locator(".row__top .team-tag")).toHaveCount(0);
-  await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("muxscopeFix the HUD resizeManaged by Fix the HUD resize");
+  await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("vendettaFix the HUD resizeManaged by Fix the HUD resize");
   // Its provider is an icon, named for assistive technology.
   await expect(history("Web client parity").locator(".row__subtitle").getByRole("img", { name: "Claude" })).toBeVisible();
   // Claude's own mark, not a symbol.
@@ -125,11 +125,11 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   const fold = manager.getByRole("button", { name: "Hide Fix the HUD resize’s team" });
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   // Only a manager with members beneath it folds.
-  await expect(projectGroup(page, "muxscope").locator(".row__fold")).toHaveCount(1);
+  await expect(projectGroup(page, "vendetta").locator(".row__fold")).toHaveCount(1);
   await fold.click();
   const unfold = manager.getByRole("button", { name: "Show Fix the HUD resize’s team" });
   await expect(unfold).toHaveAttribute("aria-expanded", "false");
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(0);
   await expect(row(page, "Web client parity")).toHaveCount(0);
   await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
   await expect(manager.locator(".row__folded .state-dot")).toHaveCount(0);
@@ -142,12 +142,12 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
   await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
   await expect(row(page, "Web client parity")).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("muxscope.foldedTeams"))).toBe(JSON.stringify(["t2"]));
+  expect(await page.evaluate(() => localStorage.getItem("vendetta.foldedTeams"))).toBe(JSON.stringify(["t2"]));
   // A search shows matching members anyway: alone, or beneath their manager.
   const search = page.getByLabel("Search chats");
   await search.fill("parity");
   await expect(row(page, "Web client parity")).toBeVisible();
-  await search.fill("muxscope");
+  await search.fill("vendetta");
   await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
   await expect(manager.getByRole("button", { name: "Hide Fix the HUD resize’s team" })).toBeDisabled();
   await search.fill("");
@@ -161,10 +161,10 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await unfold.focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(2);
   await expect(manager.locator(".row__folded")).toHaveCount(0);
   await page.reload();
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(2);
 });
 
 /** An agent in the Add to Manager dialog by its exact title, not by a member tag naming it. */
@@ -321,7 +321,7 @@ test("adds agents to a manager from another project, and warns when it was not t
   await expect(page.locator(".toast")).toHaveText("Added 1 agent to Fix the HUD resize");
   await expect(selectionBar(page)).toHaveCount(0);
   // It shows beneath its manager, and no longer in its own project.
-  await expect(titled(projectGroup(page, "muxscope"), "Checkout copy")).toHaveClass(/row--member/);
+  await expect(titled(projectGroup(page, "vendetta"), "Checkout copy")).toHaveClass(/row--member/);
   await expect(titled(projectGroup(page, "acme-art.shop"), "Checkout copy")).toHaveCount(0);
   await expect(row(page, "Fix the HUD resize").locator(`.team-tag--manager[title="Manager of 3 agents"]`)).toBeVisible();
   // A manager that was not told still has its new member.
@@ -356,7 +356,7 @@ test("removes agents from their manager, and confirms before dissolving a team",
   await bar.getByRole("button", { name: "Remove from Manager" }).click();
   await page.getByRole("dialog", { name: "Stop managing Fix the HUD resize's team?" }).getByRole("button", { name: "Stop Managing" }).click();
   await expect(page.locator(".toast")).toHaveText("Stopped managing");
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(0);
   await expect(row(page, "Fix the HUD resize").locator(".team-tag--manager")).toHaveCount(0);
   await expect(bar).toHaveCount(0);
 });
@@ -369,7 +369,7 @@ test("stops a manager managing from its menu, once confirmed", async ({ page }) 
   await expect(confirm).toContainText("2 agents leave the team");
   await confirm.getByRole("button", { name: "Stop Managing" }).click();
   await expect(page.locator(".toast")).toHaveText("Stopped managing");
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(0);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(0);
   // The Master's menu never offers it.
   await row(page, "Master").first().click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Stop Managing" })).toHaveCount(0);
@@ -582,12 +582,12 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   const names = screen.locator(".project-option__name");
   const highlighted = screen.locator(".project-option.is-active .project-option__name");
   // The server's order, never alphabetical.
-  await expect(names.first()).toHaveText("muxscope");
-  expect((await names.allTextContents()).slice(0, 4)).toEqual(["muxscope", "peak-coach", "homelab", "dot"]);
+  await expect(names.first()).toHaveText("vendetta");
+  expect((await names.allTextContents()).slice(0, 4)).toEqual(["vendetta", "peak-coach", "homelab", "dot"]);
   await expect(screen.getByRole("option", { name: /^peak-coach/ })).toContainText("~/projects/peak-coach");
   // Names starting with it, then names with it, then folders.
   await find.fill("CO");
-  await expect(names).toHaveText(["coffee-roaster", "muxscope", "peak-coach"]);
+  await expect(names).toHaveText(["coffee-roaster", "vendetta", "peak-coach"]);
   await expect(highlighted).toHaveText("coffee-roaster");
   await find.fill("infra");
   await expect(names).toHaveText(["homelab", "router-firmware"]);
@@ -598,7 +598,7 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   await find.press("ArrowDown");
   await expect(highlighted).toHaveText("peak-coach");
   await find.press("ArrowUp");
-  await expect(highlighted).toHaveText("muxscope");
+  await expect(highlighted).toHaveText("vendetta");
   await find.press("ArrowDown");
   await find.press("Enter");
   // Enter picks it; the menu closes and nothing starts until Send.
@@ -655,14 +655,14 @@ test("a machine refusal shows the worker's sentence where it was asked, never as
 
 // MARK: The projects view
 
-test("Team model & effort says so when Muxscope lists no providers, and Try again reads them", async ({ page }) => {
+test("Team model & effort says so when Vendetta lists no providers, and Try again reads them", async ({ page }) => {
   await open(page);
   await fetch(`${MOCK}/fail?request=agents.options&message=Busy`);
   await row(page, "Fix the HUD resize").click();
   await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Team model & effort…" }).click();
   const dialog = page.getByRole("dialog", { name: "Team model & effort" });
-  await expect(dialog.getByText("Muxscope did not list the providers.")).toBeVisible();
+  await expect(dialog.getByText("Vendetta did not list the providers.")).toBeVisible();
   await expect(dialog.getByText("Loading team settings")).toHaveCount(0);
   await fetch(`${MOCK}/fail?request=agents.options&clear`);
   await dialog.getByRole("button", { name: "Try again" }).click();

@@ -369,7 +369,7 @@ test('turns cut by transient API errors continue a few times, then stop', { time
     };
     const fire = () => { const [pause] = live(); pause.live = false; pause.fn(); return pause.ms; };
     const continued = () => harness.invoke('prompt.submit',
-      { text: CONTINUE, origin: { kind: 'plugin', name: 'muxscope' }, wait: false }, async () => ({ text: CONTINUE }));
+      { text: CONTINUE, origin: { kind: 'plugin', name: 'vendetta' }, wait: false }, async () => ({ text: CONTINUE }));
 
     await fail('server_error', 't1');
     assert.equal(fire(), 5_000);
@@ -413,7 +413,7 @@ test('root completion before prompt receipt keeps idle after the receipt settles
     await harness.invoke('turn.start', { turnId: 'initial', text: 'initial' }, async () => ({ turnId: 'initial' }));
     await harness.invoke('turn.complete', { turnId: 'initial', reason: 'answer', isAborted: false }, async () => ({ text: 'done' }));
     harness.$.prompt.submit = ({ text }) => harness.invoke('prompt.submit',
-      { text, origin: { kind: 'plugin', name: 'muxscope', asUser: true }, wait: false },
+      { text, origin: { kind: 'plugin', name: 'vendetta', asUser: true }, wait: false },
       async () => {
         await harness.invoke('turn.start', { turnId: 'fast-turn', text }, async () => ({ turnId: 'fast-turn' }));
         entered.resolve();
@@ -801,9 +801,9 @@ test('usage: a measurement reads the limits as of now; a heartbeat the cost, and
     cost: { usd: -1 } }), { limits: [], cost_usd: null });
 });
 
-test('Escape in the terminal stands until the person types; Muxscope\'s own abort is not one', () => {
+test('Escape in the terminal stands until the person types; Vendetta\'s own abort is not one', () => {
   const bridge = new NativeBridge();
-  // Muxscope aborted this turn itself.
+  // Vendetta aborted this turn itself.
   bridge.aborting = 'own';
   bridge.turnEnded({ turnId: 'own', reason: 'aborted' });
   assert.equal(bridge.stopped, false);
@@ -815,7 +815,7 @@ test('Escape in the terminal stands until the person types; Muxscope\'s own abor
   assert.equal(bridge.stopped, true);
   assert.equal(bridge.snapshot().stopped, true);
   // A Mod's prompt, or a dropped one, is not the person's input.
-  bridge.inputEntered({ text: 'from muxscope', origin: { kind: 'plugin', name: 'muxscope', asUser: true } }, { text: 'from muxscope' });
+  bridge.inputEntered({ text: 'from vendetta', origin: { kind: 'plugin', name: 'vendetta', asUser: true } }, { text: 'from vendetta' });
   bridge.inputEntered({ text: 'typed' }, { drop: 'blocked' });
   assert.equal(bridge.stopped, true);
   bridge.inputEntered({ text: 'typed' }, { text: 'typed' });
@@ -944,7 +944,7 @@ const heldStore = () => {
   };
 };
 
-test('a fresh session is renamed from its first Muxscope prompt before that prompt runs', { timeout: 2000 }, async () => {
+test('a fresh session is renamed from its first Vendetta prompt before that prompt runs', { timeout: 2000 }, async () => {
   const { bridge, $, calls } = fixture();
   let turns = 0;
   const events = [];
@@ -987,11 +987,11 @@ test('a manager is named from its owner\'s request, never from its brief or team
   $.command = { run: async input => { events.push(['rename', input.args]); return {}; } };
   const submit = (text, naming) => bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text, naming }, bridge.socket);
   // The brief of a manager with no request runs as it is, unnamed.
-  await submit('You are a Muxscope manager… wait for the owner\'s request.', 'none');
+  await submit('You are a Vendetta manager… wait for the owner\'s request.', 'none');
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(events.map(([kind]) => kind), ['prompt']);
   bridge.state = 'idle';
-  await submit('Muxscope team update: …', 'none');
+  await submit('Vendetta team update: …', 'none');
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(events.map(([kind]) => kind), ['prompt', 'prompt']);
   // The owner's first prompt names it before it runs, though it is not fresh.
@@ -1001,7 +1001,7 @@ test('a manager is named from its owner\'s request, never from its brief or team
   assert.deepEqual(events.slice(2), [['rename', 'Title for Ship the video player'], ['prompt', 'Ship the video player']]);
   // A manager briefed with a request is named from the request alone.
   turns = 0; events.length = 0; bridge.firstNamed = null; bridge.state = 'idle';
-  await submit('You are a Muxscope manager…\n\nThe owner\'s request:\nFix the login', { from: 'Fix the login' });
+  await submit('You are a Vendetta manager…\n\nThe owner\'s request:\nFix the login', { from: 'Fix the login' });
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(events[0], ['rename', 'Title for Fix the login']);
 });
@@ -1092,9 +1092,9 @@ test('the first prompt after /clear renames the session unless it was launch-nam
   await bridge.goalTitle($, typed('and another thing'), bridge.epoch);
   assert.equal(renames.length, 1);
 
-  // Muxscope's own first prompt is named before it runs, not here.
+  // Vendetta's own first prompt is named before it runs, not here.
   await clear('third');
-  await bridge.goalTitle($, { text: 'Run the job', origin: { kind: 'plugin', name: 'muxscope', asUser: true } }, bridge.epoch);
+  await bridge.goalTitle($, { text: 'Run the job', origin: { kind: 'plugin', name: 'vendetta', asUser: true } }, bridge.epoch);
   await bridge.goalTitle($, typed('a later typed prompt'), bridge.epoch);
   assert.equal(renames.length, 1);
 
@@ -1257,9 +1257,9 @@ test('the band shows each held prompt as one bounded paragraph, and nothing with
   assert.equal(heldBand([]), null);
   assert.equal(heldBand([held(1, ' \n '), 7, 'text', { id: 'short', text: 'x' }]), null);
   assert.deepEqual(heldBand([held(1, 'also  check\nthe logs')]),
-    { prompts: ['also check the logs'], hint: 'Sent from Muxscope · Claude reads it after its current step' });
+    { prompts: ['also check the logs'], hint: 'Sent from Vendetta · Claude reads it after its current step' });
   const band = heldBand([held(1, 'one'), held(2, 'x'.repeat(600))]);
-  assert.equal(band.hint, 'Sent from Muxscope · Claude reads them after its current step');
+  assert.equal(band.hint, 'Sent from Vendetta · Claude reads them after its current step');
   assert.equal([...band.prompts[1]].length, 500);
   assert.ok(band.prompts[1].endsWith('…'));
 });
@@ -1277,7 +1277,7 @@ test('held prompts show above the prompt from acceptance until they join the tur
     await harness.invoke('turn.start', { turnId: 'turn', text: 'first' }, async () => ({ turnId: 'turn' }));
     harness.poll({ id: commandId, session_id: 'session', op: 'submit', text: 'also  check\nthe logs' });
     assert.equal((await harness.settled.promise).status, 'accepted');
-    assert.equal(words(await draw()), '❯ also check the logsSent from Muxscope · Claude reads it after its current step');
+    assert.equal(words(await draw()), '❯ also check the logsSent from Vendetta · Claude reads it after its current step');
     // Drawn over what the band holds beneath; a survey keeps the band.
     const other = { tag: 'Other', props: null, children: ['theirs'] };
     assert.equal((await draw(other)).children.at(-1), other);
@@ -1287,7 +1287,7 @@ test('held prompts show above the prompt from acceptance until they join the tur
     assert.equal(await draw(), null);
     // One still held as the turn ends runs next, and leaves the band too.
     harness.store.set('held', { value: [held(5, 'later')], version: 5 });
-    assert.equal(words(await draw()), '❯ laterSent from Muxscope · Claude reads it after its current step');
+    assert.equal(words(await draw()), '❯ laterSent from Vendetta · Claude reads it after its current step');
     await harness.invoke('turn.complete', { turnId: 'turn', reason: 'end_turn', isAborted: false }, async () => ({ text: '' }));
     assert.equal(await draw(), null);
   } finally { delete globalThis.h; await harness.close(); }
@@ -1372,7 +1372,7 @@ test('the helper gets the session\'s commands once per change, helper, and sessi
   assert.equal(ran, 0);
 });
 
-test('sessions are pointed at the muxscope skill once, after the engine\'s sections; bare sessions and teammates are not', async () => {
+test('sessions are pointed at the vendetta skill once, after the engine\'s sections; bare sessions and teammates are not', async () => {
   const hooks = [];
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
   const compose = hooks.find(h => h.event === 'prompt.compose').fn;
@@ -1381,9 +1381,9 @@ test('sessions are pointed at the muxscope skill once, after the engine\'s secti
   assert.deepEqual(result.sections.slice(0, 2), engine.sections);
   assert.equal(result.sections.length, 3);
   const note = result.sections[2];
-  assert.equal(note.id, 'muxscope:owner');
+  assert.equal(note.id, 'vendetta:owner');
   assert.equal(note.scope, 'session');
-  assert.match(note.text, /`muxscope` skill/);
+  assert.match(note.text, /`vendetta` skill/);
   assert.equal(await compose({}, { traits: [] }, async () => result), result);
   for (const trait of ['bare', 'teammate'])
     assert.equal(await compose({}, { traits: [trait] }, async () => engine), engine);
@@ -1442,7 +1442,7 @@ test('an interrupt refuses running tools and ends the turn at its next step, nev
     const refusals = [];
     bridge.tools.set('tool-1', { tool: 'Bash', interrupt: result => refusals.push(result) });
     const dispatching = bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
-    assert.deepEqual(refusals, [{ deny: 'The owner interrupted this turn from Muxscope.' }]);
+    assert.deepEqual(refusals, [{ deny: 'The owner interrupted this turn from Vendetta.' }]);
     assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 1 }), true);
     assert.equal(bridge.interruptsStep({ turnId: 'root-turn', index: 1, agentId: 'sub' }), false, 'a subagent steps on');
     assert.equal(bridge.interruptsStep({ turnId: 'other', index: 0 }), false);
@@ -1459,7 +1459,7 @@ test('an interrupt refuses running tools and ends the turn at its next step, nev
 
 const approve = (approval_id, allow, overrides = {}) => ({ id: crypto.randomUUID().replaceAll('-', ''), session_id: 'session', op: 'approve', approval_id, allow, ...overrides });
 
-test('the owner declines the main loop\'s permission dialog from Muxscope: the call is refused, once', { timeout: 2000 }, async () => {
+test('the owner declines the main loop\'s permission dialog from Vendetta: the call is refused, once', { timeout: 2000 }, async () => {
   globalThis.crypto ??= webcrypto;
   const harness = await nativeHookHarness();
   const local = deferred();
@@ -1525,7 +1525,7 @@ test('an approved call ends unrun, and the same call made again soon runs once, 
     const asking = await harness.stateWhere(state => state.approval);
     harness.poll(approve(asking.approval.id, true));
     const result = await call;
-    assert.match(result.deny, /approved this call from Muxscope, but it has not run/);
+    assert.match(result.deny, /approved this call from Vendetta, but it has not run/);
     assert.equal((await settledWhere(harness, 1)).status, 'accepted');
     // The turn goes on to make the call again: running, never unknown.
     assert.equal((await harness.stateWhere(state => state.state !== 'approval')).state, 'running');
@@ -1581,8 +1581,8 @@ test('an approval waits two minutes; a subagent\'s dialog or a person-only tool 
 test('a reminder names the shared skills that came, changed, or went, and nothing when none did', () => {
   assert.equal(skillDescription('---\nname: probe\ndescription: "Probe things"\n---\nBody'), 'Probe things');
   assert.equal(skillDescription('No front matter'), '');
-  assert.deepEqual(sharedPluginDirs('/x/own:/var/lib/muxscope-claude/ana/host/shared/plugin'),
-    ['/var/lib/muxscope-claude/ana/host/shared/plugin']);
+  assert.deepEqual(sharedPluginDirs('/x/own:/var/lib/vendetta-claude/ana/host/shared/plugin'),
+    ['/var/lib/vendetta-claude/ana/host/shared/plugin']);
   const now = [{ name: 'shared:notes', description: 'Take notes' }, { name: 'shared:probe', description: 'Probe things' }];
   assert.equal(skillsReminder(now, now), null);
   const text = skillsReminder([{ name: 'shared:notes', description: 'Take notes' }, { name: 'shared:gone', description: 'x' }], now);

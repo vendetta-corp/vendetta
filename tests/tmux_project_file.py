@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A project's muxscope.toml in the chooser, on an owned tmux server through an
+"""A project's vendetta.toml in the chooser, on an owned tmux server through an
 owned worker: the project shows its file waiting for trust and why; the trust
 key confirms with the agents (provider and team) and schedules it starts, and
 trusting starts the declared team, which nests beneath its manager with the
@@ -27,8 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from project_file import FAKE  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
-TUI = BINARY.with_name('muxscope-tui')
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+TUI = BINARY.with_name('vendetta-tui')
 SHOW = '--screens' in sys.argv
 
 FILE = '''
@@ -58,15 +58,15 @@ def main():
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 170, 0, 0))
     stack = contextlib.ExitStack()
     client = None
-    with tempfile.TemporaryDirectory(prefix='muxscope-tmux-project-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-tmux-project-') as temporary:
         temp = Path(temporary).resolve()
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         config_home = temp / 'config'
-        (config_home / 'muxscope').mkdir(parents=True)
+        (config_home / 'vendetta').mkdir(parents=True)
         sessions = temp / 'omp' / 'sessions'
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -76,14 +76,14 @@ def main():
         fake.chmod(0o755)
         shop = temp / 'shop'
         (shop / '.git').mkdir(parents=True)
-        (shop / 'muxscope.toml').write_text(FILE)
+        (shop / 'vendetta.toml').write_text(FILE)
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'),
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
-        for name in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_SESSION_PROFILE', 'NO_COLOR'):
+        for name in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE', 'NO_COLOR'):
             env.pop(name, None)
-        worker_config = config_home / 'muxscope/config.toml'
+        worker_config = config_home / 'vendetta/config.toml'
         worker_config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "omp"\n'
                                  '[plugins.dashboard]\n')
 
@@ -181,11 +181,11 @@ def main():
             # The dashboard's page lists the file among what needs the owner,
             # and opens on its notice: Enter shows its info.
             key('w')
-            wait_for(lambda: 'muxscope.toml waits for you to trust its folder' in screen(),
+            wait_for(lambda: 'vendetta.toml waits for you to trust its folder' in screen(),
                      'the overview did not list the project file')
             show('overview, a file waiting for trust')
             key('Enter')
-            wait_for(lambda: "shop's muxscope.toml" in screen() and 'Folder' in screen(),
+            wait_for(lambda: "shop's vendetta.toml" in screen() and 'Folder' in screen(),
                      'Enter in the overview did not show the file')
             key('Escape')
             wait_for(lambda: 'Folder' not in screen(), 'the info did not close')
@@ -198,8 +198,8 @@ def main():
             wait_for(lambda: '≡ ⚿ ⚑ Lead' in screen() and '≡ ⚿ Helper' in screen(),
                      'the declared agents were not listed')
             rows = [row.split('││')[0] for row in screen().splitlines()]
-            file_row = next(row for row in rows if 'muxscope.toml' in row)
-            assert '▾ ≡ muxscope.toml  ⚿ Waiting for trust' in file_row, file_row
+            file_row = next(row for row in rows if 'vendetta.toml' in row)
+            assert '▾ ≡ vendetta.toml  ⚿ Waiting for trust' in file_row, file_row
             lead = next(row for row in rows if 'Lead' in row and '≡' in row)
             helper = next(row for row in rows if 'Helper' in row and '≡' in row)
             assert helper.index('└') > lead.index('└') > file_row.index('▾'), (file_row, lead, helper)
@@ -207,13 +207,13 @@ def main():
 
             # Enter on the file's row shows what it declares.
             for _ in range(6):
-                if 'muxscope.toml' in selected():
+                if 'vendetta.toml' in selected():
                     break
                 key('Up')
-            wait_for(lambda: 'muxscope.toml' in selected(), 'the file row could not be selected')
+            wait_for(lambda: 'vendetta.toml' in selected(), 'the file row could not be selected')
             wait_for(lambda: 'Enter info' in screen(), 'the footer did not offer the info')
             key('Enter')
-            wait_for(lambda: "shop's muxscope.toml" in screen(), 'Enter did not show the info')
+            wait_for(lambda: "shop's vendetta.toml" in screen(), 'Enter did not show the info')
             text = screen()
             for shown in [f'Folder   {folder}', 'State    Waiting for trust',
                           'Lead (lead) · omp · ⚑ manages a team', 'waiting for the file',
@@ -226,7 +226,7 @@ def main():
             # The fold key folds it to one row, and back; kept by folder.
             key('Left')
             wait_for(lambda: '≡ ⚿ Helper' not in screen(), 'Left did not fold the file row')
-            assert '▸ ≡ muxscope.toml  ⚿ Waiting for trust' in selected(), selected()
+            assert '▸ ≡ vendetta.toml  ⚿ Waiting for trust' in selected(), selected()
             show('file row folded')
             key('Right')
             wait_for(lambda: '≡ ⚿ Helper' in screen(), 'Right did not open the file row')
@@ -243,7 +243,7 @@ def main():
 
             # Trusting confirms with what it starts and schedules.
             key('A')
-            wait_for(lambda: "Trust shop's muxscope.toml?" in screen(), 'no trust confirmation')
+            wait_for(lambda: "Trust shop's vendetta.toml?" in screen(), 'no trust confirmation')
             text = screen()
             assert 'Lead (lead) · omp · ⚑ manages a team' in text, text
             assert "Helper (helper) · omp · in Lead's team, muted" in text, text
@@ -280,12 +280,12 @@ def main():
             # Trusted now, the file row stays as the owner left it, open, its
             # schedules first inside it; folded, it is one line.
             for _ in range(8):
-                if 'muxscope.toml' in selected():
+                if 'vendetta.toml' in selected():
                     break
                 key('Up')
-            wait_for(lambda: '▾ ≡ muxscope.toml  Trusted' in selected(), 'the file row was not open')
+            wait_for(lambda: '▾ ≡ vendetta.toml  Trusted' in selected(), 'the file row was not open')
             key('Left')
-            wait_for(lambda: '▸ ≡ muxscope.toml  Trusted' in selected() and 'cron file-' not in screen(),
+            wait_for(lambda: '▸ ≡ vendetta.toml  Trusted' in selected() and 'cron file-' not in screen(),
                      'Left did not fold the trusted file row')
             show('trusted file row folded')
             key('Right')

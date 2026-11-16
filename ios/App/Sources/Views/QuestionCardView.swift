@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// A native card for the router's question menus. Every tap sends exactly the

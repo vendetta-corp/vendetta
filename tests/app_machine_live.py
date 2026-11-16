@@ -4,7 +4,7 @@
 After cargo build --release --locked:
     python3 tests/app_machine_live.py [--runtime docker|podman] [--keep]
 An owned worker on an owned tmux server links an owned machine
-(`muxscope-test-*` container, volumes, and image, as tests/machines.py builds
+(`vendetta-test-*` container, volumes, and image, as tests/machines.py builds
 them) whose Claude talks to the synthetic loopback model through the Claude proxy, and
 supervises the real messaging plugin's app endpoint. A paired device sees the
 machine agent's chat with its machine, a prompt and its reply, a reply's image
@@ -32,7 +32,7 @@ import owned_worker  # noqa: E402
 from app_transport import Client, free_port  # noqa: E402
 from machines import BINARY, RELAY, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 
-PAGES = '/home/agent/.local/state/muxscope/pages'
+PAGES = '/home/agent/.local/state/vendetta/pages'
 
 
 class Device:
@@ -132,15 +132,15 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    plugin = BINARY.parent / 'muxscope-messaging'
+    plugin = BINARY.parent / 'vendetta-messaging'
     assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
-    prefix = f'muxscope-test-{os.getpid()}-'
+    prefix = f'vendetta-test-{os.getpid()}-'
     name = 'shop'
     container = prefix + name
-    scratch = Path(tempfile.mkdtemp(prefix='muxscope-app-machine-', dir=os.environ.get('MUXSCOPE_TEST_TMP')))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-app-machine-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     env = dict(os.environ)
-    for variable in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG'):
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxa-'))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
@@ -162,7 +162,7 @@ def main():
 [machines]
 runtime = "{runtime}"
 {f'runtime_path = "{runtime_path}"' if runtime_path else ''}
-image = "muxscope-test-machine"
+image = "vendetta-test-machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -177,7 +177,7 @@ public_url = "wss://example.invalid:{port}/v1"
 ''')
     write_config()
     owned_worker.container_projects(env, {name: repo})
-    env['MUXSCOPE_CONFIG'] = str(config)
+    env['VENDETTA_CONFIG'] = str(config)
     cli = [str(BINARY), '--config', str(config), 'machine']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
@@ -187,11 +187,11 @@ public_url = "wss://example.invalid:{port}/v1"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
-        tag = json.loads((scratch / 'state/muxscope/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
-        clone = scratch / 'state/muxscope/machines' / name / name
+        clone = scratch / 'state/vendetta/machines' / name / name
         inside = [runtime, 'exec', container]
-        wait(lambda: run([*inside, 'tmux', '-L', 'muxscope', 'has-session', '-t', name],
+        wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
                          check=False).returncode == 0, 'the machine\'s tmux session')
         png = tiny_png()
         run([*inside, 'python3', '-c', f'open("{clone}/plot.png", "wb").write(bytes.fromhex("{png.hex()}"))'])
@@ -252,7 +252,7 @@ public_url = "wss://example.invalid:{port}/v1"
                           lambda m: any(b['mime'] == 'text/html' for b in m.get('blobs') or []))
             blob = next(b for b in paged['blobs'] if b['mime'] == 'text/html')
             assert b'machine plan' in base64.b64decode(device.fetch(blob['id'])['data'])
-            copied = scratch / 'state/muxscope/pages' / f'{name}--plan.html'
+            copied = scratch / 'state/vendetta/pages' / f'{name}--plan.html'
             assert copied.read_bytes().startswith(b'<p>machine plan'), copied
             assert copied.stat().st_mode & 0o777 == 0o600
             assert '/home/agent' not in paged['text'], paged['text']

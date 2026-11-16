@@ -8,17 +8,17 @@ use crate::{
     section::{Color, Row, Section, Span, Text, Timer},
 };
 use anyhow::{Result, ensure};
-use muxscope_protocol::{Client, Heartbeat, Topic};
-use muxscope_ui_common::{
-    icons::{Icon, IconSet},
-    plugin::control_socket,
-};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
+};
+use vendetta_protocol::{Client, Heartbeat, Topic};
+use vendetta_ui_common::{
+    icons::{Icon, IconSet},
+    plugin::control_socket,
 };
 
 pub const ID: &str = "notifications";
@@ -171,7 +171,7 @@ fn ago(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_ui_common::icons::Icons;
+    use vendetta_ui_common::icons::Icons;
 
     #[test]
     fn fresh_alerts_lead_and_older_ones_wait_in_the_history() {
@@ -179,7 +179,7 @@ mod tests {
         let notice = |id: u64, ago: i64, text: &str| Notice {
             id,
             agent: format!("Agent {id}"),
-            project: "muxscope".into(),
+            project: "vendetta".into(),
             pane: format!("%{id}"),
             event: "finished".into(),
             text: text.into(),
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(
             section.rows[0].text,
             Text::Spans(vec![
-                Span::plain("muxscope").bold(),
+                Span::plain("vendetta").bold(),
                 Span::new(" · ", Color::Muted),
                 Span::plain("Agent 4").bold(),
             ])

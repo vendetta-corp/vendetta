@@ -1,21 +1,21 @@
 //! The terminal hosts as the chooser reaches them over their sockets
-//! ([`muxscope_host::client::Hosts`]), and the pane that carries the agents
+//! ([`vendetta_host::client::Hosts`]), and the pane that carries the agents
 //! the worker placed in it.
-pub(crate) use muxscope_host::{
+use std::path::PathBuf;
+pub(crate) use vendetta_host::{
     Input as Typed, KeyPress, LaunchReceipt, Pin, TerminalRef,
     client::{Hosts, pinned},
     is_shell, validate_session,
 };
-use std::path::PathBuf;
 
 /// A host pane with the agents the worker listed in it.
-pub(crate) type Pane = muxscope_host::Pane<muxscope_protocol::agent::Agent>;
+pub(crate) type Pane = vendetta_host::Pane<vendetta_protocol::agent::Agent>;
 
 /// Every host of this user on the tmux server at `socket`.
 pub(crate) fn hosts(socket: PathBuf) -> Hosts {
     Hosts::new(
         socket,
-        muxscope_host::client::Settings {
+        vendetta_host::client::Settings {
             default_kind: Box::new(crate::launch_options::host),
             raise: Box::new(|pid| {
                 let _ = crate::ui::focus_window(pid);
@@ -72,11 +72,11 @@ pub(crate) mod tests {
     pub(crate) fn hosts(socket: PathBuf) -> Hosts {
         Hosts::new(
             socket.clone(),
-            muxscope_host::client::Settings {
-                default_kind: Box::new(|| muxscope_host::TMUX.to_owned()),
+            vendetta_host::client::Settings {
+                default_kind: Box::new(|| vendetta_host::TMUX.to_owned()),
                 raise: Box::new(|_| {}),
                 discover: false,
-                local: vec![std::sync::Arc::new(muxscope_tmux::Tmux { socket })],
+                local: vec![std::sync::Arc::new(vendetta_tmux::Tmux { socket })],
             },
         )
     }

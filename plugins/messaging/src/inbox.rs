@@ -1,11 +1,11 @@
 //! Core change hints for one router, and the wakeup they share with a
 //! blocking transport poll.
 
-use muxscope_protocol::Event;
 use std::{
     sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
+use vendetta_protocol::Event;
 
 #[derive(Default)]
 struct State {

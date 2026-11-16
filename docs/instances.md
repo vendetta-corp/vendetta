@@ -1,21 +1,21 @@
 # People
 
-A person is a Muxscope of their own on this computer: their own worker, Master,
+A person is a Vendetta of their own on this computer: their own worker, Master,
 schedules, app/web endpoint, and paired devices, running under your account. Their
 agents run only in their container projects, in your rootless Podman, never on the
 host. By default they have what you have: [your Claude, git, and
 shared services](#what-they-take-from-you), through you, never a copy of your credentials. They own
-their Muxscope; it never sees your agents, and yours never see theirs.
+their Vendetta; it never sees your agents, and yours never see theirs.
 
 ```sh
-muxscope instance add ana          # their folder, workers, tailnet port, Master, pairing code
-muxscope instance pair ana         # a new pairing code for their app or browser
-muxscope instance list             # each person's port, worker, and address
-muxscope instance update           # after you deploy: config written again, workers restarted
-muxscope instance update ana --services own # none of your services (--services proxy: yours)
-muxscope instance update ana --master off   # no Master for them (--master on: theirs again)
-muxscope instance remove ana       # confirm, then their workers, machines, and folder go
-muxscope instance rename ana "Ana" # what people see them called
+vendetta instance add ana          # their folder, workers, tailnet port, Master, pairing code
+vendetta instance pair ana         # a new pairing code for their app or browser
+vendetta instance list             # each person's port, worker, and address
+vendetta instance update           # after you deploy: config written again, workers restarted
+vendetta instance update ana --services own # none of your services (--services proxy: yours)
+vendetta instance update ana --master off   # no Master for them (--master on: theirs again)
+vendetta instance remove ana       # confirm, then their workers, machines, and folder go
+vendetta instance rename ana "Ana" # what people see them called
 ```
 
 Run them as yourself; nothing needs `sudo`. `--dry-run` on `add`, `update`, and `remove`
@@ -28,7 +28,7 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
   for them (`people/image.json`) and `instance update` gets again after an install, as
   `machine image build` does, whatever runtime your own machines use. Without a Master
   (`[people] master = false`), the image is got by the first `update` after they have a machine.
-- `loginctl enable-linger`, so your user manager, and their Muxscope with it, keeps
+- `loginctl enable-linger`, so your user manager, and their Vendetta with it, keeps
   running when you log out.
 - For their addresses on your tailnet, the [Tailscale plugin](plugins.md#tailscale), with
   `sudo tailscale set --operator=$USER` once, so it runs `tailscale serve` as you. Without
@@ -36,20 +36,20 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
 
 ## What `add` makes
 
-- `~/.local/state/muxscope/people/ana/` (0700): their state, their config, their
+- `~/.local/state/vendetta/people/ana/` (0700): their state, their config, their
   projects (`home/projects`), and the Claude proxy folders of their machines.
-- Their workers: `muxscope-person-schedule@ana` and `muxscope-person-notify@ana`, your
-  user units, which run `muxscope person ana …` in their folder. A person runs your
-  installed Muxscope.
-- A config you own (`people/ana/config/muxscope/config.toml`): the next free app port
+- Their workers: `vendetta-person-schedule@ana` and `vendetta-person-notify@ana`, your
+  user units, which run `vendetta person ana …` in their folder. A person runs your
+  installed Vendetta.
+- A config you own (`people/ana/config/vendetta/config.toml`): the next free app port
   from 8744 and a `public_url` on your tailnet host (this machine's, as the Tailscale
   plugin reports it, else your own app address's, or `--tailnet-host`), their machines' names
-  (`muxscope.ana.PROJECT`), limits, image, and your `[machines] instructions`. `update` writes these tables again; any
+  (`vendetta.ana.PROJECT`), limits, image, and your `[machines] instructions`. `update` writes these tables again; any
   other table you add (their `[plugins.ntfy]`, say) stays.
 - Their Master: an agent in their `master` container project, alone there. Their apps
   show it as the Master's row only, never as a project, and it is not shared.
 - A pairing code, and with the Tailscale plugin their tailnet port and their own name
-  (`muxscope-HOST-ana.TAILNET`) beside it, which becomes their address once a tailnet
+  (`vendetta-HOST-ana.TAILNET`) beside it, which becomes their address once a tailnet
   admin defines its Service and approves this machine as its host; `list` shows what it
   waits for.
 
@@ -87,7 +87,7 @@ you turn it off for them, and your credentials never leave your account.
 | Master | `--master on\|off` | their own Master, an agent in their `master` container project |
 
 `proxy` is the default. With `--claude-login own`, they log in inside each machine
-(`muxscope machine login NAME`, or its terminal in the app). `update` writes a change to
+(`vendetta machine login NAME`, or its terminal in the app). `update` writes a change to
 their folder and restarts their workers. `list` shows each person's ("yours: claude, git,
 services; their own: nothing"). The apps' People screen has a switch per capability for each
 person, which runs the same update.
@@ -106,12 +106,12 @@ Nothing of your skills and MCP servers is shared until you pick it, one by one, 
 person, for everyone (people added later too), or for your own container projects:
 
 ```sh
-muxscope instance shared [ana]                    # your skills and servers; ana's picks
-muxscope instance pick ana --skill writing-plans  # --mcp NAME for a server; --off to stop
-muxscope instance pick --everyone --skill humanizer
-muxscope instance pick --machines --mcp gateway   # your own container projects
-muxscope instance pick ana --mcp gateway --reload # then reload her sessions, each once idle
-muxscope instance reload ana
+vendetta instance shared [ana]                    # your skills and servers; ana's picks
+vendetta instance pick ana --skill writing-plans  # --mcp NAME for a server; --off to stop
+vendetta instance pick --everyone --skill humanizer
+vendetta instance pick --machines --mcp gateway   # your own container projects
+vendetta instance pick ana --mcp gateway --reload # then reload her sessions, each once idle
+vendetta instance reload ana
 ```
 
 A shared MCP server runs on your side, as you: they can use it as you can. Their machines'
@@ -149,15 +149,15 @@ directory.
 ## From the apps
 
 Your app and web devices can do all of this too (People, in Settings): add a person with
-their display name, show a new pairing code (made by their own Muxscope), update one or
+their display name, show a new pairing code (made by their own Vendetta), update one or
 all, rename, and remove. Your worker runs the same commands and the app shows each step; a
 failed one shows its output and Retry runs it again from its checks. `remove` shows its
 plan first, and goes only while nothing in it changed.
 
 A paired device of yours can add and remove people and their containers. Revoke a lost
-device at once: `muxscope messaging app devices`, then `muxscope messaging app revoke ID`.
+device at once: `vendetta messaging app devices`, then `vendetta messaging app revoke ID`.
 
 People see each other's names only. You also see each person's project names and machine
 states, and can start, stop, fetch, recreate, and remove their container projects, and
-make new ones in their folder: their Muxscope does it. You never see their chats unless
+make new ones in their folder: their Vendetta does it. You never see their chats unless
 they share one.

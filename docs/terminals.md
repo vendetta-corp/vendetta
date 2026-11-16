@@ -1,16 +1,16 @@
 # Terminals
 
-Muxscope works in three setups, with any supported terminal and multiplexer. The
+Vendetta works in three setups, with any supported terminal and multiplexer. The
 chooser, its keys, the overview, and the apps are the same in all of them.
 
 | Setup | What shows the chooser | Where agents run | Over SSH |
 |---|---|---|---|
 | [tmux](#tmux) | tmux's popup, in any terminal | tmux panes, which outlive the terminal | Works, with the same keys |
-| [Kitty](#kitty) | A floating Kitty panel | Kitty windows, which close with Kitty | Run `muxscope tui` by hand; preview and type only |
+| [Kitty](#kitty) | A floating Kitty panel | Kitty windows, which close with Kitty | Run `vendetta tui` by hand; preview and type only |
 | [Both](#kitty-and-tmux) | Kitty on the desktop, tmux over SSH | Your choice | Works, with the same keys |
 
 Agents you start by hand stay where you started them, in any terminal. With no
-supported terminal at all, Muxscope still lists them and controls them through their
+supported terminal at all, Vendetta still lists them and controls them through their
 native channels; see [Without a host](chooser.md#without-a-host).
 
 ## Shortcuts
@@ -56,19 +56,19 @@ Kitty passes a key it does not handle to the tmux in front of it.
 ## tmux
 
 ```toml
-# ~/.config/muxscope/config.toml
+# ~/.config/vendetta/config.toml
 [plugins.host-tmux]
 # socket = "/tmp/tmux-1000/default"   # the tmux server; default: tmux's own
 # tab_labels = true                   # title windows after the agents in them
 # tab_label_width = 42                # longest title in a label, in columns
 ```
 
-The worker runs `muxscope-host-tmux`, so tmux works while the worker runs. Without the table, or with
-`enabled = false`, Muxscope sees no tmux. It uses one tmux server, the one in `socket`.
+The worker runs `vendetta-host-tmux`, so tmux works while the worker runs. Without the table, or with
+`enabled = false`, Vendetta sees no tmux. It uses one tmux server, the one in `socket`.
 
-The host writes the bindings to `~/.local/state/muxscope/tmux/muxscope.conf` and has the
+The host writes the bindings to `~/.local/state/vendetta/tmux/vendetta.conf` and has the
 server read it, again whenever the keys change or the server restarts; your `tmux.conf`
-needs nothing. Leave Muxscope's keys out of it, or a reload of it brings back old ones.
+needs nothing. Leave Vendetta's keys out of it, or a reload of it brings back old ones.
 While a key is bound, the host also sets the server's `extended-keys` to `on` with the
 `csi-u` format, so apps can tell Shift+Enter from Enter, and hooks that record recently
 focused panes for the previous-agent key. With no key bound it changes nothing in the
@@ -82,7 +82,7 @@ state icons. Show the label in your theme's window format, as
 ## Kitty
 
 ```toml
-# ~/.config/muxscope/config.toml
+# ~/.config/vendetta/config.toml
 [launch]
 host = "kitty"          # where agents go when nothing says otherwise
 
@@ -95,7 +95,7 @@ host = "kitty"          # where agents go when nothing says otherwise
 ```
 
 The host writes the bindings to
-`~/.local/state/muxscope/kitty/muxscope.conf`, adds a line including it at the end of
+`~/.local/state/vendetta/kitty/vendetta.conf`, adds a line including it at the end of
 `kitty.conf` if none does, and has every running Kitty reload its config whenever the keys
 change. The file sets `allow_remote_control socket-only`. The plugin also needs a socket:
 set `listen_on` in `kitty.conf` unless it does, and restart Kitty once.
@@ -114,7 +114,7 @@ What differs from tmux:
   Kitty window.
 - **Launches need a desktop.** If Kitty isn't running, a schedule or the Master starts
   it. With no display, the launch fails and says so.
-- **Over SSH**, run `muxscope tui` by hand. **Shift+Enter** types into a Kitty agent's preview;
+- **Over SSH**, run `vendetta tui` by hand. **Shift+Enter** types into a Kitty agent's preview;
   **Enter** can't bring a desktop window to you.
 - **Sessions keep their names.** `R` renames tabs and windows, not sessions.
 - **The chooser floats** on Hyprland and other compositors with layer-shell panels. On
@@ -150,30 +150,30 @@ The tree groups by project, so one project can show tmux panes and Kitty windows
 ## Anywhere on the desktop
 
 On Hyprland and macOS, the shortcuts plugin gives keys across the desktop to actions.
-Muxscope and its plugins offer actions by name, and the table names the ones you want,
+Vendetta and its plugins offer actions by name, and the table names the ones you want,
 with their keys:
 
 ```toml
 [plugins.shortcuts]
 [plugins.shortcuts.keys]
-"muxscope:chooser" = "alt+s"
-"muxscope:history" = "alt+d"
-"muxscope:overview" = "alt+w"
-"muxscope:master" = "alt+shift+a"
-"muxscope:previous" = "alt+shift+d"
-"muxscope:agents" = "alt+a"
-"muxscope:layout" = "alt+z"
+"vendetta:chooser" = "alt+s"
+"vendetta:history" = "alt+d"
+"vendetta:overview" = "alt+w"
+"vendetta:master" = "alt+shift+a"
+"vendetta:previous" = "alt+shift+d"
+"vendetta:agents" = "alt+a"
+"vendetta:layout" = "alt+z"
 "dictation:toggle" = "super+d"
 ```
 
 | Actions | Offered by | What they do |
 |---|---|---|
-| `muxscope:chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout` | Muxscope | Act where you are |
+| `vendetta:chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout` | Vendetta | Act where you are |
 | `kitty:` and the same seven | The Kitty host | Always in Kitty |
 | `dictation:toggle`, `master`, `cancel`, `retry` | [Dictation](voice.md#dictation) | `cancel` only while recording, `retry` while a failed dictation is kept |
 | `hud-kitty:toggle`, `start`, `stop` | [Kitty HUD](hud.md#kitty-hud-hyprland) | Show or close the panel |
 
-A `muxscope:` key does what the focused window would do with it. In a Kitty with its host
+A `vendetta:` key does what the focused window would do with it. In a Kitty with its host
 plugin, it is Kitty's own key: the chooser opens over the terminal, and a connection to
 another machine or an open chooser gets the key. In another terminal running tmux, it
 opens tmux's popup on that client. Anywhere else, the chooser floats over the focused
@@ -186,15 +186,15 @@ actions is refused, keeping the keys as they were. The desktop takes these keys 
 window, so terminals no longer see them. A change applies within a second, and the keys end
 with the plugin: Hyprland drops them if it dies.
 
-The plugin also brings windows forward for the rest of Muxscope: a HUD click, a
-`muxscope://` link, or the chooser opening an agent outside tmux and Kitty. Without it,
+The plugin also brings windows forward for the rest of Vendetta: a HUD click, a
+`vendetta://` link, or the chooser opening an agent outside tmux and Kitty. Without it,
 those still switch the terminal to the agent, but leave its window where it is.
 
 On Linux the keys need Hyprland with its Lua config (`hl.bind`), as in 0.57. On any other
-desktop, or while no Hyprland runs, `muxscope notify status` shows the plugin as
+desktop, or while no Hyprland runs, `vendetta notify status` shows the plugin as
 `unavailable` and the worker's log says why; the keys are bound once Hyprland starts.
 
-On macOS the [Muxscope app](../plugins/dictation-macos/README.md) holds the keys as global
+On macOS the [Vendetta app](../plugins/dictation-macos/README.md) holds the keys as global
 hotkeys while it runs, and tells the plugin which app was in front as one was pressed. The
 chooser floats through Kitty's panel, so a key outside a terminal needs Kitty running.
 `platform = "macos"` or `"hyprland"` names the desktop; it is found on its own.
@@ -207,5 +207,5 @@ chooser floats through Kitty's panel, so a key outside a terminal needs Kitty ru
 | Zellij, WezTerm | Not yet; their command lines offer what a host needs |
 | Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] terminal`](chooser.md#without-a-host) |
 
-A new terminal or multiplexer is a program named `muxscope-host-NAME`. See
+A new terminal or multiplexer is a program named `vendetta-host-NAME`. See
 [Writing a host](plugins.md#writing-a-host).

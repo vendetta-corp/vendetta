@@ -1,27 +1,27 @@
-//! `muxscope diff …` (`muxscope-diff cli …`): asks the running plugin through
+//! `vendetta diff …` (`vendetta-diff cli …`): asks the running plugin through
 //! the worker's `plugin_call`, which tells it which agent asks, and prints
 //! the answer for a person or, with `--json`, as it came.
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use muxscope_protocol::Client;
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
+use vendetta_protocol::Client;
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope diff",
-    bin_name = "muxscope diff",
+    name = "vendetta diff",
+    bin_name = "vendetta diff",
     about = "Changes: your committed work on a branch, for the owner to read and mark in the apps"
 )]
 struct Diff {
-    /// Muxscope's config file, as `muxscope` was given it.
+    /// Vendetta's config file, as `vendetta` was given it.
     #[arg(long, global = true, hide = true)]
     config: Option<PathBuf>,
-    /// The tmux socket `muxscope` was given; unused.
+    /// The tmux socket `vendetta` was given; unused.
     #[arg(long, global = true, hide = true)]
     socket: Option<String>,
-    /// The tmux client `muxscope` was given; unused.
+    /// The tmux client `vendetta` was given; unused.
     #[arg(long, global = true, hide = true)]
     client: Option<String>,
     /// Print the plugin's answer as JSON.
@@ -78,9 +78,9 @@ enum Command {
     Forget { id: String },
 }
 
-/// Runs `muxscope diff` with `args` (what followed `cli`).
+/// Runs `vendetta diff` with `args` (what followed `cli`).
 pub fn run(args: Vec<String>) -> Result<()> {
-    let diff = Diff::parse_from(std::iter::once("muxscope diff".to_owned()).chain(args));
+    let diff = Diff::parse_from(std::iter::once("vendetta diff".to_owned()).chain(args));
     let (action, args) = match &diff.command {
         Command::Open {
             title,
@@ -104,9 +104,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Command::Forget { id } => ("forget", json!({"id": id})),
     };
     let args = without_nulls(args);
-    let socket = muxscope_protocol::socket_path()?;
-    let client = Client::connect(&socket, "muxscope-diff-cli")
-        .context("The Muxscope worker is not running")?;
+    let socket = vendetta_protocol::socket_path()?;
+    let client = Client::connect(&socket, "vendetta-diff-cli")
+        .context("The Vendetta worker is not running")?;
     let answer = client.call_timeout(
         "plugin_call",
         json!({"plugin": "diff", "action": action, "args": args}),
@@ -224,10 +224,10 @@ mod tests {
     fn answers_read_as_lines() {
         let change = json!({"id": "ab12cd34", "state": "open", "title": "Retry", "branch": "retry",
             "base": "main", "revision": 2, "commits": 3, "add": 10, "del": 2, "open_comments": 1,
-            "link": "muxscope://page/diff/change-ab12cd34"});
+            "link": "vendetta://page/diff/change-ab12cd34"});
         let out = words("open", &change);
         assert!(out.starts_with("Opened ab12cd34  open  Retry\n  retry → main, r2, 3 commits, +10 −2, 1 open comments"), "{out}");
-        assert!(out.ends_with("muxscope://page/diff/change-ab12cd34\n"));
+        assert!(out.ends_with("vendetta://page/diff/change-ab12cd34\n"));
         let mut shown = change.clone();
         shown["comments"] = json!([{"number": 1, "state": "open", "revision": 2, "path": "a.rs",
             "side": "new", "line": 4, "note": "Use the config"}]);

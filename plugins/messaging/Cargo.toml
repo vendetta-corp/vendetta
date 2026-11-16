@@ -1,16 +1,16 @@
 [package]
-name = "muxscope-messaging"
+name = "vendetta-messaging"
 version = "0.1.0"
 edition = "2024"
-description = "Telegram and Discord messaging plugin for Muxscope"
+description = "Telegram and Discord messaging plugin for Vendetta"
 license = "AGPL-3.0-only"
 
 [lib]
-name = "muxscope_messaging"
+name = "vendetta_messaging"
 path = "src/lib.rs"
 
 [[bin]]
-name = "muxscope-messaging"
+name = "vendetta-messaging"
 path = "src/main.rs"
 
 [dependencies]
@@ -30,13 +30,13 @@ sha2.workspace = true
 toml.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true
-muxscope-app-wire = { path = "../../crates/app-wire" }
-muxscope-credentials = { path = "../../crates/credentials" }
-muxscope-http = { path = "../../crates/http" }
-muxscope-kit = { path = "../../crates/kit" }
-muxscope-media = { path = "../../crates/media" }
-muxscope-protocol = { path = "../../crates/protocol" }
-muxscope-transcription = { path = "../../crates/transcription" }
+vendetta-app-wire = { path = "../../crates/app-wire" }
+vendetta-credentials = { path = "../../crates/credentials" }
+vendetta-http = { path = "../../crates/http" }
+vendetta-kit = { path = "../../crates/kit" }
+vendetta-media = { path = "../../crates/media" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
 image-webp.workspace = true

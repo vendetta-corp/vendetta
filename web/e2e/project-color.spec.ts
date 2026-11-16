@@ -56,12 +56,12 @@ test("a project takes another colour from its menu, and its page's accent follow
 
 test("a team's manager colour moves off its project's new colour", async ({ page }) => {
   await open(page, "#/");
-  // t2 manages Fix the HUD resize in muxscope: its rail and tag colour differs from muxscope's whichever it takes.
+  // t2 manages Fix the HUD resize in vendetta: its rail and tag colour differs from vendetta's whichever it takes.
   for (const name of ["Teal", "Sky", "Blue", "Indigo", "Violet", "Magenta"]) {
-    await page.getByRole("button", { name: "Actions for muxscope", exact: true }).click();
+    await page.getByRole("button", { name: "Actions for vendetta", exact: true }).click();
     await page.getByRole("menuitem", { name: "Color" }).click();
     await page.getByRole("menuitemradio", { name }).click();
-    await page.evaluate(() => (location.hash = "#/project/muxscope"));
+    await page.evaluate(() => (location.hash = "#/project/vendetta"));
     await expect.poll(() => context(page)).not.toBeNull();
     const project = await context(page);
     // The chat takes its team's colour once it shows, never its project's.
@@ -84,7 +84,7 @@ test.describe("shared", () => {
     await fetch(`${MOCK}/sharing?on`);
     const picks = agentsSent(page, "canvas_color");
     await page.goto("/");
-    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.reload();
     await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
     const title = "recipes · Ana";

@@ -1,5 +1,5 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import VisionKit
 
@@ -29,16 +29,16 @@ struct PairingView: View {
                             .font(.system(size: 48, weight: .light))
                             .foregroundStyle(Quiet.ink2)
                             .symbolEffect(.pulse, isActive: connecting)
-                        Text("Pair with Muxscope")
+                        Text("Pair with Vendetta")
                             .font(Quiet.Fonts.title)
                             .foregroundStyle(Quiet.ink)
-                        // Most who pair were given a code; the command is for whoever set Muxscope up.
-                        Text("Ask whoever set up Muxscope for you for a pairing link or code.")
+                        // Most who pair were given a code; the command is for whoever set Vendetta up.
+                        Text("Ask whoever set up Vendetta for you for a pairing link or code.")
                             .font(Quiet.Fonts.rowSecondary)
                             .foregroundStyle(Quiet.muted)
                             .multilineTextAlignment(.center)
                         DisclosureGroup("Set it up yourself") {
-                            Text("On the computer running Muxscope, run `muxscope messaging app pair`, then scan the code.")
+                            Text("On the computer running Vendetta, run `vendetta messaging app pair`, then scan the code.")
                                 .font(Quiet.Fonts.meta)
                                 .foregroundStyle(Quiet.muted)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,7 +66,7 @@ struct PairingView: View {
                         .font(.body.monospaced())
                         .accessibilityIdentifier("code")
                     DisclosureGroup(isExpanded: Binding(get: { showServer }, set: { otherServer = $0 })) {
-                        TextField("Server, e.g. muxscope.tailnet.ts.net", text: $server)
+                        TextField("Server, e.g. vendetta.tailnet.ts.net", text: $server)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
@@ -88,7 +88,7 @@ struct PairingView: View {
                     }
                 }
             }
-            .navigationTitle("Muxscope")
+            .navigationTitle("Vendetta")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $scanning) {
                 ScannerSheet { text in
@@ -108,7 +108,7 @@ struct PairingView: View {
 
     private func pair(_ link: PairingLink?) {
         guard let link else {
-            model.pairingError = "That isn't a Muxscope pairing code."
+            model.pairingError = "That isn't a Vendetta pairing code."
             return
         }
         connecting = true

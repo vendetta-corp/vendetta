@@ -1,17 +1,17 @@
 #!/bin/bash
 # Build an unsigned IPA for on-device signing (Feather, AltStore).
-# Usage: scripts/build-ipa.sh /absolute/path/Muxscope.ipa [build-number]
+# Usage: scripts/build-ipa.sh /absolute/path/Vendetta.ipa [build-number]
 set -euo pipefail
-OUTPUT=${1:?usage: build-ipa.sh /absolute/path/Muxscope.ipa [build-number]}
+OUTPUT=${1:?usage: build-ipa.sh /absolute/path/Vendetta.ipa [build-number]}
 case "$OUTPUT" in /*) ;; *) echo "IPA output must be an absolute path" >&2; exit 2 ;; esac
 BUILD=${2:-}
 cd "$(dirname "$0")/.."
-# The shared Rust kit, which MuxscopeKit links as an XCFramework.
+# The shared Rust kit, which VendettaKit links as an XCFramework.
 PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" scripts/kit.sh apple
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-if ! xcodebuild archive -project Muxscope.xcodeproj -scheme Muxscope -configuration Release \
-  -destination generic/platform=iOS -archivePath "$WORK/Muxscope.xcarchive" \
+if ! xcodebuild archive -project Vendetta.xcodeproj -scheme Vendetta -configuration Release \
+  -destination generic/platform=iOS -archivePath "$WORK/Vendetta.xcarchive" \
   -derivedDataPath "$WORK/DerivedData" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   ${BUILD:+CURRENT_PROJECT_VERSION=$BUILD MARKETING_VERSION=$(cat VERSION).$BUILD} > "$WORK/archive.log" 2>&1; then
@@ -20,7 +20,7 @@ if ! xcodebuild archive -project Muxscope.xcodeproj -scheme Muxscope -configurat
   exit 1
 fi
 mkdir "$WORK/Payload"
-cp -R "$WORK/Muxscope.xcarchive/Products/Applications/Muxscope.app" "$WORK/Payload/"
+cp -R "$WORK/Vendetta.xcarchive/Products/Applications/Vendetta.app" "$WORK/Payload/"
 mkdir -p "$(dirname "$OUTPUT")"
 rm -f "$OUTPUT"
 (cd "$WORK" && /usr/bin/zip -qry "$OUTPUT" Payload)

@@ -206,7 +206,7 @@ def delete_history(client, env, root, binary):
 
     project = root / 'delete-project'
     (project / '.git').mkdir(parents=True)
-    hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
+    hooks = Path(env['XDG_STATE_HOME']) / 'vendetta'
     hooks.mkdir(mode=0o700, exist_ok=True)
     ready = root / 'fixture-ready'
     launcher = root / 'launcher.py'
@@ -267,7 +267,7 @@ def delete_history(client, env, root, binary):
     sent = [f for f in seen[start:] if f['type'] in ('message', 'messages')]
     assert not sent, f'the deletion added chat messages: {sent}'
     assert entry(conversation) is None, 'deleted conversation still in history'
-    lifecycle = Path(env['XDG_STATE_HOME']) / 'muxscope/notifications/lifecycle'
+    lifecycle = Path(env['XDG_STATE_HOME']) / 'vendetta/notifications/lifecycle'
     receipts = wait_for(lambda: [receipt for path in lifecycle.glob('*.json')
                                  if (receipt := json.loads(path.read_text()))['conversation_key'] == conversation
                                  and receipt['state'] == 'deleted'],
@@ -276,7 +276,7 @@ def delete_history(client, env, root, binary):
     wait_for(lambda: not picture.exists(), "the deleted chat's picture file was kept")
     replayed = agents('delete', {'conversation_key': conversation})
     assert not replayed['ok'], replayed
-    saved = json.loads((Path(env['XDG_STATE_HOME']) / 'muxscope/teams.json').read_text())
+    saved = json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/teams.json').read_text())
     assert all(conversation not in team['members'] for team in saved['managers'].values()), saved
     # A live idle agent is stopped first, then deleted with its chat.
     led = next(item for item in agents('history')['value']['entries']
@@ -367,7 +367,7 @@ def chat_commands(agents, chat):
     assert names == sorted(names), names
     assert {'help', 'status', 'stop', 'delete', 'todo'} <= set(names), names
     assert 'queue' not in names and 'session' not in names, names
-    assert all(command['source'] == 'muxscope' for command in value['commands']), value
+    assert all(command['source'] == 'vendetta' for command in value['commands']), value
     photo = next(command for command in value['commands'] if command['name'] == 'photo')
     assert photo['hint'] == '<path>' and photo['description'], photo
     refused = agents('commands', {'topic': 'no-such-chat'})
@@ -410,7 +410,7 @@ PAGE_SENTINEL = 'page smoke private sentinel'
 def page_api(client, seen, env, chat, binary):
     """A page pins to a chat by its blob, keeps its JSON state beside it, follows
     a rewrite, and sends text the chat shows with the page's title."""
-    pages = Path(env['XDG_STATE_HOME']) / 'muxscope/pages'
+    pages = Path(env['XDG_STATE_HOME']) / 'vendetta/pages'
     pages.mkdir(parents=True, exist_ok=True)
     counter = iter(range(1000))
 
@@ -437,7 +437,7 @@ def page_api(client, seen, env, chat, binary):
     # Its web link, from the endpoint's public URL, opens it with its chat.
     link = subprocess.run([str(binary), 'page', 'link', str(pages / 'smoke-tracker.html')], env=env,
                           capture_output=True, text=True, timeout=20, check=True).stdout
-    port = re.search(r':(\d+)/v1', (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').read_text()).group(1)
+    port = re.search(r':(\d+)/v1', (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').read_text()).group(1)
     assert link == f'https://example.invalid:{port}/?page=smoke-tracker\n', link
     opened = page('open', {'page': 'smoke-tracker'})
     assert opened['ok'] and opened['data'] == {'blob': first, 'title': 'Smoke & Tracker', 'topic': chat}, opened
@@ -490,7 +490,7 @@ def page_api(client, seen, env, chat, binary):
 
 
 def alerts(client, seen, env, root, binary, chat):
-    """`muxscope alert` sounds in the chat of the agent that runs it, or the root
+    """`vendetta alert` sounds in the chat of the agent that runs it, or the root
     chat outside every agent, now or after a delay."""
     def arrived(text):
         matches = lambda f: f['type'] == 'message' and f['message'].get('alert') and f['message']['text'] == text
@@ -503,7 +503,7 @@ def alerts(client, seen, env, root, binary, chat):
     outcome = json.loads(wait_for(lambda: result.exists() and result.read_text(), 'the agent ran no alert'))
     result.unlink()
     assert outcome['code'] == 0, outcome
-    assert re.fullmatch(r"Alert (\d+) fires at .+ in this agent's chat; cancel it with muxscope alert --cancel \1\.\n",
+    assert re.fullmatch(r"Alert (\d+) fires at .+ in this agent's chat; cancel it with vendetta alert --cancel \1\.\n",
                         outcome['out']), outcome
     message = arrived('Start set 3')
     assert (message['topic'], message['alert'], message['from']) == (chat, 'bell', 'agent'), message
@@ -736,11 +736,11 @@ def owner_upload(port, token, epoch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    plugin = binary.parent / 'muxscope-messaging'
-    assert plugin.is_file(), 'Build muxscope-messaging beside muxscope'
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-transport-', dir='/tmp') as temporary:
+    plugin = binary.parent / 'vendetta-messaging'
+    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-transport-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -748,11 +748,11 @@ def main():
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
-        env.pop('MUXSCOPE_CONFIG', None)
+        env.pop('VENDETTA_CONFIG', None)
         port = free_port()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "smoke-master"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')

@@ -52,7 +52,7 @@ function connected() {
 }
 
 describe("stopping an agent", () => {
-  it("asks Muxscope to stop it instead of sending /stop, reading as stopping until the reply", async () => {
+  it("asks Vendetta to stop it instead of sending /stop, reading as stopping until the reply", async () => {
     const { store, sent, receive } = connected();
     const done = store.stopAgent("t1");
     expect(store.stopping.has("t1")).toBe(true);
@@ -90,7 +90,7 @@ describe("stopping an agent", () => {
 });
 
 describe("interrupting an agent's turn", () => {
-  it("asks Muxscope to interrupt it, reading as interrupting until the reply", async () => {
+  it("asks Vendetta to interrupt it, reading as interrupting until the reply", async () => {
     const { store, sent, receive } = connected();
     const done = store.interruptAgent("t1");
     expect(store.interrupting.has("t1")).toBe(true);
@@ -216,7 +216,7 @@ describe("slash commands", () => {
 });
 
 describe("pages", () => {
-  it("sends from a page with its blob, shows its title at once, and settles when Muxscope takes it", async () => {
+  it("sends from a page with its blob, shows its title at once, and settles when Vendetta takes it", async () => {
     const { store, sent, receive } = connected();
     const { clientId, accepted } = store.sendFromPage("t1", " 3 sets of squats ", { blob: "b7", title: "Training log" });
     expect(sent).toEqual([{ type: "send", client_id: clientId, topic: "t1", text: "3 sets of squats", page: "b7" }]);
@@ -225,7 +225,7 @@ describe("pages", () => {
     expect(await accepted).toEqual({ kind: "done", value: "77" });
   });
 
-  it("fails a page's send that Muxscope refuses, or that cannot leave, and never resends it", async () => {
+  it("fails a page's send that Vendetta refuses, or that cannot leave, and never resends it", async () => {
     const { store, sent, receive } = connected();
     const refused = store.sendFromPage("t1", "hi", { blob: "b7", title: "Log" });
     receive({ type: "send_failed", client_id: refused.clientId, message: "Unknown page" });
@@ -364,7 +364,7 @@ describe("managers and their teams", () => {
       seq: 1,
       device: "d",
       features,
-      groups: [{ id: "g1", name: "muxscope" }],
+      groups: [{ id: "g1", name: "vendetta" }],
       topics: [topic("lead", "Lead", { manager: true }), topic("a", "Alpha", { managers: ["lead"] }), topic("c", "Charlie"), { ...topic("tm", "Master"), master: true }],
       messages: [],
       root_read: "0",
@@ -377,15 +377,15 @@ describe("managers and their teams", () => {
     vi.useFakeTimers();
     try {
       const { store, sent, receive } = synced();
-      const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "  Ship 2.4  " });
-      expect(sent[0]).toMatchObject({ type: "agents", action: "create", args: { project: "muxscope", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "Ship 2.4" } });
-      expect(store.launches).toMatchObject([{ project: "muxscope", manager: true }]);
+      const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "  Ship 2.4  " });
+      expect(sent[0]).toMatchObject({ type: "agents", action: "create", args: { project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "Ship 2.4" } });
+      expect(store.launches).toMatchObject([{ project: "vendetta", manager: true }]);
       // Longer than any other call waits.
       vi.advanceTimersByTime(199_000);
       expect(store.launches).toHaveLength(1);
       receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { conversation_key: "k-new", briefed: true } });
       expect(await started).toMatchObject({ kind: "done" });
-      expect(store.toast).toMatchObject({ text: "Started a manager in muxscope", error: false });
+      expect(store.toast).toMatchObject({ text: "Started a manager in vendetta", error: false });
       // Its chat ends the placeholder.
       receive({ type: "topic", seq: 2, topic: topic("new", "New manager", { manager: true }) });
       expect(store.launches).toEqual([]);
@@ -396,8 +396,8 @@ describe("managers and their teams", () => {
 
   it("leaves out an empty team and request, and warns when the manager did not take its brief", async () => {
     const { store, sent, receive } = synced();
-    const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", manager: true, members: [], task: "  " });
-    expect(sent[0].args).toEqual({ project: "muxscope", cwd: "/p/mux", manager: true });
+    const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: [], task: "  " });
+    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", manager: true });
     receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { briefed: false, brief_error: "It did not take input within 30 seconds" } });
     expect(await started).toMatchObject({ kind: "done" });
     expect(store.toast).toMatchObject({ warning: true, error: false });
@@ -406,7 +406,7 @@ describe("managers and their teams", () => {
 
   it("drops a refused manager's row at once", async () => {
     const { store, sent, receive } = synced();
-    const started = store.createAgent({ project: "muxscope", cwd: "/p/mux", manager: true, members: ["lead"] });
+    const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: ["lead"] });
     receive({ type: "agents_result", request: sent[0].request, action: "create", ok: false, uncertain: false, message: "A manager cannot join another team" });
     expect(await started).toMatchObject({ kind: "failed" });
     expect(store.launches).toEqual([]);
@@ -415,8 +415,8 @@ describe("managers and their teams", () => {
 
   it("starts a plain agent as before, without team arguments", async () => {
     const { store, sent } = synced();
-    void store.createAgent({ project: "muxscope", cwd: "/p/mux" });
-    expect(sent[0].args).toEqual({ project: "muxscope", cwd: "/p/mux" });
+    void store.createAgent({ project: "vendetta", cwd: "/p/mux" });
+    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux" });
     expect(store.launches).toEqual([]);
   });
 
@@ -528,7 +528,7 @@ describe("kept voice notes", () => {
   }
   const owner = (clientId: string, fields: Record<string, unknown> = {}) => ({ id: "500", topic: "t1", from: "owner", ts: Date.now(), kind: "voice", text: "", format: "plain", client_id: clientId, blobs: [{ id: "b500", mime: "audio/wav", size: 4, duration: 2 }], ...fields });
 
-  it("keeps an owner's voice note under its message until Muxscope accepts it", async () => {
+  it("keeps an owner's voice note under its message until Vendetta accepts it", async () => {
     const { store, receive } = await synced();
     store.sendVoice("t1", note);
     const [kept] = keptSaves.at(-1)!;
@@ -557,7 +557,7 @@ describe("kept voice notes", () => {
     expect(removedBlobs).toContain(`local-${unsent.clientId}-0`);
   });
 
-  it("remembers the voice limit Muxscope last said, for every recording to read", async () => {
+  it("remembers the voice limit Vendetta last said, for every recording to read", async () => {
     const { receive } = await synced();
     expect(writeLocal).toHaveBeenCalledWith("voiceMaxSeconds", 900);
     vi.mocked(writeLocal).mockClear();
@@ -572,7 +572,7 @@ describe("kept voice notes", () => {
     receive({ type: "welcome", epoch: "e", seq: 1, device: "d", features: { ...features, transcription: false } });
     store.startVoiceMode("t1");
     expect(store.voiceMode).toBeUndefined();
-    expect(store.toast?.text).toBe("Voice is off: Muxscope has no transcription set up.");
+    expect(store.toast?.text).toBe("Voice is off: Vendetta has no transcription set up.");
   });
 
   it("keeps the newest 20, forgetting the oldest one's audio", async () => {
@@ -602,7 +602,7 @@ describe("the owner's sends", () => {
   const settled = () => new Promise((resolve) => setTimeout(resolve));
   const mine = (store: AppStore, clientId: string) => store.state.messages.t1.find((m) => m.clientId === clientId)!;
 
-  it("go through the checked path and wait for Muxscope once written", async () => {
+  it("go through the checked path and wait for Vendetta once written", async () => {
     const { store, checked } = sending("written");
     const clientId = store.send("Hi", "t1")!;
     await settled();
@@ -674,7 +674,7 @@ describe("a received share that ends", () => {
     return { store, sent, receive, toasts };
   };
 
-  it("says so itself, once, whether Muxscope's toast comes before the list or after", () => {
+  it("says so itself, once, whether Vendetta's toast comes before the list or after", () => {
     for (const order of [["shares", "toast"], ["toast", "shares"]]) {
       const { receive, toasts } = setup();
       let seq = 2;
@@ -688,7 +688,7 @@ describe("a received share that ends", () => {
     }
   });
 
-  it("says so with no toast from Muxscope", () => {
+  it("says so with no toast from Vendetta", () => {
     const { receive, toasts } = setup();
     receive({ type: "shares", seq: 2, given: [], received: [recipes] });
     vi.advanceTimersByTime(5000);
@@ -802,23 +802,23 @@ describe("routes", () => {
     expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
     expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
     expect(parseRoute("#/claude-login")).toEqual({ kind: "settings", section: "claude-login" });
-    expect(parseRoute("#/items/muxscope/shared-tools")).toEqual({ kind: "items", plugin: "muxscope", page: "shared-tools" });
+    expect(parseRoute("#/items/vendetta/shared-tools")).toEqual({ kind: "items", plugin: "vendetta", page: "shared-tools" });
     expect(parseRoute("#/items/github")).toEqual({ kind: "settings", section: "connections" });
-    expect(routePath({ kind: "items", plugin: "muxscope", page: "shared-tools" })).toBe("items/muxscope/shared-tools");
+    expect(routePath({ kind: "items", plugin: "vendetta", page: "shared-tools" })).toBe("items/vendetta/shared-tools");
     expect(routePath({ kind: "settings", section: "connections" })).toBe("connections");
     expect(routePath({ kind: "settings" })).toBe("settings");
   });
 
-  it("takes muxscope:// links to this app's screens, and nothing else", () => {
-    expect(appLink("muxscope://voice")).toBe("#/voice");
-    expect(appLink("muxscope://voice/t4")).toBe("#/voice/t4");
-    expect(appLink("muxscope://topic/abc")).toBe("#/topic/abc");
-    expect(appLink("muxscope://sharing")).toBe("#/sharing");
-    expect(appLink("muxscope://claude-login")).toBe("#/claude-login");
-    expect(appLink("muxscope://pair?url=x&code=y")).toBeUndefined();
-    expect(appLink("muxscope://nowhere")).toBeUndefined();
-    expect(appLink("muxscope://page/diff/change-c7f3a")).toBe("#/p/diff/change-c7f3a");
-    expect(appLink("muxscope://page/diff")).toBeUndefined();
+  it("takes vendetta:// links to this app's screens, and nothing else", () => {
+    expect(appLink("vendetta://voice")).toBe("#/voice");
+    expect(appLink("vendetta://voice/t4")).toBe("#/voice/t4");
+    expect(appLink("vendetta://topic/abc")).toBe("#/topic/abc");
+    expect(appLink("vendetta://sharing")).toBe("#/sharing");
+    expect(appLink("vendetta://claude-login")).toBe("#/claude-login");
+    expect(appLink("vendetta://pair?url=x&code=y")).toBeUndefined();
+    expect(appLink("vendetta://nowhere")).toBeUndefined();
+    expect(appLink("vendetta://page/diff/change-c7f3a")).toBe("#/p/diff/change-c7f3a");
+    expect(appLink("vendetta://page/diff")).toBeUndefined();
     expect(appLink("https://example.com")).toBeUndefined();
   });
 });
@@ -841,7 +841,7 @@ describe("a frame the client cannot apply", () => {
     // Again soon after: said, and no loop.
     store.frameFailed(new Error("still unreadable"), { type: "snapshot" });
     expect(resyncs).toBe(1);
-    expect(store.toast).toMatchObject({ error: true, text: "Couldn’t read a snapshot update from Muxscope: still unreadable" });
+    expect(store.toast).toMatchObject({ error: true, text: "Couldn’t read a snapshot update from Vendetta: still unreadable" });
     vi.unstubAllGlobals();
   });
 });

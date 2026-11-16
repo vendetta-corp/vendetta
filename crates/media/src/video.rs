@@ -56,7 +56,7 @@ pub enum Refusal {
     /// Not AAC M4A, MP3, PCM WAV, or FLAC.
     UnsupportedAudio,
     Unreadable,
-    /// Muxscope could not keep its copy (a full or failing disk).
+    /// Vendetta could not keep its copy (a full or failing disk).
     Unkept,
     /// The reply's videos together would pass what one reply may keep.
     ReplyTooLarge,
@@ -96,7 +96,7 @@ impl std::fmt::Display for Refusal {
             Self::Unsupported => "not an H.264 or HEVC MP4/MOV",
             Self::UnsupportedAudio => "not AAC M4A, MP3, PCM WAV, or FLAC",
             Self::Unreadable => "the file could not be read",
-            Self::Unkept => "Muxscope could not keep a copy",
+            Self::Unkept => "Vendetta could not keep a copy",
             Self::ReplyTooLarge => "the reply's videos and audio pass 1 GiB together",
         })
     }
@@ -234,7 +234,7 @@ pub fn open(path: &Path) -> Result<(File, Metadata), Refusal> {
         .map_err(|_| Refusal::Unreadable)?;
     let metadata = file.metadata().map_err(|_| Refusal::Unreadable)?;
     if !(metadata.is_file()
-        && metadata.uid() == muxscope_protocol::process::uid()
+        && metadata.uid() == vendetta_protocol::process::uid()
         && metadata.nlink() == 1
         && metadata.len() > 0)
     {

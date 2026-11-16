@@ -317,7 +317,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust",
    "tag": "trust?",
@@ -493,7 +493,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",
@@ -666,7 +666,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",
@@ -834,7 +834,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml waits for you to trust the folder; nothing in it runs until then",
+   "spoken": "Its vendetta.toml waits for you to trust the folder; nothing in it runs until then",
    "stateLabel": "Not trusted",
    "stateLine": "Waiting for trust · 1 awaiting approval",
    "tag": "trust?",
@@ -990,7 +990,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Not trusted",
    "stateLine": "Untrusted, invalid",
    "tag": "toml invalid",
@@ -1167,7 +1167,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Not trusted",
    "stateLine": "Untrusted, invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -1341,7 +1341,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Not trusted",
    "stateLine": "Untrusted, invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -1510,7 +1510,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Not trusted",
    "stateLine": "Untrusted, invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -2338,7 +2338,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid",
    "tag": "toml invalid",
@@ -2515,7 +2515,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -2689,7 +2689,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -2858,7 +2858,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -3686,7 +3686,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid",
    "tag": "toml invalid",
@@ -3863,7 +3863,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -4037,7 +4037,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -4206,7 +4206,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Invalid",
    "stateLine": "Invalid · 1 awaiting approval",
    "tag": "toml invalid",
@@ -5034,7 +5034,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Missing",
    "stateLine": "Missing",
    "tag": "toml invalid",
@@ -5211,7 +5211,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Missing",
    "stateLine": "Missing · 1 awaiting approval",
    "tag": "toml invalid",
@@ -5385,7 +5385,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Missing",
    "stateLine": "Missing · 1 awaiting approval",
    "tag": "toml invalid",
@@ -5554,7 +5554,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Missing",
    "stateLine": "Missing · 1 awaiting approval",
    "tag": "toml invalid",
@@ -5885,7 +5885,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "spoken": "Its vendetta.toml added agents or schedules that wait for your approval",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "approve?",
@@ -6058,7 +6058,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "spoken": "Its vendetta.toml added agents or schedules that wait for your approval",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "approve?",
@@ -6226,7 +6226,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml added agents or schedules that wait for your approval",
+   "spoken": "Its vendetta.toml added agents or schedules that wait for your approval",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "approve?",
@@ -6382,7 +6382,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Trusted",
    "stateLine": "Trusted",
    "tag": "toml invalid",
@@ -6559,7 +6559,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "toml invalid",
@@ -6733,7 +6733,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "toml invalid",
@@ -6902,7 +6902,7 @@
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
-   "spoken": "Its muxscope.toml does not check; nothing changed from it",
+   "spoken": "Its vendetta.toml does not check; nothing changed from it",
    "stateLabel": "Trusted",
    "stateLine": "Trusted · 1 awaiting approval",
    "tag": "toml invalid",

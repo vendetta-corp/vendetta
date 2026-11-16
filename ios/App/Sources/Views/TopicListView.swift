@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -624,8 +624,8 @@ struct TopicListView: View {
         let managers = dismissing(topics)
         let members = topics.count - managers.count
         var text = managers.count == 1
-            ? "Its members keep running, each on its own. Muxscope tells \(managers[0].title)."
-            : "Their members keep running, each on its own. Muxscope tells the managers."
+            ? "Its members keep running, each on its own. Vendetta tells \(managers[0].title)."
+            : "Their members keep running, each on its own. Vendetta tells the managers."
         if members > 0 {
             text += members == 1
                 ? " The chosen member leaves every team it is in, keeping any of its own."
@@ -708,8 +708,8 @@ struct TopicListChrome: ViewModifier {
             }
         }
         // No title shows: the bar holds the counts, so nothing above the search
-        // field takes a row of its own; pushed screens still go back to "Muxscope".
-        .navigationTitle("Muxscope")
+        // field takes a row of its own; pushed screens still go back to "Vendetta".
+        .navigationTitle("Vendetta")
         .navigationBarTitleDisplayMode(.inline)
         .background {
             GeometryReader { geometry in
@@ -722,7 +722,7 @@ struct TopicListChrome: ViewModifier {
             // The title stays for VoiceOver and the back button; an empty view takes its place in the bar.
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1)
-                    .accessibilityLabel("Muxscope")
+                    .accessibilityLabel("Vendetta")
                     .accessibilityAddTraits(.isHeader)
             }
             // The counts at the leading edge, level with the buttons, as plain
@@ -1296,7 +1296,7 @@ struct ChatActions: ViewModifier {
         .confirmationDialog("Stop managing \(title)'s team?", isPresented: $dissolving, titleVisibility: .visible) {
             Button("Stop Managing", role: .destructive) { Task { await model.release([topic.id]) } }
         } message: {
-            Text("Its members keep running, each on its own. Muxscope tells \(title).")
+            Text("Its members keep running, each on its own. Vendetta tells \(title).")
         }
         .modifier(RenameAlert(topic: topic.id, title: title, isPresented: $renaming))
         .sheet(isPresented: $picturing) {
@@ -1673,7 +1673,7 @@ struct ProjectHeader: View {
     /// Whether the header draws its own fold chevron.
     var chevron = true
     var pinned = false
-    /// What its muxscope.toml needs from the owner.
+    /// What its vendetta.toml needs from the owner.
     var need: FileNeed? = nil
     /// How much of the label the measured room keeps; without it, layout decides.
     var fit: ProjectLabelFit? = nil
@@ -2407,7 +2407,7 @@ struct TeamTagLabel: View {
     }
 }
 
-/// What a project's muxscope.toml needs from the owner, beside its name:
+/// What a project's vendetta.toml needs from the owner, beside its name:
 /// tinted words, in the alarm tone when the file doesn't check.
 struct FileNeedTag: View {
     var need: FileNeed
@@ -2513,7 +2513,7 @@ struct DeletesIn: View {
         // Simple mode leaves auto-delete's countdown to Advanced.
         if let deletesMs, !model.simple {
             TimelineView(.everyMinute) { context in
-                if let text = MuxscopeKit.deletesIn(deletesMs, now: context.date) {
+                if let text = VendettaKit.deletesIn(deletesMs, now: context.date) {
                     Text(text)
                         .font(font.monospacedDigit())
                         .foregroundStyle(.secondary)

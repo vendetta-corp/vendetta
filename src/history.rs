@@ -6,7 +6,6 @@ use crate::{
     host::Pane,
 };
 use anyhow::{Result, ensure};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -14,6 +13,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Provider;
 
 const JOURNAL_LIMIT: usize = 256;
 const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -26,7 +26,7 @@ impl Drop for Lock {
     }
 }
 
-pub use muxscope_protocol::history::{Activity, Entry};
+pub use vendetta_protocol::history::{Activity, Entry};
 
 /// What only the worker does with a recorded conversation: read its
 /// transcript, and whether its process is gone.
@@ -216,19 +216,19 @@ impl Recovered {
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
     let current = crate::codex::process_start(pid);
     if current.is_empty() {
-        !muxscope_protocol::process::alive(pid)
+        !vendetta_protocol::process::alive(pid)
     } else {
         !start.is_empty() && current != start
     }
 }
 
-use muxscope_ui_common::process::boot_id;
+use vendetta_ui_common::process::boot_id;
 
 pub fn directory() -> PathBuf {
     crate::hooks::directory().join("history")
 }
 
-pub(crate) use muxscope_host::{server_namespace, server_parts};
+pub(crate) use vendetta_host::{server_namespace, server_parts};
 
 /// Whether this hook's environment names a terminal host at all.
 fn in_a_host() -> bool {
@@ -552,7 +552,7 @@ fn reclaim(path: &Path) {
     };
     let current = crate::codex::process_start(pid);
     let dead = if current.is_empty() {
-        !muxscope_protocol::process::alive(pid)
+        !vendetta_protocol::process::alive(pid)
     } else {
         current != start
     };
@@ -718,7 +718,7 @@ fn session_file_from(
     }
     // Read the exact journal observation before refresh merges resumed
     // conversations or replaces an older session in the same process. Every
-    // journal Muxscope writes is named for the one process it records, so
+    // journal Vendetta writes is named for the one process it records, so
     // those are read first; any other journal only when they have none.
     let exact = |entry: &Entry| {
         entry.boot == boot
@@ -1032,7 +1032,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             process_start,
             session_id: agent.session_id.clone(),
             session_profile_id,
-            cwd: muxscope_protocol::process::cwd(agent.pid)
+            cwd: vendetta_protocol::process::cwd(agent.pid)
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_else(|| agent.cwd.clone()),
             session_file: String::new(),
@@ -1070,15 +1070,15 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
                 .filter_map(|found| entry(None, &found.agent)),
         )
         .collect();
-    fn key(entry: &Entry) -> muxscope_ui_common::rank::Key<'_> {
-        muxscope_ui_common::rank::Key {
+    fn key(entry: &Entry) -> vendetta_ui_common::rank::Key<'_> {
+        vendetta_ui_common::rank::Key {
             state: entry.state,
             updated_ms: entry.updated_ms,
             pid: entry.pid,
             session: &entry.tmux_session,
         }
     }
-    entries.sort_by(|a, b| muxscope_ui_common::rank::compare(&key(a), &key(b)));
+    entries.sort_by(|a, b| vendetta_ui_common::rank::compare(&key(a), &key(b)));
     entries
 }
 

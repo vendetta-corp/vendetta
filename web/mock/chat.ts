@@ -111,9 +111,9 @@ function withReferences(text: string, mentions: J[], attachments: J[] = []): str
     }
     const entry = historyEntries().find((e) => e.topic === m.id);
     const project = groups.find((g) => g.id === topics[m.id].group)?.name;
-    return [`- @${name}: Muxscope agent${project ? ` in project ${project}` : ""}${entry ? ` (${entry.provider}), conversation_key ${entry.conversation_key}` : ""}`];
+    return [`- @${name}: Vendetta agent${project ? ` in project ${project}` : ""}${entry ? ` (${entry.provider}), conversation_key ${entry.conversation_key}` : ""}`];
   });
-  return lines.length ? `${text}\n\nMuxscope references:\n${lines.join("\n")}` : text;
+  return lines.length ? `${text}\n\nVendetta references:\n${lines.join("\n")}` : text;
 }
 
 export function handleGetMessage(ws: any, frame: J) {
@@ -166,7 +166,7 @@ export function handleSend(ws: any, frame: J) {
   if (kind === "voice") {
     const audio: string = atts[0].data;
     voices.push({ mime: atts[0].mime, size: Math.floor((audio.length * 3) / 4), head: Buffer.from(audio.slice(0, 8), "base64").toString("hex").slice(0, 8), hash: sha(audio), duration: atts[0].duration });
-    // `/fail?request=voice` fails its transcription: Muxscope rejects it, as the server does, and nothing reaches the agent.
+    // `/fail?request=voice` fails its transcription: Vendetta rejects it, as the server does, and nothing reaches the agent.
     if (failures.voice) {
       refuse(topic, owner, `Transcription failed: ${failures.voice.message}.`, 900);
       return;
@@ -204,7 +204,7 @@ export function handleSend(ws: any, frame: J) {
     return;
   }
   if (topic) turn(topic, frame.text ?? "");
-  else reply(null, "The root chat takes Muxscope commands.", 500, { format: "plain" });
+  else reply(null, "The root chat takes Vendetta commands.", 500, { format: "plain" });
   return;
 }
 

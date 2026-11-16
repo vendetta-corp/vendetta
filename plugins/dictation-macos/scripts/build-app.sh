@@ -5,12 +5,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPOSITORY_DIR="$(cd "${PACKAGE_DIR}/../.." && pwd)"
 DIST_DIR="${PACKAGE_DIR}/dist"
-APP_NAME="Muxscope Dictation.app"
+APP_NAME="Vendetta Dictation.app"
 APP_PATH="${DIST_DIR}/${APP_NAME}"
-ENTITLEMENTS="${PACKAGE_DIR}/Resources/MuxscopeDictation.entitlements"
-HELPER="muxscope-dictation"
-BUILD_ARCH="${MUXSCOPE_DICTATION_BUILD_ARCH:-$(uname -m)}"
-LOCAL_CODESIGN_IDENTITY="${MUXSCOPE_DICTATION_LOCAL_CODESIGN_IDENTITY:-Muxscope Dictation Local Code Signing}"
+ENTITLEMENTS="${PACKAGE_DIR}/Resources/VendettaDictation.entitlements"
+HELPER="vendetta-dictation"
+BUILD_ARCH="${VENDETTA_DICTATION_BUILD_ARCH:-$(uname -m)}"
+LOCAL_CODESIGN_IDENTITY="${VENDETTA_DICTATION_LOCAL_CODESIGN_IDENTITY:-Vendetta Dictation Local Code Signing}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "plugins/dictation-macos/scripts/build-app.sh must run on macOS" >&2
@@ -25,12 +25,12 @@ case "${BUILD_ARCH}" in
         RUST_TARGET="x86_64-apple-darwin"
         ;;
     *)
-        echo "unsupported MUXSCOPE_DICTATION_BUILD_ARCH: ${BUILD_ARCH}" >&2
+        echo "unsupported VENDETTA_DICTATION_BUILD_ARCH: ${BUILD_ARCH}" >&2
         exit 2
         ;;
 esac
 
-STAGING_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/muxscope-dictation-app.XXXXXX")"
+STAGING_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/vendetta-dictation-app.XXXXXX")"
 trap 'rm -rf "${STAGING_ROOT}"' EXIT
 STAGED_APP="${STAGING_ROOT}/${APP_NAME}"
 
@@ -39,7 +39,7 @@ cargo build \
     --release \
     --locked \
     --target "${RUST_TARGET}" \
-    -p muxscope-dictation-plugin
+    -p vendetta-dictation-plugin
 
 swift build \
     --package-path "${PACKAGE_DIR}" \
@@ -59,8 +59,8 @@ mkdir -p \
     "${STAGED_APP}/Contents/Helpers" \
     "${STAGED_APP}/Contents/Resources"
 install -m 755 \
-    "${SWIFT_BIN_DIR}/muxscope-dictation-macos" \
-    "${STAGED_APP}/Contents/MacOS/muxscope-dictation-macos"
+    "${SWIFT_BIN_DIR}/vendetta-dictation-macos" \
+    "${STAGED_APP}/Contents/MacOS/vendetta-dictation-macos"
 install -m 755 \
     "${RUST_BIN_DIR}/${HELPER}" \
     "${STAGED_APP}/Contents/Helpers/${HELPER}"

@@ -14,7 +14,7 @@ use std::{
 
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
 /// The language hint, when one is configured.
-const LANGUAGE_ENV: &str = "MUXSCOPE_TRANSCRIPTION_LANGUAGE";
+const LANGUAGE_ENV: &str = "VENDETTA_TRANSCRIPTION_LANGUAGE";
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -213,7 +213,7 @@ mod tests {
     fn reads_wav_on_stdin_and_prints_the_transcript() {
         let size = fixture_wav().len();
         let text = run(&backend(
-            r#"bytes=$(wc -c); printf ' %s %s \n' "$bytes" "$MUXSCOPE_TRANSCRIPTION_LANGUAGE""#,
+            r#"bytes=$(wc -c); printf ' %s %s \n' "$bytes" "$VENDETTA_TRANSCRIPTION_LANGUAGE""#,
             5,
         ))
         .unwrap();

@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// One project with all of its agents: live chats, exited chats, and exited
@@ -268,7 +268,7 @@ struct ProjectView: View {
         if let by = group?.sharedBy {
             let share = receivedProjectShare
             var line = "Shared by \(by)"
-            if share?.state == .unreachable { line += " · \(by)'s Muxscope is not reachable" }
+            if share?.state == .unreachable { line += " · \(by)'s Vendetta is not reachable" }
             return line
         }
         let shares = model.shares?.given(project: project) ?? []
@@ -390,7 +390,7 @@ struct ProjectView: View {
     }
 }
 
-/// Marks an agent its project's muxscope.toml declares, with its pause or
+/// Marks an agent its project's vendetta.toml declares, with its pause or
 /// failure when `state`. Monochrome but for a failure.
 struct DeclaredMark: View {
     var declared: WireDeclared?
@@ -404,7 +404,7 @@ struct DeclaredMark: View {
                 .foregroundStyle(declared.failed != nil && state ? Quiet.alarm : Quiet.ink2)
                 .lineLimit(1)
                 .fixedSize()
-                .accessibilityLabel("Declared in muxscope.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
+                .accessibilityLabel("Declared in vendetta.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
                 .accessibilityIdentifier("declared-mark")
         }
     }
@@ -482,7 +482,7 @@ struct ApproveButton: View {
     }
 }
 
-/// A project's muxscope.toml: its state, Trust while untrusted, what waits
+/// A project's vendetta.toml: its state, Trust while untrusted, what waits
 /// for approval, and agents it no longer manages. Its chevron folds it to
 /// one line, kept per folder on this device; tapping it opens its details.
 struct ProjectFileSection: View {
@@ -530,7 +530,7 @@ struct ProjectFileSection: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(folded ? "Show muxscope.toml" : "Fold muxscope.toml")
+                .accessibilityLabel(folded ? "Show vendetta.toml" : "Fold vendetta.toml")
                 .accessibilityIdentifier("file-section-fold")
             }
             .padding(.vertical, folded ? 0 : 2)
@@ -567,7 +567,7 @@ struct ProjectFileSection: View {
     /// Folded: the file's name and state, nothing else.
     private var foldedLine: some View {
         HStack(spacing: 6) {
-            Text("muxscope.toml").font(.subheadline.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1)
+            Text("vendetta.toml").font(.subheadline.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1)
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
@@ -578,7 +578,7 @@ struct ProjectFileSection: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("muxscope.toml").font(.body.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1).fixedSize()
+            Text("vendetta.toml").font(.body.weight(.medium).monospaced()).foregroundStyle(Quiet.ink).lineLimit(1).fixedSize()
             Text(file.stateLine)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(file.error != nil ? Quiet.alarm : Color.secondary)
@@ -617,14 +617,14 @@ struct TrustDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Trust \(file.project)'s muxscope.toml?", isPresented: $trusting, titleVisibility: .visible) {
+            .confirmationDialog("Trust \(file.project)'s vendetta.toml?", isPresented: $trusting, titleVisibility: .visible) {
                 Button("Trust") { Task { await model.trust(file) } }
             } message: {
                 Text(
                     (file.trustSummary.isEmpty ? "It declares nothing yet." : file.trustSummary.joined(separator: "\n"))
                         + "\n\nThese start now and always run. Anything added to the file later waits for your approval.")
             }
-            .confirmationDialog("Stop trusting \(file.project)'s muxscope.toml?", isPresented: $untrusting, titleVisibility: .visible) {
+            .confirmationDialog("Stop trusting \(file.project)'s vendetta.toml?", isPresented: $untrusting, titleVisibility: .visible) {
                 Button("Stop Trusting", role: .destructive) { Task { await model.trust(file, false) } }
             } message: {
                 Text("Its agents keep running as ordinary agents, and its schedules are removed.")
@@ -648,10 +648,10 @@ struct ProjectFileInfo: View {
                 if let file = model.projectFiles.files.first(where: { $0.folder == folder }) {
                     content(file).modifier(TrustDialogs(file: file, trusting: $trusting, untrusting: $untrusting))
                 } else {
-                    ContentUnavailableView("No muxscope.toml", systemImage: "doc.text", description: Text(folder))
+                    ContentUnavailableView("No vendetta.toml", systemImage: "doc.text", description: Text(folder))
                 }
             }
-            .navigationTitle("muxscope.toml")
+            .navigationTitle("vendetta.toml")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }

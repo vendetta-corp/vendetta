@@ -28,7 +28,7 @@ pub const RAISABLE_EVENTS: [&str; 1] = ["tasks"];
 /// The largest `args` a person sends the admin's copy of a method: it fits
 /// an instance link's 24 MiB frame.
 pub const MAX_PEOPLE_ARGS: usize = 23 * 1024 * 1024;
-/// The speech service (`muxscope-speech`): transcription and narration
+/// The speech service (`vendetta-speech`): transcription and narration
 /// (docs/protocol.md, "Speech").
 pub const SPEECH: &str = "speech";
 /// The most limits one method may declare.

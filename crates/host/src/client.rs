@@ -20,7 +20,7 @@ fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
     let mut chain = std::collections::HashSet::new();
     for _ in 0..64 {
         chain.insert(pid);
-        let Some(parent) = muxscope_protocol::process::info(pid)
+        let Some(parent) = vendetta_protocol::process::info(pid)
             .map(|(parent, _)| parent)
             .filter(|parent| *parent > 0 && *parent != pid)
         else {
@@ -33,7 +33,7 @@ fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
 
 /// Whether a terminal process serves a connection from another machine.
 fn remote_terminal(pid: u32) -> bool {
-    muxscope_protocol::process::environment(pid).is_some_and(|environment| {
+    vendetta_protocol::process::environment(pid).is_some_and(|environment| {
         environment
             .split(|byte| *byte == 0)
             .any(|entry| entry.starts_with(b"SSH_CONNECTION=") || entry.starts_with(b"SSH_TTY="))
@@ -42,7 +42,7 @@ fn remote_terminal(pid: u32) -> bool {
 
 /// Pin `pane` to the process it runs now.
 pub fn pinned<A>(pane: &Pane<A>) -> Result<Pin> {
-    let start = muxscope_protocol::process::process_start(pane.pid);
+    let start = vendetta_protocol::process::process_start(pane.pid);
     ensure!(
         !pane.dead && !start.is_empty(),
         "The preview pane has closed."
@@ -54,7 +54,7 @@ pub fn pinned<A>(pane: &Pane<A>) -> Result<Pin> {
     })
 }
 
-/// The tmux socket Muxscope names: the one given, else the server this process
+/// The tmux socket Vendetta names: the one given, else the server this process
 /// runs in, else tmux's default, which need not be running.
 pub fn resolve_socket(socket: Option<PathBuf>) -> Result<PathBuf> {
     let socket = socket
@@ -63,7 +63,7 @@ pub fn resolve_socket(socket: Option<PathBuf>) -> Result<PathBuf> {
             let socket = tmux.rsplitn(3, ',').nth(2)?;
             (!socket.is_empty()).then(|| PathBuf::from(socket))
         })
-        .unwrap_or_else(muxscope_protocol::default_tmux_socket);
+        .unwrap_or_else(vendetta_protocol::default_tmux_socket);
     crate::canonical_socket(&socket)
 }
 
@@ -199,7 +199,7 @@ impl Hosts {
 
     pub fn screen_at(&self, location: &TerminalRef) -> Result<Screen> {
         // A chooser previewing its own pane would mirror itself.
-        let own = muxscope_protocol::process::descriptor(std::process::id(), 0)
+        let own = vendetta_protocol::process::descriptor(std::process::id(), 0)
             .map(|path| path.to_string_lossy().into_owned());
         self.host_of(&location.server)?
             .screen(location, own.as_deref())
@@ -258,14 +258,14 @@ impl Hosts {
         // The pane's host shows through this very terminal.
         if let Some(inner) = behind
             .iter()
-            .find(|inner| muxscope_protocol::process::descendant(inner.pid, outer.pid))
+            .find(|inner| vendetta_protocol::process::descendant(inner.pid, outer.pid))
         {
             return backend.open(Some(&inner.id), location);
         }
         // This terminal shows through the pane's host, as tmux inside Kitty does.
         if behind
             .iter()
-            .any(|around| muxscope_protocol::process::descendant(outer.pid, around.pid))
+            .any(|around| vendetta_protocol::process::descendant(outer.pid, around.pid))
         {
             backend.open(None, location)?;
             self.raise(&*backend, location);
@@ -288,7 +288,7 @@ impl Hosts {
         for inner in &behind {
             if let Some(window) = windows
                 .iter()
-                .find(|window| muxscope_protocol::process::descendant(inner.pid, window.pid))
+                .find(|window| vendetta_protocol::process::descendant(inner.pid, window.pid))
             {
                 backend.open(Some(&inner.id), location)?;
                 let server = front
@@ -327,7 +327,7 @@ impl Hosts {
             .find(|candidate| candidate.id == viewport)?;
         let inner = viewports.iter().find(|candidate| {
             crate::server_kind(&candidate.id) != crate::server_kind(&outer.id)
-                && muxscope_protocol::process::descendant(candidate.pid, outer.pid)
+                && vendetta_protocol::process::descendant(candidate.pid, outer.pid)
         });
         Some(inner.unwrap_or(outer).clone())
     }
@@ -395,14 +395,14 @@ impl Hosts {
         let depth = |mut pid: u32| {
             let mut steps = 0;
             while pid != window && pid > 1 && steps < 64 {
-                pid = muxscope_protocol::process::info(pid).map_or(0, |(parent, _)| parent);
+                pid = vendetta_protocol::process::info(pid).map_or(0, |(parent, _)| parent);
                 steps += 1;
             }
             steps
         };
         self.viewports()
             .into_iter()
-            .filter(|viewport| muxscope_protocol::process::descendant(viewport.pid, window))
+            .filter(|viewport| vendetta_protocol::process::descendant(viewport.pid, window))
             .min_by_key(|viewport| depth(viewport.pid))
             .map(|viewport| viewport.id)
     }
@@ -681,10 +681,10 @@ mod tests {
         let chain = ancestry(child.id());
         for pid in [child.id(), me, std::os::unix::process::parent_id()] {
             assert!(chain.contains(&pid), "{pid} missing from {chain:?}");
-            assert!(muxscope_protocol::process::descendant(child.id(), pid));
+            assert!(vendetta_protocol::process::descendant(child.id(), pid));
         }
         assert!(!ancestry(me).contains(&child.id()));
-        assert!(!muxscope_protocol::process::descendant(me, child.id()));
+        assert!(!vendetta_protocol::process::descendant(me, child.id()));
         child.kill().unwrap();
         child.wait().unwrap();
     }

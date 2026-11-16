@@ -1,7 +1,7 @@
 //! Listing, reading, naming, waiting on, and closing agents; history listings; project items.
 
 use super::*;
-use muxscope_protocol::rpc::agents::{
+use vendetta_protocol::rpc::agents::{
     AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory,
     ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
 };
@@ -88,7 +88,7 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
             agent["pid"]
                 .as_u64()
                 .and_then(|pid| u32::try_from(pid).ok())
-                .is_some_and(|pid| muxscope_ui_common::desktop::descendant(pid, args.pid))
+                .is_some_and(|pid| vendetta_ui_common::desktop::descendant(pid, args.pid))
         })
         .collect();
     let in_window = hosts.viewport_in(args.pid);
@@ -237,7 +237,7 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     ensure!(
         crate::project_file::declared(&conversation).is_none(),
-        "named_in_file: its project's muxscope.toml names it; rename it there"
+        "named_in_file: its project's vendetta.toml names it; rename it there"
     );
     let name = crate::names::set(&conversation, &args.name)?;
     // The owner named it: no prompt of theirs names it after this.
@@ -368,7 +368,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     // its ancestry with a detached tmux window, setsid, or a timer.
     ensure!(
         control.is_owner(),
-        "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Muxscope app"
+        "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Vendetta app"
     );
     let args: ProjectItem = serde_json::from_value(arguments)?;
     if name == "approve_project_item" {
@@ -459,8 +459,8 @@ fn place_in_teams(agents: &mut [Value]) {
         .iter()
         .any(|(process, _)| stored().any(|key| key == process));
     let ended = |key: &str| {
-        muxscope_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
-            boot != muxscope_ui_common::process::boot_id() || codex::process_start(pid) != start
+        vendetta_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
+            boot != vendetta_ui_common::process::boot_id() || codex::process_start(pid) != start
         })
     };
     let teams = if renamed || stored().any(|key| ended(key)) {

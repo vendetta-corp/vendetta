@@ -106,7 +106,7 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
         .iter()
         .filter(|instance| {
             instance.state == crate::instances::registry::State::Ready
-                && muxscope_protocol::valid_person_name(&instance.name)
+                && vendetta_protocol::valid_person_name(&instance.name)
                 && instance.name != name
         })
         .map(|instance| Person {
@@ -115,7 +115,7 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
             display_name: instance
                 .display_name
                 .clone()
-                .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
+                .filter(|name| vendetta_protocol::sharing::valid_display_name(name))
                 .unwrap_or_else(|| instance.name.clone()),
             admin: false,
         })
@@ -123,7 +123,7 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
     Ok(Directory {
         me: Person {
             display_name: display_name
-                .filter(|name| muxscope_protocol::sharing::valid_display_name(name))
+                .filter(|name| vendetta_protocol::sharing::valid_display_name(name))
                 .map_or_else(|| name.clone(), str::to_owned),
             socket: PathBuf::new(),
             name,
@@ -167,7 +167,7 @@ fn person_directory(state: &Path, settings: &crate::person::Settings) -> Directo
 /// names it gives; never another admin, nor anyone in place of one known.
 fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent: Vec<Person>) {
     for person in sent {
-        if !muxscope_protocol::sharing::valid_display_name(&person.display_name) {
+        if !vendetta_protocol::sharing::valid_display_name(&person.display_name) {
             continue;
         }
         if person.name == me {
@@ -180,7 +180,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
             }
             continue;
         }
-        if !muxscope_protocol::valid_person_name(&person.name) {
+        if !vendetta_protocol::valid_person_name(&person.name) {
             continue;
         }
         people.push(Person {

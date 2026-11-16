@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Jobs reach the app when they name no instance or step yet, against a stand-in worker.
 
-After cargo build --release --locked -p muxscope-messaging:
+After cargo build --release --locked -p vendetta-messaging:
     python3 tests/app_jobs.py
-Runs the real muxscope-messaging plugin as a stand-in worker's supervised
+Runs the real vendetta-messaging plugin as a stand-in worker's supervised
 plugin. The stand-in's `jobs {}` lists an `instance_add` as the worker gives
 one just started on the admin's own machine: `instance` and `step` null. Pairs
 a device and checks that a `jobs list` request returns it (what a device asks
@@ -76,9 +76,9 @@ class Jobs(StandIn):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
     plugin = parser.parse_args().binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-app-jobs-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-app-jobs-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -90,9 +90,9 @@ def main():
         config = root / 'config.toml'
         config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://example.invalid:{port}/v1"\n')
-        env['MUXSCOPE_CONFIG'] = str(config)
+        env['VENDETTA_CONFIG'] = str(config)
         worker = Jobs(root / 'control.sock')
-        env['MUXSCOPE_CONTROL_SOCKET'] = str(worker.path)
+        env['VENDETTA_CONTROL_SOCKET'] = str(worker.path)
         log_path = root / 'plugin.log'
         log = log_path.open('w')
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,

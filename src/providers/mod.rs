@@ -15,7 +15,6 @@ pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session
 use crate::history::Recorded as _;
 use crate::mcp_messages::Message;
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -23,9 +22,10 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Provider;
 
-/// Providers Muxscope starts itself; Gemini and Aider are only observed.
-pub(crate) use muxscope_protocol::LAUNCHABLE;
+/// Providers Vendetta starts itself; Gemini and Aider are only observed.
+pub(crate) use vendetta_protocol::LAUNCHABLE;
 
 pub(crate) fn safe_session_id(id: &str) -> bool {
     id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -309,7 +309,7 @@ pub(crate) fn is_transient_error(provider: Provider, value: &Value) -> bool {
     provider == Provider::Claude && claude::transient_error(value)
 }
 
-/// Muxscope's own prompt continuing a turn past a transient error.
+/// Vendetta's own prompt continuing a turn past a transient error.
 pub(crate) fn is_continuation(provider: Provider, value: &Value) -> bool {
     provider == Provider::Claude
         && claude::root(value)

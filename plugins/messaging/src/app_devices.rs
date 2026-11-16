@@ -172,10 +172,10 @@ impl Store {
     }
 
     fn lock(&self) -> Result<File> {
-        muxscope_protocol::private_state_directory(&self.directory)?;
+        vendetta_protocol::private_state_directory(&self.directory)?;
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(lock) = muxscope_protocol::lock_state_file(&self.directory, LOCK)? {
+            if let Some(lock) = vendetta_protocol::lock_state_file(&self.directory, LOCK)? {
                 return Ok(lock);
             }
             ensure!(Instant::now() < deadline, "App device registry is busy");
@@ -184,7 +184,7 @@ impl Store {
     }
 
     pub(crate) fn read(&self) -> Result<Devices> {
-        let file = match muxscope_protocol::open_state_file(&self.directory, FILE, false) {
+        let file = match vendetta_protocol::open_state_file(&self.directory, FILE, false) {
             Ok(file) => file,
             Err(error)
                 if error

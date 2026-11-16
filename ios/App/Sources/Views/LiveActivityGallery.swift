@@ -37,25 +37,25 @@ struct LiveActivityGallery: View {
         .init(name: name, left: left, window: window, resets: ms(hours * 3600))
     }
 
-    static let status = Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)])
+    static let status = Self.status(0, 4, [row("vendetta", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)])
 
     static let scenarios: [String: LiveActivityGallery] = [
         "status": status,
-        "many": Self.status(0, 9, [row("muxscope", 6, 0, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)], more: 2),
-        "needs": Self.status(1, 3, [row("muxscope", 6, 1, 2), row("dot", 0, 0, 1)], question: "Run the migration now?"),
-        "needs-busy": Self.status(2, 5, [row("muxscope", 6, 1, 2), row("fit", 2, 1, 0), row("web", 9, 0, 2), row("dot", 0, 0, 1)],
+        "many": Self.status(0, 9, [row("vendetta", 6, 0, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)], more: 2),
+        "needs": Self.status(1, 3, [row("vendetta", 6, 1, 2), row("dot", 0, 0, 1)], question: "Run the migration now?"),
+        "needs-busy": Self.status(2, 5, [row("vendetta", 6, 1, 2), row("fit", 2, 1, 0), row("web", 9, 0, 2), row("dot", 0, 0, 1)],
                                   question: "Run the migration now?"),
-        "long": Self.status(1, 7, [row("infrastructure-provisioning-tools", 4, 1, 3), row("dot", 0, 0, 2), row("muxscope", 6, 0, 2)], more: 1,
+        "long": Self.status(1, 7, [row("infrastructure-provisioning-tools", 4, 1, 3), row("dot", 0, 0, 2), row("vendetta", 6, 0, 2)], more: 1,
                             question: "Should I also migrate the Discord adapter to the new checkpoint format now?"),
-        "usage": Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+        "usage": Self.status(0, 4, [row("vendetta", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
                              usage: [usage("Claude", 70, "wk", hours: 52), usage("Claude", 62, "5h", hours: 2.3)]),
-        "usage-low": Self.status(0, 4, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+        "usage-low": Self.status(0, 4, [row("vendetta", 6, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
                                  usage: [usage("Claude", 18, "wk", hours: 52), usage("Claude", 55, "5h", hours: 2.3)]),
-        "usage-critical": Self.status(0, 3, [row("muxscope", 6, 0, 2), row("dot", 0, 0, 1)],
+        "usage-critical": Self.status(0, 3, [row("vendetta", 6, 0, 2), row("dot", 0, 0, 1)],
                                       usage: [usage("Claude", 7, "wk", hours: 30), usage("Claude", 40, "5h", hours: 1.2)]),
-        "usage-critical-needs": Self.status(1, 3, [row("muxscope", 6, 1, 2), row("dot", 0, 0, 1)],
+        "usage-critical-needs": Self.status(1, 3, [row("vendetta", 6, 1, 2), row("dot", 0, 0, 1)],
                                             question: "Run the migration now?", usage: [usage("Claude", 7, "wk", hours: 30), usage("Claude", 40, "5h", hours: 1.2)]),
-        "usage-two": Self.status(1, 7, [row("muxscope", 6, 1, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
+        "usage-two": Self.status(1, 7, [row("vendetta", 6, 1, 3), row("web", 9, 0, 2), row("dot", 0, 0, 1), row("fit", 2, 0, 1)],
                                  more: 1, question: "Run the migration now?",
                                  usage: [usage("Claude", 70, "wk", hours: 52), usage("Codex", 15, "wk", hours: 75)]),
         "quiet": .init(kind: .status, content: LiveContent(title: "All quiet", icon: "checkmark.circle", tone: "ok",

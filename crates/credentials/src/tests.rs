@@ -69,13 +69,13 @@ fn a_command_runs_with_the_given_environment_over_the_inherited_one() {
     let directory = tempfile::tempdir().unwrap();
     let source = script(
         directory.path(),
-        "[ \"$MUXSCOPE_TEST_REASON\" = 'git proxy' ] || exit 1\n[ -n \"$PATH\" ] || exit 2\necho token",
+        "[ \"$VENDETTA_TEST_REASON\" = 'git proxy' ] || exit 1\n[ -n \"$PATH\" ] || exit 2\necho token",
         &[],
     );
     let stop = AtomicBool::new(false);
     let deadline = Instant::now() + Duration::from_secs(5);
     assert!(source.load(&stop).is_err(), "the variable was not set");
-    let environment = [("MUXSCOPE_TEST_REASON".to_owned(), "git proxy".to_owned())];
+    let environment = [("VENDETTA_TEST_REASON".to_owned(), "git proxy".to_owned())];
     assert_eq!(
         source
             .load_with_environment(&stop, deadline, MAX_CREDENTIAL, &environment)
@@ -262,10 +262,10 @@ fn environment_values_are_bounded_in_isolated_processes() {
                 "--exact",
                 "credentials::tests::environment_source_subprocess",
             ])
-            .env("MUXSCOPE_CREDENTIAL_TEST_CHILD", "1")
-            .env_remove("MUXSCOPE_CREDENTIAL_TEST_VALUE");
+            .env("VENDETTA_CREDENTIAL_TEST_CHILD", "1")
+            .env_remove("VENDETTA_CREDENTIAL_TEST_VALUE");
         if let Some(value) = value {
-            child.env("MUXSCOPE_CREDENTIAL_TEST_VALUE", value);
+            child.env("VENDETTA_CREDENTIAL_TEST_VALUE", value);
         }
         assert!(child.output().unwrap().status.success());
     }
@@ -273,13 +273,13 @@ fn environment_values_are_bounded_in_isolated_processes() {
 
 #[test]
 fn environment_source_subprocess() {
-    if std::env::var_os("MUXSCOPE_CREDENTIAL_TEST_CHILD").is_none() {
+    if std::env::var_os("VENDETTA_CREDENTIAL_TEST_CHILD").is_none() {
         return;
     }
     let source = TokenSource::Env {
-        env: "MUXSCOPE_CREDENTIAL_TEST_VALUE".into(),
+        env: "VENDETTA_CREDENTIAL_TEST_VALUE".into(),
     };
-    let value = std::env::var("MUXSCOPE_CREDENTIAL_TEST_VALUE");
+    let value = std::env::var("VENDETTA_CREDENTIAL_TEST_VALUE");
     let actual = source.load(&AtomicBool::new(false));
     match &value {
         Ok(value) if value.len() <= MAX_CREDENTIAL && !value.trim().is_empty() => {

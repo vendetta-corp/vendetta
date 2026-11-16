@@ -6,7 +6,7 @@ const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 async function open(page: Page, route: string) {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
@@ -85,7 +85,7 @@ test("a URL that answers 404 is asked for again, and plays", async ({ page }) =>
   expect(await asks(blob)).toBe(2);
 });
 
-test("a copy Muxscope removed since reads No longer kept when played", async ({ page }) => {
+test("a copy Vendetta removed since reads No longer kept when played", async ({ page }) => {
   const chat = await videoChat(page);
   const tile = lone(chat).locator(".video-tile");
   const blob = (await tile.getAttribute("data-blob"))!;
@@ -270,10 +270,10 @@ const keptIds = (page: Page) =>
   page.evaluate(
     async () =>
       // Opened only once the page made it: opening it first would make it empty, without its store.
-      !(await indexedDB.databases()).some((d) => d.name === "muxscope-kept-media-index")
+      !(await indexedDB.databases()).some((d) => d.name === "vendetta-kept-media-index")
         ? []
         : new Promise<string[]>((resolve) => {
-        const open = indexedDB.open("muxscope-kept-media-index");
+        const open = indexedDB.open("vendetta-kept-media-index");
         open.onsuccess = () => {
           const db = open.result;
           if (!db.objectStoreNames.contains("index")) return resolve([]);

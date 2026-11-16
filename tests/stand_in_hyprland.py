@@ -13,9 +13,9 @@ import socket as sockets
 import threading
 import time
 
-ARM = "-- Muxscope's desktop-wide keys"
-ALIVE = 'assert(muxscope_shortcuts, "gone").alive = true'
-STOP = 'if muxscope_shortcuts then muxscope_shortcuts.stop() end'
+ARM = "-- Vendetta's desktop-wide keys"
+ALIVE = 'assert(vendetta_shortcuts, "gone").alive = true'
+STOP = 'if vendetta_shortcuts then vendetta_shortcuts.stop() end'
 
 
 class Hyprland:

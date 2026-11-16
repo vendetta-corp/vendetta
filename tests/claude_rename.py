@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A Claude Code session started by hand is renamed from its first Muxscope prompt before that prompt runs,
+"""A Claude Code session started by hand is renamed from its first Vendetta prompt before that prompt runs,
 and a manager is named from the owner's request, never from its brief.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
@@ -21,7 +21,7 @@ import tmux_control  # noqa: E402
 from fixtures import anthropic_model  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC RENAME PROMPT about the owned fixture'
 TITLE = 'Synthetic fixture rename'
@@ -29,7 +29,7 @@ REPLY = 'SYNTHETIC RENAME REPLY'
 # The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 # A manager's brief, as integrations/manager-prompt.md begins.
-BRIEF = 'You are a Muxscope manager'
+BRIEF = 'You are a Vendetta manager'
 OWNER = 'SYNTHETIC OWNER REQUEST for the manager'
 OWNER_TITLE = 'Synthetic owner request'
 TASK = 'SYNTHETIC TASK fix the login'
@@ -74,7 +74,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-rename-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-rename-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -95,7 +95,7 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'xdg'),
-                   MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -116,7 +116,7 @@ def main():
 
         agent = wait(lambda: next((agent for agent in call('list_agents')['agents']
                                    if agent['provider'] == 'claude' and agent['state'] == 'idle'), None),
-                     f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+                     f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
         receipt = call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert receipt.get('status', 'accepted') == 'accepted', receipt
 
@@ -130,7 +130,7 @@ def main():
         assert kinds.index('title') < kinds.index('turn'), kinds
         release.set()
         wait(lambda: REPLY in screen(), f'The first turn did not finish:\n{screen()}', timeout=60)
-        print('PASS a session started by hand is renamed from its first Muxscope prompt before that prompt runs')
+        print('PASS a session started by hand is renamed from its first Vendetta prompt before that prompt runs')
 
         def border(pane):
             text = tmux('capture-pane', '-p', '-t', pane)

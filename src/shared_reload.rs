@@ -134,7 +134,7 @@ struct Session {
     idle: bool,
 }
 
-fn sessions(client: &muxscope_protocol::Client) -> Result<Vec<Session>> {
+fn sessions(client: &vendetta_protocol::Client) -> Result<Vec<Session>> {
     let listed = client.call_timeout("list_agents", json!({}), Duration::from_secs(20))?;
     Ok(listed["agents"]
         .as_array()
@@ -143,12 +143,12 @@ fn sessions(client: &muxscope_protocol::Client) -> Result<Vec<Session>> {
         .filter(|agent| agent["provider"] == "claude" && agent.get("shared").is_none())
         .filter_map(|agent| {
             let process_key = agent["process_key"].as_str()?.to_owned();
-            if muxscope_protocol::machine_identity(&process_key).is_some() {
+            if vendetta_protocol::machine_identity(&process_key).is_some() {
                 return None;
             }
             let pid = u32::try_from(agent["pid"].as_u64()?).ok()?;
-            let start = muxscope_protocol::process::process_start(pid);
-            let started_ms = muxscope_protocol::process::started_ms(&start)?;
+            let start = vendetta_protocol::process::process_start(pid);
+            let started_ms = vendetta_protocol::process::started_ms(&start)?;
             Some(Session {
                 id: agent["id"].as_str()?.to_owned(),
                 conversation_key: agent["conversation_key"]
@@ -174,7 +174,7 @@ fn helper(pid: u32, start: &str) -> Option<String> {
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".json"))
     };
-    crate::listing::list(&muxscope_protocol::state_directory(), native)?
+    crate::listing::list(&vendetta_protocol::state_directory(), native)?
         .into_iter()
         .filter_map(|(path, metadata)| {
             let name = path.file_name()?.to_str()?.to_owned();
@@ -191,7 +191,7 @@ fn helper(pid: u32, start: &str) -> Option<String> {
 
 /// Starts the pass that keeps this user's sessions in step with the shared
 /// folder, and, on a person's host, follows its machines' reloads.
-pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("shared-reload".into())
         .spawn(move || {
@@ -199,8 +199,8 @@ pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
                 std::thread::sleep(TICK);
                 match pass() {
                     Ok(true) => {
-                        publish(&muxscope_protocol::Event::Agents);
-                        publish(&muxscope_protocol::Event::Notes);
+                        publish(&vendetta_protocol::Event::Agents);
+                        publish(&vendetta_protocol::Event::Notes);
                     }
                     Ok(false) => {}
                     Err(error) => {
@@ -214,8 +214,8 @@ pub fn start(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
         });
 }
 
-fn client() -> Result<muxscope_protocol::Client> {
-    muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "shared-reload")
+fn client() -> Result<vendetta_protocol::Client> {
+    vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "shared-reload")
 }
 
 /// One pass. Returns whether a reload finished, so listings and chats hear.
@@ -778,7 +778,7 @@ fn skill_description(text: &str) -> String {
 
 /// The admin's view, refreshed now and then: each linked person's counts and
 /// clashes, which leave clashing items out of their targets.
-pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>) {
+pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("shared-status".into())
         .spawn(move || {
@@ -850,10 +850,10 @@ pub fn start_admin(publish: Box<dyn Fn(&muxscope_protocol::Event) + Send + Sync>
                     );
                 }
                 if people {
-                    publish(&muxscope_protocol::Event::People);
+                    publish(&vendetta_protocol::Event::People);
                 }
                 if targets {
-                    publish(&muxscope_protocol::Event::ProxyTargets);
+                    publish(&vendetta_protocol::Event::ProxyTargets);
                 }
             }
         });

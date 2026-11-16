@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use muxscope_protocol::services::{BOUND_TOPICS, BoundTopic};
-pub(crate) use muxscope_protocol::{DeletionState as State, TopicRef};
+use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic};
+pub(crate) use vendetta_protocol::{DeletionState as State, TopicRef};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Request {
@@ -44,7 +44,7 @@ fn private_directory(path: &Path) -> Result<File> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_dir()
-            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.uid() == vendetta_protocol::process::uid()
             && metadata.mode() & 0o077 == 0,
         "Lifecycle directory must be private and owned by you"
     );
@@ -64,7 +64,7 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let metadata = file.metadata()?;
     ensure!(
         metadata.is_file()
-            && metadata.uid() == muxscope_protocol::process::uid()
+            && metadata.uid() == vendetta_protocol::process::uid()
             && metadata.mode() & 0o077 == 0
             && metadata.len() <= 8 * 1024 * 1024,
         "Unsafe lifecycle state file"
@@ -201,7 +201,7 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
     }
 }
 
-pub(crate) use muxscope_protocol::deletion::Place;
+pub(crate) use vendetta_protocol::deletion::Place;
 
 /// What answers which chats are bound to a conversation and process.
 type Source<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<BoundTopic>>;
@@ -313,7 +313,7 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
 /// one still enabled that does not serve it now (restarting, say) stops the
 /// plan, so no deletion leaves its chats behind unseen.
 fn binders_running(serving: &[(String, String)]) -> Result<()> {
-    let path = muxscope_protocol::state_directory().join("bound-topics.json");
+    let path = vendetta_protocol::state_directory().join("bound-topics.json");
     let mut known: std::collections::BTreeSet<String> = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -335,7 +335,7 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     let before = known.len();
     known.extend(serving.iter().map(|(_, plugin)| plugin.clone()));
     if known.len() != before || !path.exists() {
-        muxscope_protocol::private_state_directory(path.parent().context("state folder")?)?;
+        vendetta_protocol::private_state_directory(path.parent().context("state folder")?)?;
         crate::instances::setup::write_replacing(&path, &serde_json::to_string(&known)?, 0o600)?;
     }
     Ok(())
@@ -399,7 +399,7 @@ mod tests {
 
     fn entry() -> Entry {
         Entry {
-            boot: muxscope_ui_common::process::boot_id().into(),
+            boot: vendetta_ui_common::process::boot_id().into(),
             server: "/tmp/owned-socket".into(),
             managed: false,
             pane: "%1".into(),
@@ -444,7 +444,7 @@ mod tests {
         BoundTopic {
             account: "100".into(),
             owner: "200".into(),
-            destination: muxscope_protocol::Destination {
+            destination: vendetta_protocol::Destination {
                 channel: "200".into(),
                 thread: Some(thread.into()),
                 group: None,
@@ -472,7 +472,7 @@ mod tests {
         let directory = root.path().join("notifications");
         let mut entry = entry();
         entry.server = format!("{}shop", crate::machines::route::ENTRY_SERVER);
-        assert!(process(&entry).starts_with("muxscope:machine:v1/4:shop/"));
+        assert!(process(&entry).starts_with("vendetta:machine:v1/4:shop/"));
         // The plugin is asked with the wrapped keys it bound.
         let source = binding(&entry, "12");
         let confirmed = topics_from(&entry, &source).unwrap();

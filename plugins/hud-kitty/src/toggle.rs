@@ -1,15 +1,15 @@
-//! `muxscope-hud-kitty start|stop|toggle`: whether the panel shows, kept in a
+//! `vendetta-hud-kitty start|stop|toggle`: whether the panel shows, kept in a
 //! private runtime file for the worker's tmux server that the running plugin
 //! watches. The same commands are its `hud-kitty:` actions for desktop keys.
 use crate::config::Loaded;
 use anyhow::{Result, ensure};
-use muxscope_protocol::Action;
-use muxscope_ui_common::{desktop, runtime::runtime_file};
 use std::{
     fs::File,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+use vendetta_protocol::Action;
+use vendetta_ui_common::{desktop, runtime::runtime_file};
 
 #[derive(Clone, Copy, clap::Subcommand)]
 pub enum Command {
@@ -100,10 +100,10 @@ mod tests {
 
     #[test]
     fn actions_are_valid_and_named_for_the_plugin() {
-        let actions = actions("/usr/bin/muxscope-hud-kitty");
+        let actions = actions("/usr/bin/vendetta-hud-kitty");
         assert_eq!(actions.len(), 3);
         assert!(actions.iter().all(Action::valid));
         assert_eq!(actions[0].name, "hud-kitty:toggle");
-        assert_eq!(actions[0].run, ["/usr/bin/muxscope-hud-kitty", "toggle"]);
+        assert_eq!(actions[0].run, ["/usr/bin/vendetta-hud-kitty", "toggle"]);
     }
 }

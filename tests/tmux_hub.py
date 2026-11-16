@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Private Hub authorization from real `muxscope service call personal-hub` children in isolated tmux panes:
-the owned worker supervises the real `muxscope-personal-hub` plugin, whose service
+"""Private Hub authorization from real `vendetta service call personal-hub` children in isolated tmux panes:
+the owned worker supervises the real `vendetta-personal-hub` plugin, whose service
 only the configured Master's descendants may call."""
 import ctypes
 import json
@@ -34,7 +34,7 @@ def agent(root, role, socket, binary):
     directory.mkdir()
     session = directory / 'session.jsonl'
     session.write_text(json.dumps({'type': 'session', 'id': role, 'cwd': str(root)}) + '\n')
-    atomic_json(root / 'state/muxscope' / f'{pid}.json', {
+    atomic_json(root / 'state/vendetta' / f'{pid}.json', {
         'provider': 'omp', 'pid': pid, 'process_start': process_start(pid),
         'session_id': role, 'session_file': str(session), 'state': 'idle',
         'detail': 'Isolated Hub authorization fixture', 'updated_ms': int(time.time() * 1000),
@@ -59,11 +59,11 @@ def agent(root, role, socket, binary):
 
 def main():
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else tmux_control.BINARY
-    assert binary.is_file(), f'Build muxscope first: {binary}'
+    assert binary.is_file(), f'Build vendetta first: {binary}'
     script = Path(__file__).resolve()
-    with tempfile.TemporaryDirectory(prefix='muxscope-hub-auth-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-hub-auth-') as temporary:
         root = Path(temporary)
-        hooks = root / 'state/muxscope'
+        hooks = root / 'state/vendetta'
         hooks.mkdir(parents=True, mode=0o700)
         vault = root / 'vault'
         vault.mkdir()
@@ -154,7 +154,7 @@ def main():
             payload = json.loads(result['stdout'])
             assert [task['id'] for task in payload['tasks']] == ['private-fixture-task'], payload
             # The plugin's reminder is its Master schedule, guarded by its service.
-            schedules = root / 'state/muxscope/schedules/state.json'
+            schedules = root / 'state/vendetta/schedules/state.json'
             def reminder():
                 if not schedules.exists():
                     return None

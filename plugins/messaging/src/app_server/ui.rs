@@ -9,7 +9,6 @@
 
 use super::{CALL_TIMEOUT, Shared, chats, client, overview_agent, spawn_reply};
 use anyhow::{Context, Result, ensure};
-use muxscope_kit::ui::{Page, Patch, apply, diff};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -17,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_kit::ui::{Page, Patch, apply, diff};
 
 /// How often open pages are made the app's again, for chats that changed.
 const RELINK: Duration = Duration::from_secs(2);
@@ -61,7 +61,7 @@ impl Ui {
 pub(crate) fn frame(shared: &Shared) -> Value {
     let ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
     if ui.frame.is_null() {
-        json!({"type": "ui", "version": muxscope_kit::ui::VERSION, "contributions": []})
+        json!({"type": "ui", "version": vendetta_kit::ui::VERSION, "contributions": []})
     } else {
         ui.frame.clone()
     }
@@ -401,8 +401,8 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
     thread::Builder::new()
         .name("app-ui".into())
         .spawn(move || {
-            let heartbeat = muxscope_protocol::Heartbeat::new("App plugin UI", WATCH);
-            let mut events: Option<muxscope_protocol::Client> = None;
+            let heartbeat = vendetta_protocol::Heartbeat::new("App plugin UI", WATCH);
+            let mut events: Option<vendetta_protocol::Client> = None;
             let mut fetch: HashSet<String> = HashSet::new();
             let mut all = true;
             let mut relinked = Instant::now();
@@ -410,11 +410,11 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                 heartbeat.beat();
                 if events
                     .as_ref()
-                    .is_none_or(muxscope_protocol::Client::closed)
+                    .is_none_or(vendetta_protocol::Client::closed)
                 {
-                    events = muxscope_protocol::Client::connect(&shared.control, "messaging")
+                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
                         .and_then(|client| {
-                            client.subscribe(&[muxscope_protocol::Topic::Ui])?;
+                            client.subscribe(&[vendetta_protocol::Topic::Ui])?;
                             Ok(client)
                         })
                         .ok();
@@ -435,11 +435,11 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
                         .as_ref()
                         .map(|client| client.next_event(Duration::from_millis(250)))
                     {
-                        Some(Ok(Some(muxscope_protocol::Event::Ui { plugin }))) => {
+                        Some(Ok(Some(vendetta_protocol::Event::Ui { plugin }))) => {
                             fetch.insert(plugin);
                             let _ = contributions(&shared);
                         }
-                        Some(Ok(Some(muxscope_protocol::Event::Resync))) => {
+                        Some(Ok(Some(vendetta_protocol::Event::Resync))) => {
                             all = true;
                             continue;
                         }

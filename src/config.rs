@@ -27,13 +27,13 @@ impl<T> Live<T> {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub icons: Icons,
-    /// The TUI's settings, which `muxscope tui` reads.
+    /// The TUI's settings, which `vendetta tui` reads.
     pub tui: toml::Table,
     pub notifications: crate::notifications::Settings,
-    pub master: muxscope_protocol::Master,
+    pub master: vendetta_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub schedules: Schedules,
-    /// Deleting stopped conversations from Muxscope after a while.
+    /// Deleting stopped conversations from Vendetta after a while.
     pub auto_delete: crate::auto_delete::Settings,
     /// Following up the team updates the worker sends managers.
     pub teams: crate::relay::Settings,
@@ -56,7 +56,7 @@ pub struct Instances {
     pub display_name: Option<String>,
 }
 
-pub use muxscope_protocol::Icons;
+pub use vendetta_protocol::Icons;
 
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -77,7 +77,7 @@ impl Default for Config {
             icons: Icons::Auto,
             tui: toml::Table::new(),
             notifications: crate::notifications::Settings::default(),
-            master: muxscope_protocol::Master::default(),
+            master: vendetta_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             schedules: Schedules::default(),
             auto_delete: crate::auto_delete::Settings::default(),
@@ -98,7 +98,7 @@ pub(crate) fn default_path() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         })
-        .join("muxscope/config.toml")
+        .join("vendetta/config.toml")
 }
 
 /// The absolute config file a worker passes to its plugins: the explicit
@@ -112,14 +112,14 @@ pub(crate) fn path(explicit: Option<PathBuf>) -> Result<Option<PathBuf>> {
 
 impl Config {
     /// What the core reads of `[plugins.host-tmux]`, which `load` validated.
-    pub fn host_tmux(&self) -> muxscope_protocol::HostTmux {
+    pub fn host_tmux(&self) -> vendetta_protocol::HostTmux {
         self.plugins
-            .get(muxscope_protocol::HOST_TMUX)
+            .get(vendetta_protocol::HOST_TMUX)
             .and_then(|plugin| plugin.settings().ok())
             .unwrap_or_default()
     }
 
-    /// The tmux server Muxscope uses: `[plugins.host-tmux] socket`, else tmux's default.
+    /// The tmux server Vendetta uses: `[plugins.host-tmux] socket`, else tmux's default.
     pub fn tmux_socket(&self) -> PathBuf {
         self.host_tmux().tmux_socket()
     }
@@ -166,7 +166,7 @@ pub(crate) fn load_current() -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use muxscope_protocol::Provider;
+    use vendetta_protocol::Provider;
 
     #[test]
     fn harness_defaults_and_independent_overrides() {

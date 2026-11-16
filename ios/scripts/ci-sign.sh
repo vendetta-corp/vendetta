@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sign ci-out/Muxscope.ipa with every signing identity and publish each as an install page.
+# Sign ci-out/Vendetta.ipa with every signing identity and publish each as an install page.
 # Each identity is a secret IOS_SIGNING_<NAME> (see docs/apps.md), passed in SECRETS as the
 # workflow's toJSON(secrets). R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY write the bucket.
 # TEST_PREFIX, when set, puts every identity's pages under that folder instead.
@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="$PWD/ci-out"
-IPA="$OUT/Muxscope.ipa"
+IPA="$OUT/Vendetta.ipa"
 [ -f "$IPA" ] || { echo "no IPA was built; nothing to sign"; exit 1; }
 umask 077
 WORK=$(mktemp -d)

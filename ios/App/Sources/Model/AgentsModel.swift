@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// Agents: history, the overview, project files, references, launches, and
@@ -14,7 +14,7 @@ extension AppModel {
         if let data = try? JSONEncoder().encode(pins) { UserDefaults.standard.set(data, forKey: Self.pinsKey) }
     }
 
-    /// Live and exited conversations, as Muxscope's activity history lists them.
+    /// Live and exited conversations, as Vendetta's activity history lists them.
     @discardableResult
     func refreshHistory(timeout: Double = 45) async -> Bool {
         switch await request("agents", "history", timeout: timeout) {
@@ -40,7 +40,7 @@ extension AppModel {
 
     // MARK: Project files
 
-    /// Every project's muxscope.toml and its agents' states.
+    /// Every project's vendetta.toml and its agents' states.
     func refreshProjectFiles() async {
         if case .done(let value) = await request("agents", "project_files") {
             // Not through the state: a read changes nothing the chats show.
@@ -143,11 +143,11 @@ extension AppModel {
         }
         if let topic = chat() { return topic }
         if !loaded {
-            toast = .init(text: "Couldn't reach Muxscope to open that conversation", isError: true)
+            toast = .init(text: "Couldn't reach Vendetta to open that conversation", isError: true)
         } else {
             toast = .init(
                 text: history.contains(where: named)
-                    ? "That conversation has no chat in the app" : "That conversation is no longer in Muxscope's history",
+                    ? "That conversation has no chat in the app" : "That conversation is no longer in Vendetta's history",
                 isError: true)
         }
         return nil
@@ -207,8 +207,8 @@ extension AppModel {
     }
 
     /// Starts an agent in a project's Agents window; its chat appears once
-    /// Muxscope sees it. A manager starts with `members` as its team and is
-    /// briefed with `task`; Muxscope answers once it took its brief, which can
+    /// Vendetta sees it. A manager starts with `members` as its team and is
+    /// briefed with `task`; Vendetta answers once it took its brief, which can
     /// take minutes, so it shows as starting from the moment it is asked for.
     /// A model or effort left out is the provider's own. A manager's `team`
     /// is what the agents it creates of its provider run with; a part left
@@ -290,7 +290,7 @@ extension AppModel {
         switch await request("agents", "team_choices", ["topic": .string(topic)]) {
         case .done(let value):
             guard let choices = TeamChoices(value) else {
-                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
+                return .failure(AgentInfoFailure(message: "Vendetta's answer could not be read."))
             }
             return .success(choices)
         case .failed(let message), .uncertain(let message):
@@ -308,7 +308,7 @@ extension AppModel {
         case .done(let value):
             guard let choices = TeamChoices(value) else {
                 Haptics.error()
-                toast = Toast(text: "Muxscope's answer could not be read; the choices may have changed.", isError: true)
+                toast = Toast(text: "Vendetta's answer could not be read; the choices may have changed.", isError: true)
                 return (nil, true)
             }
             Haptics.success()
@@ -326,7 +326,7 @@ extension AppModel {
         }
     }
 
-    /// Adds a manager to agents, which keep the managers they had; Muxscope
+    /// Adds a manager to agents, which keep the managers they had; Vendetta
     /// tells the manager. True once the team changed, told or not.
     @discardableResult
     func assign(_ members: [String], to manager: String) async -> Bool {
@@ -350,7 +350,7 @@ extension AppModel {
     }
 
     /// Takes agents out of `manager`'s team, or without it out of every team,
-    /// ending the teams of managers among `topics` that are in none; Muxscope
+    /// ending the teams of managers among `topics` that are in none; Vendetta
     /// tells their managers. True once done, told or not.
     @discardableResult
     func release(_ topics: [String], from manager: String? = nil) async -> Bool {
@@ -565,7 +565,7 @@ extension AppModel {
         switch await request("agents", "info", ["topic": .string(topic)]) {
         case .done(let value):
             guard let info = try? value.decode(AgentInfo.self) else {
-                return .failure(AgentInfoFailure(message: "Muxscope's answer could not be read."))
+                return .failure(AgentInfoFailure(message: "Vendetta's answer could not be read."))
             }
             return .success(info)
         case .failed(let message), .uncertain(let message):

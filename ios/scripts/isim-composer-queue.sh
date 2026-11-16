@@ -5,11 +5,11 @@
 # Simple mode has no Queue. One isim process per case, each capped at 8 GB.
 #
 # Usage: S=<scratch dir on /home> ios/scripts/isim-composer-queue.sh [--build]
-# Needs isim and ~/.local/share/muxscope-ios/tools (docs/dev/apps.md); --build
+# Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
 # shims and builds this checkout's app into $S first.
 set -uo pipefail
 S=${S:?set S to a scratch dir on /home}
-tools=~/.local/share/muxscope-ios/tools
+tools=~/.local/share/vendetta-ios/tools
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$S/out"
 if [ "${1:-}" = --build ]; then
@@ -33,7 +33,7 @@ check() {
 }
 not() { ! "$@"; }
 
-open="wait 4; openurl muxscope://topic/t-running; wait 4"
+open="wait 4; openurl vendetta://topic/t-running; wait 4"
 run queue "$open; dump views $S/out/typed.txt; shot $S/out/typed.png; tapid queue-turn; wait 5; dump views $S/out/queued.txt; shot $S/out/queued.png; wait 10; tapid queue-bar; wait 5; dump views $S/out/sheet.txt; quit" MUX_DRAFT="after this"
 check has typed queue-turn
 check has typed send

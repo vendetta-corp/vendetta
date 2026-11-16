@@ -13,7 +13,7 @@ use std::{
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
 
 pub(crate) fn agent(timeout_seconds: u64, https_only: bool) -> ureq::Agent {
-    let config = muxscope_http::strict(Duration::from_secs(timeout_seconds))
+    let config = vendetta_http::strict(Duration::from_secs(timeout_seconds))
         .https_only(https_only)
         .proxy(None)
         .build();
@@ -45,7 +45,7 @@ pub(crate) fn upload(
 ) -> Result<String> {
     crate::check_running(stop, deadline)?;
     let boundary = format!(
-        "muxscope-{:016x}{:016x}",
+        "vendetta-{:016x}{:016x}",
         RandomState::new().hash_one(wav.len()),
         RandomState::new().hash_one(wav.len())
     );

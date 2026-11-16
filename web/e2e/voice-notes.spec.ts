@@ -72,7 +72,7 @@ test("a tap on the microphone explains how to record", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveText("Hold to record. Slide up to lock.");
 });
 
-test("a voice note Muxscope refuses waits in the chat, across a reload, until Retry sends it", async ({ page }) => {
+test("a voice note Vendetta refuses waits in the chat, across a reload, until Retry sends it", async ({ page }) => {
   await open(page, "#/topic/t5");
   await fetch(`${MOCK}/fail?request=send&message=${encodeURIComponent("Voice notes must be at most 5 minutes")}`);
   await holdToRecord(page);
@@ -90,7 +90,7 @@ test("a voice note Muxscope refuses waits in the chat, across a reload, until Re
   await expect(page.locator(".failed-mark")).toHaveCount(0);
 });
 
-test("a voice note whose connection drops before Muxscope confirms it reads unconfirmed, and Retry sends it once", async ({ page }) => {
+test("a voice note whose connection drops before Vendetta confirms it reads unconfirmed, and Retry sends it once", async ({ page }) => {
   await open(page, "#/topic/t5");
   await fetch(`${MOCK}/drop?request=send`);
   await holdToRecord(page);
@@ -100,7 +100,7 @@ test("a voice note whose connection drops before Muxscope confirms it reads unco
   await note.locator(".audio").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Discard" })).toBeVisible();
   await page.keyboard.press("Escape");
-  // Muxscope may have it: the mark asks first.
+  // Vendetta may have it: the mark asks first.
   await note.locator(".failed-mark").click();
   await page.getByRole("dialog", { name: "Send this again?" }).getByRole("button", { name: "Send Again" }).click();
   await expect(note.locator(".transcript")).toContainText("transcribed");
@@ -122,7 +122,7 @@ async function openSaying(page: Page, route: string, features: { voice_max_secon
 }
 
 test("shows the time left in a recording's last minute, and sends it when the limit is reached", async ({ page }) => {
-  // A tiny limit from Muxscope, so the test reaches it in seconds.
+  // A tiny limit from Vendetta, so the test reaches it in seconds.
   await openSaying(page, "#/topic/t5", { voice_max_seconds: 8 });
   const mic = page.getByRole("button", { name: "Record a voice message" });
   await mic.focus();
@@ -170,9 +170,9 @@ test("no time left shows until the last minute of the limit", async ({ page }) =
   await page.getByRole("button", { name: "Delete recording" }).click();
 });
 
-test("keeps the voice limit Muxscope last said in this browser", async ({ page }) => {
+test("keeps the voice limit Vendetta last said in this browser", async ({ page }) => {
   await open(page, "#/topic/t5");
-  const saved = () => page.evaluate(() => localStorage.getItem("muxscope.voiceMaxSeconds"));
+  const saved = () => page.evaluate(() => localStorage.getItem("vendetta.voiceMaxSeconds"));
   await expect.poll(saved).toBe("900");
   await fetch(`${MOCK}/features?voice_max_seconds=120`);
   await page.reload();
@@ -187,7 +187,7 @@ test("keeps the voice limit Muxscope last said in this browser", async ({ page }
   await page.getByRole("button", { name: "Delete recording" }).click();
 });
 
-test("offers no voice while Muxscope has no transcription", async ({ page }) => {
+test("offers no voice while Vendetta has no transcription", async ({ page }) => {
   await openSaying(page, "#/topic/t5", { transcription: false });
   await expect(page.getByRole("button", { name: "Record a voice message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
@@ -223,16 +223,16 @@ test("records WAV where this browser asks for it, the fallback where nothing com
   expect(voice.size).toBeLessThan(2.5 * 34_000);
 });
 
-test("a voice note Muxscope rejects keeps its audio in this browser, and Retry after a reload sends the same audio", async ({ page }) => {
+test("a voice note Vendetta rejects keeps its audio in this browser, and Retry after a reload sends the same audio", async ({ page }) => {
   await open(page, "#/topic/t5");
   await fetch(`${MOCK}/fail?request=voice&message=transcription`);
   await holdToRecord(page);
   const notes = page.locator(".message--owner").filter({ has: page.locator(".audio") });
   await expect(notes.first().locator(".failed-mark")).toBeVisible();
   await fetch(`${MOCK}/fail?request=voice&clear`);
-  // Kept until Muxscope accepts it, across a reload.
+  // Kept until Vendetta accepts it, across a reload.
   const kept = () => page.evaluate(async () => {
-    const open = indexedDB.open("muxscope-state");
+    const open = indexedDB.open("vendetta-state");
     const db: IDBDatabase = await new Promise((resolve) => (open.onsuccess = () => resolve(open.result)));
     const read = db.transaction("kv").objectStore("kv").get("keptVoice");
     return new Promise<{ blobs: string[] }[]>((resolve) => (read.onsuccess = () => resolve(read.result ?? [])));
@@ -320,7 +320,7 @@ test.describe("on a phone", () => {
     await slowMicrophone(page);
     await fetch(`${MOCK}/reset`);
     await page.goto("/");
-    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.goto("/#/topic/t5");
     await page.reload();
     await slideUpToLock(page, "touch");

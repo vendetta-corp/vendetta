@@ -3,7 +3,7 @@
 import { type MediaGrant, NO_LONGER_KEPT, frameStep, grantFresh, parseMediaResult, refreshDelay, streamFailure } from "../kit/media";
 import type { Blob } from "../kit/models";
 
-/** What a request to Muxscope came to, as the store's `request` says. */
+/** What a request to Vendetta came to, as the store's `request` says. */
 export type AskOutcome = { kind: "done"; value: unknown } | { kind: "failed"; message: string } | { kind: "uncertain"; message: string };
 
 export interface GrantSource {
@@ -19,7 +19,7 @@ export interface GrantSource {
 
 /**
  * The URLs this device holds, one per blob: the one held while it has more
- * than five minutes left, else a new one. A blob Muxscope says is gone stays gone.
+ * than five minutes left, else a new one. A blob Vendetta says is gone stays gone.
  */
 export class MediaGrants {
   private grants = new Map<string, MediaGrant>();
@@ -65,7 +65,7 @@ export class MediaGrants {
     const asking = (async (): Promise<MediaGrant> => {
       this.asked += 1;
       const outcome = await this.source.ask(blob);
-      if (outcome.kind !== "done") return { kind: "refused", message: outcome.kind === "uncertain" ? "Muxscope didn't answer." : outcome.message };
+      if (outcome.kind !== "done") return { kind: "refused", message: outcome.kind === "uncertain" ? "Vendetta didn't answer." : outcome.message };
       const grant = parseMediaResult(outcome.value, this.source.endpoint(), this.now()) ?? { kind: "refused", message: "This video can't be played." };
       // Granted by a server since replaced: handed to whoever asked, never kept.
       if (scope === this.scope) {

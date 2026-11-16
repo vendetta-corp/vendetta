@@ -9,7 +9,6 @@
 //! Neither side keeps or logs what a call carries, and nothing is retried.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use muxscope_protocol::services::{MAX_DEADLINE, MAX_PEOPLE_ARGS};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -23,6 +22,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::services::{MAX_DEADLINE, MAX_PEOPLE_ARGS};
 
 /// How long a person's worker waits for the admin's listing.
 const LISTING_REPLY: Duration = Duration::from_secs(5);
@@ -40,7 +40,7 @@ fn serves(person: &crate::peers::identity::Person) -> Result<()> {
         !person.admin,
         "service_refused: the admin uses their own services"
     );
-    let registry = crate::instances::registry::Store::peek(&muxscope_protocol::state_directory())?;
+    let registry = crate::instances::registry::Store::peek(&vendetta_protocol::state_directory())?;
     let taken = registry.instances.iter().any(|instance| {
         instance.name == person.name
             && instance.state == crate::instances::registry::State::Ready
@@ -200,7 +200,7 @@ fn cached_listing() -> &'static Mutex<Option<(Instant, Value)>> {
 /// What the admin shares with this person, as `admin_services` answers;
 /// none when this person takes none, or while the admin cannot be reached.
 pub fn admin_listing() -> Option<Value> {
-    if !takes(&muxscope_protocol::state_directory()) {
+    if !takes(&vendetta_protocol::state_directory()) {
         return None;
     }
     if let Some((at, listing)) = cached_listing().lock().unwrap().as_ref()
@@ -263,7 +263,7 @@ pub enum Route {
 /// Whether the admin's copy answers a person's plugin's call; `None` when it
 /// is their own worker's alone.
 pub fn route(service: &str, method: &str) -> Option<Route> {
-    if !takes(&muxscope_protocol::state_directory()) {
+    if !takes(&vendetta_protocol::state_directory()) {
         None
     } else if !crate::services::declares(service, method) {
         Some(Route::Admin)

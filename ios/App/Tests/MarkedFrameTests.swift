@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The frames under a marked reply.
 @MainActor
@@ -111,7 +111,7 @@ final class MarkedFrameTests: XCTestCase {
         let again = await MarkedFrames.image(blob, timeMs: 300, among: times, model: model)
         XCTAssertTrue(loaded(again))
 
-        // Only Muxscope saying it's gone reads as gone.
+        // Only Vendetta saying it's gone reads as gone.
         let gone = Blob(id: "m-vid-gone", mime: "video/mp4", size: 900_000, durationMs: 9000)
         let outcome = await MarkedFrames.image(gone, timeMs: 1000, model: model)
         XCTAssertEqual(outcome, .gone)

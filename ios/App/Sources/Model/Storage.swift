@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import Security
 import UniformTypeIdentifiers
 
@@ -62,7 +62,7 @@ final class StatePersistence: @unchecked Sendable {
     let url: URL
     /// Where each chat's messages are kept.
     let directory: URL
-    private let queue = DispatchQueue(label: "dev.gngeorgiev.muxscope.state", qos: .utility)
+    private let queue = DispatchQueue(label: "dev.gngeorgiev.vendetta.state", qos: .utility)
     /// Each chat's messages as last written; touched only on `queue`.
     private var written: [String: [Message]] = [:]
 
@@ -73,7 +73,7 @@ final class StatePersistence: @unchecked Sendable {
 
     static func standard() -> StatePersistence {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return StatePersistence(url: base.appendingPathComponent("muxscope-state.json"))
+        return StatePersistence(url: base.appendingPathComponent("vendetta-state.json"))
     }
 
     func load() -> ChatState? {
@@ -161,7 +161,7 @@ final class StatePersistence: @unchecked Sendable {
 }
 
 /// Downloaded and uploaded attachments by blob ID. What the owner is sending
-/// is kept apart, outside the system's caches, until Muxscope has it or the
+/// is kept apart, outside the system's caches, until Vendetta has it or the
 /// owner discards it: the cache can be cleared, and an unsent voice note
 /// exists nowhere else.
 final class BlobCache: @unchecked Sendable {
@@ -284,7 +284,7 @@ final class BlobCache: @unchecked Sendable {
         return url.deletingLastPathComponent().standardizedFileURL == kept.standardizedFileURL
     }
 
-    /// The voice notes kept after Muxscope had them, with when each was kept;
+    /// The voice notes kept after Vendetta had them, with when each was kept;
     /// copies not yet sent (`local-…`) are not among them.
     func keptNotes() -> [(id: String, saved: Date)] {
         guard let kept else { return [] }
@@ -297,7 +297,7 @@ final class BlobCache: @unchecked Sendable {
         }
     }
 
-    /// Forgets a blob, as one kept until Muxscope had it.
+    /// Forgets a blob, as one kept until Vendetta had it.
     func release(_ id: String) {
         lock.withLock {
             let key = safe(id)

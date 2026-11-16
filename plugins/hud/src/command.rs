@@ -19,7 +19,7 @@ use std::{
 /// Room for 50 full rows.
 const MAX_LINE: u64 = 256 * 1024;
 /// The environment variable that names the section to its program.
-const SECTION_ENV: &str = "MUXSCOPE_HUD_SECTION";
+const SECTION_ENV: &str = "VENDETTA_HUD_SECTION";
 
 /// A section program, run again and again until dropped.
 pub struct Runner {
@@ -191,7 +191,7 @@ mod tests {
     fn each_line_is_a_section_and_the_program_runs_again() {
         let runner = Runner::start(
             "ci",
-            &script(r#"echo "{\"title\": \"$MUXSCOPE_HUD_SECTION\"}"; echo '{"title": "second"}'"#),
+            &script(r#"echo "{\"title\": \"$VENDETTA_HUD_SECTION\"}"; echo '{"title": "second"}'"#),
             Duration::from_millis(100),
         )
         .unwrap();
@@ -243,7 +243,7 @@ mod tests {
         drop(runner);
         let deadline = Instant::now() + Duration::from_secs(5);
         let pid = pid as u32;
-        while muxscope_protocol::process::alive(pid) && !muxscope_protocol::process::zombie(pid) {
+        while vendetta_protocol::process::alive(pid) && !vendetta_protocol::process::zombie(pid) {
             assert!(Instant::now() < deadline, "the program outlived its runner");
             thread::sleep(Duration::from_millis(20));
         }

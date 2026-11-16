@@ -2,7 +2,7 @@
 """Teams through an owned worker on an owned tmux server: a manager launched
 with members and a request, briefed once it takes input; agents assigned to
 and released from a team, with the manager told; refusals; the `teams` event;
-`muxscope agent team|assign|release|adopt`; an agent a manager creates
+`vendetta agent team|assign|release|adopt`; an agent a manager creates
 joining its team, muted, on `[harnesses.omp] team`'s effort unless it names
 one; muting: who may mute whom, refusals, `muted` on every listing, and the
 change events; and a manager deleting members it no longer needs, only its
@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
 
-os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
+os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 BINARY = tmux_control.BINARY
 
 # A fake omp: reports itself idle with a conversation, logs what it is typed,
@@ -117,17 +117,17 @@ class Events:
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-teams-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-teams-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
-        hooks = state / 'muxscope'
+        hooks = state / 'vendetta'
         (hooks / 'history').mkdir(parents=True)
         hooks.chmod(0o700)
         config_home = temp / 'config'
-        (config_home / 'muxscope').mkdir(parents=True)
-        (config_home / 'muxscope/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
-        (config_home / 'muxscope/config.toml').write_text(
+        (config_home / 'vendetta').mkdir(parents=True)
+        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
+        (config_home / 'vendetta/config.toml').write_text(
             '[harnesses.omp]\nteam = { effort = "high" }\n\n[master]\nproject = "boss"\n')
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -185,7 +185,7 @@ def main():
                 'team': {'omp': {'model': 'team-model'}}}, timeout=90)
             assert receipt['manager'] is True and receipt['briefed'] is True, receipt
             lead = receipt['conversation_key']
-            assert lead.startswith('muxscope:conversation:'), receipt
+            assert lead.startswith('vendetta:conversation:'), receipt
             brief = wait_for(lambda: 'Ship the release' in typed(receipt['pane']) and typed(receipt['pane']),
                              lambda: f'The manager got no brief: {typed(receipt["pane"])!r}')
             time.sleep(1)
@@ -204,7 +204,7 @@ def main():
                        for entry in rpc.call('list_history', {'limit': 50})['entries']}
             assert history[key['a']]['managers'] == [lead] and history[lead]['manager'] is True
             watched.expect('teams')
-            # Not Claude: Muxscope names it from the request, never the brief.
+            # Not Claude: Vendetta names it from the request, never the brief.
             assert placed[lead]['title'] == 'Ship the release', placed[lead]
             assert history[lead]['title'] == 'Ship the release', history[lead]
             print('PASS a new manager starts with its team and is briefed with the request once')
@@ -215,7 +215,7 @@ def main():
                 ({'manager': key['boss'], 'members': [key['c']]}, 'The Master'),
                 ({'manager': key['c'], 'members': [key['c']]}, 'cannot manage itself'),
                 ({'manager': key['c'], 'members': [key['d'], key['d']]}, 'named twice'),
-                ({'manager': key['c'], 'members': ['muxscope:conversation:v1/3:omp/7:unknown']},
+                ({'manager': key['c'], 'members': ['vendetta:conversation:v1/3:omp/7:unknown']},
                  'Unknown agent'),
             ):
                 assert reason in rpc.call('assign_agents', refused, error=True), refused
@@ -241,7 +241,7 @@ def main():
                 'provider': 'omp', 'cwd': str(workdir), 'project': 'work',
                 'prompt': 'Plan the groceries'}, timeout=90)
             assert first['prompted'] is True and 'manager' not in first, first
-            assert first['conversation_key'].startswith('muxscope:conversation:'), first
+            assert first['conversation_key'].startswith('vendetta:conversation:'), first
             wait_for(lambda: 'Plan the groceries' in typed(first['pane']),
                      lambda: f'The agent got no first message: {typed(first["pane"])!r}')
             time.sleep(1)
@@ -345,7 +345,7 @@ def main():
             refused = cli('adopt', key['c'], check=False)
             assert refused.returncode == 1 and 'not an agent' in refused.stderr, refused
             assert json.loads(cli('release', key['d']).stdout)['released'] == [key['d']]
-            print('PASS muxscope agent team, assign, and release name agents by either key; '
+            print('PASS vendetta agent team, assign, and release name agents by either key; '
                   'adopt needs an agent')
 
             # The manager runs commands as an agent does: what it creates joins its team,
@@ -400,7 +400,7 @@ def main():
             assert rpc.call('mute_agents', {'agents': [process_key], 'muted': True}) == {
                 'agents': [key['d']], 'muted': True}
             assert 'Unknown agent' in rpc.call('mute_agents', {
-                'agents': [key['a'], 'muxscope:conversation:v1/3:omp/7:unknown'], 'muted': True},
+                'agents': [key['a'], 'vendetta:conversation:v1/3:omp/7:unknown'], 'muted': True},
                 error=True)
             muted = {agent['conversation_key']: agent['muted'] for agent in agents().values()}
             assert muted == {lead: False, key['a']: False, key['b']: False, key['c']: True,
@@ -609,7 +609,7 @@ def main():
                             and typed(sub_receipt['pane'])[len(sub_before):],
                             'The sub-manager was not told it joined')
             assert f'team ({lead})' in told and 'never the owner' in told, told
-            assert told.count('Muxscope team change') == 1, told
+            assert told.count('Vendetta team change') == 1, told
             assert 'OWNED MANAGER INSTRUCTIONS' not in told, 'A briefed manager was briefed again'
             assert placed()[sub]['managers'] == [lead] and placed()[sub]['muted'] is True
             # An agent that is no manager gets no such notice.

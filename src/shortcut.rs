@@ -1,4 +1,4 @@
-//! `muxscope shortcut`: a desktop-wide key, bound by the shortcuts plugin. The
+//! `vendetta shortcut`: a desktop-wide key, bound by the shortcuts plugin. The
 //! focused desktop window decides what it does. A host whose window it is takes
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
@@ -33,8 +33,8 @@ impl Action {
 }
 
 /// The app in front as the key was pressed, which the shortcuts plugin passes
-/// on where the desktop told it, as the Muxscope app does on macOS.
-const FOCUSED_ENV: &str = "MUXSCOPE_FOCUSED_PID";
+/// on where the desktop told it, as the Vendetta app does on macOS.
+const FOCUSED_ENV: &str = "VENDETTA_FOCUSED_PID";
 
 /// The process of the focused desktop window; 0 with none.
 pub(crate) fn focused_window() -> Result<u32> {
@@ -44,17 +44,17 @@ pub(crate) fn focused_window() -> Result<u32> {
     {
         return Ok(pid);
     }
-    let window: muxscope_ui_common::hyprland::Window =
-        muxscope_ui_common::hyprland::query("activewindow")
-            .context("Desktop-wide shortcuts need Hyprland, or the Muxscope app on macOS")?;
+    let window: vendetta_ui_common::hyprland::Window =
+        vendetta_ui_common::hyprland::query("activewindow")
+            .context("Desktop-wide shortcuts need Hyprland, or the Vendetta app on macOS")?;
     Ok(u32::try_from(window.pid).unwrap_or(0))
 }
 
-/// The `muxscope` a host runs for the key, with the config this one read.
+/// The `vendetta` a host runs for the key, with the config this one read.
 fn program(config: Option<&Path>) -> Result<Vec<String>> {
     // A worker outlives the binary an install replaces; name the file there now.
     let mut program = vec![
-        crate::plugins::sibling("muxscope")?
+        crate::plugins::sibling("vendetta")?
             .to_string_lossy()
             .into_owned(),
     ];
@@ -64,14 +64,14 @@ fn program(config: Option<&Path>) -> Result<Vec<String>> {
     Ok(program)
 }
 
-/// Muxscope's own actions, which the worker offers for desktop-wide keys:
-/// `muxscope:chooser` and the rest, each acting where the owner is.
-pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<muxscope_protocol::Action>> {
+/// Vendetta's own actions, which the worker offers for desktop-wide keys:
+/// `vendetta:chooser` and the rest, each acting where the owner is.
+pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<vendetta_protocol::Action>> {
     let program = program(config)?;
     Ok([
-        (Action::Chooser, "Muxscope chooser"),
-        (Action::History, "Muxscope chooser on its history"),
-        (Action::Overview, "Muxscope overview"),
+        (Action::Chooser, "Vendetta chooser"),
+        (Action::History, "Vendetta chooser on its history"),
+        (Action::Overview, "Vendetta overview"),
         (Action::Master, "Open the Master"),
         (Action::Previous, "Previous agent"),
         (Action::Agents, "This project's Agents"),
@@ -81,12 +81,12 @@ pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<muxscope_protocol::Ac
         ),
     ]
     .into_iter()
-    .map(|(action, description)| muxscope_protocol::Action {
-        name: format!("muxscope:{}", action.name()),
+    .map(|(action, description)| vendetta_protocol::Action {
+        name: format!("vendetta:{}", action.name()),
         run: program
             .iter()
             .cloned()
-            .chain(["shortcut", action.name(), "--key", muxscope_protocol::KEY].map(str::to_owned))
+            .chain(["shortcut", action.name(), "--key", vendetta_protocol::KEY].map(str::to_owned))
             .collect(),
         description: description.into(),
     })
@@ -107,8 +107,8 @@ pub(crate) fn command(
         None => focused_window()?,
     };
     let program = program(path)?;
-    let view = muxscope_host::keys::ChooserView::of_action(action.name())
-        .unwrap_or(muxscope_host::keys::ChooserView::Tree);
+    let view = vendetta_host::keys::ChooserView::of_action(action.name())
+        .unwrap_or(vendetta_host::keys::ChooserView::Tree);
     let chooser = || navigation::chooser_command(hosts, None, path, view);
     // Where the key acts: in the focused window's own host, else in the
     // viewport inside that window; `host` names the one to use whatever has focus.

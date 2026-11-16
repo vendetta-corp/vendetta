@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Live Activities from the real messaging plugin to a stand-in APNs.
 
-After cargo build --release --locked -p muxscope-messaging:
+After cargo build --release --locked -p vendetta-messaging:
     python3 tests/app_live_activity.py
-Runs the real muxscope-messaging plugin as a stand-in worker's supervised
+Runs the real vendetta-messaging plugin as a stand-in worker's supervised
 plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
-and `MUXSCOPE_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
+and `VENDETTA_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
 device that reports its push-to-start token, then checks: the server confirms
 the registration and logs it without tokens; the status activity push-starts at
 once, "All quiet" (always on); an agent's own activity starts with its chat,
@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_machine import StandIn, connect  # noqa: E402
 from app_transport import ROOT, free_port, wait_for  # noqa: E402
 
-BUNDLE = 'dev.example.muxscope'
+BUNDLE = 'dev.example.vendetta'
 DEVICE = 'ab' * 32
 START = 'cd' * 32
 STATUS_TOKEN = 'ef' * 32
@@ -80,7 +80,7 @@ def strip(provider, info):
 
 def lanes(overview):
     """The Overview's Needs you and Working counts, each conversation once in its first lane
-    (muxscope_protocol::overview), and the rows the status shows: each project with agents in
+    (vendetta_protocol::overview), and the rows the status shows: each project with agents in
     either, those needing the owner first, then the busiest, then by name."""
     seen, counts, rows = set(), {'needs': 0, 'working': 0}, {}
     for lane, name in (('needs', 'attention'), ('working', 'running'), (None, 'ready')):
@@ -192,9 +192,9 @@ class Apns:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
     plugin = parser.parse_args().binary.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix='muxscope-live-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-live-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
@@ -212,11 +212,11 @@ def main():
                           f'public_url = "wss://box.example.invalid:{port}/v1"\n'
                           '[plugins.messaging.app.apns]\nteam_id = "TEAM123456"\nkey_id = "KEY1234567"\n'
                           f'topics = ["{BUNDLE}"]\nkey = {{ env = "TEST_APNS_KEY" }}\n')
-        env['MUXSCOPE_CONFIG'] = str(config)
+        env['VENDETTA_CONFIG'] = str(config)
         worker = Worker(root / 'control.sock')
-        env['MUXSCOPE_CONTROL_SOCKET'] = str(worker.path)
+        env['VENDETTA_CONTROL_SOCKET'] = str(worker.path)
         apns = Apns()
-        env['MUXSCOPE_APNS_URL'] = apns.origin
+        env['VENDETTA_APNS_URL'] = apns.origin
         log = (root / 'plugin.log').open('w')
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT)
@@ -245,7 +245,7 @@ def main():
             assert headers['apns-topic'] == f'{BUNDLE}.push-type.liveactivity', headers
             assert headers['apns-priority'] == '10' and headers['authorization'].startswith('bearer '), headers
             aps = body['aps']
-            assert aps['event'] == 'start' and aps['attributes-type'] == 'MuxscopeActivity', aps
+            assert aps['event'] == 'start' and aps['attributes-type'] == 'VendettaActivity', aps
             assert aps['attributes']['kind'] == 'status' and aps['input-push-token'] == 1, aps
             assert aps['content-state']['title'] == 'All quiet', aps
             assert aps['content-state']['summary'] == {'needs': 0, 'working': 0}, aps

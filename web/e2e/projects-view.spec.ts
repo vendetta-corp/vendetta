@@ -6,20 +6,20 @@ const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-c
 
 test("counts each project's agents by state beside its name in the tree, and starts an agent there from its +", async ({ page }) => {
   await open(page);
-  const muxscope = projectGroup(page, "muxscope");
+  const vendetta = projectGroup(page, "vendetta");
   // What needs the owner first; exited chats and history's exited conversations after.
-  await expect(countsOf(muxscope.locator(".project"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
-  await expect(countsOf(muxscope.locator(".project")).locator(".state-dot")).toHaveCount(5);
+  await expect(countsOf(vendetta.locator(".project"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  await expect(countsOf(vendetta.locator(".project")).locator(".state-dot")).toHaveCount(5);
   await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
-  await muxscope.getByRole("button", { name: "Start an agent in muxscope" }).click();
+  await vendetta.getByRole("button", { name: "Start an agent in vendetta" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   // That project, already chosen.
-  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: muxscope");
+  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: vendetta");
   // An agent or a manager, as from the main button.
   await expect(screen.getByRole("button", { name: "Type: Agent" })).toBeVisible();
   await screen.getByRole("textbox", { name: "First message" }).fill("Tidy the README");
-  await screen.getByRole("button", { name: "Start in muxscope" }).click();
-  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["muxscope"]);
+  await screen.getByRole("button", { name: "Start in vendetta" }).click();
+  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["vendetta"]);
 });
 
 test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
@@ -27,17 +27,17 @@ test("lists projects with their agents by state, remembered, and opens one to it
   const layout = page.getByRole("radiogroup", { name: "Layout" });
   await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
   await layout.getByRole("radio", { name: "Projects" }).click();
-  // The tree's order, then projects only history knows, then those only a muxscope.toml names.
+  // The tree's order, then projects only history knows, then those only a vendetta.toml names.
   const names = page.locator(".sidebar .project-row .row__title");
-  await expect(names).toHaveText(["muxscope", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
-  await expect(countsOf(projectRow(page, "muxscope"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
+  await expect(names).toHaveText(["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
+  await expect(countsOf(projectRow(page, "vendetta"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
   await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
   // A manager's members count with it, as the tree lists them, at every level: Docs lead, its two, and its sub-manager's two.
   await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "5 ready");
   // Unread messages stay visible on the project.
-  await expect(projectRow(page, "muxscope").locator(".unread-badge, .badge").first()).toBeVisible();
+  await expect(projectRow(page, "vendetta").locator(".unread-badge, .badge").first()).toBeVisible();
   await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
   // This device remembers the view.
   await page.reload();
@@ -49,8 +49,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(names).toHaveText(["acme-art.shop"]);
   await search.fill("");
   // Entered: its agents as the tree lists them, live first, then exited.
-  await projectRow(page, "muxscope").locator(".row__link").click();
-  const agents = page.locator(".sidebar").getByRole("region", { name: "muxscope", exact: true });
+  await projectRow(page, "vendetta").locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "vendetta", exact: true });
   const titles = agents.locator(".row__title");
   await expect(titles).toHaveText(["Release notes", "Fix the HUD resize", "Resumed audit", "Web client parity", "Health check", "Flaky test triage"]);
   await expect(agents.locator(".row--member")).toHaveCount(2);
@@ -71,7 +71,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(titles.first()).toHaveText("Release notes");
   // Back to the projects.
   await page.getByRole("button", { name: "Back to projects" }).click();
-  await expect(names.first()).toHaveText("muxscope");
+  await expect(names.first()).toHaveText("vendetta");
   // A + on a project starts an agent there.
   await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
@@ -84,7 +84,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await screen.getByRole("button", { name: "Cancel" }).click();
   // The tree, as before.
   await layout.getByRole("radio", { name: "Tree" }).click();
-  await expect(projectGroup(page, "muxscope").locator(".row--member")).toHaveCount(2);
+  await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(2);
 });
 
 test("counts only chats that are not muted in a project's unread total, a muted chat's own count drawn quiet", async ({ page }) => {

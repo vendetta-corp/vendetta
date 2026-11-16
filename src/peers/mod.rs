@@ -13,11 +13,11 @@ pub mod route;
 pub mod serve;
 pub mod shares;
 
-use muxscope_protocol::{Event, Topic};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock, atomic::AtomicBool, mpsc::Receiver},
 };
+use vendetta_protocol::{Event, Topic};
 
 /// Registers for the worker's events: the queue, and the flag its
 /// publisher sets when it overflowed.
@@ -108,7 +108,7 @@ pub fn start(context: Context) -> Option<Arc<Peers>> {
     if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
         return None;
     }
-    let state = muxscope_protocol::state_directory();
+    let state = vendetta_protocol::state_directory();
     let display = display_name_setting();
     let directory = match identity::directory(&state, display.as_deref()) {
         Ok(directory) => directory,

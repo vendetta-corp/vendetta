@@ -353,7 +353,7 @@ fn maximum_menu_preserves_all_tokens_and_valid_component_limits() {
 #[test]
 fn maximum_native_question_keeps_choices_and_every_action() {
     use crate::questions::Draft;
-    use muxscope_protocol::{Question, QuestionItem, QuestionOption};
+    use vendetta_protocol::{Question, QuestionItem, QuestionOption};
 
     let question = Question {
         id: "0123456789abcdef0123456789abcdef".into(),

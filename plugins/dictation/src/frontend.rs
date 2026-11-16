@@ -2,10 +2,6 @@
 //! session lines go out one way, the frontend's controls and answers come
 //! back as [`Message`]s.
 use anyhow::{Context, Result};
-use muxscope_dictation::{
-    Message,
-    frontend::{Input, Output, receive, send},
-};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
@@ -14,11 +10,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_dictation::{
+    Message,
+    frontend::{Input, Output, receive, send},
+};
 
 /// The frontend's own settings, as JSON.
-pub const SETTINGS_ENV: &str = "MUXSCOPE_DICTATION_SETTINGS";
+pub const SETTINGS_ENV: &str = "VENDETTA_DICTATION_SETTINGS";
 /// This plugin's executable, which a frontend runs to cancel from a key.
-const PLUGIN_ENV: &str = "MUXSCOPE_DICTATION_PLUGIN";
+const PLUGIN_ENV: &str = "VENDETTA_DICTATION_PLUGIN";
 /// Time for a frontend to show how the session ended and close.
 const FINISH: Duration = Duration::from_secs(5);
 

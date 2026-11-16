@@ -1,19 +1,19 @@
 #!/bin/bash
 # Builds the unmodified iOS app on Linux against Apple's iOS SDK.
-#   scripts/linux-check.sh          MuxscopeKit, the app, its share and widget extensions, and MuxscopeTests
+#   scripts/linux-check.sh          VendettaKit, the app, its share and widget extensions, and VendettaTests
 #                                   for arm64-apple-ios, linked with the Rust kit into the app and
 #                                   its test bundle
 #   scripts/linux-check.sh --isim [SELECTOR ...]
-#                                   also runs MuxscopeTests in isim, one test per process
+#                                   also runs VendettaTests in isim, one test per process
 #                                   (scripts/isim-tests.py); a SELECTOR such as
-#                                   MuxscopeTests/AppModelTests/testName runs only those
+#                                   VendettaTests/AppModelTests/testName runs only those
 # Needs XCODE_PIECES (the SDK and Swift runtime from Xcode, see docs/dev/apps.md), the
 # Swift toolchain matching that Xcode at IOS_SWIFT, LLVM 23's ld64.lld (IOS_LD), and
 # rustup's aarch64-apple-ios. Exits 2 when one is missing.
 set -uo pipefail
 ios=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$ios/.." && pwd)
-share=$HOME/.local/share/muxscope-ios
+share=$HOME/.local/share/vendetta-ios
 dev=${XCODE_PIECES:-$share/xcode/current}
 swift=${IOS_SWIFT:-$HOME/.local/share/swift-toolchains/swift-6.4.2}
 out=${LINUX_CHECK_OUT:-$root/target/ios-linux}
@@ -61,19 +61,19 @@ sources() { find "$@" -name '*.swift' -print0 | sort -z | xargs -0 printf '%s\n'
 step "Rust kit (aarch64-apple-ios)"
 if PATH="$HOME/.cargo/bin:$PATH" bash -c '
   rustup target add aarch64-apple-ios > /dev/null &&
-  cargo rustc --quiet --manifest-path "$0/Cargo.toml" --locked -p muxscope-kit --lib \
+  cargo rustc --quiet --manifest-path "$0/Cargo.toml" --locked -p vendetta-kit --lib \
     --crate-type staticlib --features ffi --release --target aarch64-apple-ios' "$root"; then
   kit_lib=${CARGO_TARGET_DIR:-$root/target}/aarch64-apple-ios/release
 else
   fail "Rust kit"; kit_lib=
 fi
 
-step "MuxscopeKit"
-pkg=$ios/Packages/MuxscopeKit
-mapfile -t kit < <(sources "$pkg/Sources/MuxscopeKit")
-swiftc -module-name MuxscopeKit -parse-as-library -wmo -enable-testing \
-  -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/MuxscopeKit.swiftmodule" \
-  -c -o "$out/MuxscopeKit.o" "${kit[@]}" || fail "MuxscopeKit"
+step "VendettaKit"
+pkg=$ios/Packages/VendettaKit
+mapfile -t kit < <(sources "$pkg/Sources/VendettaKit")
+swiftc -module-name VendettaKit -parse-as-library -wmo -enable-testing \
+  -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/VendettaKit.swiftmodule" \
+  -c -o "$out/VendettaKit.o" "${kit[@]}" || fail "VendettaKit"
 
 step "ShareQueue"
 swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing -application-extension \
@@ -85,35 +85,35 @@ swiftc -module-name LiveActivity -parse-as-library -wmo -enable-testing -applica
   -emit-module -emit-module-path "$out/LiveActivity.swiftmodule" \
   -c -o "$out/LiveActivity.o" "$pkg/Sources/LiveActivity/"*.swift || fail "LiveActivity"
 
-step "MuxscopeWidgets (the Live Activities)"
+step "VendettaWidgets (the Live Activities)"
 mapfile -t widgets < <(sources "$ios/Widgets")
-swiftc -module-name MuxscopeWidgets -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
-  -c -o "$out/MuxscopeWidgets.o" "${widgets[@]}" || fail "the widget extension"
+swiftc -module-name VendettaWidgets -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
+  -c -o "$out/VendettaWidgets.o" "${widgets[@]}" || fail "the widget extension"
 
-step "MuxscopeShare (the share extension)"
+step "VendettaShare (the share extension)"
 mapfile -t appex < <(sources "$ios/Share")
 # Xcode refuses to archive an extension built without APPLICATION_EXTENSION_API_ONLY.
-grep -q 'APPLICATION_EXTENSION_API_ONLY = NO' "$ios/Muxscope.xcodeproj/project.pbxproj" \
+grep -q 'APPLICATION_EXTENSION_API_ONLY = NO' "$ios/Vendetta.xcodeproj/project.pbxproj" \
   && fail "an extension target sets APPLICATION_EXTENSION_API_ONLY = NO; Xcode refuses it"
-swiftc -module-name MuxscopeShare -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
-  -c -o "$out/MuxscopeShare.o" "${appex[@]}" || fail "the share extension"
+swiftc -module-name VendettaShare -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
+  -c -o "$out/VendettaShare.o" "${appex[@]}" || fail "the share extension"
 
-step "Muxscope (the app)"
+step "Vendetta (the app)"
 mapfile -t app < <(sources "$ios/App/Sources")
-swiftc -module-name Muxscope -parse-as-library -wmo -enable-testing -D DEBUG \
-  -I "$out" -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/Muxscope.swiftmodule" \
-  -c -o "$out/Muxscope.o" "${app[@]}" || fail "the app"
+swiftc -module-name Vendetta -parse-as-library -wmo -enable-testing -D DEBUG \
+  -I "$out" -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/Vendetta.swiftmodule" \
+  -c -o "$out/Vendetta.o" "${app[@]}" || fail "the app"
 
-step "MuxscopeTests"
+step "VendettaTests"
 mapfile -t tests < <(sources "$ios/App/Tests")
-swiftc -module-name MuxscopeTests -parse-as-library -wmo -D DEBUG \
+swiftc -module-name VendettaTests -parse-as-library -wmo -D DEBUG \
   -I "$out" -I "$pkg/FFI/include" -F "$platform/Library/Frameworks" -I "$platform/usr/lib" \
-  -c -o "$out/MuxscopeTests.o" "${tests[@]}" || fail "MuxscopeTests"
+  -c -o "$out/VendettaTests.o" "${tests[@]}" || fail "VendettaTests"
 
 step "link"
-if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/MuxscopeTests.o" ] \
-  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/MuxscopeShare.o" ] && [ -e "$out/LiveActivity.o" ] \
-  && [ -e "$out/MuxscopeWidgets.o" ] && [ -n "$kit_lib" ]; then
+if [ -e "$out/Vendetta.o" ] && [ -e "$out/VendettaKit.o" ] && [ -e "$out/VendettaTests.o" ] \
+  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/VendettaShare.o" ] && [ -e "$out/LiveActivity.o" ] \
+  && [ -e "$out/VendettaWidgets.o" ] && [ -n "$kit_lib" ]; then
   clang_rt=$(ls -d "$runtime"/clang/*/lib/darwin | head -1)/libclang_rt.ios.a
   link() {
     # Private frameworks the SDK's modules name are absent from its stubs: harmless.
@@ -122,23 +122,23 @@ if [ -e "$out/Muxscope.o" ] && [ -e "$out/MuxscopeKit.o" ] && [ -e "$out/Muxscop
       | grep -v 'auto-linked framework not found'
     return "${PIPESTATUS[0]}"
   }
-  link -execute -dead_strip -o "$out/Muxscope" "$out/Muxscope.o" "$out/MuxscopeKit.o" "$out/ShareQueue.o" \
-    "$out/LiveActivity.o" "$kit_lib/libmuxscope_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
+  link -execute -dead_strip -o "$out/Vendetta" "$out/Vendetta.o" "$out/VendettaKit.o" "$out/ShareQueue.o" \
+    "$out/LiveActivity.o" "$kit_lib/libvendetta_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
   # An app extension starts in NSExtensionMain, as Xcode links it.
-  link -execute -dead_strip -e _NSExtensionMain -o "$out/MuxscopeShare" "$out/MuxscopeShare.o" "$out/ShareQueue.o" \
+  link -execute -dead_strip -e _NSExtensionMain -o "$out/VendettaShare" "$out/VendettaShare.o" "$out/ShareQueue.o" \
     -framework Foundation -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the share extension"
   # A widget extension's @main WidgetBundle is its entry point.
-  link -execute -dead_strip -o "$out/MuxscopeWidgets" "$out/MuxscopeWidgets.o" "$out/LiveActivity.o" \
+  link -execute -dead_strip -o "$out/VendettaWidgets" "$out/VendettaWidgets.o" "$out/LiveActivity.o" \
     -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the widget extension"
-  link -bundle -bundle_loader "$out/Muxscope" -o "$out/MuxscopeTests" "$out/MuxscopeTests.o" \
+  link -bundle -bundle_loader "$out/Vendetta" -o "$out/VendettaTests" "$out/VendettaTests.o" \
     -F "$platform/Library/Frameworks" -framework XCTest -L "$platform/usr/lib" -lXCTestSwiftSupport \
-    || fail "linking MuxscopeTests"
+    || fail "linking VendettaTests"
 else
   echo "skipped: an earlier step failed"
 fi
 
 if [ "${1:-}" = --isim ]; then
-  step "MuxscopeTests in isim"
+  step "VendettaTests in isim"
   tools=$share/tools
   [ -x "$HOME/.local/bin/isim" ] && [ -e "$tools/isim_shim.py" ] || missing "isim and $tools"
   kitdir=$("$tools/isim_kit.sh" "$root") || fail "isim kit"

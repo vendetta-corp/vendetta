@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// An agent's timer in its chat, as Apple's Clock sets one: large light

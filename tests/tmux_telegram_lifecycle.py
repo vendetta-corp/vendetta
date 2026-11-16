@@ -7,7 +7,7 @@ No credentials, real Telegram calls, or user tmux servers are used.
 Image-content checks require ImageMagick's magick when OMP re-encodes images.
 The native todo scenario executes view/init/done/block plus a rejected mutation
 using synthetic tool-call responses; each continuation waits for the observed
-Telegram edit. It also checks /todo is read-only and task text stays off Muxscope
+Telegram edit. It also checks /todo is read-only and task text stays off Vendetta
 state files. Pass --binary and --test-binary to use already-built artifacts.
 """
 import argparse
@@ -399,7 +399,7 @@ def main():
                         message_id = len(messages) + 1
                         buttons = payload.get('reply_markup', {}).get('inline_keyboard', [])
                         if any(b['text'] == 'Yes' for row in buttons for b in row):
-                            persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                            persisted = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
                             state = json.loads(persisted.read_text())
                             binding = next((t for t in state['topics']
                                             if t.get('destination')
@@ -478,7 +478,7 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-telegram-lifecycle-', dir='/tmp') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-telegram-lifecycle-', dir='/tmp') as temporary:
         root = Path(temporary)
         for name in ('agent', 'project', 'free-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
@@ -520,8 +520,8 @@ def main():
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
                    PATH=str(root / 'bin') + os.pathsep + env['PATH'])
         socket = str(root / 'tmux.sock')
-        (root / 'config/muxscope').mkdir()
-        (root / 'config/muxscope/config.toml').write_text(
+        (root / 'config/vendetta').mkdir()
+        (root / 'config/vendetta/config.toml').write_text(
             '[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n[master]\nproject = "owned-master"\n'
             '[[master.sessions.profiles]]\nname = "reader"\ndescription = "Owned read-only tools"\n'
             'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
@@ -550,7 +550,7 @@ def main():
 
                 def manual_windows(session):
                     return subprocess.check_output(tmux + [
-                        'list-windows', '-t', session, '-f', '#{==:#{@muxscope_agents},}',
+                        'list-windows', '-t', session, '-f', '#{==:#{@vendetta_agents},}',
                         '-F', '#{window_id}:#{window_name}:#{window_active}'],
                         env=env, text=True)
 
@@ -561,11 +561,11 @@ def main():
                     assert transport[-1] == socket, 'Managed agent escaped the native server'
                     name, index, owner = subprocess.check_output(transport + [
                         'display-message', '-p', '-t', agent['pane'],
-                        '#{session_name}\t#{window_index}\t#{@muxscope_agents}'],
+                        '#{session_name}\t#{window_index}\t#{@vendetta_agents}'],
                         env=env, text=True).strip().split('\t')
                     assert name == project and index == '0' and owner.startswith('v1-'), agent
                     metadata = json.loads(subprocess.check_output(transport + [
-                        'show-options', '-pqv', '-t', agent['pane'], '@muxscope_launch'],
+                        'show-options', '-pqv', '-t', agent['pane'], '@vendetta_launch'],
                         env=env, text=True))
                     assert metadata['owner'] == owner and metadata['project'] == project, metadata
 
@@ -591,14 +591,14 @@ def main():
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 assert transcripts, 'No saved OMP transcripts'
                 # The owned worker transcribes voice notes through a loopback codex-lb route.
-                with (root / 'config/muxscope/config.toml').open('a') as config:
+                with (root / 'config/vendetta/config.toml').open('a') as config:
                     config.write('[plugins.speech.transcription]\nprovider = "codex-lb"\n'
                                  f'endpoint = "http://127.0.0.1:{servers[1].server_port}/backend-api/transcribe"\n'
-                                 'token = { env = "MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN" }\n')
-                smoke_env = {**env, 'MUXSCOPE_LIFECYCLE_SOCKET': socket,
-                             'MUXSCOPE_LIFECYCLE_IDS': json.dumps(ids),
-                             'MUXSCOPE_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
-                             'MUXSCOPE_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token}
+                                 'token = { env = "VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN" }\n')
+                smoke_env = {**env, 'VENDETTA_LIFECYCLE_SOCKET': socket,
+                             'VENDETTA_LIFECYCLE_IDS': json.dumps(ids),
+                             'VENDETTA_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
+                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': transcription_token}
 
                 def run_smoke(test, extra_env=None):
                     """The test is the messaging plugin of an owned worker serving this tmux socket."""
@@ -962,7 +962,7 @@ def main():
                     if method in ('sendMessage', 'editMessageText'):
                         assert not any(secret in payload.get('text', '') for secret in (
                             'owned-todo-tool-', 'OWNED_TODO_MISSING_TASK', 'Owned dependency'))
-                for path in (root / 'state/muxscope').rglob('*'):
+                for path in (root / 'state/vendetta').rglob('*'):
                     if path.is_file():
                         assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
                 probe.unlink()
@@ -1030,7 +1030,7 @@ def main():
                     assert len(paths) == len(expected), prompt
                     for path, (file_id, caption) in zip(paths, expected):
                         metadata = document_files[file_id]
-                        cache = root / 'state/muxscope/notifications/messaging-telegram-123-42.media'
+                        cache = root / 'state/vendetta/notifications/messaging-telegram-123-42.media'
                         assert path.is_absolute() and path.parent == cache, path
                         assert not path.is_symlink() and not path.parent.is_symlink(), path
                         assert path.stat().st_mode & 0o777 == 0o600, path
@@ -1292,7 +1292,7 @@ def main():
                                    *photo_expectations,
                                    'OWNED_LATE_PHOTO', 'OWNED_INVALID_PHOTOS',
                                    'OWNED_ELEVEN_PHOTOS', 'OWNED_ELEVEN_WITH_REFERENCE')
-                for path in (root / 'state/muxscope').rglob('*'):
+                for path in (root / 'state/vendetta').rglob('*'):
                     if path.is_file() and path.suffix in ('.json', '.next'):
                         checkpoint = path.read_bytes()
                         assert not any(marker.encode() in checkpoint
@@ -1360,7 +1360,7 @@ def main():
                 chooser = subprocess.check_output(tmux + [
                     'new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:',
                     'env', 'XDG_RUNTIME_DIR=' + smoke.env['XDG_RUNTIME_DIR'],
-                    str(tmux_control.BINARY.with_name("muxscope-tui")), '--socket', socket, '--client', client_name,
+                    str(tmux_control.BINARY.with_name("vendetta-tui")), '--socket', socket, '--client', client_name,
                     '--config', str(config)], env=env, text=True).strip()
                 subprocess.run(tmux + ['switch-client', '-c', client_name, '-t', chooser],
                                env=env, check=True)
@@ -1381,7 +1381,7 @@ def main():
                     time.sleep(.16)
                     return screen()
 
-                wait_for(lambda: 'MUXSCOPE' in screen(), 'Chooser did not render')
+                wait_for(lambda: 'VENDETTA' in screen(), 'Chooser did not render')
                 key('/')
                 key('-l', '--', 'owned-survivor-window')
                 key('Enter')
@@ -1501,7 +1501,7 @@ def main():
                 assert len(original_files) == 1, original_files
 
                 def start_master_router(worker=False):
-                    return run_smoke(MASTER_TEST, {'MUXSCOPE_WORKER_RESET_SMOKE': '1' if worker else '0'})
+                    return run_smoke(MASTER_TEST, {'VENDETTA_WORKER_RESET_SMOKE': '1' if worker else '0'})
 
                 smoke = start_master_router()
 
@@ -1679,7 +1679,7 @@ def main():
                 assert not any(button['text'] == 'owned-master'
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Master project was offered for a new worker session'
-                assert not any(button['text'] == 'muxscope-managed'
+                assert not any(button['text'] == 'vendetta-managed'
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Physical managed storage leaked into project choices'
                 click('wizard-project')
@@ -1821,7 +1821,7 @@ def main():
                 (root / 'expire-wizard').write_text('expire owned menu deadline')
                 wait_for(lambda: not messages[idle_menu['message_id']].get('reply_markup', {}).get('inline_keyboard'),
                          'Idle picker buttons remained active without another owner message')
-                state_path = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                state_path = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
                 assert json.loads(state_path.read_text())['session_draft'] is None
                 inject('OWNED_MESSAGE_AFTER_AUTOMATIC_TIMEOUT')
                 replacement_menu = wait_for(lambda: (m if (m := menu('wizard-project', thread_id))
@@ -1906,7 +1906,7 @@ def main():
                     assert len(model_requests) == before_requests, 'Launch submitted unconfirmed prompt'
                     assert sum(m == 'createForumTopic' for m, _ in api_requests) == before_topics, (
                         'Automatic wizard created a second topic')
-                    persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                    persisted = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
                     assert first_message not in persisted.read_text(), 'First message persisted by router'
                     return question, agent, 1000 + first_sequence
 
@@ -1956,7 +1956,7 @@ def main():
                 assert len(transcription_requests) == 2
                 assert document_downloads.count('owned-voice') == 2
                 wait_for(lambda: bound_in_thread(7001), 'Voice reply did not finish')
-                persisted = root / 'state/muxscope/notifications/messaging-telegram-123-42.json'
+                persisted = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
                 assert VOICE_TRANSCRIPT not in persisted.read_text()
                 auto_baseline += 1
                 print('PASS reply to forwarded voice retains quoted audio and current message; '
@@ -2030,7 +2030,7 @@ def main():
                            for method, payload in api_requests), 'Stale desktop reply was not rejected'
                 assert len(model_requests) == baseline + 2, 'Stale answer became a new prompt'
                 assert 'OWNED_DESKTOP_CUSTOM_ANSWER' not in (
-                    root / 'state/muxscope/notifications/messaging-telegram-123-42.json').read_text()
+                    root / 'state/vendetta/notifications/messaging-telegram-123-42.json').read_text()
                 print('PASS desktop reply to original question resolves real OMP ask once; stale reply rejected')
                 assert not errors, errors
                 (root / 'wizard-finish').write_text('done')
@@ -2073,7 +2073,7 @@ def main():
                 # Exercise native tool approval behavior, not merely launch argv.
                 for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
                     if not enabled:
-                        config_path = root / 'config/muxscope/config.toml'
+                        config_path = root / 'config/vendetta/config.toml'
                         config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nargs = []\n')
                         rpc.close()
                         rpc = tmux_control.Worker(socket, env)

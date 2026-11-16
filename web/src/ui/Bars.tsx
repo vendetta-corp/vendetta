@@ -64,7 +64,7 @@ export function ApprovalBanner({ project, call, answerable }: { project?: string
       </span>
       {call && <code className="approval__call">{toolText(call)}</code>}
       <p>
-        <Hand size={14} aria-hidden /> {answerable ? "Answer it below, or in the agent’s terminal." : "Review it in the agent’s terminal. Muxscope never approves provider dialogs."}
+        <Hand size={14} aria-hidden /> {answerable ? "Answer it below, or in the agent’s terminal." : "Review it in the agent’s terminal. Vendetta never approves provider dialogs."}
       </p>
     </div>
   );
@@ -235,7 +235,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
-  /** The change waiting for Muxscope, as "<action>:<item>". */
+  /** The change waiting for Vendetta, as "<action>:<item>". */
   const [pending, setPending] = useState<string | null>(null);
   const change = async (action: string, fields: { id?: string; text?: string; index?: number } = {}) => {
     setPending(`${action}:${fields.id ?? ""}`);
@@ -332,7 +332,7 @@ export function QueueDialog({ topic, onClose }: { topic: string; onClose: () => 
       </ol>
       {dropped && dropped.length > 0 && (
         <div className="notice">
-          <p className="section-label">Lost when Muxscope restarted. These were never sent.</p>
+          <p className="section-label">Lost when Vendetta restarted. These were never sent.</p>
           <ul className="dropped">
             {dropped.map((item) => (
               <li key={item.id}>{queuedShown(item.text)}</li>

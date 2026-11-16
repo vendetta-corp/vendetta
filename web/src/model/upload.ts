@@ -96,7 +96,7 @@ export class VideoUploads {
       }
       progress(Math.min(status.received, data.size));
       if (status.complete) return;
-      if (status.received >= data.size) throw new UploadFailed("Muxscope did not take it.");
+      if (status.received >= data.size) throw new UploadFailed("Vendetta did not take it.");
       const size = Math.max(1, Math.min(status.chunk || MAX_CHUNK, MAX_CHUNK));
       const piece = await sliceBase64(data, status.received, Math.min(data.size, status.received + size));
       this.check(id);

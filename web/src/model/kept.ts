@@ -19,9 +19,9 @@ export interface KeptBackend {
 
 /** Copies in their own IndexedDB store, apart from attachments and uploads. */
 export function indexedBackend(): KeptBackend {
-  const copies = createStore("muxscope-kept-media", "copies");
+  const copies = createStore("vendetta-kept-media", "copies");
   // Sizes and uses apart, so trimming never reads the copies themselves.
-  const index = createStore("muxscope-kept-media-index", "index");
+  const index = createStore("vendetta-kept-media-index", "index");
   return {
     async read(id) {
       const data = await get<Blob>(id, copies);

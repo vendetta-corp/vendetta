@@ -1,9 +1,9 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 @MainActor
 final class StyledTextTests: XCTestCase {

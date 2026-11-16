@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dictation plugin smoke on an owned worker, microphone, frontend, and agents.
 
-The worker supervises the real `muxscope-dictation` plugin with a `command`
+The worker supervises the real `vendetta-dictation` plugin with a `command`
 transcription backend. The microphone is a PipeWire loopback source this test
 creates and plays a tone into; the frontend is a script that speaks the line
 protocol, reports the focus it is told, and logs it. The agents are harmless
@@ -11,7 +11,7 @@ owned state directory and sent again with `retry`. The user's audio defaults,
 clipboard, windows, and agents are untouched, and the loopback is removed
 afterwards.
 
-Run: python3 tests/dictation.py [--binary target/release/muxscope]
+Run: python3 tests/dictation.py [--binary target/release/vendetta]
 """
 import argparse
 import contextlib
@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = r'''
 import json, os, sys, time
 log = open(sys.argv[1], 'a', buffering=1)
-log.write(json.dumps({'settings': json.loads(os.environ['MUXSCOPE_DICTATION_SETTINGS'])}) + '\n')
+log.write(json.dumps({'settings': json.loads(os.environ['VENDETTA_DICTATION_SETTINGS'])}) + '\n')
 # The shortcut's environment says which window had focus.
 if 'DICTATION_TEST_FOCUS' in os.environ:
     print(json.dumps({'type': 'focus', 'pid': int(os.environ['DICTATION_TEST_FOCUS'])}), flush=True)
@@ -117,7 +117,7 @@ def tone(path, seconds=3.0, rate=48_000):
 @contextlib.contextmanager
 def microphone():
     """A virtual microphone: what is played into the sink comes out of the source."""
-    source = f'muxscope_dictation_test_{os.getpid()}'
+    source = f'vendetta_dictation_test_{os.getpid()}'
     sink = f'{source}_in'
     loopback = subprocess.Popen(
         ['pw-loopback', '--capture-props', f'media.class=Audio/Sink node.name={sink} audio.channels=1',
@@ -137,13 +137,13 @@ class Owned:
         self.root = root
         self.dictation = dictation
         self.source = source
-        for name in ('state/muxscope', 'config/muxscope', 'cache'):
+        for name in ('state/vendetta', 'config/vendetta', 'cache'):
             (root / name).mkdir(parents=True)
-        (root / 'state/muxscope').chmod(0o700)
+        (root / 'state/vendetta').chmod(0o700)
         self.socket = str(root / 'tmux.sock')
         self.log = root / 'frontend.jsonl'
         self.failing = root / 'transcription-fails'
-        self.store = root / 'state/muxscope/dictation'
+        self.store = root / 'state/vendetta/dictation'
         (root / 'frontend.py').write_text(FRONTEND)
         (root / 'transcribe.py').write_text(TRANSCRIBE)
         (root / 'agent.py').write_text(AGENT)
@@ -152,13 +152,13 @@ class Owned:
         # its own; PipeWire keeps the real runtime directory for the rest.
         (root / 'hypr-runtime').mkdir(mode=0o700)
         self.hyprland = Hyprland(root / 'hypr-runtime')
-        self.config = root / 'config/muxscope/config.toml'
+        self.config = root / 'config/vendetta/config.toml'
         self.configure('agent')
         # PipeWire lives in the real runtime directory; the state directory
         # alone gives this worker its own control and trigger sockets.
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
                     'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache')}
-        for key in ('MUXSCOPE_CONFIG', 'MUXSCOPE_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
+        for key in ('VENDETTA_CONFIG', 'VENDETTA_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
             self.env.pop(key, None)
         self.tmux = ['tmux', '-S', self.socket]
 
@@ -188,7 +188,7 @@ marker = "owned"
 
 [plugins.shortcuts]
 command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprland.env().items()],
-                       str(self.dictation.with_name('muxscope-shortcuts'))])}
+                       str(self.dictation.with_name('vendetta-shortcuts'))])}
 [plugins.shortcuts.keys]
 "dictation:toggle" = "super+shift+ctrl+alt+g"
 "dictation:master" = "shift+ctrl+alt+g"
@@ -202,7 +202,7 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
         received.touch()
         subprocess.run(self.tmux + ['new-session', '-d', '-s', session, '-x', '120', '-y', '40',
                                     sys.executable, str(self.root / 'agent.py'), str(received),
-                                    str(self.root / 'state/muxscope')], env=self.env, check=True)
+                                    str(self.root / 'state/vendetta')], env=self.env, check=True)
         return received
 
     def terminal(self, session):
@@ -230,12 +230,12 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
         return shell
 
     def agents(self, binary):
-        """The agents the owned worker lists to `muxscope agent list`."""
+        """The agents the owned worker lists to `vendetta agent list`."""
         result = subprocess.run([str(binary), '--socket', self.socket, '--config', str(self.config),
                                  'agent', 'list'],
                                 env=self.env, capture_output=True, text=True, timeout=20)
         if result.returncode != 0:
-            raise AssertionError(f'muxscope agent list failed: {result.stderr[-2000:]}')
+            raise AssertionError(f'vendetta agent list failed: {result.stderr[-2000:]}')
         return json.loads(result.stdout)['agents']
 
     def cli(self, *arguments, check=True, env=None):
@@ -246,7 +246,7 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
         return result
 
     def kept(self):
-        """The kept recordings `muxscope-dictation kept` lists, by name."""
+        """The kept recordings `vendetta-dictation kept` lists, by name."""
         return {line.split()[0]: line for line in self.cli('kept').stdout.splitlines()}
 
     def lines(self, start=0):
@@ -524,13 +524,13 @@ def smoke(owned, binary, sink, work, master, focus):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
-    dictation = binary.with_name('muxscope-dictation')
+    dictation = binary.with_name('vendetta-dictation')
     assert dictation.exists(), f'Build {dictation} first'
     with microphone() as (source, sink), \
-            tempfile.TemporaryDirectory(prefix='muxscope-dictation-') as directory:
+            tempfile.TemporaryDirectory(prefix='vendetta-dictation-') as directory:
         owned = Owned(Path(directory), dictation, source)
         terminal = None
         try:

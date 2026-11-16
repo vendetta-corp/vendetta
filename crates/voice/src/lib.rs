@@ -9,7 +9,6 @@ pub mod mp3;
 pub use command::{Command, CommandSettings, OUTPUT};
 
 use anyhow::{Result, anyhow, ensure};
-use muxscope_credentials::TokenSource;
 use std::{
     collections::VecDeque,
     io::Read,
@@ -19,6 +18,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use vendetta_credentials::TokenSource;
 
 /// ElevenLabs accepts up to 5,000 characters per request with its multilingual model.
 pub const CHUNK_CHARS: usize = 4_500;

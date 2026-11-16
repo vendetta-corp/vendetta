@@ -77,7 +77,7 @@ def main():
             return openai_model.text('', reasoning='Owned reasoning-only response.')
         return openai_model.text(f'OWNED_SUBMISSION_CONFIRMED_{number}')
 
-    with tempfile.TemporaryDirectory(prefix='muxscope-omp-submit-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-omp-submit-') as temporary:
         directory = Path(temporary)
         for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions'):
             (directory / name).mkdir()
@@ -104,7 +104,7 @@ def main():
                    TERM='xterm-256color')
         socket = str(directory / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
-        target = 'muxscope-omp-submit'
+        target = 'vendetta-omp-submit'
         lifecycle = directory / 'lifecycle.jsonl'
         observer = directory / 'lifecycle.ts'
         observer.write_text(
@@ -171,9 +171,9 @@ def main():
             for request in requests[:len(prompts)]:
                 system = json.dumps([message for message in request['messages']
                                      if message['role'] in ('system', 'developer')])
-                assert system.count('Read the `muxscope` skill') == 1, \
-                    f'The muxscope note is not in the system prompt once: {system[-600:]}'
-            print('PASS real OMP: every turn\'s system prompt points at the muxscope skill once')
+                assert system.count('Read the `vendetta` skill') == 1, \
+                    f'The vendetta note is not in the system prompt once: {system[-600:]}'
+            print('PASS real OMP: every turn\'s system prompt points at the vendetta skill once')
             agent = wait_for(idle, 'OMP did not become ready for the running-input check')
             call('send_message', {'id': agent['id'], 'text': 'Start the owned held response.'})
             assert held.wait(10), 'Owned model request did not start'
@@ -208,7 +208,7 @@ def main():
                                  for item in call('list_agents')['agents']),
                      'OMP did not report running before photo input')
             start = tmux_control.process_start(agent['pid'])
-            bridge = directory / 'state/muxscope/interactive' / f'omp-{agent["pid"]}-{start}.sock'
+            bridge = directory / 'state/vendetta/interactive' / f'omp-{agent["pid"]}-{start}.sock'
             wait_for(bridge.exists, 'Native OMP image bridge did not start')
             def photo(color):
                 def chunk(kind, data):

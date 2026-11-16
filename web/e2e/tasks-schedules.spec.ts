@@ -56,7 +56,7 @@ test("manages schedules: acknowledge, run, create, and open a run's chat", async
   await page.getByRole("button", { name: "New schedule" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByPlaceholder("daily-health-check").fill("morning-review");
-  await dialog.getByLabel("Folder").fill("/home/me/projects/muxscope");
+  await dialog.getByLabel("Folder").fill("/home/me/projects/vendetta");
   await dialog.getByPlaceholder("What the agent should do").fill("Review overnight changes.");
   await expect(dialog.locator(".field__help", { hasText: "Next run" })).toBeVisible();
   await dialog.getByRole("button", { name: "Add" }).click();
@@ -78,7 +78,7 @@ test("a schedule goes to the same agent each time or runs only on demand, and op
   await expect(dialog.getByLabel("Provider").locator("option")).toHaveText(["Default provider", "claude", "codex", "omp"]);
   await dialog.getByLabel("Provider").selectOption("codex");
   await expect(dialog.getByText("later runs prompt that same one, resuming it if it exited")).toBeVisible();
-  await dialog.getByLabel("Folder").fill("/home/me/projects/muxscope");
+  await dialog.getByLabel("Folder").fill("/home/me/projects/vendetta");
   await dialog.getByPlaceholder("What the agent should do").fill("Summarize what changed since your last summary.");
   await dialog.getByRole("button", { name: "Add" }).click();
   const row = page.locator(".schedule-row", { hasText: "standup" });
@@ -115,17 +115,17 @@ test("a schedule goes to the same agent each time or runs only on demand, and op
 
 test("opens a project's schedules from its header", async ({ page }) => {
   await open(page);
-  const button = page.getByRole("link", { name: "muxscope schedules, 2" });
+  const button = page.getByRole("link", { name: "vendetta schedules, 2" });
   await expect(button).toBeVisible();
-  // muxscope's, and billing's file schedule.
+  // vendetta's, and billing's file schedule.
   await expect(page.locator('.project__link[href^="#/schedules"]')).toHaveCount(2);
   await button.click();
-  await expect(page).toHaveURL(/#\/schedules\/muxscope$/);
-  await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
+  await expect(page).toHaveURL(/#\/schedules\/vendetta$/);
+  await expect(page.locator(".screen__head h1")).toHaveText("vendetta");
   await expect(page.locator(".schedule-row")).toHaveCount(2);
   await expect(page.locator(".schedule-row", { hasText: "tesla-news" })).toHaveCount(0);
   await page.locator(".schedule-row", { hasText: "daily-health-check" }).click();
-  await expect(page).toHaveURL(/#\/schedules\/muxscope\/daily-health-check$/);
+  await expect(page).toHaveURL(/#\/schedules\/vendetta\/daily-health-check$/);
   await expect(page.locator(".schedule-row")).toHaveCount(2);
   await page.getByRole("button", { name: "All schedules" }).click();
   // billing's file schedule among them.
@@ -134,23 +134,23 @@ test("opens a project's schedules from its header", async ({ page }) => {
 
 test("files tasks under projects and opens a project's tasks", async ({ page }) => {
   await open(page);
-  await page.getByRole("link", { name: "muxscope tasks, 1" }).click();
-  await expect(page).toHaveURL(/#\/tasks\/muxscope$/);
-  await expect(page.locator(".screen__head h1")).toHaveText("muxscope");
+  await page.getByRole("link", { name: "vendetta tasks, 1" }).click();
+  await expect(page).toHaveURL(/#\/tasks\/vendetta$/);
+  await expect(page.locator(".screen__head h1")).toHaveText("vendetta");
   await expect(page.locator(".task")).toHaveCount(1);
   await expect(page.locator(".task")).toContainText("Review the iOS build");
   await page.getByRole("button", { name: "New task" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Project")).toHaveValue("muxscope");
+  await expect(dialog.getByLabel("Project")).toHaveValue("vendetta");
   await dialog.getByLabel("Title").fill("Ship the web client");
   await dialog.getByRole("button", { name: "Add" }).click();
   await expect(page.locator(".task", { hasText: "Ship the web client" })).toBeVisible();
   await page.getByRole("button", { name: "All tasks" }).click();
-  await expect(page.locator(".task-section__project")).toHaveText(["Personal", "acme-art.shop", "muxscope"]);
+  await expect(page.locator(".task-section__project")).toHaveText(["Personal", "acme-art.shop", "vendetta"]);
   await page.locator(".task", { hasText: "Read the Bun 2 changelog" }).locator(".task__body").click();
-  await page.getByRole("dialog").getByLabel("Project").selectOption("muxscope");
+  await page.getByRole("dialog").getByLabel("Project").selectOption("vendetta");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await expect(page.locator(".task-section", { hasText: "muxscope" })).toContainText("Read the Bun 2 changelog");
+  await expect(page.locator(".task-section", { hasText: "vendetta" })).toContainText("Read the Bun 2 changelog");
   await page.locator(".task-section__project a", { hasText: "acme-art.shop" }).click();
   await expect(page).toHaveURL(/#\/tasks\/acme-art\.shop$/);
   await page.locator(".project", { hasText: "acme-art.shop" }).click({ button: "right" });

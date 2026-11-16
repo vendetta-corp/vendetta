@@ -1,5 +1,5 @@
 [bindings.swift]
-# The C module the generated Swift imports: MuxscopeKit's FFI target.
-ffi_module_name = "MuxscopeKitFFI"
-ffi_module_filename = "MuxscopeKitFFI"
+# The C module the generated Swift imports: VendettaKit's FFI target.
+ffi_module_name = "VendettaKitFFI"
+ffi_module_filename = "VendettaKitFFI"
 generate_module_map = false

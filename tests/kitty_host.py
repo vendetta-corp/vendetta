@@ -20,15 +20,15 @@ import time
 import owned_worker
 from hostless_control import BINARY, wait_for
 
-TUI = BINARY.with_name('muxscope-tui')
+TUI = BINARY.with_name('vendetta-tui')
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_PLUGIN = ROOT / 'target/release/muxscope-host-kitty'
+HOST_PLUGIN = ROOT / 'target/release/vendetta-host-kitty'
 
 FIXTURE = r'''#!/usr/bin/env python3
 import ctypes, json, os, pathlib, sys, time
 ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
-state = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "muxscope"
+state = pathlib.Path(os.environ["XDG_STATE_HOME"]) / "vendetta"
 log = pathlib.Path(os.environ["FIXTURE_LOG"])
 me = os.getpid()
 start = pathlib.Path(f"/proc/{me}/stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -98,7 +98,7 @@ class Kitty:
 
 
 class Host:
-    """The Kitty plugin's own socket, as any Muxscope process reaches it."""
+    """The Kitty plugin's own socket, as any Vendetta process reaches it."""
 
     def __init__(self, path):
         self.path = str(path)
@@ -123,7 +123,7 @@ def host_socket(env):
     return control.parent.parent / 'hosts' / f'{control.stem}-kitty.sock'
 
 
-def muxscope(env, socket, config, *args, check=True):
+def vendetta(env, socket, config, *args, check=True):
     result = subprocess.run([str(BINARY), '--socket', socket, '--config', str(config), *args],
                             env=env, capture_output=True, text=True, timeout=30)
     if check:
@@ -132,7 +132,7 @@ def muxscope(env, socket, config, *args, check=True):
 
 
 def snapshot(env, socket, config):
-    return json.loads(muxscope(env, socket, config, 'snapshot').stdout)
+    return json.loads(vendetta(env, socket, config, 'snapshot').stdout)
 
 
 def kitty_only(kitty, host, env, socket, config, temp, project):
@@ -146,9 +146,9 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     assert first['project'] == 'site' and first['provider'] == 'codex', first
     second = rpc.call('create_agent', {'provider': 'codex', 'project': 'site', 'cwd': str(project), 'host': 'kitty'})
     agents_tabs = [tab for tab in kitty.tabs()
-                   if any(window['user_vars'].get('muxscope_project') == 'site' for window in tab['windows'])]
+                   if any(window['user_vars'].get('vendetta_project') == 'site' for window in tab['windows'])]
     assert len(agents_tabs) == 1 and len(agents_tabs[0]['windows']) == 2, agents_tabs
-    assert all(window['user_vars'].get('muxscope_project') == 'site' for window in agents_tabs[0]['windows'])
+    assert all(window['user_vars'].get('vendetta_project') == 'site' for window in agents_tabs[0]['windows'])
     print('PASS launches share one owned Agents tab of the project')
 
     wait_for(lambda: any('codex' in tab['title'] for tab in kitty.tabs()), 'The Agents tab got no label')
@@ -163,7 +163,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     wait_for(lambda: log.exists() and b'typed-through-kitty' in log.read_bytes(), f'Prompt not typed: {sent}')
     print('PASS an agent is read and prompted through its Kitty window')
 
-    kitten = temp / 'state/muxscope/kitty/muxscope_kitten.py'
+    kitten = temp / 'state/vendetta/kitty/vendetta_kitten.py'
     before = log.read_bytes()
     pid = next(item['pid'] for item in kitty.windows() if item['id'] == window)
     refused = kitty.run('kitten', f'--match=id:{window}', str(kitten), 'typed', str(pid), '1', 'paste', 'WRONG-START')
@@ -177,10 +177,10 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     plain = kitty.tab(env, 'sleep', '600', cwd=str(project), title='plain')
     viewport = f'kitty:{kitty.socket}:{plain}'
     kitty.run('focus-window', '--match', f'id:{plain}')
-    muxscope(env, socket, config, '--client', viewport, 'agent-focus', first['pane'])
+    vendetta(env, socket, config, '--client', viewport, 'agent-focus', first['pane'])
     wait_for(lambda: kitty.focused() == window, 'agent-focus did not focus its window')
     kitty.run('focus-window', '--match', f'id:{plain}')
-    muxscope(env, socket, config, '--client', viewport, 'agents-focus')
+    vendetta(env, socket, config, '--client', viewport, 'agents-focus')
     agents = {item['id'] for item in agents_tabs[0]['windows']}
     wait_for(lambda: kitty.focused() in agents, 'agents-focus did not reach the Agents tab')
     print('PASS agent-focus and agents-focus move Kitty to the exact window')
@@ -191,7 +191,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
         return next(tab['layout'] for tab in kitty.tabs() if tab['id'] == agents_tabs[0]['id'])
     shown = kitty.focused()
     assert layout() == 'stack', layout()
-    muxscope(env, socket, config, '--client', f'kitty:{kitty.socket}:{shown}', 'agents-layout')
+    vendetta(env, socket, config, '--client', f'kitty:{kitty.socket}:{shown}', 'agents-layout')
     wait_for(lambda: layout() == 'tall' and kitty.focused() == shown, f'agents-layout did not lay out: {layout()}')
     moved = next(item for item in agents if item != shown)
     kitty.run('focus-window', '--match', f'id:{moved}')
@@ -202,7 +202,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     wait_for(lambda: layout() == 'stack' and kitty.focused() == moved, f'agents-layout did not stack: {layout()}')
     # From another tab of the project, the Agents tab shows laid out.
     kitty.run('focus-window', '--match', f'id:{plain}')
-    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    vendetta(env, socket, config, '--client', viewport, 'agents-layout')
     wait_for(lambda: layout() == 'tall' and kitty.focused() == moved, f'agents-layout from a tab beside: {layout()}')
     print('PASS agents-layout toggles the Kitty Agents tab between stack and its layout')
 
@@ -279,7 +279,7 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
 
 
 def key_routing(kitty, env, socket, config, temp):
-    kitten = temp / 'state/muxscope/kitty/muxscope_kitten.py'
+    kitten = temp / 'state/vendetta/kitty/vendetta_kitten.py'
     program = [str(BINARY), '--socket', socket, '--config', str(config)]
     # Whatever the owner's in front of over a connection keeps the key.
     fake_ssh = temp / 'ssh'
@@ -304,14 +304,14 @@ def key_routing(kitty, env, socket, config, temp):
                                   'overlay', *program, 'tui'))
     assert answer == {'popup': 'overlay'}, answer
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows()
-                                     if w['user_vars'].get('muxscope_chooser')), None), 'No overlay opened')
+                                     if w['user_vars'].get('vendetta_chooser')), None), 'No overlay opened')
     wait_for(lambda: len(kitty.text(overlay).strip()) > 40, 'The overlay chooser drew nothing')
     assert not any(pane['id'].endswith(f'_{overlay}') for pane in snapshot(env, socket, config)), \
         'The overlay chooser was listed as a pane'
     # With the chooser in front, the key is the chooser's.
     answer = json.loads(kitty.run('kitten', f'--match=id:{overlay}', str(kitten), 'route', 'alt+s', 'chooser',
                                   'overlay', *program, 'tui'))
-    assert answer == {'forwarded': 'muxscope-tui'}, answer
+    assert answer == {'forwarded': 'vendetta-tui'}, answer
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'Overlay chooser did not close')
     print('PASS keys route to the remote, the overlay chooser, and an open chooser')
@@ -346,7 +346,7 @@ def shortcuts(kitty, env, socket, config, temp):
     probe = temp / 'mappings.py'
     probe.write_text(MAPPINGS)
     mappings = lambda: '\n'.join(json.loads(kitty.run('kitten', str(probe)).strip() or '[]'))
-    keys = Path(env['XDG_STATE_HOME']) / 'muxscope/kitty/muxscope.conf'
+    keys = Path(env['XDG_STATE_HOME']) / 'vendetta/kitty/vendetta.conf'
     kitty_conf = Path(env['XDG_CONFIG_HOME']) / 'kitty/kitty.conf'
     wait_for(lambda: f'include {keys}' in kitty_conf.read_text(), 'kitty.conf does not include the shortcuts')
     for action in ('chooser', 'history', 'overview', 'master', 'previous', 'agents'):
@@ -355,9 +355,9 @@ def shortcuts(kitty, env, socket, config, temp):
     tmux = ['tmux', '-S', socket]
     bound = lambda key: subprocess.run([*tmux, 'list-keys', '-T', 'root', key], env=env,
                                        capture_output=True, text=True).stdout
-    generated = Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf'
+    generated = Path(env['XDG_STATE_HOME']) / 'vendetta/tmux/vendetta.conf'
     for key in ('M-s', 'M-d', 'M-w', 'M-A', 'M-D', 'M-a'):
-        wait_for(lambda: 'muxscope' in bound(key) or 'select-window' in bound(key),
+        wait_for(lambda: 'vendetta' in bound(key) or 'select-window' in bound(key),
                  f'tmux does not bind {key}: '
                  + subprocess.run([*tmux, 'list-keys', '-T', 'root'], env=env, capture_output=True, text=True).stdout[-800:]
                  + (generated.read_text()[:300] if generated.exists() else 'no generated file'))
@@ -368,7 +368,7 @@ def shortcuts(kitty, env, socket, config, temp):
                                                '[plugins.host-tmux.keys]\nchooser = "alt+x"\n'))
     wait_for(lambda: 'route alt+x chooser overlay ' in mappings(), 'Kitty did not take the new key')
     assert 'route alt+s chooser' not in mappings() and ' agents ' not in mappings(), mappings()
-    wait_for(lambda: 'muxscope' in bound('M-x'), 'tmux did not take the new key')
+    wait_for(lambda: 'vendetta' in bound('M-x'), 'tmux did not take the new key')
     assert not bound('M-s'), bound('M-s')
     assert kitty_conf.read_text().count('include ') == 1, kitty_conf.read_text()
     print('PASS a changed key reaches Kitty and tmux without a restart, and the old one is gone')
@@ -377,29 +377,29 @@ def shortcuts(kitty, env, socket, config, temp):
 def desktop_key(kitty, env, socket, config):
     """A desktop-wide key in a focused Kitty acts as Kitty's own mapping there."""
     before = {w['id'] for w in kitty.windows()}
-    muxscope(env, socket, config, 'shortcut', 'chooser', '--key', 'alt+s', '--window', str(kitty.pid))
+    vendetta(env, socket, config, 'shortcut', 'chooser', '--key', 'alt+s', '--window', str(kitty.pid))
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows() if w['id'] not in before
-                                     and w['user_vars'].get('muxscope_chooser')), None),
+                                     and w['user_vars'].get('vendetta_chooser')), None),
                        'The desktop key did not open the chooser in Kitty')
     wait_for(lambda: len(kitty.text(overlay).strip()) > 40, 'The chooser drew nothing')
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'The chooser did not close')
     print('PASS a desktop-wide key in a Kitty window opens the chooser there, as its own key would')
 
-    # The worker offers Muxscope's actions, and the Kitty host its own, by name.
+    # The worker offers Vendetta's actions, and the Kitty host its own, by name.
     control = owned_worker.Control(env, 'kitty-host-test')
     offered = wait_for(lambda: {action['name']: action for action in control.call('actions')['actions']}
                        if any(action['name'] == 'kitty:chooser' for action in control.call('actions')['actions'])
                        else None, 'The Kitty host offered no actions')
     control.close()
-    assert offered['muxscope:chooser']['plugin'] == 'muxscope', offered
+    assert offered['vendetta:chooser']['plugin'] == 'vendetta', offered
     assert offered['kitty:agents']['plugin'] == 'host-kitty', offered
     run = [word.replace('{key}', 'alt+s') for word in offered['kitty:chooser']['run']]
     assert run[-2:] == ['--host', 'kitty'], run
     before = {w['id'] for w in kitty.windows()}
     subprocess.run([*run, '--window', str(kitty.pid)], env=env, check=True, timeout=30)
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows() if w['id'] not in before
-                                     and w['user_vars'].get('muxscope_chooser')), None),
+                                     and w['user_vars'].get('vendetta_chooser')), None),
                        'kitty:chooser did not open the chooser in Kitty')
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
     wait_for(lambda: all(w['id'] != overlay for w in kitty.windows()), 'The chooser did not close')
@@ -429,14 +429,14 @@ def with_tmux(kitty, env, socket, config, temp):
     kitty.run('focus-window', '--match', f'id:{other}')
     target = first[0]
     # The chooser key in the window showing tmux opens over it, on Kitty's side.
-    kitten = temp / 'state/muxscope/kitty/muxscope_kitten.py'
+    kitten = temp / 'state/vendetta/kitty/vendetta_kitten.py'
     answer = json.loads(kitty.run('kitten', f'--match=id:{client_window}', str(kitten), 'route', 'alt+s', 'chooser',
                                   'overlay', str(BINARY), '--socket', socket, '--config', str(config), 'tui'))
     assert answer == {'popup': 'overlay'}, answer
     overlay = wait_for(lambda: next((w['id'] for w in kitty.windows()
-                                     if w['user_vars'].get('muxscope_chooser')), None), 'No overlay opened')
+                                     if w['user_vars'].get('vendetta_chooser')), None), 'No overlay opened')
     # With agents listed, a project with none shows only once Esc asks for every project.
-    wait_for(lambda: 'MUXSCOPE' in kitty.text(overlay), 'The chooser over tmux drew nothing')
+    wait_for(lambda: 'VENDETTA' in kitty.text(overlay), 'The chooser over tmux drew nothing')
     kitty.run('send-key', '--match', f'id:{overlay}', 'escape')
     wait_for(lambda: 'both' in kitty.text(overlay), 'The chooser over tmux does not list its project')
     kitty.run('send-text', '--match', f'id:{overlay}', 'q')
@@ -447,7 +447,7 @@ def with_tmux(kitty, env, socket, config, temp):
     viewport = f'kitty:{kitty.socket}:{other}'
     attempt = {}
     def focused_across():
-        attempt['last'] = muxscope(env, socket, config, '--client', viewport, 'agent-focus', target, check=False)
+        attempt['last'] = vendetta(env, socket, config, '--client', viewport, 'agent-focus', target, check=False)
         return attempt['last'].returncode == 0
     try:
         wait_for(focused_across, 'agent-focus across hosts failed')
@@ -461,13 +461,13 @@ def with_tmux(kitty, env, socket, config, temp):
     # From the very window showing tmux: only the client moves.
     subprocess.run([*tmux, 'select-window', '-t', first[1]], env=tmux_env, check=True)
     viewport = f'kitty:{kitty.socket}:{client_window}'
-    muxscope(env, socket, config, '--client', viewport, 'agent-focus', target)
+    vendetta(env, socket, config, '--client', viewport, 'agent-focus', target)
     wait_for(lambda: active() == target, 'The tmux client did not switch from its own window')
     assert kitty.focused() == client_window
     print('PASS a Kitty viewport opens a tmux agent through its client, with no extra tab')
 
     # Alt+Z in the window showing tmux acts on that tmux client.
-    refused = muxscope(env, socket, config, '--client', viewport, 'agents-layout', check=False)
+    refused = vendetta(env, socket, config, '--client', viewport, 'agents-layout', check=False)
     assert refused.returncode == 1 and 'both has no Agents yet' in refused.stderr, refused
     rpc = owned_worker.Control(env)
     managed = [rpc.call('create_agent', {'provider': 'codex', 'project': 'both', 'cwd': '/tmp', 'host': 'tmux'},
@@ -480,10 +480,10 @@ def with_tmux(kitty, env, socket, config, temp):
                               env=tmux_env, capture_output=True, text=True).stdout.split()
     assert client()[0] != agents_window, client()
     layouts = {tab['id']: tab['layout'] for tab in kitty.tabs()}
-    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    vendetta(env, socket, config, '--client', viewport, 'agents-layout')
     wait_for(lambda: client()[:2] == [agents_window, '0'], f'The tmux client did not show its Agents: {client()}')
     focus = client()[2]
-    muxscope(env, socket, config, '--client', viewport, 'agents-layout')
+    vendetta(env, socket, config, '--client', viewport, 'agents-layout')
     wait_for(lambda: client() == [agents_window, '1', focus], f'The tmux client did not zoom: {client()}')
     assert kitty.focused() == client_window, kitty.focused()
     assert {tab['id']: tab['layout'] for tab in kitty.tabs()} == layouts, kitty.tabs()
@@ -524,10 +524,10 @@ def main():
         env.pop(key, None)
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     with tempfile.TemporaryDirectory(prefix='mxk', dir=runtime) as short, \
-            tempfile.TemporaryDirectory(prefix='muxscope-kitty-') as temporary:
+            tempfile.TemporaryDirectory(prefix='vendetta-kitty-') as temporary:
         temp = Path(temporary)
         state = temp / 'state'
-        (state / 'muxscope').mkdir(parents=True, mode=0o700)
+        (state / 'vendetta').mkdir(parents=True, mode=0o700)
         env['XDG_STATE_HOME'] = str(state)
         # The Kitty host adds its include to this kitty.conf, never the owner's.
         env['XDG_CONFIG_HOME'] = str(temp / 'config')

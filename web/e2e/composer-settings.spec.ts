@@ -12,7 +12,7 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   await field.fill("Ask @fix");
   await expect(page.getByRole("option")).toHaveCount(1);
   // The provider shows once history, which carries the conversation key, has loaded.
-  await expect(page.getByRole("option")).toContainText(/muxscope(Claude|Codex|Omp)/);
+  await expect(page.getByRole("option")).toContainText(/vendetta(Claude|Codex|Omp)/);
   await field.press("Enter");
   await expect(field).toHaveText("Ask @Fix the HUD resize ");
   await field.pressSequentially("about @renew");
@@ -22,7 +22,7 @@ test("mentions agents and tasks with @ and sends their references", async ({ pag
   // The agent gets the references block; the chat shows the text, each name a link.
   const sent = page.locator(".message--owner", { hasText: "Ask @Fix the HUD resize about @Renew the domain" }).last();
   await expect(sent.locator(".content")).toHaveText("Ask @Fix the HUD resize about @Renew the domain");
-  await expect(page.getByText("Muxscope references:")).toHaveCount(0);
+  await expect(page.getByText("Vendetta references:")).toHaveCount(0);
   await expect(sent.getByRole("link", { name: "@Renew the domain" })).toHaveAttribute("href", "#/task/task-1");
   // The agent's link opens its chat.
   await sent.getByRole("link", { name: "@Fix the HUD resize" }).click();
@@ -52,7 +52,7 @@ test("suggests the agent's slash commands while one is typed, picked by arrow an
   await expect(option("compact").locator(".command__source")).toHaveCount(0);
   await expect(option("marketing-skills:copywriting").locator(".command__source")).toHaveText("plugin");
   await expect(option("writing-plans").locator(".command__source")).toHaveText("skill");
-  await expect(option("queue").locator(".command__source")).toHaveText("Muxscope");
+  await expect(option("queue").locator(".command__source")).toHaveText("Vendetta");
   // Names starting with what is typed lead, then a part after a dash, then descriptions; the match in bold.
   await field.fill("/re");
   const names = list.locator(".command__name");
@@ -403,11 +403,11 @@ test("voice links start voice mode with Master or a chat", async ({ page }) => {
   await expect(page.locator(".chat .voice-panel")).toBeVisible();
 });
 
-test("muxscope:// links in a reply open this app's screens, as on iOS", async ({ page }) => {
+test("vendetta:// links in a reply open this app's screens, as on iOS", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Talk at muxscope://voice/t4 or see [your shares](muxscope://sharing).")}`);
+  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Talk at vendetta://voice/t4 or see [your shares](vendetta://sharing).")}`);
   const reply = page.locator(".message", { hasText: "Talk at" });
-  await expect(reply.getByRole("link", { name: "muxscope://voice/t4" })).toHaveAttribute("href", "#/voice/t4");
+  await expect(reply.getByRole("link", { name: "vendetta://voice/t4" })).toHaveAttribute("href", "#/voice/t4");
   await reply.getByRole("link", { name: "your shares" }).click();
   await expect(page).toHaveURL(/#\/sharing$/);
   await expect(page.getByRole("heading", { name: "Sharing" })).toBeVisible();
@@ -466,5 +466,5 @@ test("opens the chat a notification names by conversation hash", async ({ page }
   await page.evaluate((h) => (location.hash = `#/conversation/${h}`), hash);
   await expect(page).toHaveURL(/#\/topic\/t4$/);
   await page.evaluate(() => (location.hash = "#/conversation/" + "0".repeat(32)));
-  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Muxscope’s history");
+  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Vendetta’s history");
 });

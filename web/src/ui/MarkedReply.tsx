@@ -39,7 +39,7 @@ function openMarkedMedia(message: Message, media: Blob[], start: ViewerStart, ma
   openMedia({ items, start: start.blob, ...(start.timeMs !== undefined ? { time: start.timeMs / 1000 } : {}), context });
 }
 
-/** A recording: from this browser while its send is pending, else as Muxscope serves it. */
+/** A recording: from this browser while its send is pending, else as Vendetta serves it. */
 function Clip({ blob }: { blob: Wire.BlobRef }) {
   const local = blob.id.startsWith("local-");
   const [url, setUrl] = useState<string>();
@@ -49,7 +49,7 @@ function Clip({ blob }: { blob: Wire.BlobRef }) {
   return <AudioBubble blob={blobOf(blob)} owner url={local ? (url ?? null) : undefined} />;
 }
 
-/** What was said for a mark, or for the reply itself: its clip while Muxscope keeps it, and its words once heard. */
+/** What was said for a mark, or for the reply itself: its clip while Vendetta keeps it, and its words once heard. */
 function Said({ spoken, message }: { spoken: Wire.Spoken; message: Message }) {
   return (
     <>

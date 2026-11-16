@@ -16,11 +16,11 @@ use std::{
 };
 
 use crate::providers;
-pub(crate) use muxscope_protocol::{
+pub(crate) use vendetta_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
     ProgressContent, trim_progress,
 };
-use muxscope_protocol::{Provider, THINKING};
+use vendetta_protocol::{Provider, THINKING};
 
 pub(crate) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -498,7 +498,7 @@ fn scan_history(
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| HistoryEntry {
                     owner: false,
-                    anchor: Some(muxscope_protocol::reference::reply_anchor(&text)),
+                    anchor: Some(vendetta_protocol::reference::reply_anchor(&text)),
                     text,
                     ts_ms,
                     key,
@@ -577,7 +577,7 @@ fn prompt_origin(text: &str) -> Option<crate::prompts::Origin> {
     if crate::relay::is_notice(text) {
         return Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
     }
-    muxscope_protocol::schedule_run::parse(text)
+    vendetta_protocol::schedule_run::parse(text)
         .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
 }
 
@@ -1214,7 +1214,7 @@ fn run_boundary(provider: Provider, value: &Value) -> Option<Option<String>> {
     });
     Some(
         text.and_then(|text| {
-            muxscope_protocol::schedule_run::parse(text).map(|(id, _)| id.to_owned())
+            vendetta_protocol::schedule_run::parse(text).map(|(id, _)| id.to_owned())
         }),
     )
 }
@@ -1330,7 +1330,7 @@ fn append_progress(
     }
 }
 
-/// Agent text without the thinking marker, so only Muxscope places it.
+/// Agent text without the thinking marker, so only Vendetta places it.
 fn agent_text(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains(THINKING) {
         text.replace(THINKING, "").into()
@@ -1492,7 +1492,7 @@ impl Read for ReadAt<'_> {
     }
 }
 
-/// Whether the conversation went on past a transient error with Muxscope's
+/// Whether the conversation went on past a transient error with Vendetta's
 /// continuation (true) or anything else (false); None while nothing followed.
 fn continued(file: &File, provider: Provider, offset: u64, end: u64) -> Result<Option<bool>> {
     let limit = end.min(offset.saturating_add(MAX_SCAN_BYTES));
@@ -1646,7 +1646,7 @@ fn scan(
                 path,
                 result.offset,
                 value,
-                &muxscope_protocol::notifications_directory(),
+                &vendetta_protocol::notifications_directory(),
             )
         {
             // The owner sent this image; showing it back to them is only noise.
@@ -1712,7 +1712,7 @@ fn scan(
             let fragmented = result.text_offset != 0 || end < message_len;
             let id = if fragmented {
                 format!(
-                    "muxscope-part:{}:{}",
+                    "vendetta-part:{}:{}",
                     URL_SAFE_NO_PAD.encode(message.id.as_bytes()),
                     result.text_offset
                 )
@@ -1821,7 +1821,7 @@ fn owner_upload(file: &str, notifications: &Path) -> bool {
     let named = folder
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(muxscope_protocol::is_media_folder);
+        .is_some_and(vendetta_protocol::is_media_folder);
     named
         && folder
             .parent()

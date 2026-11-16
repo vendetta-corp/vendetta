@@ -27,20 +27,20 @@ function nativeApi($) {
     model: { complete: request => $.model.complete(request) },
     agent: { list: () => $.agent.list() },
     held: {
-      get: () => $.state.get({ plugin: 'muxscope', key: 'held' }),
-      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'held' }, value, { ifVersion: version }),
+      get: () => $.state.get({ plugin: 'vendetta', key: 'held' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'held' }, value, { ifVersion: version }),
     },
     titled: {
-      get: () => $.state.get({ plugin: 'muxscope', key: 'titled' }),
-      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'titled' }, value, { ifVersion: version }),
+      get: () => $.state.get({ plugin: 'vendetta', key: 'titled' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'titled' }, value, { ifVersion: version }),
     },
     skills: {
-      get: () => $.state.get({ plugin: 'muxscope', key: 'skills' }),
-      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'skills' }, value, { ifVersion: version }),
+      get: () => $.state.get({ plugin: 'vendetta', key: 'skills' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'skills' }, value, { ifVersion: version }),
     },
     loop: {
-      get: () => $.state.get({ plugin: 'muxscope', key: 'loop' }),
-      set: (value, version) => $.state.set({ plugin: 'muxscope', key: 'loop' }, value, { ifVersion: version }),
+      get: () => $.state.get({ plugin: 'vendetta', key: 'loop' }),
+      set: (value, version) => $.state.set({ plugin: 'vendetta', key: 'loop' }, value, { ifVersion: version }),
     },
   };
 }
@@ -60,9 +60,9 @@ async function drawHeld($, e, api, beneath) {
     ...(beneath ? [beneath] : []));
 }
 
-// The muxscope skill says what reaches the owner and how; this points every
+// The vendetta skill says what reaches the owner and how; this points every
 // session at it. Keep in step with integrations/omp.ts.
-const OWNER_NOTE = 'The owner may follow and answer this session away from this terminal, from their phone or another computer, through Muxscope (its app, web client, Telegram, or Discord). Read the `muxscope` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.';
+const OWNER_NOTE = 'The owner may follow and answer this session away from this terminal, from their phone or another computer, through Vendetta (its app, web client, Telegram, or Discord). Read the `vendetta` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.';
 
 /** @type {import('claude-code').Register} */
 export const register = on => {
@@ -198,8 +198,8 @@ export const register = on => {
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e);
     if (e.traits.includes('bare') || e.traits.includes('teammate') ||
-        result.sections.some(section => section.id === 'muxscope:owner')) return result;
-    return { sections: [...result.sections, { id: 'muxscope:owner', text: OWNER_NOTE, scope: 'session' }] };
+        result.sections.some(section => section.id === 'vendetta:owner')) return result;
+    return { sections: [...result.sections, { id: 'vendetta:owner', text: OWNER_NOTE, scope: 'session' }] };
   });
 
   // Observed: what the status line reads, after each turn and as a limit moves.
@@ -318,12 +318,12 @@ export const register = on => {
     void bridge.publish(api);
     try {
       let result = await next(e);
-      // The call the owner approved from Muxscope, made again: allowed where
+      // The call the owner approved from Vendetta, made again: allowed where
       // Claude would ask, never where it refuses.
       if (result.decision === 'ask' && e.approver === 'person') {
         let now = null;
         try { now = Math.floor(await api.clock.now()); } catch { /* Unknown time approves nothing. */ }
-        if (now !== null && bridge.takeApproval(e, now)) result = { decision: 'allow', reason: 'The owner approved this call from Muxscope.' };
+        if (now !== null && bridge.takeApproval(e, now)) result = { decision: 'allow', reason: 'The owner approved this call from Vendetta.' };
       }
       bridge.checked(e, result);
       if (result.decision === 'allow') entry.checking = false;
@@ -336,7 +336,7 @@ export const register = on => {
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
   // Observed: the dialog is the owner's, in the terminal or, for the main
-  // loop's call, from Muxscope (bridge.approve).
+  // loop's call, from Vendetta (bridge.approve).
   on('classic.PermissionRequest', async ($, e, next) => {
     const result = await next(e);
     if (bridge.permissionShown(e, result)) void bridge.publish(nativeApi($));

@@ -14,32 +14,32 @@ what you use:
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
 
 ```sh
-git clone https://git.example.com/gngeorgiev/muxscope.git
-cd muxscope
+git clone https://github.com/vendetta-corp/vendetta.git
+cd vendetta
 bash install.sh
 ```
 
 `install.sh` puts these in `~/.local/bin`:
 
-- `muxscope`, `muxscope-messaging`, `muxscope-host-tmux`, `muxscope-host-kitty`,
-  `muxscope-hud-kitty`, and `muxscope-dictation`, with the `muxscope-aider` and `claude-master` launchers;
-- `muxscope-hud`, on macOS and on Linux with GTK layer shell, and
-  `muxscope-dictation-hyprland` on the latter.
+- `vendetta`, `vendetta-messaging`, `vendetta-host-tmux`, `vendetta-host-kitty`,
+  `vendetta-hud-kitty`, and `vendetta-dictation`, with the `vendetta-aider` and `claude-master` launchers;
+- `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
+  `vendetta-dictation-hyprland` on the latter.
 
 It also:
 
-- creates `~/.config/muxscope/config.toml` and `master-prompt.md` if they are absent;
+- creates `~/.config/vendetta/config.toml` and `master-prompt.md` if they are absent;
 - installs each provider's integration, keeps your existing settings, and backs up
   any provider file it replaces; a provider that is missing or too old is skipped
   with a note, and you can install it later with the commands below;
 - builds the web client if Bun is installed;
-- installs the `muxscope`, `muxscope-pages`, and `muxscope-alerts` agent skills into
+- installs the `vendetta`, `vendetta-pages`, and `vendetta-alerts` agent skills into
   `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills` when those
-  exist (Claude's `muxscope` skill is its Mod's folder);
+  exist (Claude's `vendetta` skill is its Mod's folder);
 - runs the scheduler as a systemd user service on Linux, and the worker and scheduler
   as launchd agents on macOS.
 
-The `muxscope` skill tells an agent what reaches you away from the terminal: images,
+The `vendetta` skill tells an agent what reaches you away from the terminal: images,
 questions, voice and quoted messages, which apps show pages, alerts, and timers, and
 follow-ups it schedules for itself. Claude's Mod and the omp extension add one line
 to each session's system prompt pointing at it.
@@ -48,13 +48,13 @@ Put `~/.local/bin` on your `PATH`, then start the worker. The chooser, the apps,
 every plugin get their agents from it:
 
 ```sh
-muxscope notify start
+vendetta notify start
 ```
 
 To run it at login, see [Notifications](notifications.md).
 
 For a binary-only install, run `cargo build --release --locked`, adding
-`-p muxscope-hud -p muxscope-dictation-hyprland` for those two, copy the binaries from
+`-p vendetta-hud -p vendetta-dictation-hyprland` for those two, copy the binaries from
 `target/release/`, and install integrations individually with the commands below.
 
 ### Provider integrations
@@ -66,24 +66,24 @@ back to its rollout files.
 
 | Provider | Install | Then |
 | --- | --- | --- |
-| Codex | `muxscope install-hooks` | Trust the hooks under `/hooks` in Codex. |
-| omp | `muxscope install-omp` | Restart omp and resume; `/reload` does not reload extensions. |
-| Claude Code 2.1.296+ | `muxscope install-claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
-| OpenCode | `muxscope install-opencode` | Restart OpenCode. |
-| Gemini CLI | `muxscope install-gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
-| Aider 0.86.2 | Run `muxscope-aider` instead of `aider` | Other versions run unobserved with a warning. |
+| Codex | `vendetta install-hooks` | Trust the hooks under `/hooks` in Codex. |
+| omp | `vendetta install-omp` | Restart omp and resume; `/reload` does not reload extensions. |
+| Claude Code 2.1.296+ | `vendetta install-claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
+| OpenCode | `vendetta install-opencode` | Restart OpenCode. |
+| Gemini CLI | `vendetta install-gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
+| Aider 0.86.2 | Run `vendetta-aider` instead of `aider` | Other versions run unobserved with a warning. |
 
 Notes:
 
-- **Claude Code** gets a native Mod in `$CLAUDE_CONFIG_DIR/skills/muxscope`
-  (default `~/.claude/skills/muxscope`). It keeps Claude's own UI, reports
+- **Claude Code** gets a native Mod in `$CLAUDE_CONFIG_DIR/skills/vendetta`
+  (default `~/.claude/skills/vendetta`). It keeps Claude's own UI, reports
   activity, submits prompts through Claude's prompt API, and bridges
   `AskUserQuestion` menus. A prompt sent mid-turn shows at once above Claude's
-  prompt, marked sent from Muxscope, until it joins the next tool result, as a
+  prompt, marked sent from Vendetta, until it joins the next tool result, as a
   typed one does, or runs next if the turn ends first. Slash commands run
   through Claude's command API as if typed, after any running turn; a name
   Claude doesn't know is rejected. Claude titles a session only after a typed prompt, so
-  a new session started by a Muxscope prompt is renamed with a short Haiku
+  a new session started by a Vendetta prompt is renamed with a short Haiku
   title before that prompt runs, so the name shows at once; the prompt is
   accepted at once and waits only for the title. Titled sessions keep theirs. A session whose
   first prompt is `/goal` is named from the goal the same way, and so is the
@@ -106,8 +106,8 @@ Notes:
   that pane is process-only.
 - **Gemini** has no cancel or error hook, so an interrupted Gemini can keep its last
   state until its next event.
-- **Aider**: `muxscope-aider` uses the Python of your existing `aider-chat`
-  install. Set `MUXSCOPE_AIDER_PYTHON` if a wrapper hides it. Aider has no
+- **Aider**: `vendetta-aider` uses the Python of your existing `aider-chat`
+  install. Set `VENDETTA_AIDER_PYTHON` if a wrapper hides it. Aider has no
   conversation ID, so its conversations cannot be resumed.
 
 ### Upgrading
@@ -124,25 +124,25 @@ Codex and Gemini hooks use the new binary on their next event.
 
 `install.sh` works the same on macOS 13 or newer, with tmux from Homebrew. There,
 launchd runs the notification worker and the scheduler from login, as
-`dev.muxscope.notify` and `dev.muxscope.schedule` in `~/Library/LaunchAgents`,
+`dev.vendetta.notify` and `dev.vendetta.schedule` in `~/Library/LaunchAgents`,
 with the `PATH` you install from. Its sockets live in `~/.local/state`, as macOS
 has no `XDG_RUNTIME_DIR`. Desktop notifications go to Notification Center. The
 Kitty and Hyprland pieces are Linux-only. The omp and OpenCode integrations read
 `/proc`, so those agents report no state on macOS yet.
 
-[The Muxscope app](../plugins/dictation-macos/README.md) adds hotkey dictation and
+[The Vendetta app](../plugins/dictation-macos/README.md) adds hotkey dictation and
 draws the [HUD](hud.md#desktop-hud).
 
 ## tmux setup
 
 [Terminals](terminals.md) covers tmux, Kitty, and both together. The tmux host binds
-Muxscope's keys in the server itself, from `[plugins.host-tmux.keys]`, and binds them
+Vendetta's keys in the server itself, from `[plugins.host-tmux.keys]`, and binds them
 again whenever you change them; add nothing to `tmux.conf`. Each binding passes the exact
 client and socket, so the right terminal switches when several clients are attached.
 No key is bound until the table names it. If a bound Alt+s does nothing, check
 `tmux list-keys -T root M-s`, and the worker's log for the
 keys table. For a prefix binding, copy a line of
-`~/.local/state/muxscope/tmux/muxscope.conf` into `tmux.conf` as `bind-key s ...`.
+`~/.local/state/vendetta/tmux/vendetta.conf` into `tmux.conf` as `bind-key s ...`.
 
 tmux needs `[plugins.host-tmux]` in your config, which a new install's config has. The
 worker serves one tmux server: tmux's default, or the one in `[plugins.host-tmux] socket`.

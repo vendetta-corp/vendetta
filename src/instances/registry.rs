@@ -1,5 +1,5 @@
-//! The admin's record of the people Muxscope made: `instances.json` in the
-//! admin's state directory. Only people listed here are Muxscope's to change.
+//! The admin's record of the people Vendetta made: `instances.json` in the
+//! admin's state directory. Only people listed here are Vendetta's to change.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -250,9 +250,9 @@ pub(crate) struct Store {
 impl Store {
     /// The registry in `directory`, held for this command's whole run.
     pub(crate) fn open(directory: &Path) -> Result<Store> {
-        muxscope_protocol::private_state_directory(directory)?;
-        let lock = muxscope_protocol::lock_state_file(directory, "instances.lock")?
-            .context("Another `muxscope instance` command is running")?;
+        vendetta_protocol::private_state_directory(directory)?;
+        let lock = vendetta_protocol::lock_state_file(directory, "instances.lock")?
+            .context("Another `vendetta instance` command is running")?;
         Ok(Store {
             directory: directory.to_owned(),
             _lock: lock,

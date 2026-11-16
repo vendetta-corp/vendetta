@@ -9,15 +9,6 @@ use crate::{
     trigger::{self, Reply, Request},
 };
 use anyhow::{Context, Result, ensure};
-use muxscope_dictation::{
-    Ended, Message, Paste, Phase, Recipient, Session, Source, Status,
-    frontend::{Control, Event, Output},
-    kept::{Destination, Item, Store},
-    recorder::Microphone,
-};
-use muxscope_protocol::{Action, Client};
-use muxscope_transcription::{Transcriber, Worker};
-use muxscope_ui_common::plugin::{control_socket, terminating, watch_termination};
 use std::{
     collections::BTreeMap,
     fs,
@@ -35,6 +26,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_dictation::{
+    Ended, Message, Paste, Phase, Recipient, Session, Source, Status,
+    frontend::{Control, Event, Output},
+    kept::{Destination, Item, Store},
+    recorder::Microphone,
+};
+use vendetta_protocol::{Action, Client};
+use vendetta_transcription::{Transcriber, Worker};
+use vendetta_ui_common::plugin::{control_socket, terminating, watch_termination};
 
 const TICK: Duration = Duration::from_millis(50);
 /// A display's report never holds up the session for longer.
@@ -47,7 +47,7 @@ const CONFIRM: Duration = Duration::from_secs(10);
 const STOPPING: Duration = Duration::from_secs(3);
 
 struct Shared {
-    recording: muxscope_dictation::Recording,
+    recording: vendetta_dictation::Recording,
     frontend: Frontend,
     delivery: Delivery,
     master: String,
@@ -143,11 +143,11 @@ enum Start {
 }
 
 pub fn serve(explicit: Option<&Path>) -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config = Dictation::load(explicit)?;
     let frontend = config.frontend.context(
-        "Set [plugins.dictation.frontend] command, such as [\"muxscope-dictation-hyprland\"]",
+        "Set [plugins.dictation.frontend] command, such as [\"vendetta-dictation-hyprland\"]",
     )?;
     let control = control_socket()?;
     let client = Arc::new(Client::connect(&control, "dictation")?);
@@ -184,7 +184,7 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
     // Recordings an earlier plugin left behind are kept, and offered.
     shared.rescan();
     let active: Arc<Mutex<Option<Active>>> = Arc::default();
-    let heartbeat = muxscope_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
+    let heartbeat = vendetta_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
     let mut scanned = Instant::now();
     let result = (|| -> Result<()> {
         while !terminating() {
@@ -266,7 +266,7 @@ fn handle(request: Request, shared: &Arc<Shared>, active: &Arc<Mutex<Option<Acti
                         .unwrap_or_default(),
                 ),
                 transcription: Some(
-                    muxscope_transcription::offered_provider(&shared.client)
+                    vendetta_transcription::offered_provider(&shared.client)
                         .is_ok_and(|provider| provider.is_some()),
                 ),
                 ..Reply::default()

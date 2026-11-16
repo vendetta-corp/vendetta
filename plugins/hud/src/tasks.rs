@@ -249,14 +249,14 @@ mod tests {
         json!({
             "complete": true,
             "timezone": "Europe/Athens",
-            "project_names": {"muxscope": "Muxscope"},
+            "project_names": {"vendetta": "Vendetta"},
             "tasks": [
                 {"id": "1", "hash": "a", "title": "Someday", "status": "open", "project_ids": []},
                 {"id": "2", "hash": "b", "title": "File taxes", "status": "open", "priority": "urgent",
                  "deadline": {"date": "2026-10-20", "zone": "Europe/Athens"}, "project_ids": []},
                 {"id": "3", "hash": "c", "title": "Review HUD", "status": "in_progress",
                  "deadline": {"instant": "2026-10-27T15:30:00Z", "zone": "Europe/Athens"},
-                 "project_ids": ["muxscope"]},
+                 "project_ids": ["vendetta"]},
                 {"id": "4", "hash": "d", "title": "Done already", "status": "done"},
                 {"id": "5", "hash": "e", "title": "Later\nmaybe", "status": "blocked",
                  "scheduled": {"date": "2026-10-29", "zone": "Europe/Athens"}},
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(when(1), ("due today 17:30".into(), Due::Today));
         assert_eq!(when(2), ("starts Thu 29 Oct".into(), Due::Later));
         assert_eq!(when(3), (String::new(), Due::None));
-        assert_eq!(tasks.tasks[1].project.as_deref(), Some("Muxscope"));
+        assert_eq!(tasks.tasks[1].project.as_deref(), Some("Vendetta"));
         assert_eq!(tasks.tasks[1].status, Status::InProgress);
         assert_eq!(tasks.tasks[0].priority, Priority::Urgent);
         // Once the snooze ends, the task is back.

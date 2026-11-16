@@ -59,7 +59,7 @@ impl Uploads {
         if directory.exists() {
             fs::remove_dir_all(&directory).context("Cannot clear the uploads folder")?;
         }
-        muxscope_protocol::private_state_directory(&directory)?;
+        vendetta_protocol::private_state_directory(&directory)?;
         Ok(Self {
             directory,
             entries: HashMap::new(),

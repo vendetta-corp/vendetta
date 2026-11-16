@@ -3,13 +3,13 @@
 stand-ins only.
 
 The admin is the test's login name, whose owned worker supervises the real
-`muxscope-claude-proxy` reading fixture skills and a fixture `.claude.json`
-(never the owner's). ana and bo are people added by the real `muxscope
+`vendetta-claude-proxy` reading fixture skills and a fixture `.claude.json`
+(never the owner's). ana and bo are people added by the real `vendetta
 instance add` (tests/people.py): workers under the test's account, with no
 host Claude. What is shared reaches a person's machines: each asks the
 admin's proxy for its target (`claude_target`, through her worker), and the
 proxy keeps the target's `shared/` folder, which the machine mounts at
-/run/muxscope-claude. The servers are stand-ins: a stdio one that says the mark
+/run/vendetta-claude. The servers are stand-ins: a stdio one that says the mark
 its environment gave it, and a loopback streamable-HTTP one that answers only
 the admin's bearer token.
 
@@ -45,8 +45,8 @@ import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
-PROXY = ROOT / 'target/release/muxscope-claude-proxy'
+BINARY = ROOT / 'target/release/vendetta'
+PROXY = ROOT / 'target/release/vendetta-claude-proxy'
 STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 MARK = 'ADMIN-ONLY-MARK-' + 'm' * 16
 BEARER = 'ADMIN-ONLY-BEARER-' + 'b' * 16
@@ -71,7 +71,7 @@ def skill(folder, name, description, extra=None):
 
 
 class Bridge:
-    """`muxscope mcp-bridge` as Claude runs it: JSON-RPC lines on its stdio."""
+    """`vendetta mcp-bridge` as Claude runs it: JSON-RPC lines on its stdio."""
 
     def __init__(self, socket, env):
         self.process = subprocess.Popen([str(BINARY), 'mcp-bridge', str(socket)], env=env,
@@ -125,13 +125,13 @@ def admin_env(scratch, runtime_dir):
     and a Claude folder of the test's (a person's worker, which inherits it,
     reads its own names there)."""
     env = {key: value for key, value in os.environ.items()
-           if key not in ('TMUX', 'TMUX_PANE', 'MUXSCOPE_CONTROL_SOCKET', 'MUXSCOPE_CONFIG')
+           if key not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')
            and not key.startswith(('CLAUDE', 'ANTHROPIC'))}
     home = scratch / 'g'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(scratch / 'host-claude'),
-               MUXSCOPE_SHARE_GRACE_TEST='5')
-    (home / 'state/muxscope').mkdir(parents=True, mode=0o700)
+               VENDETTA_SHARE_GRACE_TEST='5')
+    (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     (scratch / 'host-claude/skills').mkdir(parents=True)
     return env
@@ -169,7 +169,7 @@ def machine_target(control, people, name, machine):
 
 def inside(target, path):
     """A path as the target's machine sees it, on the host."""
-    return target / Path(path).relative_to('/run/muxscope-claude')
+    return target / Path(path).relative_to('/run/vendetta-claude')
 
 
 def main():
@@ -185,7 +185,7 @@ def main():
     (skills / 'linked').symlink_to(agents / 'linked')
     skill(skills, 'notes', 'Take notes well')
     skill(skills, 'leaky', 'Holds a token', {'setup.md': 'token: "ghp_' + 'A' * 36 + '"\n'})
-    skill(skills, 'muxscope', 'Never listed: every instance has its own')
+    skill(skills, 'vendetta', 'Never listed: every instance has its own')
     tools = admin / 'tools.json'
     tools.write_text(json.dumps(['ping']))
     port_file = scratch / 'web.port'
@@ -270,7 +270,7 @@ def main():
             assert secret not in plugin_text, f'{secret} reached ana\'s plugin'
         assert skills_of(bo_plugin) in (None, []), 'bo got ana\'s picks'
         entries = mcp_of(ana_plugin)
-        assert all(entry['command'] == '/usr/local/bin/muxscope' and entry['args'][0] == 'mcp-bridge'
+        assert all(entry['command'] == '/usr/local/bin/vendetta' and entry['args'][0] == 'mcp-bridge'
                    for entry in entries.values()), entries
         sockets = {name: inside(ana_shop, entry['args'][1]) for name, entry in entries.items()}
         wait(lambda: all(path.is_socket() for path in sockets.values()), 'the bridge sockets in ana\'s target')
@@ -362,7 +362,7 @@ def main():
         assert not any(s['name'] == 'web' for s in georgi.call('share_items')['mcp'])
         print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
 
-        picks_file = scratch / 'g/state/muxscope/shared-items.json'
+        picks_file = scratch / 'g/state/vendetta/shared-items.json'
         picked = lambda: json.loads(picks_file.read_text())['people'].get('ana', {}).get('mcp', [])
         wait(lambda: 'web' not in picked(), 'a deleted server stayed picked', timeout=45)
         assert 'stand' in picked(), picked()
@@ -387,9 +387,9 @@ def main():
         shutil.rmtree(own_skills / 'notes')
         # Her Connections list what she is given, from her machine's shared folder.
         given = wait(lambda: (lambda page: page['nodes']['provider'] if page else None)(
-            next((ana.call('ui_page', {'plugin': 'muxscope', 'page': c['on']['page']})
+            next((ana.call('ui_page', {'plugin': 'vendetta', 'page': c['on']['page']})
                   for c in ana.call('ui_contributions')['contributions']
-                  if c['plugin'] == 'muxscope' and c['id'] == 'shared-tools'), None)),
+                  if c['plugin'] == 'vendetta' and c['id'] == 'shared-tools'), None)),
             'her Connections never listed what she is given', timeout=15)
         assert given and any(i['title'] == 'notes' for i in given['items']), given
         print('PASS the host\'s Claude folders are never hers; her Connections list what she is given')

@@ -1,4 +1,4 @@
-//! Auto-delete: the worker deletes stopped conversations from Muxscope once
+//! Auto-delete: the worker deletes stopped conversations from Vendetta once
 //! they have been stopped longer than `[auto_delete] after`, and the owner's
 //! ephemeral ones once idle longer than `ephemeral_after`, stopping a live one
 //! first, through the same path as a confirmed manual deletion: the history
@@ -220,7 +220,7 @@ pub(crate) fn configured() -> Result<(bool, Arc<Policy>), String> {
 pub(crate) enum Reason {
     /// The owner keeps it.
     Kept,
-    /// Its project's `muxscope.toml` declares it.
+    /// Its project's `vendetta.toml` declares it.
     Declared,
     /// Its conversation runs again.
     Live,
@@ -268,7 +268,7 @@ impl Reason {
     pub(crate) fn detail(&self) -> String {
         match self {
             Self::Kept => "Kept".into(),
-            Self::Declared => "Its project's muxscope.toml declares it".into(),
+            Self::Declared => "Its project's vendetta.toml declares it".into(),
             Self::Live => "Its conversation is running again".into(),
             Self::Master => "The Master".into(),
             Self::Manager => "It manages a team that still has members".into(),
@@ -652,7 +652,7 @@ pub(crate) fn plan(
 /// the conversation keys it deleted.
 pub(crate) fn pass(
     control: &mut crate::mcp_control::Control,
-    heartbeat: &muxscope_protocol::Heartbeat,
+    heartbeat: &vendetta_protocol::Heartbeat,
     limit: usize,
     ephemeral_only: bool,
 ) -> Result<Vec<String>> {
@@ -767,7 +767,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
         .name("auto-delete".into())
         .spawn(move || {
             let heartbeat =
-                muxscope_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
+                vendetta_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
             let mut control: Option<crate::mcp_control::Control> = None;
             let mut next = Instant::now() + FIRST_PASS;
             let mut next_check = Instant::now() + FIRST_PASS;

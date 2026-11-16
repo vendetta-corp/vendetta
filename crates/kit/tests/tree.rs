@@ -1,9 +1,9 @@
 //! Replays `fixtures/kit/tree.json`: the chat list, project pages, pins,
 //! searches, and Simple mode's lists as the iOS kit built them.
-use muxscope_kit::models::AgentState;
-use muxscope_kit::tree::{self, Query, Row, TreeTopic};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::models::AgentState;
+use vendetta_kit::tree::{self, Query, Row, TreeTopic};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/tree.json");

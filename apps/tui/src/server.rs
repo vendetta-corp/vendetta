@@ -2,26 +2,26 @@
 //! task, and history actions use the same core methods as the app and
 //! messaging; tmux stays local for the pane tree and navigation.
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Client;
 use serde_json::Value;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+use vendetta_protocol::Client;
 
 pub(crate) struct Server(Client);
 
 impl Server {
     fn connect(tmux_socket: &Path) -> Result<Self> {
-        let path = muxscope_protocol::socket_path()?;
+        let path = vendetta_protocol::socket_path()?;
         let client = Client::connect(&path, "chooser")
-            .context("The Muxscope worker is not running; start it with `muxscope notify start`")?;
+            .context("The Vendetta worker is not running; start it with `vendetta notify start`")?;
         let canonical =
             |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let served = &client.welcome().tmux_socket;
         ensure!(
             canonical(served) == canonical(tmux_socket),
-            "The Muxscope worker serves tmux {}, not this chooser's {}",
+            "The Vendetta worker serves tmux {}, not this chooser's {}",
             served.display(),
             tmux_socket.display()
         );
@@ -34,8 +34,8 @@ impl Server {
         self.0.call(method, params)
     }
 
-    /// Call a typed core method ([`muxscope_protocol::rpc`]), never retried here.
-    pub(crate) fn request<R: muxscope_protocol::rpc::Request>(
+    /// Call a typed core method ([`vendetta_protocol::rpc`]), never retried here.
+    pub(crate) fn request<R: vendetta_protocol::rpc::Request>(
         &self,
         request: &R,
     ) -> Result<R::Reply> {
@@ -50,14 +50,14 @@ impl Server {
     pub(crate) fn next_event(
         &self,
         timeout: std::time::Duration,
-    ) -> Result<Option<muxscope_protocol::Event>> {
+    ) -> Result<Option<vendetta_protocol::Event>> {
         self.0.next_event(timeout)
     }
 }
 
 /// A separate connection subscribed to change events, for one listener that
 /// rereads what changed. It reconnects by calling this again.
-pub(crate) fn watch(tmux_socket: &Path, topics: &[muxscope_protocol::Topic]) -> Result<Server> {
+pub(crate) fn watch(tmux_socket: &Path, topics: &[vendetta_protocol::Topic]) -> Result<Server> {
     let server = Server::connect(tmux_socket)?;
     server.0.subscribe(topics)?;
     Ok(server)

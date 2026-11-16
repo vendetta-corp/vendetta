@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// A provider's permission dialog as a card: the tool and what the call is

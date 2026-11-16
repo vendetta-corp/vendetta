@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreTransferable
 import Foundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import UIKit
 import UniformTypeIdentifiers
@@ -118,7 +118,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
         AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue, AVEncoderBitRateKey: 48_000,
     ]
     /// Session and recorder work, in order.
-    nonisolated private static let audio = DispatchQueue(label: "dev.gngeorgiev.muxscope.voice", qos: .userInitiated)
+    nonisolated private static let audio = DispatchQueue(label: "dev.gngeorgiev.vendetta.voice", qos: .userInitiated)
 
     enum Phase: Equatable { case idle, starting, recording }
 
@@ -127,7 +127,7 @@ final class VoiceRecorder: NSObject, AVAudioRecorderDelegate {
     var locked = false
     /// The limit stopped the recorder; the note is ready to send.
     private(set) var limitReached = false
-    /// How long a note may run, from Muxscope; a recording takes it as it starts.
+    /// How long a note may run, from Vendetta; a recording takes it as it starts.
     var limit = TimeInterval(VoiceLimit.standard)
     /// The limit of the recording under way.
     @ObservationIgnored private var recordingLimit = TimeInterval(VoiceLimit.standard)

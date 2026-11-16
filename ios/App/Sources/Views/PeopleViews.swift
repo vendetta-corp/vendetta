@@ -1,5 +1,5 @@
 import CoreImage
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 
 /// The admin's people: one row per instance with its worker up or down, its
@@ -64,7 +64,7 @@ struct PeopleView: View {
                     ContentUnavailableView {
                         Label("Nobody Yet", systemImage: "person.2")
                     } description: {
-                        Text("Add a person to give them their own Muxscope on this computer, with their own agents and chats.")
+                        Text("Add a person to give them their own Vendetta on this computer, with their own agents and chats.")
                     } actions: {
                         Button("Add Person") { adding = true }.buttonStyle(.borderedProminent)
                     }
@@ -112,7 +112,7 @@ struct PeopleView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with muxscope messaging app revoke.")
+                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with vendetta messaging app revoke.")
             }
         }
         .navigationTitle("People")
@@ -254,7 +254,7 @@ struct PeopleView: View {
 /// the actions as a menu.
 struct PersonRow: View {
     var person: WireInstance
-    /// Simple mode: their name and whether their Muxscope is up, without the name on this computer or the version.
+    /// Simple mode: their name and whether their Vendetta is up, without the name on this computer or the version.
     var simple = false
 
     var body: some View {
@@ -335,7 +335,7 @@ struct AddPersonSheet: View {
                             .font(.body.monospaced())
                             .accessibilityIdentifier("person-name")
                     } footer: {
-                        Text(problem ?? "Name: lowercase letters, digits, dashes, and underscores.\n\nEach person gets their own Muxscope on this computer, with their own chats. Their agents run only in their container projects. Nothing of yours is theirs to see unless you share it.")
+                        Text(problem ?? "Name: lowercase letters, digits, dashes, and underscores.\n\nEach person gets their own Vendetta on this computer, with their own chats. Their agents run only in their container projects. Nothing of yours is theirs to see unless you share it.")
                             .foregroundStyle(problem == nil ? Color.secondary : Color.red)
                     }
                 }
@@ -412,13 +412,13 @@ struct PairingSheet: View {
     }
 }
 
-/// Asks the person's Muxscope for a pairing code, then shows it with its QR,
+/// Asks the person's Vendetta for a pairing code, then shows it with its QR,
 /// the web address, when it expires, and the tailnet reminder.
 struct PairingSection: View {
     @Environment(AppModel.self) private var model
     var name: String
     var displayName: String
-    /// The code an added person's job brought; without one, their Muxscope
+    /// The code an added person's job brought; without one, their Vendetta
     /// was still starting, and a code is made when asked.
     var given: WirePairing?
     var waitForTap = false
@@ -451,7 +451,7 @@ struct PairingSection: View {
                     Text("Web client")
                 }
                 LabeledContent("Expires", value: Date(timeIntervalSince1970: TimeInterval(pairing.expires_ms) / 1000).formatted(date: .omitted, time: .shortened))
-                ShareLink(item: "Muxscope for \(displayName)\nCode: \(pairing.code)\nWeb: \(pairing.web_url)") {
+                ShareLink(item: "Vendetta for \(displayName)\nCode: \(pairing.code)\nWeb: \(pairing.web_url)") {
                     Label("Send to \(displayName)", systemImage: "square.and.arrow.up")
                 }
                 Button("New Code", systemImage: "arrow.clockwise") { Task { await load() } }
@@ -460,7 +460,7 @@ struct PairingSection: View {
                 Text(error).foregroundStyle(.red)
                 Button("Try Again") { Task { await load() } }
             } else if waitForTap && !loading {
-                Text("\(displayName)'s Muxscope is still starting. Make a pairing code once it is up.")
+                Text("\(displayName)'s Vendetta is still starting. Make a pairing code once it is up.")
                     .foregroundStyle(.secondary)
                 Button("New Pairing Code", systemImage: "qrcode") { Task { await load() } }
                     .accessibilityIdentifier("pairing-new")
@@ -470,7 +470,7 @@ struct PairingSection: View {
         } header: {
             Text("Pairing for \(displayName)")
         } footer: {
-            Text("They scan the code in the Muxscope app or type it in the web client. Their phone needs access to this computer's tailnet.")
+            Text("They scan the code in the Vendetta app or type it in the web client. Their phone needs access to this computer's tailnet.")
         }
         .task {
             if let given, pairing == nil { pairing = given }
@@ -484,7 +484,7 @@ struct PairingSection: View {
         switch await model.sharing(.pair(name: name)) {
         case .done(let value):
             pairing = try? value.decode(WirePairing.self)
-            error = pairing == nil ? "Muxscope sent a code this app cannot read" : nil
+            error = pairing == nil ? "Vendetta sent a code this app cannot read" : nil
         case .refused(let message, _), .uncertain(let message):
             error = message
         }
@@ -521,7 +521,7 @@ struct ClaudeLoginView: View {
                 } header: {
                     Text("Your Login")
                 } footer: {
-                    Text("Machines and people's Claude reach your login through Muxscope's proxy, which swaps in your current token. Only your own Claude refreshes it; nothing holds a copy.")
+                    Text("Machines and people's Claude reach your login through Vendetta's proxy, which swaps in your current token. Only your own Claude refreshes it; nothing holds a copy.")
                 }
                 Section("Used By") {
                     if login.targets.isEmpty {

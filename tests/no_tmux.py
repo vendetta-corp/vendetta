@@ -31,14 +31,14 @@ def call(path, method, params=None):
 
 def main():
     assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
-    with tempfile.TemporaryDirectory(prefix='muxscope-no-tmux-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-no-tmux-') as temporary:
         temp = Path(temporary)
         # Only the core: no tmux on the PATH and no host program beside it.
         alone = temp / 'bin'
         alone.mkdir()
-        binary = alone / 'muxscope'
+        binary = alone / 'vendetta'
         shutil.copy(BINARY, binary)
-        (temp / 'state/muxscope').mkdir(parents=True, mode=0o700)
+        (temp / 'state/vendetta').mkdir(parents=True, mode=0o700)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
         env.update(XDG_STATE_HOME=str(temp / 'state'), PATH=str(alone))
         socket = temp / 'never-ran/default'
@@ -58,13 +58,13 @@ def main():
             no_panes()
             print('PASS no host means no panes, not an error')
         # A new install's config turns the tmux host on, whether or not tmux is there.
-        shutil.copy(BINARY.with_name('muxscope-host-tmux'), alone / 'muxscope-host-tmux')
+        shutil.copy(BINARY.with_name('vendetta-host-tmux'), alone / 'vendetta-host-tmux')
         config.write_text('icons = "text"\n' + owned_worker.tmux_table(socket))
         with owned_worker.worker(binary, socket, config, env, temp / 'worker.log'):
             assert 'agents' in call(control, 'list_agents')
             no_panes()
             print('PASS the tmux host runs without tmux and shows no panes')
-        assert not socket.parent.exists(), 'Muxscope created tmux\'s socket folder'
+        assert not socket.parent.exists(), 'Vendetta created tmux\'s socket folder'
 
 
 if __name__ == '__main__':

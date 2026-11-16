@@ -1,10 +1,9 @@
-//! One connection from a target's `muxscope mcp-bridge`, served as the admin:
+//! One connection from a target's `vendetta mcp-bridge`, served as the admin:
 //! a stdio server started for it with the admin's command and environment,
 //! or an HTTP server reached with the admin's headers. Lines are JSON-RPC
 //! messages; the definition never crosses the socket.
 use super::inventory::{Server, Transport, environment};
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_git_proxy::http::{Upstream, read_response_head};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -15,6 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_git_proxy::http::{Upstream, read_response_head};
 
 /// The largest message either way.
 pub const MAX_LINE: usize = 4 * 1024 * 1024;
@@ -85,7 +85,7 @@ fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(bool)
             // The target hears only that it would not start; the cause stays
             // in this log.
             started(false);
-            let mut line = json!({"jsonrpc": "2.0", "method": muxscope_protocol::MCP_START_FAILED,
+            let mut line = json!({"jsonrpc": "2.0", "method": vendetta_protocol::MCP_START_FAILED,
                 "params": {"server": server.name}})
             .to_string();
             line.push('\n');
@@ -189,7 +189,7 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
         .collect();
     if let Some(helper) = definition["headersHelper"].as_str() {
         static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let command = muxscope_credentials::TokenSource::Command {
+        let command = vendetta_credentials::TokenSource::Command {
             command: vec!["/bin/sh".into(), "-c".into(), helper.into()],
         };
         let output = command
@@ -519,7 +519,7 @@ mod tests {
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();
         let message: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(message["method"], muxscope_protocol::MCP_START_FAILED);
+        assert_eq!(message["method"], vendetta_protocol::MCP_START_FAILED);
         assert_eq!(message["params"], json!({"server": "stand"}));
         assert!(
             !line.contains("SECRET"),

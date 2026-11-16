@@ -3,31 +3,31 @@
 import PackageDescription
 
 let package = Package(
-  name: "MuxscopeDictation",
+  name: "VendettaDictation",
   platforms: [
     .macOS(.v13)
   ],
   products: [
     .library(
-      name: "MuxscopeDictationCore",
-      targets: ["MuxscopeDictationCore"]
+      name: "VendettaDictationCore",
+      targets: ["VendettaDictationCore"]
     ),
     .executable(
-      name: "muxscope-dictation-macos",
-      targets: ["MuxscopeDictation"]
+      name: "vendetta-dictation-macos",
+      targets: ["VendettaDictation"]
     ),
   ],
   targets: [
     .target(
-      name: "MuxscopeDictationCore"
+      name: "VendettaDictationCore"
     ),
     .executableTarget(
-      name: "MuxscopeDictation",
-      dependencies: ["MuxscopeDictationCore"]
+      name: "VendettaDictation",
+      dependencies: ["VendettaDictationCore"]
     ),
     .testTarget(
-      name: "MuxscopeDictationCoreTests",
-      dependencies: ["MuxscopeDictationCore"]
+      name: "VendettaDictationCoreTests",
+      dependencies: ["VendettaDictationCore"]
     ),
   ]
 )

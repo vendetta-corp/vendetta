@@ -1,17 +1,17 @@
 // The project page fits a phone from 320 to 430 pixels wide: nothing on it runs past the right edge,
-// its muxscope.toml card (Trust or Untrust, Approve) and its shortcuts included.
+// its vendetta.toml card (Trust or Untrust, Approve) and its shortcuts included.
 import { expect, test } from "@playwright/test";
 import { open } from "./helpers";
 
 for (const width of [320, 375, 430]) {
-  for (const project of ["billing", "muxscope"]) {
+  for (const project of ["billing", "vendetta"]) {
     test(`${project}'s page fits ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await open(page, "#/");
       await page.evaluate((p) => (location.hash = `#/project/${p}`), project);
       await expect(page.getByRole("heading", { name: project, exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Project shortcuts" })).toBeVisible();
-      // What loads after the page: billing's muxscope.toml card, muxscope's agents.
+      // What loads after the page: billing's vendetta.toml card, vendetta's agents.
       if (project === "billing") await expect(page.getByRole("button", { name: "Untrust" })).toBeVisible();
       await expect(page.getByRole("region", { name: "Agents" })).toBeVisible();
       const past = await page.evaluate((w) => {

@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    pub(super) fn update_history(&mut self, mut entries: Vec<muxscope_protocol::history::Entry>) {
+    pub(super) fn update_history(&mut self, mut entries: Vec<vendetta_protocol::history::Entry>) {
         let key = self.selected_history().map(|e| e.agent_key());
         entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
         let order: HashMap<_, _> = self
@@ -29,7 +29,7 @@ impl App {
 
     pub(super) fn history_label(
         &self,
-        entry: &muxscope_protocol::history::Entry,
+        entry: &vendetta_protocol::history::Entry,
         compact: bool,
     ) -> String {
         let (place, name, tail) = self.history_parts(entry, compact);
@@ -39,7 +39,7 @@ impl App {
     /// A history row's label as its place, its name, and what follows it.
     pub(super) fn history_parts(
         &self,
-        entry: &muxscope_protocol::history::Entry,
+        entry: &vendetta_protocol::history::Entry,
         compact: bool,
     ) -> (String, String, String) {
         if let Some(pane) = self.panes.iter().find(|p| entry.matches_pane(p)) {
@@ -584,7 +584,7 @@ impl App {
                 let now = chrono::Utc::now();
                 let (past, current): (Vec<usize>, Vec<usize>) = indices
                     .iter()
-                    .partition(|i| muxscope_schedule::finished(&self.schedules[**i], now));
+                    .partition(|i| vendetta_schedule::finished(&self.schedules[**i], now));
                 let schedule_row = |index: usize, parent: &str, kind: Kind| {
                     let record = &self.schedules[index];
                     Row {
@@ -810,7 +810,7 @@ impl App {
                 // schedules and the declared agents not running at its top.
                 let file_key = crate::project_file_ui::file_row_key(&file.folder);
                 let searchable = format!(
-                    "muxscope.toml {} {} {}",
+                    "vendetta.toml {} {} {}",
                     file.project,
                     file.folder,
                     file.summary()
@@ -850,7 +850,7 @@ impl App {
                             archive: None,
                             members: vec![],
                             agents: vec![],
-                            label: "muxscope.toml".into(),
+                            label: "vendetta.toml".into(),
                         },
                     );
                 }

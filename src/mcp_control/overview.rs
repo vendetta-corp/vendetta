@@ -1,7 +1,7 @@
 //! The owner's dashboard and the projects' colours.
 
 use super::*;
-use muxscope_protocol::rpc::overview::CanvasColor;
+use vendetta_protocol::rpc::overview::CanvasColor;
 
 pub(super) const METHODS: &[Method] = &[
     ("overview", overview),
@@ -27,8 +27,8 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .unwrap_or_default();
     // The tasks plugin's tasks, when one serves them.
     let tasks = match crate::services::call_as_worker(
-        muxscope_protocol::tasks::SERVICE,
-        muxscope_protocol::tasks::PROJECTION,
+        vendetta_protocol::tasks::SERVICE,
+        vendetta_protocol::tasks::PROJECTION,
         json!({}),
         None,
         Some(OVERVIEW_TASKS),
@@ -39,7 +39,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         }
         result => result
             .map_err(|error| error.to_string())
-            .and_then(|snapshot| muxscope_ui_common::tasks::TaskList::parse(&snapshot))
+            .and_then(|snapshot| vendetta_ui_common::tasks::TaskList::parse(&snapshot))
             .map_or_else(
                 |error| crate::overview::no_tasks(Some(error)),
                 |list| list.today(now),
@@ -75,7 +75,7 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
     for key in ["attention", "running", "ready"] {
         for agent in overview[key].as_array_mut().into_iter().flatten() {
             let process_key = agent["process_key"].as_str().unwrap_or_default();
-            let Some((_, _, pid, start)) = muxscope_protocol::process_identity(process_key) else {
+            let Some((_, _, pid, start)) = vendetta_protocol::process_identity(process_key) else {
                 continue;
             };
             let server = servers.get(process_key).copied().unwrap_or_default();
@@ -112,7 +112,7 @@ fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<V
     let project = match &args.person {
         Some(person) => {
             ensure!(
-                muxscope_protocol::valid_person_name(person),
+                vendetta_protocol::valid_person_name(person),
                 "Invalid person name"
             );
             crate::project_colors::shared_project(person, &args.project)

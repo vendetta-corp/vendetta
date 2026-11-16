@@ -1,6 +1,6 @@
 import Foundation
 import LiveActivity
-import MuxscopeKit
+import VendettaKit
 import UIKit
 
 #if canImport(ActivityKit)
@@ -33,7 +33,7 @@ final class LiveActivities {
         UserDefaults.standard.set(on, forKey: Self.statusKey)
         #if canImport(ActivityKit)
             if !on {
-                for activity in Activity<MuxscopeActivity>.activities where activity.attributes.kind == .status {
+                for activity in Activity<VendettaActivity>.activities where activity.attributes.kind == .status {
                     Task { await activity.end(nil, dismissalPolicy: .immediate) }
                 }
             }
@@ -41,7 +41,7 @@ final class LiveActivities {
         changed?()
     }
 
-    /// Whether iOS lets Muxscope show Live Activities, and update them often.
+    /// Whether iOS lets Vendetta show Live Activities, and update them often.
     static var system: (enabled: Bool, frequent: Bool) {
         #if canImport(ActivityKit)
             let authorization = ActivityAuthorizationInfo()
@@ -58,16 +58,16 @@ final class LiveActivities {
         #if canImport(ActivityKit)
             if #available(iOS 17.2, *) {
                 Task { @MainActor in
-                    for await token in Activity<MuxscopeActivity>.pushToStartTokenUpdates {
+                    for await token in Activity<VendettaActivity>.pushToStartTokenUpdates {
                         startToken = Self.hex(token)
                         startTokenSeen = true
                         self.changed?()
                     }
                 }
             }
-            for activity in Activity<MuxscopeActivity>.activities { watch(activity) }
+            for activity in Activity<VendettaActivity>.activities { watch(activity) }
             Task { @MainActor in
-                for await activity in Activity<MuxscopeActivity>.activityUpdates { watch(activity) }
+                for await activity in Activity<VendettaActivity>.activityUpdates { watch(activity) }
             }
         #endif
     }
@@ -101,7 +101,7 @@ final class LiveActivities {
 
     private var activities: [JSON] {
         #if canImport(ActivityKit)
-            return Activity<MuxscopeActivity>.activities
+            return Activity<VendettaActivity>.activities
                 .filter { $0.activityState == .active || $0.activityState == .stale }
                 .map { activity in
                     var entry: [String: JSON] = ["key": .string(activity.attributes.key)]
@@ -118,7 +118,7 @@ final class LiveActivities {
     /// the foreground, where iOS lets an app start one.
     func ensureStatus(_ content: LiveContent) {
         #if canImport(ActivityKit)
-            let running = Activity<MuxscopeActivity>.activities
+            let running = Activity<VendettaActivity>.activities
                 .filter { $0.attributes.kind == .status && ($0.activityState == .active || $0.activityState == .stale) }
                 .sorted { Self.started($0.attributes.key) > Self.started($1.attributes.key) }
             for extra in running.dropFirst() {
@@ -133,7 +133,7 @@ final class LiveActivities {
             let key = "status@\(Int64(Date().timeIntervalSince1970 * 1000))"
             do {
                 let activity = try Activity.request(
-                    attributes: MuxscopeActivity(kind: .status, key: key),
+                    attributes: VendettaActivity(kind: .status, key: key),
                     content: ActivityContent(state: content, staleDate: nil, relevanceScore: 50),
                     pushType: .token)
                 lastRequest = "started"
@@ -151,7 +151,7 @@ final class LiveActivities {
     }
 
     #if canImport(ActivityKit)
-        private func watch(_ activity: Activity<MuxscopeActivity>) {
+        private func watch(_ activity: Activity<VendettaActivity>) {
             guard watched.insert(activity.id).inserted else { return }
             changed?()
             Task { @MainActor in

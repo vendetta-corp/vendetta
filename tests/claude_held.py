@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A prompt Muxscope sends a Claude Code session shows in its terminal at once.
+"""A prompt Vendetta sends a Claude Code session shows in its terminal at once.
 
 Uses an owned tmux server, an owned worker, an isolated CLAUDE_CONFIG_DIR with
 the Mod installed, and a synthetic loopback model. Idle, the prompt runs at
 once. Mid-turn, while the model writes a long answer and while a tool runs, it
-shows above Claude's prompt, marked sent from Muxscope, within a second of its
+shows above Claude's prompt, marked sent from Vendetta, within a second of its
 receipt; it joins the tool result, or runs once the turn ends, exactly once,
 and leaves the band. Each prompt's delivery reads waiting until Claude has it
 in its input, then read. Nothing touches the terminal.
@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/muxscope'
+BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 IDLE = 'SYNTHETIC IDLE PROMPT for the owned fixture'
 SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'
@@ -33,7 +33,7 @@ DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
 SLEEP = 'python3 -c "import time; time.sleep(8)"'
 TOOL_ID = 'toolu_owned_sleep'
 # The Mod's band above the prompt.
-SENT = 'Sent from Muxscope'
+SENT = 'Sent from Vendetta'
 MARKERS = (IDLE, SLOW, STREAMING, TOOL, DURING, TOOL_ID)
 # The markers each model request carried, with their counts, in order.
 requests = []
@@ -142,7 +142,7 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='muxscope-claude-held-'))
+    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-held-'))
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     socket = str(root / 'tmux.sock')
@@ -164,7 +164,7 @@ def main():
         # Never override HOME; Claude's sessions and the Mod stay in the owned config.
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
-                   XDG_STATE_HOME=str(state), MUXSCOPE_CONFIG=str(root / 'config.toml'),
+                   XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
@@ -220,7 +220,7 @@ def main():
                      timeout=5)
                 assert screen().count(text) == 1, f'{text} is shown more than once:\n{screen()}'
 
-            wait(idle, lambda: f'Claude never became ready for Muxscope:\n{screen()}', timeout=60)
+            wait(idle, lambda: f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
             start, received = send(IDLE)
             print(f'idle: accepted in {received - start:.2f}s, shown {shown(IDLE, received, False):.2f}s later')
             wait(lambda: read(IDLE) in screen(), lambda: f'The idle prompt did not run:\n{screen()}')
@@ -254,7 +254,7 @@ def main():
                 for marker in (IDLE, STREAMING, DURING):
                     assert max(carried.get(marker, 0) for carried in requests) == 1, \
                         f'{marker} was read more than once: {requests}'
-        print('PASS a prompt Muxscope sends a Claude session shows in its terminal within a second, '
+        print('PASS a prompt Vendetta sends a Claude session shows in its terminal within a second, '
               'reads waiting, then read, and is read once')
     finally:
         if control is not None:

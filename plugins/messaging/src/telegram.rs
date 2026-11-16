@@ -4,8 +4,8 @@ use super::{
     TelegramSettings, Transport, inbox::Inbox,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use muxscope_media::{Image, MAX_IMAGE_BYTES};
-use muxscope_transcription::{Audio, MAX_AUDIO_BYTES};
+use vendetta_media::{Image, MAX_IMAGE_BYTES};
+use vendetta_transcription::{Audio, MAX_AUDIO_BYTES};
 
 /// Telegram will not serve a file this large to a bot.
 #[derive(Debug)]
@@ -112,7 +112,7 @@ impl Telegram {
         );
         let account = token_account(&token)?;
         // The explicit 429 branch below is the sole retry.
-        let config = muxscope_http::strict(HTTP_TIMEOUT).https_only(true).build();
+        let config = vendetta_http::strict(HTTP_TIMEOUT).https_only(true).build();
         Ok(Self {
             agent: ureq::Agent::new_with_config(config),
             token,
@@ -879,7 +879,7 @@ impl Transport for Telegram {
             .is_some_and(|size| size > MAX_VOICE_DOWNLOAD as u64)
         {
             return Err(crate::OversizedVoice(
-                "This voice note is over 20 MB, more than Telegram lets Muxscope download; send it in shorter parts".into(),
+                "This voice note is over 20 MB, more than Telegram lets Vendetta download; send it in shorter parts".into(),
             )
             .into());
         }
@@ -894,7 +894,7 @@ impl Transport for Telegram {
             // A size Telegram did not say up front comes back as too big.
             .map_err(|error| match error.downcast_ref::<FileTooBig>() {
                 Some(_) => anyhow::Error::new(crate::OversizedVoice(
-                    "This voice note is over 20 MB, more than Telegram lets Muxscope download; send it in shorter parts".into(),
+                    "This voice note is over 20 MB, more than Telegram lets Vendetta download; send it in shorter parts".into(),
                 )),
                 None => error,
             })?;
@@ -923,7 +923,7 @@ impl Transport for Telegram {
         };
         // Choose a delimiter absent from every untrusted body segment. No
         // provider filename, URL, MIME hint, or destination enters these headers.
-        let boundary = format!("muxscope-image-{:016x}", RandomState::new().hash_one(0_u8));
+        let boundary = format!("vendetta-image-{:016x}", RandomState::new().hash_one(0_u8));
         ensure!(
             !image
                 .bytes()

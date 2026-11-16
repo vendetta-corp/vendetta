@@ -1,18 +1,11 @@
-//! tmux as a Muxscope host, supervised by the notification worker: serves the
+//! tmux as a Vendetta host, supervised by the notification worker: serves the
 //! host protocol for the worker's tmux server until the worker goes away, keeps
-//! Muxscope's shortcuts bound there from its `keys` table, and with `tab_labels`
+//! Vendetta's shortcuts bound there from its `keys` table, and with `tab_labels`
 //! titles tmux windows after their agents.
 mod labels;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
-use muxscope_host::keys::{Applied, GlobalKeys, tmux_key};
-use muxscope_protocol::Heartbeat;
-use muxscope_tmux::Tmux;
-use muxscope_ui_common::{
-    icons::{IconSet, Icons},
-    plugin::{load_config, terminating, watch_termination},
-};
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
@@ -21,18 +14,25 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use vendetta_host::keys::{Applied, GlobalKeys, tmux_key};
+use vendetta_protocol::Heartbeat;
+use vendetta_tmux::Tmux;
+use vendetta_ui_common::{
+    icons::{IconSet, Icons},
+    plugin::{load_config, terminating, watch_termination},
+};
 
 /// How often the config and the tmux server are checked for the shortcuts.
 const SHORTCUTS: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-host-tmux",
+    name = "vendetta-host-tmux",
     version,
-    about = "tmux as a Muxscope host; started by the notification worker"
+    about = "tmux as a Vendetta host; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -53,7 +53,7 @@ struct Settings {
     tab_labels: bool,
     /// The longest title in a label, in columns.
     tab_label_width: u16,
-    /// Muxscope's shortcuts in tmux.
+    /// Vendetta's shortcuts in tmux.
     keys: GlobalKeys,
 }
 
@@ -101,13 +101,13 @@ fn run() -> Result<()> {
         (8..=200).contains(&settings.tab_label_width),
         "plugins.host-tmux.tab_label_width must be 8..200"
     );
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
-    let client = muxscope_protocol::Client::from_env("host-tmux")?;
-    // The worker's server, so every Muxscope process agrees on it.
+    let client = vendetta_protocol::Client::from_env("host-tmux")?;
+    // The worker's server, so every Vendetta process agrees on it.
     let socket = client.welcome().tmux_socket.clone();
     let tmux = Tmux::new(Some(socket.clone()))?;
-    let path = muxscope_host::rpc::serve(Arc::new(tmux))?;
+    let path = vendetta_host::rpc::serve(Arc::new(tmux))?;
     client.call("report_health", serde_json::json!({"state": "running"}))?;
     let shortcuts = Shortcuts::new(Tmux::new(Some(socket.clone()))?, cli.config)?;
     std::thread::Builder::new()
@@ -131,29 +131,29 @@ fn run() -> Result<()> {
 }
 
 /// The shortcuts of `[plugins.host-tmux.keys]`, kept bound in the server: in a
-/// file Muxscope writes, which the server reads again whenever the table
+/// file Vendetta writes, which the server reads again whenever the table
 /// changes and whenever the server restarts.
 struct Shortcuts {
     tmux: Tmux,
     explicit: Option<PathBuf>,
     applied: Applied,
-    /// The `muxscope` the bindings run, with the config this plugin reads.
+    /// The `vendetta` the bindings run, with the config this plugin reads.
     program: Vec<String>,
 }
 
 impl Shortcuts {
     fn new(tmux: Tmux, explicit: Option<PathBuf>) -> Result<Self> {
-        let (config, named) = muxscope_protocol::config_path(explicit.clone());
+        let (config, named) = vendetta_protocol::config_path(explicit.clone());
         let mut program = vec![
             std::env::current_exe()?
-                .with_file_name("muxscope")
+                .with_file_name("vendetta")
                 .to_string_lossy()
                 .into_owned(),
         ];
         if named {
             program.extend(["--config".to_owned(), config.to_string_lossy().into_owned()]);
         }
-        let path = muxscope_protocol::state_directory().join("tmux/muxscope.conf");
+        let path = vendetta_protocol::state_directory().join("tmux/vendetta.conf");
         Ok(Self {
             tmux,
             explicit,
@@ -191,7 +191,7 @@ impl Shortcuts {
                 .map(|error| format!("{error:#}"))
                 .unwrap_or_default();
             if !message.is_empty() && message != reported {
-                eprintln!("muxscope-host-tmux: shortcuts: {message}");
+                eprintln!("vendetta-host-tmux: shortcuts: {message}");
             }
             reported = message;
             std::thread::sleep(SHORTCUTS);
@@ -206,12 +206,12 @@ const HOOKS: [&str; 3] = [
     "client-session-changed[110]",
 ];
 
-/// What a server with Muxscope's keys also gets.
+/// What a server with Vendetta's keys also gets.
 const SERVER: &str = concat!(
     "# Recently focused panes, recorded in tmux itself, for the previous agent.\n",
-    "set-hook -g window-pane-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
-    "set-hook -g session-window-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
-    "set-hook -g client-session-changed[110] 'set -gF @muxscope-focus \"#{pane_id} #{=400:@muxscope-focus}\"'\n",
+    "set-hook -g window-pane-changed[110] 'set -gF @vendetta-focus \"#{pane_id} #{=400:@vendetta-focus}\"'\n",
+    "set-hook -g session-window-changed[110] 'set -gF @vendetta-focus \"#{pane_id} #{=400:@vendetta-focus}\"'\n",
+    "set-hook -g client-session-changed[110] 'set -gF @vendetta-focus \"#{pane_id} #{=400:@vendetta-focus}\"'\n",
     "# Distinguish Shift+Enter from Enter in apps that request extended keys.\n",
     "set -s extended-keys on\n",
     "set -s extended-keys-format csi-u\n",
@@ -254,7 +254,7 @@ fn quoted(word: &str) -> Result<String> {
         .chars()
         .any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '$' | '`' | '#' | ';'))
     {
-        bail!("Muxscope's shortcuts cannot name {word}");
+        bail!("Vendetta's shortcuts cannot name {word}");
     }
     Ok(format!("\"{word}\""))
 }
@@ -269,13 +269,13 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             .collect::<Result<Vec<_>>>()?
             .join(" "))
     };
-    // The chooser's popups run `muxscope tui`; navigation `muxscope` commands.
-    use muxscope_host::keys::{ChooserView, chooser_command};
+    // The chooser's popups run `vendetta tui`; navigation `vendetta` commands.
+    use vendetta_host::keys::{ChooserView, chooser_command};
     let chooser = |view| words(&chooser_command(program, view, None, None));
     let program = words(program)?;
     let target = "--socket #{q:socket_path} --client #{q:client_name}";
     let mut lines = String::from(
-        "# Muxscope's shortcuts, kept by muxscope-host-tmux from [plugins.host-tmux.keys].\n",
+        "# Vendetta's shortcuts, kept by vendetta-host-tmux from [plugins.host-tmux.keys].\n",
     );
     for (action, key) in table.bindings() {
         let key = tmux_key(key).with_context(|| format!("tmux has no key {key}"))?;
@@ -304,7 +304,7 @@ fn keys(table: &GlobalKeys, program: &[String]) -> Result<String> {
             other => bail!("Unknown action {other}"),
         });
     }
-    // Server-wide settings only for a server that has some of Muxscope's keys.
+    // Server-wide settings only for a server that has some of Vendetta's keys.
     if !table.bindings().is_empty() {
         lines.push_str(SERVER);
     }
@@ -344,7 +344,7 @@ mod tests {
     }
 
     fn program() -> Vec<String> {
-        vec!["/home/me/.local/bin/muxscope".into()]
+        vec!["/home/me/.local/bin/vendetta".into()]
     }
 
     #[test]
@@ -372,12 +372,12 @@ mod tests {
 
     #[test]
     fn paths_tmux_or_the_shell_would_read_are_refused() {
-        assert!(keys(&all(), &["/tmp/a#{b}/muxscope".into()]).is_err());
-        assert!(keys(&all(), &["/tmp/a'b/muxscope".into()]).is_err());
+        assert!(keys(&all(), &["/tmp/a#{b}/vendetta".into()]).is_err());
+        assert!(keys(&all(), &["/tmp/a'b/vendetta".into()]).is_err());
         let spaced = keys(
             &all(),
             &[
-                "/tmp/a b/muxscope".into(),
+                "/tmp/a b/vendetta".into(),
                 "--config".into(),
                 "/tmp/c.toml".into(),
             ],
@@ -385,7 +385,7 @@ mod tests {
         .unwrap();
         assert!(
             spaced
-                .contains("-- \"/tmp/a b/muxscope\" \"--config\" \"/tmp/c.toml\" \"tui\" --socket"),
+                .contains("-- \"/tmp/a b/vendetta\" \"--config\" \"/tmp/c.toml\" \"tui\" --socket"),
             "{spaced}"
         );
     }
@@ -410,11 +410,11 @@ mod tests {
             assert!(text.contains(binding), "{binding} missing from:\n{text}");
         }
         assert!(
-            text.contains("-- \"/home/me/.local/bin/muxscope\" \"tui\" --socket"),
+            text.contains("-- \"/home/me/.local/bin/vendetta\" \"tui\" --socket"),
             "{text}"
         );
         assert!(
-            text.contains("'\"/home/me/.local/bin/muxscope\" --socket"),
+            text.contains("'\"/home/me/.local/bin/vendetta\" --socket"),
             "{text}"
         );
     }

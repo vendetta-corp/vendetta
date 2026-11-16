@@ -1,7 +1,7 @@
-import MuxscopeKit
+import VendettaKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The dashboard plugin's Overview page against the mock worker with six
 /// more agents: the nav entry, lanes, filters, team badges, patches, and
@@ -76,7 +76,7 @@ extension AppModelTests {
         let running = try XCTUnwrap(page.agents["agent:conv-t-running"])
         XCTAssertEqual(running.todo, WireTodoProgress(done: 1, total: 3))
         XCTAssertTrue(running.cardLineIsCall)
-        XCTAssertNotNil(model.projectColor("muxscope"), "colours come with the overview")
+        XCTAssertNotNil(model.projectColor("vendetta"), "colours come with the overview")
 
         // Filters and search narrow every lane, through the kit.
         let atlas = page.visible(UiFilter(facets: ["project": ["atlas-api"]]))
@@ -224,8 +224,8 @@ extension AppModelTests {
         let model = try await providersModel()
         XCTAssertEqual(
             model.uiSlot("connections").map(\.id),
-            ["lantern/lantern", "quill/quill", "orbit/orbit", "beacon/beacon", "muxscope/relay", "muxscope/chorus", "tide/tide",
-             "muxscope/shared-tools"])
+            ["lantern/lantern", "quill/quill", "orbit/orbit", "beacon/beacon", "vendetta/relay", "vendetta/chorus", "tide/tide",
+             "vendetta/shared-tools"])
         model.openUiPage("quill", "quill")
         _ = await wait { self.provider(model, "quill", "quill") != nil }
         let quill = try XCTUnwrap(provider(model, "quill", "quill"))
@@ -249,9 +249,9 @@ extension AppModelTests {
         XCTAssertNil(model.uiOpen[AppModel.uiKey("quill", "quill")], "the page closes with the screen")
 
         // The admin's: status alone, from the worker's plugin.
-        model.openUiPage("muxscope", "relay")
-        _ = await wait { self.provider(model, "muxscope", "relay") != nil }
-        let relay = try XCTUnwrap(provider(model, "muxscope", "relay"))
+        model.openUiPage("vendetta", "relay")
+        _ = await wait { self.provider(model, "vendetta", "relay") != nil }
+        let relay = try XCTUnwrap(provider(model, "vendetta", "relay"))
         XCTAssertTrue(relay.fromAdmin)
         XCTAssertEqual(relay.buttons, [])
     }
@@ -281,7 +281,7 @@ extension AppModelTests {
     func testThePeoplePickerTogglesThroughAsksAndRowActions() async throws {
         let model = try await providersModel(sharing: true)
         let people = model.peoplePages
-        XCTAssertEqual(people.map(\.contribution.id), ["muxscope/given", "claude-proxy/shared-tools"])
+        XCTAssertEqual(people.map(\.contribution.id), ["vendetta/given", "claude-proxy/shared-tools"])
         XCTAssertEqual(people.map(\.contribution.inline), [true, false])
         XCTAssertEqual(people.last?.prefix, "share")
         let key = AppModel.uiKey("claude-proxy", "share-ana")
@@ -325,11 +325,11 @@ extension AppModelTests {
     /// which the switches are busy.
     func testPeoplesSwitchesComeFromTheWorkersPageAndAFlipStartsATitledJob() async throws {
         let model = try await providersModel(sharing: true)
-        let key = AppModel.uiKey("muxscope", "people-ana")
-        model.openUiPage("muxscope", "people-ana")
-        model.openUiPage("muxscope", "people-_machines")
-        _ = await wait { model.inlinePage("muxscope", "people-ana") != nil }
-        XCTAssertNil(model.inlinePage("muxscope", "people-_machines"), "an empty page draws nothing")
+        let key = AppModel.uiKey("vendetta", "people-ana")
+        model.openUiPage("vendetta", "people-ana")
+        model.openUiPage("vendetta", "people-_machines")
+        _ = await wait { model.inlinePage("vendetta", "people-ana") != nil }
+        XCTAssertNil(model.inlinePage("vendetta", "people-_machines"), "an empty page draws nothing")
         let page = try XCTUnwrap(model.uiPages[key]?.data)
         XCTAssertEqual(page.keys(page.nodes[page.root] ?? .null), ["caption", "claude-login", "git-proxy", "services", "master", "own:0", "own:1"])
         let master = UiToggleRow(try XCTUnwrap(page.nodes["master"]))
@@ -340,7 +340,7 @@ extension AppModelTests {
         XCTAssertEqual(UiToggleRow(try XCTUnwrap(page.nodes["services"])).status, "Not set up on your side")
         XCTAssertEqual(page.nodes["own:1"]?["text"], "Quill: Token expired")
 
-        let flipped = await model.uiAction("muxscope", node: "master", page: "people-ana")
+        let flipped = await model.uiAction("vendetta", node: "master", page: "people-ana")
         XCTAssertTrue(flipped)
         _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["busy"] == true }
         _ = await wait { model.jobs.all.contains { $0.kind == .instanceUpdate && $0.target == "ana" } }
@@ -348,7 +348,7 @@ extension AppModelTests {
         XCTAssertEqual(model.jobs.title(job), "Turning Master off for Ana")
         _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["value"] == false }
         XCTAssertFalse(model.uiPages[key]?.data?.nodes["master"]?["busy"] == true, "not busy once the job ended")
-        model.closeUiPage("muxscope", "people-ana")
-        model.closeUiPage("muxscope", "people-_machines")
+        model.closeUiPage("vendetta", "people-ana")
+        model.closeUiPage("vendetta", "people-_machines")
     }
 }

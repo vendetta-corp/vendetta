@@ -5,12 +5,12 @@ import { MOCK, open, row, inFlight, holdToRecord, sentFrames } from "./helpers";
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Pair with Muxscope" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair with Vendetta" })).toBeVisible();
   await page.getByLabel("Pairing code").fill("mock-mock-mock-mock-mock");
   await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
   await expect(row(page, "Web client parity")).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("muxscope.credentials")!).token)).toBe("mock-token");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("vendetta.credentials")!).token)).toBe("mock-token");
 });
 
 test("refuses a wrong pairing code", async ({ page }) => {
@@ -35,7 +35,7 @@ test("one field takes a whole pairing link, which carries its server", async ({ 
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   const origin = new URL(page.url());
-  await page.getByLabel("Pairing code or link").fill(`muxscope://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`);
+  await page.getByLabel("Pairing code or link").fill(`vendetta://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`);
   await page.getByRole("button", { name: "Pair", exact: true }).click();
   await expect(row(page, "Master")).toBeVisible();
 });
@@ -44,7 +44,7 @@ test("a pairing link opened in the browser pairs at once", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
   const origin = new URL(page.url());
-  await page.goto(`/?pair=${encodeURIComponent(`muxscope://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`)}`);
+  await page.goto(`/?pair=${encodeURIComponent(`vendetta://pair?url=ws://${origin.host}/v1&code=mock-mock-mock-mock-mock`)}`);
   await expect(row(page, "Master")).toBeVisible();
 });
 
@@ -53,7 +53,7 @@ test("an entry that is no pairing code says so", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Pairing code or link").fill("not a code");
   await page.getByRole("button", { name: "Pair", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("That isn’t a Muxscope pairing code.");
+  await expect(page.getByRole("alert")).toHaveText("That isn’t a Vendetta pairing code.");
 });
 
 test("orders Master first, attention before running, and badges unread", async ({ page }) => {
@@ -72,7 +72,7 @@ test("sends a message, follows the turn, and reads the reply", async ({ page }) 
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
   await expect(mine).toBeVisible();
-  // Delivered, then the agent's receipt once Muxscope accepted it.
+  // Delivered, then the agent's receipt once Vendetta accepted it.
   await expect(mine.locator(".receipt")).toHaveText("Read");
   await expect(page.locator(".working__label")).toHaveText("Working");
   await expect(page.locator(".working__step")).toBeVisible();
@@ -88,7 +88,7 @@ test("a prompt reads Waiting, then Read; one the agent dropped reads Not deliver
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
-  // Once Muxscope accepted it, the agent's receipt takes the place of the delivery checks.
+  // Once Vendetta accepted it, the agent's receipt takes the place of the delivery checks.
   await expect(mine.locator(".receipt")).toHaveText("Waiting");
   await expect(mine.locator(".receipt svg")).toHaveCount(1);
   await expect(mine.locator(".receipt")).toHaveText("Read");

@@ -1,4 +1,4 @@
-// The web client in a phone's browser, portrait: a fresh Muxscope with nothing in it,
+// The web client in a phone's browser, portrait: a fresh Vendetta with nothing in it,
 // dialogs as sheets that fit, fields Safari does not zoom into, and no sideways scroll.
 import { type Page, expect, test } from "@playwright/test";
 
@@ -11,7 +11,7 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 async function open(page: Page, world: "reset" | "empty" = "reset", route = "#/") {
   await fetch(`${MOCK}/${world}`);
   await page.goto("/");
-  await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeAttached();
@@ -53,7 +53,7 @@ async function noSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
 
-test("on a fresh Muxscope, New agent offers to make a project, then starts an agent in it", async ({ page }) => {
+test("on a fresh Vendetta, New agent offers to make a project, then starts an agent in it", async ({ page }) => {
   const creates = sent(page, "agents");
   await open(page, "empty");
   await expect(page.getByText("No agents yet")).toBeVisible();
@@ -114,7 +114,7 @@ test("New agent on a phone with projects: the whole page, its project search in 
   await page.getByRole("button", { name: "New agent" }).first().tap();
   const screen = page.getByRole("dialog", { name: "New chat" });
   await screen.getByRole("button", { name: /^Project: / }).tap();
-  await expect(screen.getByRole("option", { name: /muxscope/ })).toBeVisible();
+  await expect(screen.getByRole("option", { name: /vendetta/ })).toBeVisible();
   const find = screen.getByRole("textbox", { name: "Find a project" });
   expect(parseFloat(await find.evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
   expect(parseFloat(await screen.getByRole("textbox", { name: "First message" }).evaluate((e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
@@ -173,7 +173,7 @@ test("with the keyboard up, a sheet and a chat's composer stay above it and the 
 test("home is the iOS app's: the counts where a title would be, the screens in a dock, and pushed screens with a round back button", async ({ page }) => {
   await open(page);
   // The name is for screen readers; the header shows the counts, level with its buttons.
-  const name = page.getByRole("heading", { name: "Muxscope", level: 1 });
+  const name = page.getByRole("heading", { name: "Vendetta", level: 1 });
   await expect(name).toBeAttached();
   expect((await name.boundingBox())!.width).toBeLessThanOrEqual(1);
   const head = (await page.locator(".sidebar__head").boundingBox())!;

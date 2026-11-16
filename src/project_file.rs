@@ -1,9 +1,8 @@
-//! `muxscope.toml`, a project's file of always-running agents and schedules:
+//! `vendetta.toml`, a project's file of always-running agents and schedules:
 //! reading and checking it, the owner's trust in project folders, the
 //! declared agents' bindings to their conversations, and what the worker's
 //! reconciler last saw of each file. See `docs/project-file.md`.
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -17,8 +16,9 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use vendetta_protocol::Provider;
 
-pub(crate) const FILE_NAME: &str = "muxscope.toml";
+pub(crate) const FILE_NAME: &str = "vendetta.toml";
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
@@ -178,7 +178,7 @@ pub(crate) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// The provider a declared agent or schedule names, one Muxscope resumes.
+/// The provider a declared agent or schedule names, one Vendetta resumes.
 fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
     let provider = match name {
         Some(name) => {
@@ -188,7 +188,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
     };
     ensure!(
         provider.has_transcripts(),
-        "{what}: {provider} cannot be declared; use omp, codex, or claude, which Muxscope resumes"
+        "{what}: {provider} cannot be declared; use omp, codex, or claude, which Vendetta resumes"
     );
     Ok(provider)
 }
@@ -407,7 +407,7 @@ pub(crate) fn schedule_id(folder: &str, id: &str) -> String {
 
 pub(crate) const SCHEDULE_PREFIX: &str = "file-";
 
-/// What a folder's `muxscope.toml` holds: `None` when there is none.
+/// What a folder's `vendetta.toml` holds: `None` when there is none.
 /// Refuses a file that is a link, not ours, or too big.
 pub(crate) fn read(folder: &Path) -> Result<Option<String>> {
     let path = folder.join(FILE_NAME);
@@ -419,14 +419,14 @@ pub(crate) fn read(folder: &Path) -> Result<Option<String>> {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            bail!("{FILE_NAME} is a symbolic link; Muxscope reads only a regular file")
+            bail!("{FILE_NAME} is a symbolic link; Vendetta reads only a regular file")
         }
         Err(error) => return Err(error).context(format!("Open {}", path.display())),
     };
     let meta = file.metadata()?;
     ensure!(meta.is_file(), "{FILE_NAME} is not a regular file");
     ensure!(
-        meta.uid() == muxscope_protocol::process::uid(),
+        meta.uid() == vendetta_protocol::process::uid(),
         "{FILE_NAME} belongs to another user"
     );
     ensure!(meta.len() <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
@@ -448,11 +448,11 @@ pub(crate) fn root_of(cwd: &Path) -> Option<PathBuf> {
 // ---------------------------------------------------------- private stores
 
 fn directory() -> PathBuf {
-    muxscope_protocol::state_directory()
+    vendetta_protocol::state_directory()
 }
 
 fn load<T: serde::de::DeserializeOwned + Default>(dir: &Path, name: &str) -> Result<T> {
-    let file = match muxscope_protocol::open_state_file(dir, name, false) {
+    let file = match vendetta_protocol::open_state_file(dir, name, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -480,7 +480,7 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     );
     let temporary = dir.join(format!(
         ".{}.{name}.tmp",
-        muxscope_protocol::process::uuid()?
+        vendetta_protocol::process::uuid()?
     ));
     let mut file = OpenOptions::new()
         .write(true)
@@ -510,8 +510,8 @@ fn update_in<S, T>(
 where
     S: serde::de::DeserializeOwned + Serialize + Default + PartialEq + Clone,
 {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, lock, true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, lock, true)?;
     lock.lock()?;
     let before: S = load(dir, name)?;
     let mut store = before.clone();
@@ -626,7 +626,7 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
     let text = read(Path::new(folder))?;
     ensure!(
         content_hash(text.as_deref()) == shown,
-        "changed: {folder}'s muxscope.toml changed since it was shown; look at it again"
+        "changed: {folder}'s vendetta.toml changed since it was shown; look at it again"
     );
     if let Some(text) = text.as_deref().filter(|text| !text.trim().is_empty()) {
         // As the worker checked it: by the project the folder is known as.
@@ -636,7 +636,7 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
             .map(|file| file.project);
         check(Path::new(folder), text, master, known_as.as_deref()).map_err(|error| {
             anyhow::anyhow!(
-                "{folder}'s muxscope.toml does not check, so nothing in it can be trusted or approved: {error:#}"
+                "{folder}'s vendetta.toml does not check, so nothing in it can be trusted or approved: {error:#}"
             )
         })?;
     }
@@ -711,7 +711,7 @@ pub(crate) fn approve(
     let text = as_shown(&folder, shown, master)?.unwrap_or_default();
     ensure!(
         items_in(&text).contains(&item(kind, id)),
-        "{folder}'s muxscope.toml has no {kind} {id}"
+        "{folder}'s vendetta.toml has no {kind} {id}"
     );
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
         ensure!(store.trusts(&folder), "{folder} is not trusted");
@@ -1047,7 +1047,7 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
             .agents
             .iter_mut()
             .find(|agent| agent.folder == folder && agent.id == id && agent.active())
-            .with_context(|| format!("{folder} declares no agent {id} Muxscope has seen"))?;
+            .with_context(|| format!("{folder} declares no agent {id} Vendetta has seen"))?;
         // Clearing a start in flight would lose the agent it starts.
         ensure!(agent.starting.is_none(), "{id} is starting already");
         agent.paused = false;
@@ -1073,7 +1073,7 @@ pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()
 
 // ------------------------------------------------------------- the status
 
-pub(crate) use muxscope_protocol::project_file::{
+pub(crate) use vendetta_protocol::project_file::{
     AgentStatus, FileStatus, Pending, ScheduleStatus,
 };
 
@@ -1184,14 +1184,14 @@ pub(crate) fn mark(entries: &mut [Value]) {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Project files Muxscope found, and each declared agent's state. Trust a
+    /// Project files Vendetta found, and each declared agent's state. Trust a
     /// folder, or start a paused or failed agent, from the chooser or the
-    /// Muxscope app: only the owner may, and a shell cannot prove it is them.
+    /// Vendetta app: only the owner may, and a shell cannot prove it is them.
     Status,
 }
 
 pub fn command(command: Command) -> Result<()> {
-    let client = muxscope_protocol::Client::connect(&muxscope_protocol::socket_path()?, "project")
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "project")
         .context("The worker is not running")?;
     match command {
         Command::Status => {
@@ -1210,7 +1210,7 @@ fn render(value: &Value) -> String {
     }
     for file in files {
         let state = match file["state"].as_str() {
-            Some("untrusted") => "waiting for trust: trust it from the chooser or the Muxscope app",
+            Some("untrusted") => "waiting for trust: trust it from the chooser or the Vendetta app",
             Some("invalid") => "invalid",
             _ => "trusted",
         };
@@ -1264,7 +1264,7 @@ fn render(value: &Value) -> String {
                 .flatten()
                 .any(|a| a["state"] == "awaiting_approval")
         {
-            out.push_str("  approve what it added from the chooser or the Muxscope app\n");
+            out.push_str("  approve what it added from the chooser or the Vendetta app\n");
         }
     }
     out

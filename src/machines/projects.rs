@@ -1,6 +1,6 @@
 //! The container projects: `machines/projects.json` in the state directory,
 //! `{NAME: {repo, memory?, origin, created_ms}}`, written only by the worker's
-//! methods and `muxscope machine project`, under a lock.
+//! methods and `vendetta machine project`, under a lock.
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -48,22 +48,22 @@ pub type Projects = BTreeMap<String, Entry>;
 pub fn directory(state: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let directory = state.join("machines");
-    muxscope_protocol::private_state_directory(state)?;
+    vendetta_protocol::private_state_directory(state)?;
     if let Ok(meta) = std::fs::symlink_metadata(&directory)
         && meta.is_dir()
-        && meta.uid() == muxscope_protocol::process::uid()
+        && meta.uid() == vendetta_protocol::process::uid()
         && meta.mode() & 0o077 != 0
     {
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
     }
-    muxscope_protocol::private_state_directory(&directory)?;
+    vendetta_protocol::private_state_directory(&directory)?;
     Ok(directory)
 }
 
 /// Every container project; none when the file does not exist yet.
 pub fn read(state: &Path) -> Result<Projects> {
     let directory = state.join("machines");
-    let file = match muxscope_protocol::open_state_file(&directory, FILE, false) {
+    let file = match vendetta_protocol::open_state_file(&directory, FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -86,7 +86,7 @@ pub fn read(state: &Path) -> Result<Projects> {
 /// Changes the list under its lock and saves it when it changed.
 pub fn update<T>(state: &Path, change: impl FnOnce(&mut Projects) -> Result<T>) -> Result<T> {
     let directory = directory(state)?;
-    let lock = muxscope_protocol::open_state_file(&directory, LOCK, true)?;
+    let lock = vendetta_protocol::open_state_file(&directory, LOCK, true)?;
     lock.lock()?;
     let before = read(state)?;
     let mut projects = before.clone();

@@ -283,7 +283,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const lastId = messages[messages.length - 1]?.id;
   // This device ended the turn: marked under it until a newer message.
   const interruptedHere = useApp((s) => !!topic && !!lastId && s.interrupted.get(topic) === lastId) && !running;
-  // Muxscope marks the message too, for every device and a reload: the mark then sits under it.
+  // Vendetta marks the message too, for every device and a reload: the mark then sits under it.
   const marked = drawn.interrupted;
   const interrupted = interruptedHere && !(lastId && marked.has(lastId));
   const lastText = messages[messages.length - 1]?.text;
@@ -426,7 +426,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
                   disabled: busy === "Keeping" || busy === "No longer keeping",
                   onSelect: () => void store.keepAgent({ topic }, !info?.kept),
                 },
-                // Ephemeral and kept exclude each other: Muxscope clears the other.
+                // Ephemeral and kept exclude each other: Vendetta clears the other.
                 ...(info?.declared
                   ? []
                   : [
@@ -560,7 +560,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
                 {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}
               </>
             ) : (
-              <span>Muxscope commands</span>
+              <span>Vendetta commands</span>
             )}
           </p>
         </div>
@@ -638,7 +638,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
           {!messages.length && !loading && (
             <Empty title="No messages yet">
-              {topic ? "Send a prompt to start." : "Muxscope commands go here."}
+              {topic ? "Send a prompt to start." : "Vendetta commands go here."}
             </Empty>
           )}
           {rows.map((row, index) => {

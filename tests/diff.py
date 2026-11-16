@@ -30,7 +30,7 @@ from app_transport import LAUNCHER, Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
@@ -47,18 +47,18 @@ def commit(repo, name, text, message):
 def main():
     assert BINARY.exists(), 'Build first: cargo build --release --locked'
     for name in ('messaging', 'diff'):
-        assert (BINARY.parent / f'muxscope-{name}').is_file(), f'Build muxscope-{name} beside muxscope'
-    with tempfile.TemporaryDirectory(prefix='muxscope-diff-', dir='/tmp') as temporary:
+        assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
+    with tempfile.TemporaryDirectory(prefix='vendetta-diff-', dir='/tmp') as temporary:
         root = Path(temporary)
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
         port = free_port()
         tmux = root / 'tmux.sock'
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "diff-master"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
@@ -93,7 +93,7 @@ def main():
                 for name in ('messaging', 'diff')), 'the plugins running', timeout=60)
             control = owned_worker.Control(env, 'diff-test')
 
-            hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
+            hooks = Path(env['XDG_STATE_HOME']) / 'vendetta'
             hooks.mkdir(mode=0o700, exist_ok=True)
             ready = root / 'fixture-ready'
             launcher = root / 'launcher.py'
@@ -107,7 +107,7 @@ def main():
             key = agent['conversation_key']
 
             def as_agent(*args):
-                # `muxscope diff ARGS`, as the agent's tool would run it.
+                # `vendetta diff ARGS`, as the agent's tool would run it.
                 (root / 'agent-command.json').write_text(json.dumps([str(BINARY), 'diff', '--json', *args]))
                 result = root / 'agent-result.json'
                 wait_for(result.exists, f'the agent running {args[0]}')
@@ -121,7 +121,7 @@ def main():
             change = opened['result']
             assert change['owner'] == key and change['branch'] == 'retry' and change['base'] == 'main', change
             assert change['commits'] == 2 and change['revision'] == 1, change
-            assert change['link'] == f'muxscope://page/diff/change-{change["id"]}', change
+            assert change['link'] == f'vendetta://page/diff/change-{change["id"]}', change
             again = as_agent('open', 'Twice')
             assert 'already has your open change' in again.get('error', ''), again
             listed = control.call('plugin_call', {'plugin': 'diff', 'action': 'list', 'args': {'all': True}})
@@ -131,9 +131,9 @@ def main():
             assert 'agent' in refused, refused
             mine = as_agent('list')
             assert [c['id'] for c in mine['result']['changes']] == [change['id']], mine
-            print('PASS an agent opens a change with muxscope diff, owned by the agent the worker found')
+            print('PASS an agent opens a change with vendetta diff, owned by the agent the worker found')
 
-            pairing = subprocess.run([str(BINARY.parent / 'muxscope-messaging'), 'app', 'pair'], env=env,
+            pairing = subprocess.run([str(BINARY.parent / 'vendetta-messaging'), 'app', 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             device = Client(port)
@@ -353,7 +353,7 @@ def main():
         except BaseException:
             log.flush()
             text = (root / 'worker.log').read_text()
-            print('\n'.join(line for line in text.splitlines() if 'muxscope-diff' in line)[-3000:])
+            print('\n'.join(line for line in text.splitlines() if 'vendetta-diff' in line)[-3000:])
             print(text[-4000:])
             raise
         finally:

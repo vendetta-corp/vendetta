@@ -4,8 +4,8 @@
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use muxscope_protocol::MessageImage;
 use std::{collections::HashSet, path::Path};
+use vendetta_protocol::MessageImage;
 
 /// The most a reply's images may weigh together.
 const MAX_TOTAL: usize = 16 * 1024 * 1024;
@@ -19,7 +19,7 @@ pub fn inside() -> bool {
     std::env::var_os(super::INSIDE_ENV).is_some()
 }
 
-fn encoded(image: &muxscope_media::Image) -> MessageImage {
+fn encoded(image: &vendetta_media::Image) -> MessageImage {
     MessageImage {
         mime_type: image.mime().into(),
         data: base64::engine::general_purpose::STANDARD.encode(image.bytes()),
@@ -38,7 +38,7 @@ pub fn load_references(
     let mut loaded = Vec::new();
     let mut total: usize = native.iter().map(|image| image.data.len() / 4 * 3).sum();
     for target in references {
-        let Some((scoped, path)) = muxscope_media::image_reference_path(target)? else {
+        let Some((scoped, path)) = vendetta_media::image_reference_path(target)? else {
             continue;
         };
         let path = if scoped || path.is_absolute() {
@@ -54,12 +54,12 @@ pub fn load_references(
             continue;
         }
         let image = if scoped {
-            muxscope_media::Image::read_scoped(
+            vendetta_media::Image::read_scoped(
                 local_root.context("Exact session artifact root is unavailable")?,
                 &path,
             )?
         } else {
-            muxscope_media::Image::read(&path)?
+            vendetta_media::Image::read(&path)?
         };
         total += image.bytes().len();
         ensure!(total <= MAX_TOTAL, "A reply's images exceed 16 MiB");
@@ -76,7 +76,7 @@ pub fn load_references(
 pub fn file_image(path: &str) -> Result<MessageImage> {
     let path = Path::new(path);
     ensure!(path.is_absolute(), "Name the image by its absolute path");
-    Ok(encoded(&muxscope_media::Image::read(path)?))
+    Ok(encoded(&vendetta_media::Image::read(path)?))
 }
 
 /// How long a photo file inside a machine is kept.
@@ -87,9 +87,9 @@ const MAX_PHOTOS: usize = 256;
 /// A prompt delivering images to a provider with no native image input, as
 /// a local agent gets them: each image a private file in this
 /// machine, kept 24 hours, named in the prompt.
-pub fn photo_prompt(images: &[muxscope_media::Image], text: &str) -> Result<String> {
+pub fn photo_prompt(images: &[vendetta_media::Image], text: &str) -> Result<String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let directory = muxscope_protocol::state_directory().join("machine-photos");
+    let directory = vendetta_protocol::state_directory().join("machine-photos");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -117,7 +117,7 @@ pub fn photo_prompt(images: &[muxscope_media::Image], text: &str) -> Result<Stri
     for image in images {
         let path = directory.join(format!(
             "image-{}.{}",
-            muxscope_protocol::process::uuid()?,
+            vendetta_protocol::process::uuid()?,
             image.extension()
         ));
         let mut file = std::fs::OpenOptions::new()
@@ -126,7 +126,7 @@ pub fn photo_prompt(images: &[muxscope_media::Image], text: &str) -> Result<Stri
             .mode(0o600)
             .open(&path)?;
         std::io::Write::write_all(&mut file, image.bytes())?;
-        prompt = muxscope_protocol::with_photo_file(&prompt, &path);
+        prompt = vendetta_protocol::with_photo_file(&prompt, &path);
     }
     Ok(prompt)
 }
@@ -143,7 +143,7 @@ fn valid_page(page: &str) -> bool {
 /// A page from this machine's pages folder, base64.
 pub fn page(page: &str) -> Result<String> {
     ensure!(valid_page(page), "Not a page name: {page}");
-    let directory = muxscope_protocol::state_directory().join("pages");
+    let directory = vendetta_protocol::state_directory().join("pages");
     let root = std::fs::canonicalize(&directory).context("This machine has no pages")?;
     let path = std::fs::canonicalize(directory.join(format!("{page}.html")))
         .with_context(|| format!("No page {page}"))?;

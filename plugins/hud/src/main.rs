@@ -3,7 +3,7 @@
 //! corner in the configured order: the built-in agents and to-do sections,
 //! and any program's own. A running dictation shows above them all unless
 //! the order places it. Each card minimizes to its header, from its button
-//! or `muxscope-hud toggle [SECTION]`; dragged by any header, the column
+//! or `vendetta-hud toggle [SECTION]`; dragged by any header, the column
 //! keeps its place until a double click or `reset` returns it to the corner.
 //! The same settings serve each desktop; `platform` picks which desktop's
 //! HUD runs when `auto` guesses wrong.
@@ -31,20 +31,20 @@ mod todo;
 use anyhow::{Result, bail, ensure};
 use clap::{Parser, Subcommand};
 use config::Platform;
-use muxscope_ui_common::cards;
 use std::path::{Path, PathBuf};
+use vendetta_ui_common::cards;
 
 /// The layers' name, and the start of each card's minimized state and place.
-const NAMESPACE: &str = "muxscope-hud";
+const NAMESPACE: &str = "vendetta-hud";
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-hud",
+    name = "vendetta-hud",
     version,
-    about = "The Muxscope HUD; started by the notification worker"
+    about = "The Vendetta HUD; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -75,7 +75,7 @@ enum Command {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-hud: {error:#}");
+        eprintln!("vendetta-hud: {error:#}");
         std::process::exit(1);
     }
 }
@@ -127,14 +127,14 @@ fn card_command(explicit: Option<&Path>, command: Command) -> Result<()> {
 }
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     let loaded = config::load(explicit)?;
     match resolve(loaded.hud.platform)? {
         #[cfg(target_os = "linux")]
         Platform::Hyprland => hyprland::serve(loaded),
         #[cfg(target_os = "macos")]
         Platform::Macos => macos::serve(loaded),
-        platform => bail!("This build of muxscope-hud has no {platform:?} HUD"),
+        platform => bail!("This build of vendetta-hud has no {platform:?} HUD"),
     }
 }
 

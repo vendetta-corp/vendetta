@@ -1,4 +1,4 @@
-//! Native Muxscope schedules and their runs, read from the scheduler's records
+//! Native Vendetta schedules and their runs, read from the scheduler's records
 //! as the iOS kit read them, and worded for both apps.
 use crate::clock;
 use serde::Serialize;
@@ -88,7 +88,7 @@ pub struct Schedule {
     pub once_ms: Option<i64>,
     pub description: Option<String>,
     pub conversation: Option<Conversation>,
-    /// From a project's muxscope.toml: read-only but for pause and run now.
+    /// From a project's vendetta.toml: read-only but for pause and run now.
     pub file: Option<Source>,
 }
 

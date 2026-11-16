@@ -4,13 +4,13 @@ Rules for `plugins/tailscale` and `src/tailnet.rs`.
 
 ## Files
 
-- `plugins/tailscale`: the `muxscope-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
+- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
 
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- Tailscale serve entries are the `tailscale` plugin's; the core and `muxscope instance`
+- Tailscale serve entries are the `tailscale` plugin's; the core and `vendetta instance`
   never run `tailscale`, and without the plugin nothing serves a person's port.
   It changes only entries it made or took over for a target (`tailscale/owned.json`),
   never another, and never changes the tailnet's policy or approves anything. A name
@@ -24,6 +24,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 Tailscale plugin changes also run `python3 tests/tailscale.py`, which has an owned worker
 supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_instances.py`)
-with `muxscope instance` and stand-in `systemctl`: the admin's port taken over and other entries kept,
+with `vendetta instance` and stand-in `systemctl`: the admin's port taken over and other entries kept,
 a name waiting for approval, the switch once it answers, back after misses, an untagged
 node, a taken port, and removal; never the real tailnet.

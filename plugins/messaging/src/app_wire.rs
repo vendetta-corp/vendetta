@@ -1,7 +1,7 @@
-//! The app wire types (`muxscope_app_wire`) and what only the server derives
+//! The app wire types (`vendetta_app_wire`) and what only the server derives
 //! for them: conversions from worker listings, content keys, and links.
-pub(crate) use muxscope_app_wire::*;
 use sha2::{Digest, Sha256};
+pub(crate) use vendetta_app_wire::*;
 
 /// What a media key starts with; text keys are hex.
 pub(crate) const MEDIA_KEY: &str = "r";
@@ -18,7 +18,7 @@ pub(crate) fn media_key(anchor: &str, blob: &str) -> String {
 }
 
 /// A listing's `declared`.
-pub(crate) fn declared_from_info(declared: &muxscope_protocol::Declared) -> Declared {
+pub(crate) fn declared_from_info(declared: &vendetta_protocol::Declared) -> Declared {
     Declared {
         folder: declared.folder.clone(),
         id: declared.id.clone(),
@@ -39,14 +39,14 @@ pub(crate) fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared>
 }
 
 /// A listing's `machine`, when it names a valid machine.
-pub(crate) fn machine_from_info(machine: &muxscope_protocol::Machine) -> Option<AgentMachine> {
-    muxscope_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {
+pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
+    vendetta_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {
         name: machine.name.clone(),
         state: match machine.state {
-            muxscope_protocol::MachineState::Running => MachineState::Running,
-            muxscope_protocol::MachineState::Stopped => MachineState::Stopped,
-            muxscope_protocol::MachineState::Unreachable => MachineState::Unreachable,
-            muxscope_protocol::MachineState::Unavailable => MachineState::Unavailable,
+            vendetta_protocol::MachineState::Running => MachineState::Running,
+            vendetta_protocol::MachineState::Stopped => MachineState::Stopped,
+            vendetta_protocol::MachineState::Unreachable => MachineState::Unreachable,
+            vendetta_protocol::MachineState::Unavailable => MachineState::Unavailable,
         },
     })
 }
@@ -55,7 +55,7 @@ pub(crate) fn machine_from_info(machine: &muxscope_protocol::Machine) -> Option<
 pub(crate) fn machine_from_entry(entry: &serde_json::Value) -> Option<AgentMachine> {
     let machine = entry.get("machine")?;
     let name = machine["name"].as_str()?;
-    muxscope_protocol::valid_machine_name(name).then(|| AgentMachine {
+    vendetta_protocol::valid_machine_name(name).then(|| AgentMachine {
         name: name.to_owned(),
         state: serde_json::from_value(machine["state"].clone())
             .unwrap_or(MachineState::Unreachable),
@@ -63,26 +63,26 @@ pub(crate) fn machine_from_entry(entry: &serde_json::Value) -> Option<AgentMachi
 }
 
 /// A listing's received share, from its typed field.
-pub(crate) fn shared_from_info(shared: &muxscope_protocol::Shared) -> SharedFrom {
+pub(crate) fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom {
     SharedFrom {
         by: shared.by.clone(),
         state: match shared.state {
-            muxscope_protocol::SharedState::Linked => PeerState::Linked,
-            muxscope_protocol::SharedState::Unreachable => PeerState::Unreachable,
+            vendetta_protocol::SharedState::Linked => PeerState::Linked,
+            vendetta_protocol::SharedState::Unreachable => PeerState::Unreachable,
         },
     }
 }
 
 /// A worker entry's `shared`, when it names its sharer.
 pub(crate) fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
-    let shared: muxscope_protocol::Shared =
+    let shared: vendetta_protocol::Shared =
         serde_json::from_value(entry.get("shared")?.clone()).ok()?;
-    (muxscope_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
+    (vendetta_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
         .then(|| shared_from_info(&shared))
 }
 
 /// A listing's given share.
-pub(crate) fn share_from_given(share: &muxscope_protocol::ShareGiven) -> ShareTo {
+pub(crate) fn share_from_given(share: &vendetta_protocol::ShareGiven) -> ShareTo {
     ShareTo {
         id: share.id.clone(),
         name: share.name.clone(),
@@ -96,7 +96,7 @@ pub(crate) fn shares_from_entry(entry: &serde_json::Value) -> Vec<ShareTo> {
         .into_iter()
         .flatten()
         .filter_map(|share| serde_json::from_value(share.clone()).ok())
-        .map(|share: muxscope_protocol::ShareGiven| share_from_given(&share))
+        .map(|share: vendetta_protocol::ShareGiven| share_from_given(&share))
         .collect()
 }
 
@@ -212,7 +212,7 @@ pub(crate) struct Responses {
 /// Splits running-turn text into its responses: U+2029 begins each one, and
 /// one beginning with the thinking marker is the agent's thinking.
 pub(crate) fn responses(text: &str) -> Responses {
-    use muxscope_protocol::THINKING;
+    use vendetta_protocol::THINKING;
     let mut out = Responses::default();
     for part in text.split('\u{2029}') {
         let part = part.trim();

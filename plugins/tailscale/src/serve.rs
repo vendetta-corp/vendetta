@@ -220,14 +220,14 @@ impl Server {
     fn save(&self) {
         let write = || -> Result<()> {
             let directory = self.owned_path.parent().context("No parent")?;
-            muxscope_protocol::private_state_directory(directory)?;
+            vendetta_protocol::private_state_directory(directory)?;
             let temporary = self.owned_path.with_extension("json.tmp");
             std::fs::write(&temporary, serde_json::to_vec_pretty(&self.owned)?)?;
             std::fs::rename(&temporary, &self.owned_path)?;
             Ok(())
         };
         if let Err(error) = write() {
-            eprintln!("muxscope-tailscale: keep owned entries: {error:#}");
+            eprintln!("vendetta-tailscale: keep owned entries: {error:#}");
         }
     }
 
@@ -261,12 +261,12 @@ impl Server {
         match &target.instance {
             None => match &self.admin {
                 Some(admin) => service_name("", admin),
-                None => service_name("muxscope-", &node),
+                None => service_name("vendetta-", &node),
             },
             Some(name) => match &self.prefix {
                 Some(prefix) if prefix.is_empty() => None,
                 Some(prefix) => service_name(prefix, name),
-                None => service_name(&format!("muxscope-{node}-"), name),
+                None => service_name(&format!("vendetta-{node}-"), name),
             },
         }
     }
@@ -445,7 +445,7 @@ impl Server {
                 Ok(_) => {
                     self.owned.services.remove(&service);
                 }
-                Err(error) => eprintln!("muxscope-tailscale: clear {service}: {error:#}"),
+                Err(error) => eprintln!("vendetta-tailscale: clear {service}: {error:#}"),
             }
             beat();
         }
@@ -460,7 +460,7 @@ impl Server {
             if ours {
                 let flag = format!("--https={port}");
                 if let Err(error) = self.tailscale(&["serve", &flag, "off"]) {
-                    eprintln!("muxscope-tailscale: stop serving {port}: {error:#}");
+                    eprintln!("vendetta-tailscale: stop serving {port}: {error:#}");
                     beat();
                     continue;
                 }
@@ -490,17 +490,17 @@ mod tests {
             r#"{"TCP":{"443":{"HTTPS":true},"8744":{"HTTPS":true}},
                "Web":{"arch.t.ts.net:8744":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8744"}}},
                       "arch.t.ts.net:443":{"Handlers":{"/fermata/":{"Path":"/x"}}}},
-               "Services":{"svc:muxscope-ana":{"TCP":{"443":{"HTTPS":true}},
-                 "Web":{"muxscope-ana.t.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8744"}}}}}}}"#,
+               "Services":{"svc:vendetta-ana":{"TCP":{"443":{"HTTPS":true}},
+                 "Web":{"vendetta-ana.t.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8744"}}}}}}}"#,
         )
         .unwrap();
         assert_eq!(status.ports, BTreeSet::from([443, 8744]));
         assert_eq!(status.proxies.get(&8744).unwrap(), "http://127.0.0.1:8744");
         assert!(!status.proxies.contains_key(&443));
         assert_eq!(
-            status.services["svc:muxscope-ana"],
+            status.services["svc:vendetta-ana"],
             (
-                Some("muxscope-ana.t.ts.net".into()),
+                Some("vendetta-ana.t.ts.net".into()),
                 Some("http://127.0.0.1:8744".into())
             )
         );
@@ -510,15 +510,15 @@ mod tests {
     #[test]
     fn service_names_are_dns_labels() {
         assert_eq!(
-            service_name("muxscope-", "ana_b").as_deref(),
-            Some("svc:muxscope-ana-b")
+            service_name("vendetta-", "ana_b").as_deref(),
+            Some("svc:vendetta-ana-b")
         );
         assert_eq!(
-            service_name("", "muxscope").as_deref(),
-            Some("svc:muxscope")
+            service_name("", "vendetta").as_deref(),
+            Some("svc:vendetta")
         );
         assert_eq!(service_name("", ""), None);
-        assert_eq!(service_name("muxscope-", "ana-"), None);
+        assert_eq!(service_name("vendetta-", "ana-"), None);
         assert_eq!(service_name("", "Ana"), None);
         assert_eq!(service_name("x", &"a".repeat(63)), None);
     }
@@ -539,18 +539,18 @@ mod tests {
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(
             server.service_for(&admin, "arch.t.ts.net").as_deref(),
-            Some("svc:muxscope-arch")
+            Some("svc:vendetta-arch")
         );
         assert_eq!(
             server.service_for(&ana, "arch.t.ts.net").as_deref(),
-            Some("svc:muxscope-arch-ana")
+            Some("svc:vendetta-arch-ana")
         );
-        settings.admin = Some("muxscope".into());
+        settings.admin = Some("vendetta".into());
         settings.prefix = Some(String::new());
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(
             server.service_for(&admin, "arch.t.ts.net").as_deref(),
-            Some("svc:muxscope")
+            Some("svc:vendetta")
         );
         assert_eq!(server.service_for(&ana, "arch.t.ts.net"), None);
     }

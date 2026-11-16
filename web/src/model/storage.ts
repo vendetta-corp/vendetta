@@ -4,16 +4,16 @@ import { createStore, del, entries, get, set, clear, keys } from "idb-keyval";
 import { type ChatState, restoreState, saveState } from "../kit/chatState";
 import type { KeptVoice } from "../kit/voice";
 
-const state = createStore("muxscope-state", "kv");
-/** Attachments downloaded from Muxscope: a cache, bounded, any of it fetched again on demand. */
-const blobStore = createStore("muxscope-blobs", "blobs");
+const state = createStore("vendetta-state", "kv");
+/** Attachments downloaded from Vendetta: a cache, bounded, any of it fetched again on demand. */
+const blobStore = createStore("vendetta-blobs", "blobs");
 /** Each download's size and when it was last used, by ID, for the bound. */
-const blobIndex = createStore("muxscope-blob-index", "index");
-/** What only this browser has: uploads not yet sent and voice notes kept until Muxscope accepts them. Never bounded. */
-const outboxStore = createStore("muxscope-outbox", "blobs");
-const narrationStore = createStore("muxscope-narration", "audio");
+const blobIndex = createStore("vendetta-blob-index", "index");
+/** What only this browser has: uploads not yet sent and voice notes kept until Vendetta accepts them. Never bounded. */
+const outboxStore = createStore("vendetta-outbox", "blobs");
+const narrationStore = createStore("vendetta-narration", "audio");
 /** Each chat's unsent attachments, by chat, as its draft keeps them: only on this device. */
-const draftStore = createStore("muxscope-drafts", "attachments");
+const draftStore = createStore("vendetta-drafts", "attachments");
 
 export interface StoredCredentials {
   server: string;
@@ -21,7 +21,7 @@ export interface StoredCredentials {
   device?: string;
 }
 
-const PREFIX = "muxscope.";
+const PREFIX = "vendetta.";
 
 export function readLocal<T>(name: string, fallback: T): T {
   try {
@@ -72,7 +72,7 @@ export const persistence = {
   },
 };
 
-/** The owner's voice notes this browser keeps until Muxscope accepts them: which, not their audio, which is in the blob store. */
+/** The owner's voice notes this browser keeps until Vendetta accepts them: which, not their audio, which is in the blob store. */
 export const keptVoice = {
   async load(): Promise<KeptVoice[]> {
     try {
@@ -212,7 +212,7 @@ export class BlobCache {
     }
   }
 
-  /** No longer kept, as a voice note Muxscope accepted: it stays as a download, under the bound. */
+  /** No longer kept, as a voice note Vendetta accepted: it stays as a download, under the bound. */
   async unkeep(id: string) {
     if (id.startsWith("local-")) return;
     try {

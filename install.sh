@@ -24,9 +24,9 @@ install_binary() (
 install_schedule_service() (
     set -euo pipefail
     local template="$1" unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-    local unit="$unit_dir/muxscope-schedule.service"
+    local unit="$unit_dir/vendetta-schedule.service"
     if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
-        printf 'No systemd user manager; start the scheduler with: muxscope schedule start\n'
+        printf 'No systemd user manager; start the scheduler with: vendetta schedule start\n'
         return 0
     fi
     if [[ ! -e "$unit" ]]; then
@@ -36,11 +36,11 @@ install_schedule_service() (
             "$template" >"$unit"
     fi
     systemctl --user daemon-reload
-    systemctl --user enable muxscope-schedule.service >/dev/null
+    systemctl --user enable vendetta-schedule.service >/dev/null
     # Stop a worker started outside the service so the unit can own the lock.
-    "$HOME/.local/bin/muxscope" schedule stop >/dev/null || true
-    systemctl --user restart muxscope-schedule.service
-    printf 'Restarted muxscope-schedule.service on the installed binary.\n'
+    "$HOME/.local/bin/vendetta" schedule stop >/dev/null || true
+    systemctl --user restart vendetta-schedule.service
+    printf 'Restarted vendetta-schedule.service on the installed binary.\n'
 )
 
 # On macOS, launchd keeps a worker running from login on the installed binary,
@@ -49,8 +49,8 @@ install_schedule_service() (
 install_launch_agent() (
     set -euo pipefail
     local name="$1" agents="$HOME/Library/LaunchAgents" domain
-    local label="dev.muxscope.$name"
-    local plist="$agents/$label.plist" binary="$HOME/.local/bin/muxscope"
+    local label="dev.vendetta.$name"
+    local plist="$agents/$label.plist" binary="$HOME/.local/bin/vendetta"
     domain="gui/$(id -u)"
     xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
     mkdir -p -- "$agents"
@@ -78,9 +78,9 @@ PLIST
     printf 'Started %s on the installed binary.\n' "$label"
 )
 
-# Install a Muxscope skill into the shared skills folder and link it for agents
+# Install a Vendetta skill into the shared skills folder and link it for agents
 # that read their own; existing entries that are not ours are left alone.
-# Claude's muxscope skill is its Mod's folder, which install-claude writes.
+# Claude's vendetta skill is its Mod's folder, which install-claude writes.
 install_skill() (
     set -euo pipefail
     local source="$1" name shared link
@@ -90,7 +90,7 @@ install_skill() (
     install -m 644 -- "$source/SKILL.md" "$shared/SKILL.md"
     for folder in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
         [[ -d "$folder" ]] || continue
-        [[ "$name" == muxscope && "$folder" == "$HOME/.claude/skills" ]] && continue
+        [[ "$name" == vendetta && "$folder" == "$HOME/.claude/skills" ]] && continue
         link="$folder/$name"
         if [[ ! -e "$link" && ! -L "$link" ]]; then
             ln -s -- "$shared" "$link"
@@ -98,31 +98,31 @@ install_skill() (
     done
 )
 
-# A clicked muxscope:// link opens its agent, unless another handler has the scheme.
+# A clicked vendetta:// link opens its agent, unless another handler has the scheme.
 install_url_handler() (
     set -euo pipefail
-    local binary="$1" desktop=muxscope-open.desktop current
+    local binary="$1" desktop=vendetta-open.desktop current
     local applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     if ! command -v xdg-mime >/dev/null 2>&1; then
-        printf 'xdg-mime not found; muxscope:// links will not open agents.\n'
+        printf 'xdg-mime not found; vendetta:// links will not open agents.\n'
         return 0
     fi
-    current="$(xdg-mime query default x-scheme-handler/muxscope 2>/dev/null || true)"
+    current="$(xdg-mime query default x-scheme-handler/vendetta 2>/dev/null || true)"
     if [[ -n "$current" && "$current" != "$desktop" ]]; then
         return 0
     fi
     mkdir -p -- "$applications"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Muxscope' \
-        'Comment=Open the agent a Muxscope link names' "Exec=\"$binary\" open %u" \
-        'NoDisplay=true' 'MimeType=x-scheme-handler/muxscope;' >"$applications/$desktop"
-    xdg-mime default "$desktop" x-scheme-handler/muxscope
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Vendetta' \
+        'Comment=Open the agent a Vendetta link names' "Exec=\"$binary\" open %u" \
+        'NoDisplay=true' 'MimeType=x-scheme-handler/vendetta;' >"$applications/$desktop"
+    xdg-mime default "$desktop" x-scheme-handler/vendetta
 )
 
 # Build the web client and swap it into the folder the app endpoint serves.
 # Without Bun the web client is skipped; the native app and Telegram still work.
 install_web() (
     set -euo pipefail
-    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/muxscope/web" staging
+    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging
     if ! command -v bun >/dev/null 2>&1; then
         printf 'Bun not found; skipping the web client.\n'
         return 0
@@ -158,61 +158,62 @@ main() {
     local revision sources
     if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]] \
         && sources="$(sh integrations/machine/sources.sh 2>/dev/null)"; then
-        export MUXSCOPE_REVISION="$revision" MUXSCOPE_IMAGE_SOURCES="$sources"
+        export VENDETTA_REVISION="$revision" VENDETTA_IMAGE_SOURCES="$sources"
     else
-        unset MUXSCOPE_REVISION MUXSCOPE_IMAGE_SOURCES
+        unset VENDETTA_REVISION VENDETTA_IMAGE_SOURCES
     fi
     cargo build --release --locked
-    mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/muxscope"
-    install_binary target/release/muxscope "$HOME/.local/bin/muxscope"
-    install_binary target/release/muxscope-tui "$HOME/.local/bin/muxscope-tui"
-    install_binary target/release/muxscope-messaging "$HOME/.local/bin/muxscope-messaging"
-    install_binary target/release/muxscope-hud-kitty "$HOME/.local/bin/muxscope-hud-kitty"
-    install_binary target/release/muxscope-host-tmux "$HOME/.local/bin/muxscope-host-tmux"
-    install_binary target/release/muxscope-host-kitty "$HOME/.local/bin/muxscope-host-kitty"
-    install_binary target/release/muxscope-shortcuts "$HOME/.local/bin/muxscope-shortcuts"
-    install_binary target/release/muxscope-dictation "$HOME/.local/bin/muxscope-dictation"
-    install_binary target/release/muxscope-webhooks "$HOME/.local/bin/muxscope-webhooks"
-    install_binary target/release/muxscope-ntfy "$HOME/.local/bin/muxscope-ntfy"
-    install_binary target/release/muxscope-speech "$HOME/.local/bin/muxscope-speech"
-    install_binary target/release/muxscope-personal-hub "$HOME/.local/bin/muxscope-personal-hub"
-    install_binary target/release/muxscope-claude-proxy "$HOME/.local/bin/muxscope-claude-proxy"
-    install_binary target/release/muxscope-tailscale "$HOME/.local/bin/muxscope-tailscale"
-    install_binary target/release/muxscope-github "$HOME/.local/bin/muxscope-github"
-    install_binary target/release/muxscope-dashboard "$HOME/.local/bin/muxscope-dashboard"
-    install_binary target/release/muxscope-diff "$HOME/.local/bin/muxscope-diff"
+    mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
+    install_binary target/release/vendetta "$HOME/.local/bin/vendetta"
+    ln -sfn vendetta "$HOME/.local/bin/vt"
+    install_binary target/release/vendetta-tui "$HOME/.local/bin/vendetta-tui"
+    install_binary target/release/vendetta-messaging "$HOME/.local/bin/vendetta-messaging"
+    install_binary target/release/vendetta-hud-kitty "$HOME/.local/bin/vendetta-hud-kitty"
+    install_binary target/release/vendetta-host-tmux "$HOME/.local/bin/vendetta-host-tmux"
+    install_binary target/release/vendetta-host-kitty "$HOME/.local/bin/vendetta-host-kitty"
+    install_binary target/release/vendetta-shortcuts "$HOME/.local/bin/vendetta-shortcuts"
+    install_binary target/release/vendetta-dictation "$HOME/.local/bin/vendetta-dictation"
+    install_binary target/release/vendetta-webhooks "$HOME/.local/bin/vendetta-webhooks"
+    install_binary target/release/vendetta-ntfy "$HOME/.local/bin/vendetta-ntfy"
+    install_binary target/release/vendetta-speech "$HOME/.local/bin/vendetta-speech"
+    install_binary target/release/vendetta-personal-hub "$HOME/.local/bin/vendetta-personal-hub"
+    install_binary target/release/vendetta-claude-proxy "$HOME/.local/bin/vendetta-claude-proxy"
+    install_binary target/release/vendetta-tailscale "$HOME/.local/bin/vendetta-tailscale"
+    install_binary target/release/vendetta-github "$HOME/.local/bin/vendetta-github"
+    install_binary target/release/vendetta-dashboard "$HOME/.local/bin/vendetta-dashboard"
+    install_binary target/release/vendetta-diff "$HOME/.local/bin/vendetta-diff"
     if [[ "$(uname -s)" == Darwin ]]; then
-        # The macOS HUD draws through the Muxscope app; this is its core.
-        cargo build --release --locked -p muxscope-hud
-        install_binary target/release/muxscope-hud "$HOME/.local/bin/muxscope-hud"
+        # The macOS HUD draws through the Vendetta app; this is its core.
+        cargo build --release --locked -p vendetta-hud
+        install_binary target/release/vendetta-hud "$HOME/.local/bin/vendetta-hud"
     # The Hyprland dictation frontend and HUD need GTK 4 and gtk4-layer-shell.
     elif pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
         local desktop
         for desktop in dictation-hyprland hud; do
-            cargo build --release --locked -p "muxscope-$desktop"
-            install_binary "target/release/muxscope-$desktop" "$HOME/.local/bin/muxscope-$desktop"
+            cargo build --release --locked -p "vendetta-$desktop"
+            install_binary "target/release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
         done
     fi
-    install -m 755 integrations/muxscope-aider "$HOME/.local/bin/muxscope-aider"
+    install -m 755 integrations/vendetta-aider "$HOME/.local/bin/vendetta-aider"
     install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
     if [[ "$(uname -s)" == Darwin ]]; then
         install_launch_agent notify
         install_launch_agent schedule
     else
-        install_schedule_service integrations/muxscope-schedule.service
-        install_url_handler "$HOME/.local/bin/muxscope"
+        install_schedule_service integrations/vendetta-schedule.service
+        install_url_handler "$HOME/.local/bin/vendetta"
     fi
-    install_skill integrations/skills/muxscope
-    install_skill integrations/skills/muxscope-pages
-    install_skill integrations/skills/muxscope-alerts
+    install_skill integrations/skills/vendetta
+    install_skill integrations/skills/vendetta-pages
+    install_skill integrations/skills/vendetta-alerts
     install_web web
-    config_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/config.toml"
+    config_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
     fi
     local prompt
     for prompt in master-prompt.md manager-prompt.md; do
-        prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/muxscope/$prompt"
+        prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/$prompt"
         if [ ! -e "$prompt_path" ]; then
             install -m 644 "integrations/$prompt" "$prompt_path"
         fi
@@ -220,9 +221,9 @@ main() {
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration
     for integration in install-hooks install-omp install-claude install-opencode install-gemini; do
-        "$HOME/.local/bin/muxscope" "$integration" || printf 'Skipped %s; rerun `muxscope %s` once that provider is installed.\n' "$integration" "$integration" >&2
+        "$HOME/.local/bin/vendetta" "$integration" || printf 'Skipped %s; rerun `vendetta %s` once that provider is installed.\n' "$integration" "$integration" >&2
     done
-    printf 'Installed muxscope. Start its worker with `muxscope notify start`, and set up your terminal: %s/docs/terminals.md\n' "$project_dir"
+    printf 'Installed vendetta. Start its worker with `vendetta notify start`, and set up your terminal: %s/docs/terminals.md\n' "$project_dir"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

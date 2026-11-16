@@ -156,12 +156,12 @@ pub(crate) fn colors(projects: &[String], now_ms: i64) -> Result<Vec<Value>> {
 /// Reads the saved colours under their lock, lets `change` edit them, and
 /// saves them when `change` says they changed.
 fn update(change: impl FnOnce(&mut Saved) -> bool) -> Result<Saved> {
-    update_in(&muxscope_protocol::state_directory(), change)
+    update_in(&vendetta_protocol::state_directory(), change)
 }
 
 fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Saved> {
-    muxscope_protocol::private_state_directory(dir)?;
-    let lock = muxscope_protocol::open_state_file(dir, "canvas.lock", true)?;
+    vendetta_protocol::private_state_directory(dir)?;
+    let lock = vendetta_protocol::open_state_file(dir, "canvas.lock", true)?;
     lock.lock()?;
     let mut saved = read(dir)?;
     if change(&mut saved) {
@@ -171,7 +171,7 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
 }
 
 fn read(dir: &Path) -> Result<Saved> {
-    let file = match muxscope_protocol::open_state_file(dir, FILE, false) {
+    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
         Ok(file) => file,
         Err(error)
             if error
@@ -195,7 +195,7 @@ fn write(dir: &Path, saved: &Saved) -> Result<()> {
     let raw = serde_json::to_vec(saved)?;
     let temporary = dir.join(format!(
         "{}.canvas.tmp",
-        muxscope_protocol::process::uuid()?
+        vendetta_protocol::process::uuid()?
     ));
     let mut file = OpenOptions::new()
         .write(true)

@@ -58,7 +58,7 @@ impl Router {
         if !self.state.topics.iter().any(|topic| {
             !topic.deleted
                 && topic.destination.is_some()
-                && muxscope_protocol::peer_identity(&topic.conversation_key).is_some()
+                && vendetta_protocol::peer_identity(&topic.conversation_key).is_some()
         }) {
             self.shared.due = false;
             self.shared.uncovered.clear();
@@ -83,7 +83,7 @@ impl Router {
         let mut uncovered = HashMap::new();
         let mut ended = Vec::new();
         for (index, topic) in self.state.topics.iter().enumerate() {
-            let Some((person, _)) = muxscope_protocol::peer_identity(&topic.conversation_key)
+            let Some((person, _)) = vendetta_protocol::peer_identity(&topic.conversation_key)
             else {
                 continue;
             };

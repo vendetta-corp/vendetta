@@ -1,7 +1,7 @@
-"""An owned Muxscope worker for an isolated tmux server and state directory.
+"""An owned Vendetta worker for an isolated tmux server and state directory.
 
 The chooser reaches agents, schedules, tasks, and history through the worker's
-control socket, and every Muxscope process reaches tmux through the host the
+control socket, and every Vendetta process reaches tmux through the host the
 worker supervises, so tmux tests run one beside their own tmux server. The
 environment must isolate XDG_STATE_HOME, which also names the control socket,
 and the config's `[plugins.host-tmux] socket` must name the owned tmux server.
@@ -17,17 +17,17 @@ import subprocess
 import time
 import tomllib
 
-# An agent Muxscope launched with a profile runs tests with its own launch
+# An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
-os.environ.pop('MUXSCOPE_SESSION_PROFILE', None)
+os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 
 
 def control_socket(env):
     """The control socket the core names for `env`'s state directory."""
     value = 0xcbf29ce484222325
-    for byte in os.fsencode(str(Path(env['XDG_STATE_HOME']) / 'muxscope')):
+    for byte in os.fsencode(str(Path(env['XDG_STATE_HOME']) / 'vendetta')):
         value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
-    return Path(env['XDG_RUNTIME_DIR']) / 'muxscope/control' / f'{value:016x}.sock'
+    return Path(env['XDG_RUNTIME_DIR']) / 'vendetta/control' / f'{value:016x}.sock'
 
 
 def host_socket(env, kind='tmux'):
@@ -41,7 +41,7 @@ def host_socket(env, kind='tmux'):
 TREE_LAYOUT = '[tui.layout]\ncolumns = [{ panels = ["tree", "history"] }, { width = 40, panels = ["preview"] }]\n'
 
 
-# Muxscope's keys in tmux; a host binds only the keys its table names.
+# Vendetta's keys in tmux; a host binds only the keys its table names.
 TMUX_KEYS = ('[plugins.host-tmux.keys]\nchooser = "alt+s"\nhistory = "alt+d"\noverview = "alt+w"\n'
              'master = "alt+shift+a"\nprevious = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
 
@@ -52,9 +52,9 @@ def tmux_table(socket):
 
 
 def container_projects(env, projects):
-    """Lists container projects in the worker's state, as `muxscope machine
+    """Lists container projects in the worker's state, as `vendetta machine
     project add` would: `projects` maps each name to its repository."""
-    directory = Path(env['XDG_STATE_HOME']) / 'muxscope' / 'machines'
+    directory = Path(env['XDG_STATE_HOME']) / 'vendetta' / 'machines'
     directory.mkdir(parents=True, exist_ok=True)
     for folder in (directory.parent.parent, directory.parent, directory):
         folder.chmod(0o700)
@@ -68,7 +68,7 @@ def container_projects(env, projects):
 def tmux_bindings(env, config=None):
     """The tmux bindings the owned worker's host wrote and its server loaded,
     run with `config` instead when given."""
-    text = (Path(env['XDG_STATE_HOME']) / 'muxscope/tmux/muxscope.conf').read_text()
+    text = (Path(env['XDG_STATE_HOME']) / 'vendetta/tmux/vendetta.conf').read_text()
     if config is not None:
         text = re.sub(r'"--config" "[^"]*"', f'"--config" "{config}"', text)
     return text
@@ -150,7 +150,7 @@ def worker(binary, socket, config, env, log):
 
 
 class Control:
-    """A client of the owned worker's control socket, as `muxscope agent`, the
+    """A client of the owned worker's control socket, as `vendetta agent`, the
     chooser, the apps, and messaging are. Handles from `list_agents` and
     `list_history` are valid only on the connection that listed them.
     `idle` runs while a reply is awaited, such as to drain a test's terminal."""
@@ -190,7 +190,7 @@ class Control:
     def send(self, method, params=None):
         """Write a request without waiting; `receive` takes its reply. A
         connection the worker ended is replaced first, which invalidates its
-        handles, as a new `muxscope agent` command's would be."""
+        handles, as a new `vendetta agent` command's would be."""
         if method != 'hello' and not self.buffer and self.closed():
             self.socket.close()
             self.connect()

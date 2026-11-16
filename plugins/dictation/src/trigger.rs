@@ -1,9 +1,8 @@
-//! The private socket a shortcut's `muxscope-dictation toggle` reaches the
+//! The private socket a shortcut's `vendetta-dictation toggle` reaches the
 //! running plugin through: one request line, one reply line. A control
 //! carries the caller's environment, so the frontend opens on the desktop
 //! the shortcut came from.
 use anyhow::{Context, Result, anyhow, bail};
-use muxscope_dictation::{Status, frontend::Control};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -12,6 +11,7 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
+use vendetta_dictation::{Status, frontend::Control};
 
 const IO_TIME: Duration = Duration::from_secs(3);
 /// Room for a desktop session's environment.
@@ -65,16 +65,16 @@ pub fn environment() -> BTreeMap<String, String> {
 
 /// Send one request to the running plugin.
 pub fn call(request: &Request) -> Result<Reply> {
-    let path = socket(muxscope_protocol::socket_path()?);
+    let path = socket(vendetta_protocol::socket_path()?);
     let mut stream = UnixStream::connect(&path).map_err(|_| {
         anyhow!(
-            "The dictation plugin is not running; enable [plugins.dictation] and start the worker with `muxscope notify start`"
+            "The dictation plugin is not running; enable [plugins.dictation] and start the worker with `vendetta notify start`"
         )
     })?;
     stream.set_read_timeout(Some(IO_TIME))?;
     stream.set_write_timeout(Some(IO_TIME))?;
-    muxscope_dictation::frontend::send(&mut stream, request)?;
-    let reply: Reply = muxscope_dictation::frontend::receive(&mut BufReader::new(&stream))?
+    vendetta_dictation::frontend::send(&mut stream, request)?;
+    let reply: Reply = vendetta_dictation::frontend::receive(&mut BufReader::new(&stream))?
         .context("The dictation plugin closed without answering")?;
     if !reply.ok {
         bail!(
@@ -92,10 +92,10 @@ pub fn call(request: &Request) -> Result<Reply> {
 pub fn serve(stream: UnixStream, handle: impl FnOnce(Request) -> Reply) -> Result<()> {
     stream.set_read_timeout(Some(IO_TIME))?;
     stream.set_write_timeout(Some(IO_TIME))?;
-    let request = muxscope_dictation::frontend::receive(&mut BufReader::new(&stream))?
+    let request = vendetta_dictation::frontend::receive(&mut BufReader::new(&stream))?
         .context("Empty dictation request")?;
     let mut stream = stream;
-    muxscope_dictation::frontend::send(&mut stream, &handle(request))?;
+    vendetta_dictation::frontend::send(&mut stream, &handle(request))?;
     stream.flush()?;
     Ok(())
 }

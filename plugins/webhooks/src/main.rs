@@ -1,5 +1,5 @@
 //! Webhooks, supervised by the notification worker: an HTTP server on a
-//! loopback address whose hooks each run one Muxscope schedule. A request
+//! loopback address whose hooks each run one Vendetta schedule. A request
 //! proves itself with its hook's secret, as a bearer token or an HMAC-SHA256
 //! signature of its body, and is answered 202 with a run ID once the run is
 //! queued. The run goes through the worker's scheduler, as Run now does, only
@@ -9,10 +9,6 @@ mod http;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use muxscope_credentials::TokenSource;
-use muxscope_protocol::rpc::schedules::TriggerSchedule;
-use muxscope_protocol::{Client, Heartbeat};
-use muxscope_ui_common::plugin::{load_config, terminating, watch_termination};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -28,6 +24,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_credentials::TokenSource;
+use vendetta_protocol::rpc::schedules::TriggerSchedule;
+use vendetta_protocol::{Client, Heartbeat};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 /// The largest request body; larger ones are refused unread.
 const MAX_BODY: usize = 64 * 1024;
@@ -49,12 +49,12 @@ const REREAD: Duration = Duration::from_secs(60);
 
 #[derive(Parser)]
 #[command(
-    name = "muxscope-webhooks",
+    name = "vendetta-webhooks",
     version,
-    about = "Webhooks that run Muxscope schedules; started by the notification worker"
+    about = "Webhooks that run Vendetta schedules; started by the notification worker"
 )]
 struct Cli {
-    /// Config file; defaults to $MUXSCOPE_CONFIG, then the Muxscope config path.
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
     #[arg(long)]
     config: Option<PathBuf>,
 }
@@ -232,12 +232,12 @@ impl Source {
             )),
             Ok(_) => {
                 eprintln!(
-                    "muxscope-webhooks: {name}'s secret is shorter than {MIN_SECRET} bytes; it answers 503"
+                    "vendetta-webhooks: {name}'s secret is shorter than {MIN_SECRET} bytes; it answers 503"
                 );
                 None
             }
             Err(error) => {
-                eprintln!("muxscope-webhooks: {name}'s secret: {error:#}; it answers 503");
+                eprintln!("vendetta-webhooks: {name}'s secret: {error:#}; it answers 503");
                 None
             }
         }
@@ -352,7 +352,7 @@ fn answer(
         response.retry_after = Some(seconds);
         return response;
     }
-    let run = match muxscope_protocol::process::uuid() {
+    let run = match vendetta_protocol::process::uuid() {
         Ok(run) => run,
         Err(_) => return Response::error(500, "Internal Server Error"),
     };
@@ -423,7 +423,7 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        let prefix = format!("muxscope-webhooks: {} run {}", job.hook, job.run);
+        let prefix = format!("vendetta-webhooks: {} run {}", job.hook, job.run);
         let trigger = TriggerSchedule {
             id: job.schedule,
             source: "webhook".into(),
@@ -436,7 +436,7 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
                 let status = value["outcomes"][0]["status"].as_str().unwrap_or("unknown");
                 eprintln!("{prefix}: {status}");
             }
-            Err(error) if muxscope_protocol::uncertain(&error) => {
+            Err(error) if vendetta_protocol::uncertain(&error) => {
                 eprintln!("{prefix}: outcome unknown, so it is not retried: {error:#}");
             }
             Err(error) => eprintln!("{prefix}: refused: {error:#}"),
@@ -448,14 +448,14 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("muxscope-webhooks: {error:#}");
+        eprintln!("vendetta-webhooks: {error:#}");
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    muxscope_protocol::exit_on_panic();
+    vendetta_protocol::exit_on_panic();
     watch_termination()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.webhooks;
@@ -476,13 +476,13 @@ fn run() -> Result<()> {
         .name("webhook-runs".into())
         .spawn(move || {
             if let Err(error) = runs(queue) {
-                eprintln!("muxscope-webhooks: {error:#}");
+                eprintln!("vendetta-webhooks: {error:#}");
                 std::process::exit(1);
             }
         })?;
     client.call("report_health", json!({"state": "running"}))?;
     eprintln!(
-        "muxscope-webhooks: listening on {} for {} hooks",
+        "vendetta-webhooks: listening on {} for {} hooks",
         listener.local_addr()?,
         shared.hooks.len()
     );
@@ -516,7 +516,7 @@ fn run() -> Result<()> {
                 thread::sleep(Duration::from_millis(50));
             }
             Err(error) => {
-                eprintln!("muxscope-webhooks: accept: {error}");
+                eprintln!("vendetta-webhooks: accept: {error}");
                 thread::sleep(Duration::from_millis(200));
             }
         }

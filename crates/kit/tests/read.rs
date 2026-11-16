@@ -1,8 +1,8 @@
 //! Replays `fixtures/kit/read.json`: which chats Mark as Read and Mark all as read cover.
-use muxscope_kit::models::AgentState;
-use muxscope_kit::tree::{self, TreeTopic};
 use serde_json::Value;
 use std::path::Path;
+use vendetta_kit::models::AgentState;
+use vendetta_kit::tree::{self, TreeTopic};
 
 fn strs(value: &Value) -> Vec<&str> {
     value

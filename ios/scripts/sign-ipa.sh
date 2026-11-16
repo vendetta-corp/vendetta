@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sign an unsigned IPA with a distribution certificate and provisioning profiles, on Linux or macOS.
 # Usage: scripts/sign-ipa.sh unsigned.ipa signed.ipa
-# SIGNING_DIR (default ~/.local/share/muxscope-ios/signing) holds adhoc.p12, adhoc.password,
+# SIGNING_DIR (default ~/.local/share/vendetta-ios/signing) holds adhoc.p12, adhoc.password,
 # adhoc.mobileprovision (the app's profile), share.mobileprovision (the share extension's, for
 # the app's bundle ID plus .share), widget.mobileprovision (the Live Activities extension's, for
 # the app's bundle ID plus .widgets), and optionally display_name, the name under the app's icon.
@@ -12,7 +12,7 @@ set -euo pipefail
 INPUT=$(realpath "${1:?usage: sign-ipa.sh unsigned.ipa signed.ipa}")
 OUTPUT=${2:?usage: sign-ipa.sh unsigned.ipa signed.ipa}
 OUTPUT=$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")
-DIR=${SIGNING_DIR:-$HOME/.local/share/muxscope-ios/signing}
+DIR=${SIGNING_DIR:-$HOME/.local/share/vendetta-ios/signing}
 umask 077
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -20,8 +20,8 @@ openssl pkcs12 -in "$DIR/adhoc.p12" -passin "file:$DIR/adhoc.password" -nodes -l
   || openssl pkcs12 -in "$DIR/adhoc.p12" -passin "file:$DIR/adhoc.password" -nodes -out "$WORK/identity.pem"
 (cd "$WORK" && unzip -q "$INPUT")
 APP=$(echo "$WORK"/Payload/*.app)
-SHARE=PlugIns/MuxscopeShare.appex
-WIDGETS=PlugIns/MuxscopeWidgets.appex
+SHARE=PlugIns/VendettaShare.appex
+WIDGETS=PlugIns/VendettaWidgets.appex
 ARGS=()
 
 # Embeds a bundle's profile, names the bundle as the profile does, and writes its entitlements

@@ -1,12 +1,12 @@
 [package]
-name = "muxscope-kit"
+name = "vendetta-kit"
 version = "0.1.0"
 edition = "2024"
-description = "Client logic shared by the Muxscope web and iOS apps"
+description = "Client logic shared by the Vendetta web and iOS apps"
 license = "AGPL-3.0-only"
 
 [lib]
-name = "muxscope_kit"
+name = "vendetta_kit"
 # The bindings build it as a cdylib (WebAssembly) or a staticlib (iOS) with `cargo rustc --crate-type`.
 crate-type = ["rlib"]
 
@@ -24,7 +24,7 @@ path = "uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
-muxscope-app-wire = { path = "../app-wire" }
+vendetta-app-wire = { path = "../app-wire" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

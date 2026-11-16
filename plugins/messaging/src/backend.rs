@@ -3,12 +3,12 @@
 //! error after a mutation was written is uncertain and never replayed.
 use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use muxscope_media::Image;
-use muxscope_protocol::Client;
 use serde_json::{Value, json};
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
+use vendetta_media::Image;
+use vendetta_protocol::Client;
 
 #[cfg(test)]
 pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;

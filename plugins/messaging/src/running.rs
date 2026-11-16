@@ -182,7 +182,7 @@ impl Router {
                 self.turn_page(index, live, personal)?;
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
                 let before = live.text.len();
-                muxscope_protocol::trim_progress(&mut live.text);
+                vendetta_protocol::trim_progress(&mut live.text);
                 if live.text.len() != before {
                     live.shown = 0;
                 }
@@ -596,7 +596,7 @@ impl Router {
                     continue;
                 }
                 // References name the reply by the exact text the core read.
-                let anchor = muxscope_protocol::reference::reply_anchor(&message.text);
+                let anchor = vendetta_protocol::reference::reply_anchor(&message.text);
                 let key = (agent.conversation_key.clone(), message.id.clone());
                 if !self.outbound_finals.contains_key(&key) {
                     let text = self

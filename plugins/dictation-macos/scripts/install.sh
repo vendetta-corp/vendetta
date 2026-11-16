@@ -3,9 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-APP_NAME="Muxscope Dictation.app"
+APP_NAME="Vendetta Dictation.app"
 SOURCE_APP="${PACKAGE_DIR}/dist/${APP_NAME}"
-INSTALL_ROOT="${MUXSCOPE_DICTATION_INSTALL_ROOT:-${HOME}/Applications}"
+INSTALL_ROOT="${VENDETTA_DICTATION_INSTALL_ROOT:-${HOME}/Applications}"
 DESTINATION_APP="${INSTALL_ROOT}/${APP_NAME}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -22,14 +22,14 @@ if [[ "${INSTALL_ROOT}" == "/" || -z "${INSTALL_ROOT}" ]]; then
 fi
 
 mkdir -p "${INSTALL_ROOT}"
-STAGED_APP="$(mktemp -d "${INSTALL_ROOT}/.muxscope-dictation-install.XXXXXX")"
+STAGED_APP="$(mktemp -d "${INSTALL_ROOT}/.vendetta-dictation-install.XXXXXX")"
 trap 'rm -rf "${STAGED_APP}"' EXIT
 ditto "${SOURCE_APP}" "${STAGED_APP}/${APP_NAME}"
 codesign --verify --deep --strict "${STAGED_APP}/${APP_NAME}"
 
 BACKUP_APP=""
 if [[ -e "${DESTINATION_APP}" ]]; then
-    BACKUP_APP="${INSTALL_ROOT}/Muxscope Dictation.previous.$(date +%Y%m%d%H%M%S).app"
+    BACKUP_APP="${INSTALL_ROOT}/Vendetta Dictation.previous.$(date +%Y%m%d%H%M%S).app"
     mv "${DESTINATION_APP}" "${BACKUP_APP}"
 fi
 if ! mv "${STAGED_APP}/${APP_NAME}" "${DESTINATION_APP}"; then

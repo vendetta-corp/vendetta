@@ -435,7 +435,7 @@ fn memory_input(bytes: &[u8]) -> Result<std::fs::File> {
     unsafe extern "C" {
         fn memfd_create(name: *const std::ffi::c_char, flags: u32) -> i32;
     }
-    let fd = unsafe { memfd_create(c"muxscope-audio".as_ptr(), 1) }; // MFD_CLOEXEC
+    let fd = unsafe { memfd_create(c"vendetta-audio".as_ptr(), 1) }; // MFD_CLOEXEC
     ensure!(fd >= 0, "Could not allocate anonymous audio input");
     let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
     file.write_all(bytes)

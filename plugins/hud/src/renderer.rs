@@ -1,4 +1,4 @@
-//! The HUD for a desktop whose cards another program draws, as the Muxscope
+//! The HUD for a desktop whose cards another program draws, as the Vendetta
 //! app does on macOS. This process gathers the sections and each card's
 //! state and serves them on a private socket: one JSON line per change, the
 //! settings first. The renderer stacks the cards as one column in the
@@ -11,12 +11,6 @@ use crate::{
     sources::Source,
 };
 use anyhow::{Context, Result, ensure};
-use muxscope_protocol::Heartbeat;
-use muxscope_ui_common::{
-    cards::{self, Position},
-    icons::IconSet,
-    plugin::{terminating, watch_termination},
-};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -30,6 +24,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_protocol::Heartbeat;
+use vendetta_ui_common::{
+    cards::{self, Position},
+    icons::IconSet,
+    plugin::{terminating, watch_termination},
+};
 
 const TICK: Duration = Duration::from_millis(100);
 const WATCHDOG: Duration = Duration::from_secs(120);
@@ -41,9 +41,9 @@ const MAX_LINE: usize = 64 * 1024;
 
 /// The renderer's socket, private to the user: one worker serves each user.
 pub fn socket() -> Result<PathBuf> {
-    Ok(muxscope_protocol::runtime_directory()
+    Ok(vendetta_protocol::runtime_directory()
         .context("No runtime directory for the HUD's socket")?
-        .join("muxscope/hud/renderer.sock"))
+        .join("vendetta/hud/renderer.sock"))
 }
 
 #[derive(Serialize)]
@@ -138,8 +138,8 @@ impl Server {
         loop {
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    let (_, uid) = muxscope_protocol::process::peer(&stream)?;
-                    if uid != muxscope_protocol::process::uid() {
+                    let (_, uid) = vendetta_protocol::process::peer(&stream)?;
+                    if uid != vendetta_protocol::process::uid() {
                         continue;
                     }
                     // Nonblocking is the stream's own, so its writes are too.

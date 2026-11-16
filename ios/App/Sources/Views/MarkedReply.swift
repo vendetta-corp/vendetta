@@ -1,5 +1,5 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -23,7 +23,7 @@ struct MarkedReply: View {
     /// What was said for a mark, or for the reply itself (`mark` nil).
     private func spoken(_ mark: Int?) -> Spoken? { message.spoken?.first { $0.mark == mark } }
 
-    /// A recording that plays while Muxscope keeps it, and what it said once transcribed.
+    /// A recording that plays while Vendetta keeps it, and what it said once transcribed.
     @ViewBuilder
     private func voice(_ spoken: Spoken) -> some View {
         if let blob = spoken.blob, !message.isHistory {
@@ -120,7 +120,7 @@ struct MarkedPictureView: View {
     /// What shows until the picture does.
     enum Placeholder: Equatable {
         case loading
-        /// Muxscope no longer has it: said only when it says so.
+        /// Vendetta no longer has it: said only when it says so.
         case gone
         /// Couldn't be read this time: tap, come back, or come online to try again.
         case retry
@@ -209,7 +209,7 @@ struct MarkedPictureView: View {
 enum MarkedFrames {
     enum Outcome: Equatable {
         case image(UIImage)
-        /// Muxscope said the copy is gone.
+        /// Vendetta said the copy is gone.
         case gone
         /// Not read this time; trying again may.
         case failed
@@ -254,7 +254,7 @@ enum MarkedFrames {
         opened[blob.id, default: 0] += 1
         let frames = await Posters.exactFrames(AVURLAsset(url: url), at: times.map { Double($0) / 1000 }, maxPixels: 720)
         let read = zip(times, frames).compactMap { time, frame in frame.flatMap { usable($0.image) ? (key(blob, time), $0.image) : nil } }
-        // Nothing read: the grant may be one Muxscope forgot (a restart, or
+        // Nothing read: the grant may be one Vendetta forgot (a restart, or
         // past its 64), or the kept copy may be bad; the next try asks anew.
         if read.isEmpty {
             if url == model.videoCache.file(blob) { model.videoCache.drop(blob.id) }

@@ -1,8 +1,8 @@
 //! Replays `fixtures/kit/models.json`: wire messages and chats as the iOS kit
 //! read them, with what it derived from each.
-use muxscope_kit::models::{self, AgentState, Message, Topic};
 use serde_json::{Value, json};
 use std::path::Path;
+use vendetta_kit::models::{self, AgentState, Message, Topic};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/models.json");
@@ -171,7 +171,7 @@ fn clocks_and_timers_read_as_on_ios() {
         assert!((elapsed - case["elapsed"].as_f64().unwrap()).abs() < 1e-6);
     }
     for case in fixture["alerts"].as_array().unwrap() {
-        let sound: muxscope_app_wire::AlertSound =
+        let sound: vendetta_app_wire::AlertSound =
             serde_json::from_value(case["sound"].clone()).unwrap();
         assert_eq!(models::alert_label(sound), case["label"]);
     }

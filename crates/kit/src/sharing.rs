@@ -3,10 +3,10 @@
 //! projects", "Shares"), following the iOS kit.
 use crate::{fold, words};
 
-/// A shared chat's composer note while the sharer's Muxscope does not answer;
+/// A shared chat's composer note while the sharer's Vendetta does not answer;
 /// none for one's own chat or a reachable sharer.
 pub fn composer_note(by: &str, linked: bool) -> Option<String> {
-    (!linked).then(|| format!("{by}'s Muxscope is not reachable. What shows is the last it sent."))
+    (!linked).then(|| format!("{by}'s Vendetta is not reachable. What shows is the last it sent."))
 }
 
 /// "Shared by Georgi".
@@ -14,9 +14,9 @@ pub fn shared_label(by: &str) -> String {
     format!("Shared by {by}")
 }
 
-/// "Georgi's Muxscope is not reachable", while it is not.
+/// "Georgi's Vendetta is not reachable", while it is not.
 pub fn shared_state_note(by: &str, linked: bool) -> Option<String> {
-    (!linked).then(|| format!("{by}'s Muxscope is not reachable"))
+    (!linked).then(|| format!("{by}'s Vendetta is not reachable"))
 }
 
 pub fn shared_accessibility(by: &str, linked: bool) -> String {

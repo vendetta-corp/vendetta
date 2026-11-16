@@ -6,7 +6,6 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use muxscope_credentials::TokenSource;
 use ring::{
     rand::SystemRandom,
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
@@ -24,6 +23,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_credentials::TokenSource;
 
 const PREVIEW_CHARS: usize = 150;
 const TOKEN_LIFETIME: Duration = Duration::from_secs(40 * 60);
@@ -394,10 +394,10 @@ pub(crate) struct Request<'a> {
     pub payload: &'a str,
 }
 
-/// `MUXSCOPE_APNS_URL`, a loopback `http://` stand-in tests point pushes at
+/// `VENDETTA_APNS_URL`, a loopback `http://` stand-in tests point pushes at
 /// over plain HTTP; nothing else is honoured.
 fn stand_in() -> Option<String> {
-    std::env::var("MUXSCOPE_APNS_URL")
+    std::env::var("VENDETTA_APNS_URL")
         .ok()
         .filter(|url| url.starts_with("http://127.0.0.1:") && !url.contains(char::is_whitespace))
 }
@@ -544,7 +544,7 @@ mod tests {
         let mut settings = ApnsSettings {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
-            topics: vec!["dev.example.muxscope".into()],
+            topics: vec!["dev.example.vendetta".into()],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
             },
@@ -552,7 +552,7 @@ mod tests {
         };
         validate(&settings).unwrap();
         let notice = Notice {
-            title: "muxscope / tests".into(),
+            title: "vendetta / tests".into(),
             body: "x".repeat(400),
             topic: Some("t1".into()),
             question: true,
@@ -587,7 +587,7 @@ mod tests {
         let mut settings = ApnsSettings {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
-            topics: vec!["dev.example.muxscope".into()],
+            topics: vec!["dev.example.vendetta".into()],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
             },
@@ -642,7 +642,7 @@ mod tests {
         let settings = ApnsSettings {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
-            topics: vec!["dev.example.muxscope".into()],
+            topics: vec!["dev.example.vendetta".into()],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
             },
@@ -674,8 +674,8 @@ mod tests {
             team_id: "TEAM123456".into(),
             key_id: "KEY1234567".into(),
             topics: vec![
-                "dev.example.muxscope".into(),
-                "dev.example.muxscope.dev".into(),
+                "dev.example.vendetta".into(),
+                "dev.example.vendetta.dev".into(),
             ],
             key: TokenSource::Env {
                 env: "UNUSED".into(),
@@ -690,11 +690,11 @@ mod tests {
         };
         assert_eq!(
             topic_for(&settings, &push(None)),
-            Some("dev.example.muxscope")
+            Some("dev.example.vendetta")
         );
         assert_eq!(
-            topic_for(&settings, &push(Some("dev.example.muxscope.dev"))),
-            Some("dev.example.muxscope.dev")
+            topic_for(&settings, &push(Some("dev.example.vendetta.dev"))),
+            Some("dev.example.vendetta.dev")
         );
         assert_eq!(topic_for(&settings, &push(Some("dev.other.app"))), None);
         assert!(

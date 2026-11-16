@@ -1,0 +1,348 @@
+import XCTest
+
+final class VendettaUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func launch(_ scenario: String = "paired", _ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", scenario] + extra
+        app.launch()
+        return app
+    }
+
+    func screenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testPairingWithACode() {
+        let app = launch("unpaired")
+        let server = app.textFields["server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        server.tap()
+        server.typeText("mock.invalid")
+        app.textFields["code"].tap()
+        app.textFields["code"].typeText("ABCDE-FGHJK-LMNPQ-RSTUV")
+        screenshot(app, "pairing")
+        app.buttons["pair"].tap()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+    }
+
+    func testTreeShowsMasterFirstThenProjects() {
+        let app = launch()
+        let master = app.buttons["topic-master"]
+        XCTAssertTrue(master.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["vendetta"].exists)
+        XCTAssertTrue(app.staticTexts["shop"].exists)
+        XCTAssertLessThan(master.frame.minY, app.buttons["topic-t-running"].frame.minY)
+        // Attention first: the question sorts above the running agent.
+        XCTAssertLessThan(app.buttons["topic-t-question"].frame.minY, app.buttons["topic-t-running"].frame.minY)
+        screenshot(app, "tree")
+    }
+
+    func testSendingAMessageRoundTrips() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Ship it")
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Got it'")).firstMatch.waitForExistence(timeout: 5))
+        screenshot(app, "chat")
+    }
+
+    func testQuestionsAreAnsweredWithNativeChoices() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-question"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-question"].tap()
+        let option = app.buttons["option-1"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        XCTAssertEqual(option.label, "SQLite")
+        screenshot(app, "question")
+        // Two questions: the pick moves to the second, then Done and Submit on the review.
+        option.tap()
+        XCTAssertTrue(app.buttons["Hit rate"].waitForExistence(timeout: 5))
+        app.buttons["Hit rate"].tap()
+        app.buttons["action-Done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["action-Submit"].waitForExistence(timeout: 5))
+        app.buttons["action-Submit"].tap()
+        // One card for the exchange, with what was picked and nothing left to press.
+        XCTAssertTrue(app.otherElements["answered-card"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["option-1"].exists)
+        screenshot(app, "question-answered")
+    }
+
+    func testApprovalsShowABannerWithoutAnApproveControl() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-approval"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-approval"].tap()
+        XCTAssertTrue(app.otherElements["approval-banner"].waitForExistence(timeout: 5)
+            || app.staticTexts["Approval required"].waitForExistence(timeout: 2))
+        let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'approve'"))
+        XCTAssertEqual(approve.count, 0)
+        screenshot(app, "approval")
+    }
+
+    func testVoiceRecordingLocksAndCanBeDeleted() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        app.buttons["topic-master"].tap()
+        let record = app.buttons["record"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        // Hold and slide up to lock; the bar offers Delete and the button sends.
+        let start = record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.6, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        let discard = app.buttons["discard-recording"]
+        if !discard.waitForExistence(timeout: 3) { app.tap() }
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        screenshot(app, "voice-locked")
+        discard.tap()
+        XCTAssertTrue(app.buttons["attach"].waitForExistence(timeout: 5))
+        XCTAssertFalse(discard.exists)
+    }
+
+    func testTerminalOpensInASheetAndStaysOutOfTheChat() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        app.buttons["chat-actions"].tap()
+        app.buttons["View Terminal"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swift test'")).firstMatch.waitForExistence(timeout: 5))
+        screenshot(app, "terminal")
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Terminal snapshot'")).firstMatch.exists)
+    }
+
+    func testInterruptLeadsTheChatMenuAndEndsARunningTurn() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-running"].tap()
+        app.buttons["chat-actions"].tap()
+        let interrupt = app.buttons["Interrupt"]
+        XCTAssertTrue(interrupt.waitForExistence(timeout: 5))
+        XCTAssertLessThan(interrupt.frame.minY, app.buttons["Voice Mode"].frame.minY)
+        XCTAssertTrue(interrupt.isEnabled)
+        screenshot(app, "interrupt-running")
+        interrupt.tap()
+        let ready = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'chat-title' AND label CONTAINS 'Ready'")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 5))
+        // A ready agent has no turn to end.
+        app.buttons["chat-actions"].tap()
+        XCTAssertTrue(app.buttons["Interrupt"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Interrupt"].isEnabled)
+        screenshot(app, "interrupt-ready")
+    }
+
+    /// The new chat's text, which the full-screen composer focuses.
+    func newChatText(_ app: XCUIApplication) -> XCUIElement {
+        let text = app.textViews["composer"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        return text
+    }
+
+    func testANewChatGoesToConversationsAndCanGoToTheMaster() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))
+        app.buttons["new-agent"].tap()
+        let project = app.buttons["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.value as? String, "conversations")
+        // Ephemeral: off until pressed, then the chat says when it goes.
+        let ephemeral = app.buttons["new-chat-ephemeral"]
+        XCTAssertEqual(ephemeral.value as? String, "Off")
+        ephemeral.tap()
+        XCTAssertTrue(app.staticTexts["Deletes after 30 min idle"].waitForExistence(timeout: 5))
+        // To Master shows before anything is written, beside the mic, waiting for text.
+        let toMaster = app.buttons["send-to-master"]
+        XCTAssertTrue(toMaster.exists)
+        XCTAssertFalse(toMaster.isEnabled)
+        newChatText(app).typeText("Plan the week")
+        XCTAssertTrue(toMaster.isEnabled)
+        screenshot(app, "new-chat")
+        app.buttons["send-to-master"].tap()
+        XCTAssertTrue(app.staticTexts["Plan the week"].waitForExistence(timeout: 10))
+    }
+
+    /// The release checklist is in two teams: it shows beneath each manager,
+    /// marked with the other; Managers… adds a third.
+    func testAMemberOfTwoManagersShowsBeneathEachAndGainsAManager() {
+        let app = launch()
+        let rows = app.buttons.matching(identifier: "topic-t-checklist")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'also '")).firstMatch.exists)
+        screenshot(app, "two-managers")
+        rows.firstMatch.press(forDuration: 1)
+        app.buttons["Managers…"].tap()
+        let refactor = app.buttons["managers-t-question"]
+        XCTAssertTrue(refactor.waitForExistence(timeout: 5))
+        refactor.tap()
+        app.buttons["managers-save"].tap()
+        XCTAssertTrue(app.staticTexts["3 managers"].waitForExistence(timeout: 5))
+        XCTAssertTrue(NSPredicate(format: "count == 3").evaluate(with: rows))
+    }
+
+    func testANewManagerStartsWithItsRequest() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["new-agent"].waitForExistence(timeout: 5))
+        app.buttons["new-agent"].tap()
+        let kind = app.buttons["new-chat-kind"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        kind.tap()
+        app.buttons["Manager"].tap()
+        // A manager takes no photos, files, or voice notes, nor goes to the Master.
+        XCTAssertFalse(app.buttons["attach"].exists)
+        XCTAssertFalse(app.buttons["send-to-master"].exists)
+        newChatText(app).typeText("Ship the release")
+        // Past ten projects, the project is chosen from a searchable list.
+        app.buttons["new-chat-project"].tap()
+        let shop = app.buttons["new-chat-project-shop"]
+        XCTAssertTrue(shop.waitForExistence(timeout: 5))
+        shop.tap()
+        XCTAssertEqual(app.buttons["new-chat-project"].value as? String, "shop")
+        screenshot(app, "new-manager")
+        app.buttons["start-manager"].tap()
+        XCTAssertTrue(app.staticTexts["Shop manager"].waitForExistence(timeout: 10))
+    }
+
+    func testANewAgentInAProjectStartsThere() {
+        let app = launch()
+        let header = app.otherElements["project-peak-coach"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        header.press(forDuration: 1)
+        app.buttons["New Agent Here"].tap()
+        let project = app.buttons["new-chat-project"]
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        XCTAssertEqual(project.value as? String, "peak-coach")
+        newChatText(app).typeText("Log today")
+        screenshot(app, "new-agent-in-project")
+        app.buttons["start-agent"].tap()
+        XCTAssertTrue(app.staticTexts["New agent"].waitForExistence(timeout: 10))
+    }
+
+    func testAManagersTeamModelAndEffortChangeFromItsChat() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-t-lead"].waitForExistence(timeout: 5))
+        app.buttons["topic-t-lead"].tap()
+        app.buttons["chat-actions"].tap()
+        app.buttons["chat-team-choices"].tap()
+        // Release lead runs Claude agents on opus; Codex has only its effort from the config.
+        let model = app.buttons["team-model-claude"], effort = app.buttons["team-effort-claude"]
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+        XCTAssertEqual(model.value as? String, "opus")
+        XCTAssertEqual(effort.value as? String, "Default (high)")
+        XCTAssertEqual(app.buttons["team-effort-codex"].value as? String, "Default (medium)")
+        XCTAssertFalse(app.buttons["team-effort-opencode"].exists, "OpenCode takes no effort")
+        effort.tap()
+        app.buttons["max"].tap()
+        XCTAssertTrue(app.staticTexts["Release lead's Claude agents run on opus, max effort"].waitForExistence(timeout: 5))
+        XCTAssertEqual(effort.value as? String, "max")
+        screenshot(app, "team-choices")
+        // A model the provider does not take is refused, and the old one stays.
+        model.tap()
+        app.buttons["Other…"].tap()
+        app.textFields["Model"].typeText("unknown-model")
+        app.buttons["Use"].tap()
+        XCTAssertTrue(app.staticTexts["claude has no model unknown-model"].waitForExistence(timeout: 5))
+        XCTAssertEqual(model.value as? String, "opus")
+    }
+
+    func testTheOverviewShowsLanesAndMovesBetweenThem() {
+        let app = launch()
+        let overview = app.buttons["overview"]
+        XCTAssertTrue(overview.waitForExistence(timeout: 5))
+        overview.tap()
+        XCTAssertTrue(app.otherElements["plugin-page-dashboard-overview"].waitForExistence(timeout: 10))
+        // Something needs the owner, so a phone opens on Needs you.
+        XCTAssertTrue(app.buttons["lane-tab-needs"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["lane-tab-needs"].isSelected)
+        app.buttons["lane-tab-working"].tap()
+        XCTAssertTrue(app.buttons["card-conv-t-running"].waitForExistence(timeout: 5))
+        screenshot(app, "dashboard-working")
+    }
+
+    func testSearchFindsMessages() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        app.swipeDown()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("retry")
+        XCTAssertTrue(app.staticTexts["Messages"].waitForExistence(timeout: 5))
+        screenshot(app, "search")
+    }
+
+    func testTasksList() {
+        let app = launch()
+        let tasks = app.buttons["tasks"]
+        XCTAssertTrue(tasks.waitForExistence(timeout: 5))
+        tasks.tap()
+        XCTAssertTrue(app.staticTexts["Renew passport"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Overdue"].exists)
+        screenshot(app, "tasks")
+    }
+
+    func testTasksAreTickedReopenedAndCreated() {
+        let app = launch()
+        app.buttons["tasks"].tap()
+        let done = app.buttons["task-done-task-dentist"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        let reopen = app.buttons["Reopen"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 5))
+        reopen.tap()
+        XCTAssertTrue(app.buttons["task-done-task-dentist"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Reopen"].exists)
+
+        app.buttons["task-new"].tap()
+        let title = app.textFields["task-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.typeText("Pay rent")
+        app.buttons["task-save"].tap()
+        XCTAssertTrue(app.staticTexts["Pay rent"].waitForExistence(timeout: 5))
+        screenshot(app, "tasks-edited")
+    }
+
+    func testUncertainScheduleRunsWaitForAcknowledgement() {
+        let app = launch()
+        app.buttons["schedules"].tap()
+        let weekly = app.buttons["schedule-weekly-report"]
+        XCTAssertTrue(weekly.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Needs Attention"].exists || app.staticTexts["NEEDS ATTENTION"].exists)
+        weekly.tap()
+        XCTAssertFalse(app.buttons["Run Now"].isEnabled, "blocked until acknowledged")
+        app.buttons["I Checked. Acknowledge…"].tap()
+        app.buttons["Acknowledge and Enable"].tap()
+        let run = app.buttons["Run Now"]
+        XCTAssertTrue(run.waitForExistence(timeout: 5))
+        XCTAssertTrue(run.isEnabled)
+        run.tap()
+        app.sheets.buttons["Run Now"].tap()
+        // The mock's run outcome is uncertain: the schedule pauses again.
+        XCTAssertTrue(app.staticTexts["Paused for your check"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Started, outcome unknown"].waitForExistence(timeout: 5))
+        screenshot(app, "schedule-uncertain")
+    }
+
+    func testDarkModeAndLargestTextStayUsable() {
+        let app = launch("paired", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        screenshot(app, "large-text")
+        app.buttons["topic-t-question"].tap()
+        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
+        screenshot(app, "large-text-question")
+    }
+}

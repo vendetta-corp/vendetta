@@ -104,7 +104,7 @@ pub fn task_mutation(request: &Value) -> Result<Value> {
         );
     }
     if let Some(projects) = patch.get("project_ids") {
-        // Muxscope project names, which match hub project IDs where both exist.
+        // Vendetta project names, which match hub project IDs where both exist.
         ensure!(
             projects.as_array().is_some_and(|projects| {
                 projects.len() <= 8

@@ -17,7 +17,7 @@ def install(source, destination, *, success=True):
 
 
 def shell_checks():
-    with tempfile.TemporaryDirectory(prefix="muxscope-install-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-") as temporary:
         root = Path(temporary)
         source = root / "build executable"
         destination = root / "installed executable"

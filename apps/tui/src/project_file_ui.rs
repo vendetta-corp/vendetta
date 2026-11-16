@@ -4,17 +4,17 @@
 //! each confirmed with what the listing says it runs and sent with the hash
 //! the listing named.
 use crate::ui::Badge as _;
-use muxscope_protocol::Provider;
-use muxscope_protocol::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
-use muxscope_ui_common::icons::{Icon, IconSet};
 use ratatui::prelude::*;
 use serde_json::{Value, json};
+use vendetta_protocol::Provider;
+use vendetta_protocol::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
+use vendetta_ui_common::icons::{Icon, IconSet};
 
 const FG: Color = Color::Rgb(205, 214, 244);
 const MUTED: Color = Color::Rgb(127, 132, 156);
 const RED: Color = crate::dialog::RED;
 
-/// A project's `muxscope.toml`, as `project_files` lists it.
+/// A project's `vendetta.toml`, as `project_files` lists it.
 pub(crate) type File = FileStatus;
 /// One agent it declares.
 pub(crate) type Agent = AgentStatus;
@@ -145,7 +145,7 @@ pub(crate) fn startable(state: &str) -> bool {
 /// A `project_files` reply, read back into the core's types: anything they
 /// do not name is an error, never guessed at.
 pub(crate) fn parse(listing: Value) -> Result<Vec<File>, String> {
-    serde_json::from_value::<muxscope_protocol::project_file::Listing>(listing)
+    serde_json::from_value::<vendetta_protocol::project_file::Listing>(listing)
         .map(|listing| listing.files)
         .map_err(|error| format!("The worker's project_files did not read back: {error}"))
 }
@@ -251,7 +251,7 @@ pub(crate) fn decide(
     only: Option<(&str, &str)>,
     icons: &IconSet,
 ) -> Result<Confirm, String> {
-    let file_name = format!("{}/muxscope.toml", file.folder.trim_end_matches('/'));
+    let file_name = format!("{}/vendetta.toml", file.folder.trim_end_matches('/'));
     let muted = Style::default().fg(MUTED);
     let pending: Vec<&Pending> = file
         .pending
@@ -312,7 +312,7 @@ pub(crate) fn decide(
                     folder: file.folder.clone(),
                     hash: file.hash.clone(),
                     decision: Decision::Untrust,
-                    title: format!("Stop trusting {}'s muxscope.toml?", file.project),
+                    title: format!("Stop trusting {}'s vendetta.toml?", file.project),
                     lines,
                     note: "Its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.".into(),
                 });
@@ -341,11 +341,11 @@ pub(crate) fn decide(
     }
     let (title, note) = match &decision {
         Decision::Trust => (
-            format!("Trust {}'s muxscope.toml?", file.project),
+            format!("Trust {}'s vendetta.toml?", file.project),
             "Later edits to these apply without asking; anything the file adds later waits for your approval.",
         ),
         _ => (
-            format!("Approve what {}'s muxscope.toml added?", file.project),
+            format!("Approve what {}'s vendetta.toml added?", file.project),
             "Started or scheduled on the worker's next pass; later edits to them apply without asking.",
         ),
     };
@@ -453,7 +453,7 @@ pub(crate) fn detail(file: &File, icons: &IconSet, trust_key: &str) -> Vec<Line<
     let muted = Style::default().fg(MUTED);
     let mut lines = vec![Line::styled(
         format!(
-            "{} {}/muxscope.toml",
+            "{} {}/vendetta.toml",
             icons.get(Icon::Declared),
             file.folder.trim_end_matches('/')
         ),
@@ -590,7 +590,7 @@ pub(crate) fn info(
         None => Line::styled("Nothing to decide until the file checks.", muted),
     });
     lines.push(Line::styled(
-        "Trusting a file lets Muxscope start and keep running what it declares, \
+        "Trusting a file lets Vendetta start and keep running what it declares, \
          with later edits applying on their own. Edit the file in its repository; \
          here you only trust, approve, or stop trusting it.",
         muted,
@@ -627,7 +627,7 @@ pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use muxscope_ui_common::icons::Icons;
+    use vendetta_ui_common::icons::Icons;
 
     /// A `project_files` listing as the worker writes it: lead manages a
     /// team that backend is in; web failed uncertainly; one schedule.

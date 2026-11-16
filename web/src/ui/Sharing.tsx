@@ -50,7 +50,7 @@ import { useSlot } from "./plugin/slots";
 
 // MARK: Marks
 
-/** A chat or project another person shares: "⇄ Georgi", dimmed while their Muxscope is out of reach. */
+/** A chat or project another person shares: "⇄ Georgi", dimmed while their Vendetta is out of reach. */
 export function SharedMark({ shared, className }: { shared?: SharedFrom; className?: string }) {
   if (!shared) return null;
   const down = shared.state !== "linked";
@@ -210,7 +210,7 @@ export function PairingHandover({ pairing, person }: { pairing: Pairing; person:
 
 // MARK: People
 
-/** The admin's People screen: each person's Muxscope, their projects' machines, and what the admin does for them. */
+/** The admin's People screen: each person's Vendetta, their projects' machines, and what the admin does for them. */
 export function People() {
   const admin = useApp((s) => s.state.admin);
   const simple = useApp((s) => s.simple);
@@ -312,7 +312,7 @@ export function People() {
           {error && !instances && <Empty icon={<CircleAlert size={22} />} title="Couldn’t list people">{error}</Empty>}
           {instances && !instances.length && (
             <Empty icon={<UsersRound size={22} />} title="Nobody else yet" action={<Button icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>Add person</Button>}>
-              Each person gets their own Muxscope on this computer, with their own chats. Their agents run only in their container projects.
+              Each person gets their own Vendetta on this computer, with their own chats. Their agents run only in their container projects.
             </Empty>
           )}
           {instances?.map((i) => (
@@ -451,7 +451,7 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
     const outcome = await store.sharing("people", "add", { name, ...(display.trim() ? { display_name: display.trim() } : {}) }, "add", undefined, 60);
     setId(jobId(outcome));
   };
-  // Done brings the code to hand over, once their Muxscope linked; if it was
+  // Done brings the code to hand over, once their Vendetta linked; if it was
   // still starting, a new code is a tap away rather than a refusal.
   useEffect(() => {
     if (job?.state !== "done" || pairing) return;
@@ -502,7 +502,7 @@ function AddPersonDialog({ onClose }: { onClose: () => void }) {
       {job && !pairing && <JobProgress job={job} onRetry={() => void start()} retrying={busy} />}
       {job?.state === "done" && !pairing && (
         <div className="pair-later">
-          <p className="small muted">{shownName}’s Muxscope is still starting. Make a pairing code once it is up.</p>
+          <p className="small muted">{shownName}’s Vendetta is still starting. Make a pairing code once it is up.</p>
           <Button variant="primary" busy={busy} onClick={() => void newCode()}>
             New pairing code
           </Button>
@@ -689,7 +689,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </div>
             )}
           </dl>
-          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Muxscope was updated: update the machine to use it." : "Muxscope was updated: recreate the machine to run its new image."}</p>}
+          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the machine to use it." : "Vendetta was updated: recreate the machine to run its new image."}</p>}
           {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
@@ -730,8 +730,8 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </Button>
             )}
             {!absent && !simple && (
-              <Button size="sm" icon={<ArrowUpCircle size={14} />} busy={busy.has(`machine:update:${project}`)} onClick={() => void act("update", `${project}: update muxscope inside done`)}>
-                Update Muxscope inside
+              <Button size="sm" icon={<ArrowUpCircle size={14} />} busy={busy.has(`machine:update:${project}`)} onClick={() => void act("update", `${project}: update vendetta inside done`)}>
+                Update Vendetta inside
               </Button>
             )}
             {/* Simple mode recreates only to update an old image, and says so. */}
@@ -754,7 +754,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             title: simple ? `Update ${project}?` : `Recreate ${project}?`,
             message: simple
               ? `${running ? "It stops first, so its agents end. " : ""}It starts again with the new version, keeping its conversations and files.`
-              : `${running ? "It stops first, so its agents end. " : ""}It starts again on Muxscope's current image, keeping its login, conversations, and clone.`,
+              : `${running ? "It stops first, so its agents end. " : ""}It starts again on Vendetta's current image, keeping its login, conversations, and clone.`,
             confirm: simple ? (running ? "Stop and update" : "Update") : running ? "Stop and recreate" : "Recreate",
             danger: running,
             onConfirm: () => void act("recreate"),
@@ -780,7 +780,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
 }
 
 function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { project: ContainerProject; instance?: string; onClose: () => void; onRemoved: () => void }) {
-  /** For a folder the person brought: whether it goes too; one Muxscope made always does. */
+  /** For a folder the person brought: whether it goes too; one Vendetta made always does. */
   const [deleteFolder, setDeleteFolder] = useState(false);
   const [plan, setPlan] = useState<RemovalPlan>();
   const [id, setId] = useState<string>();
@@ -1329,7 +1329,7 @@ export function SharingRow() {
 
 // MARK: Settings rows
 
-/** Settings' People row (admin): the screen of everyone's Muxscope. */
+/** Settings' People row (admin): the screen of everyone's Vendetta. */
 export function PeopleRow() {
   const people = useApp((s) => s.state.people ?? NOBODY);
   const others = people.filter((p) => !p.me);
@@ -1338,7 +1338,7 @@ export function PeopleRow() {
       <UsersRound size={18} aria-hidden />
       <div className="setting__text">
         <strong>People</strong>
-        <span className="small muted">{others.length ? `${others.map((p) => p.display_name).join(", ")}: their Muxscope, projects, and pairing codes.` : "Give someone their own Muxscope on this computer."}</span>
+        <span className="small muted">{others.length ? `${others.map((p) => p.display_name).join(", ")}: their Vendetta, projects, and pairing codes.` : "Give someone their own Vendetta on this computer."}</span>
       </div>
       <Button size="sm" onClick={() => store.show({ kind: "people" })}>
         Open
@@ -1446,7 +1446,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
 
 /**
  * How a project's New agent or + behaves: one's own opens the usual dialog
- * (`own`); a shared one starts an agent at the sharer's while their Muxscope is
+ * (`own`); a shared one starts an agent at the sharer's while their Vendetta is
  * linked (`start`), and offers nothing while it is out of reach or not known yet.
  */
 export function useSharedStart(group?: { id: string; name: string; sharedBy?: string }): { own: true } | { own: false; start?: () => void } {

@@ -35,10 +35,10 @@ self.addEventListener("push", (event) => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       badge(notice.badge);
       if (windows.some((client) => viewing(client, topic))) return;
-      await self.registration.showNotification(notice.title || "Muxscope", {
+      await self.registration.showNotification(notice.title || "Vendetta", {
         body: notice.body || "New message",
         // A chat's newer message replaces its older one, as the page's own notifications do.
-        tag: notice.alert ? `muxscope-alert-${Date.now()}` : `muxscope-${topic ?? "root"}`,
+        tag: notice.alert ? `vendetta-alert-${Date.now()}` : `vendetta-${topic ?? "root"}`,
         renotify: !notice.alert,
         requireInteraction: notice.alert === "alarm",
         data: { topic, message: typeof notice.message === "string" ? notice.message : null },
@@ -55,7 +55,7 @@ self.addEventListener("notificationclick", (event) => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const client = windows.find((candidate) => candidate.focused) ?? windows[0];
       if (client) {
-        client.postMessage({ type: "muxscope-open", topic });
+        client.postMessage({ type: "vendetta-open", topic });
         // The browser may refuse focus; the chat opens either way.
         await client.focus().catch(() => {});
         return;

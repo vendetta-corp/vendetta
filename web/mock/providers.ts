@@ -4,8 +4,8 @@
 // code, and while connected a `new_project` source), Vault (a secret), Weather
 // (a flow kind and an action no client knows), Lab (a status no client knows,
 // with its own image icon), and what the admin gives, published by the worker as
-// plugin `muxscope`: a provider, and the admin's tools picked for this person,
-// listed read-only beneath it (`items`). On the admin's side, `muxscope` also
+// plugin `vendetta`: a provider, and the admin's tools picked for this person,
+// listed read-only beneath it (`items`). On the admin's side, `vendetta` also
 // draws what each person takes from them in their People card (`people`,
 // inline, page `people-NAME`), and the admin's per-person picker of their tools
 // (`people`, page `share-NAME`): both mock/sharing.ts's.
@@ -48,9 +48,9 @@ function initial(): J[] {
       actions: ["cancel", "teleport"],
     },
     { plugin: "lab", page: "lab", name: "Lab", icon: { image: LAB_ICON }, origin: "own", state: { status: "hibernating", detail: "Asleep until Monday" }, actions: [] },
-    { plugin: "muxscope", page: "models", name: "Shared models", description: "Model access the admin gives you", icon: { symbol: "sparkles" }, origin: "admin", state: { status: "shared", detail: "From Georgi" }, actions: [] },
+    { plugin: "vendetta", page: "models", name: "Shared models", description: "Model access the admin gives you", icon: { symbol: "sparkles" }, origin: "admin", state: { status: "shared", detail: "From Georgi" }, actions: [] },
     {
-      plugin: "muxscope",
+      plugin: "vendetta",
       page: "given-tools",
       name: "Tools from Georgi",
       icon: { symbol: "box" },
@@ -92,7 +92,7 @@ export function createProviders(d: ProvidersDeps) {
     const list: J[] = none ? [] : providers.map((p, order) => ({ plugin: p.plugin, id: p.page, slot: "connections", label: p.name, order, on: { page: p.page } }));
     const acme = of("acme", "acme");
     if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: "Copy from Acme Code", on: { action: "list" } });
-    if (d.tools.admin()) list.push({ plugin: "muxscope", id: "given", slot: "people", label: "Takes from you", inline: true, order: 0, on: { page: "people" } });
+    if (d.tools.admin()) list.push({ plugin: "vendetta", id: "given", slot: "people", label: "Takes from you", inline: true, order: 0, on: { page: "people" } });
     if (d.tools.admin()) list.push({ plugin: TOOLS_PLUGIN, id: "shared-tools", slot: "people", label: "Workshop tools", icon: { symbol: "box" }, on: { page: TOOLS_PREFIX } });
     return list;
   }
@@ -100,7 +100,7 @@ export function createProviders(d: ProvidersDeps) {
   /** A page these plugins publish, or nothing. */
   function page(plugin: string, id: string): J | undefined {
     if (plugin === TOOLS_PLUGIN) return id.startsWith(`${TOOLS_PREFIX}-`) ? d.tools.page(id.slice(TOOLS_PREFIX.length + 1)) : undefined;
-    if (plugin === "muxscope" && id.startsWith(GIVEN_PREFIX)) return d.given.page(id.slice(GIVEN_PREFIX.length));
+    if (plugin === "vendetta" && id.startsWith(GIVEN_PREFIX)) return d.given.page(id.slice(GIVEN_PREFIX.length));
     const p = of(plugin, id);
     if (!p || none) return undefined;
     const { plugin: _, page: __, actions, ...fields } = p;
@@ -116,7 +116,7 @@ export function createProviders(d: ProvidersDeps) {
   /** An action of one of these plugins, as the worker passes it: `{ok, notice?, message?, items?, cursor?}`, or a promise of one. */
   function act(plugin: string, pageId: string | undefined, action: string, args: J, context: J): J | Promise<J> {
     if (plugin === TOOLS_PLUGIN) return d.tools.act(args);
-    if (plugin === "muxscope" && pageId?.startsWith(GIVEN_PREFIX)) return d.given.act(pageId.slice(GIVEN_PREFIX.length), args);
+    if (plugin === "vendetta" && pageId?.startsWith(GIVEN_PREFIX)) return d.given.act(pageId.slice(GIVEN_PREFIX.length), args);
     const fail = (message: string) => ({ ok: false, message });
     if (plugin === "acme" && action === "list" && !pageId) {
       const query = String(context?.query ?? "").toLowerCase();

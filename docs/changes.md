@@ -14,7 +14,7 @@ read it and comment on it without a push or a forge. The `diff` plugin
 - **Links.** Commits link to the repo's forge once they are on its remote.
   GitHub pull requests link too.
 - **Kept.** Changes are never removed on their own. Agents close their own, managers
-  their members'; only `muxscope diff forget ID` from your own shell removes one.
+  their members'; only `vendetta diff forget ID` from your own shell removes one.
 
 ## In the apps
 
@@ -54,15 +54,15 @@ marks with a message, as the apps send them.
 
 ## For agents
 
-Agents open and keep changes with `muxscope diff` (`open`, `update`, `list`, `show`,
-`addressed`, `close`; `muxscope diff --help`), and send their link,
-`muxscope://page/diff/change-ID`, instead of a forge link. The `muxscope` skill says
+Agents open and keep changes with `vendetta diff` (`open`, `update`, `list`, `show`,
+`addressed`, `close`; `vendetta diff --help`), and send their link,
+`vendetta://page/diff/change-ID`, instead of a forge link. The `vendetta` skill says
 how. An agent ending its turn with commits on its branch in no change is told once
 per tip (`nudge = false` turns it off), and its Changes page notes them.
 
 ## Where it is kept
 
-`~/.local/state/muxscope/diff/`: `changes.json` (changes, revisions, merged state,
+`~/.local/state/vendetta/diff/`: `changes.json` (changes, revisions, merged state,
 and where each comment was, never its text, which stays in the agent's chat), and
-`mirrors/`, a bare copy of each repo with every revision pinned. Muxscope reads a
+`mirrors/`, a bare copy of each repo with every revision pinned. Vendetta reads a
 repo only through that copy, never running its hooks or config.

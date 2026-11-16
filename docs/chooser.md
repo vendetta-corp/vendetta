@@ -4,7 +4,7 @@
 
 ## Using the chooser
 
-Press **Alt+s** ([set it up](terminals.md)), or run `muxscope tui` in any terminal. Agents
+Press **Alt+s** ([set it up](terminals.md)), or run `vendetta tui` in any terminal. Agents
 outside every host are listed too (see [Without a host](#without-a-host)). tmux is the
 server in [`[plugins.host-tmux]`](terminals.md#tmux).
 
@@ -62,9 +62,9 @@ people see them; the preview names them.
 The preview shows a shared agent's screen; its chat opens in the apps. Enter resumes a
 shared project's ended conversations and **n** starts agents in it. Stopping,
 deleting, renaming, keeping, teams, and schedules stay with the sharer; the chooser
-says so and sends nothing. When the sharer's Muxscope cannot be reached, its agents
+says so and sends nothing. When the sharer's Vendetta cannot be reached, its agents
 are dimmed and refuse input. Sharing and leaving a share are in the apps and
-`muxscope share`.
+`vendetta share`.
 
 In the overview, a shared conversation's prompts are labeled with who sent them.
 
@@ -129,7 +129,7 @@ not be told; the footer says why.
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |
-| A | On a project with a [`muxscope.toml`](project-file.md): trust it, approve what it added, or stop trusting it, after a confirmation listing the agents (provider, model, team) and schedules it runs; on a declared agent awaiting approval, approve it alone |
+| A | On a project with a [`vendetta.toml`](project-file.md): trust it, approve what it added, or stop trusting it, after a confirmation listing the agents (provider, model, team) and schedules it runs; on a declared agent awaiting approval, approve it alone |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
 | P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
 | R | Rename the selected agent (an exited row, or a tab or pane showing one agent) for every client, or a session, tab, or pane title, starting from its current name; an agent saved with an empty name gets its own title back |
@@ -186,7 +186,7 @@ Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
 
 ### Compact layout
 
-Below 100 columns or 24 rows, for example on a phone or in a small popup, Muxscope
+Below 100 columns or 24 rows, for example on a phone or in a small popup, Vendetta
 hides the preview and auxiliary chrome. It keeps titles, status icons, hints,
 history, search, and help, and Shift+Enter still types into a terminal, on the whole
 screen. It works down to 20×6. Whatever the layout, it shows one list with history
@@ -195,19 +195,19 @@ project's agents. See `[tui.compact]` in [configuration](configuration.md).
 
 ## Without a host
 
-[tmux and Kitty](terminals.md) are hosts: Muxscope reads, types into, and launches in
+[tmux and Kitty](terminals.md) are hosts: Vendetta reads, types into, and launches in
 their panes. It still finds agents running in any other terminal, and lists them under
 their git project (or their directory), in the tree and in the history, next to that
 project's session if it has one.
 
 - **Enter** raises the agent's terminal window on Hyprland.
 - The preview shows its details instead of the screen.
-- Messaging, `muxscope agent`, questions, images, prompts to and interrupting Claude Code, omp,
+- Messaging, `vendetta agent`, questions, images, prompts to and interrupting Claude Code, omp,
   and OpenCode, Claude's slash commands, and stopping work as in tmux.
 - Prompts to Codex, Gemini, and Aider, other providers' slash commands, and
-  interrupting those agents type into the terminal, and `muxscope agent read` captures it, so
+  interrupting those agents type into the terminal, and `vendetta agent read` captures it, so
   they need a host.
-- An agent inside a tmux server other than Muxscope's stays unlisted.
+- An agent inside a tmux server other than Vendetta's stays unlisted.
 
 To start new agents in a terminal window, set the terminal command. The agent's
 command is appended, and `{cwd}` becomes its directory:
@@ -218,7 +218,7 @@ terminal = ["kitty", "--detach", "--directory", "{cwd}"]
 ```
 
 When the chooser itself runs outside every host, **`n`** then opens a new window of that
-terminal. `muxscope agent create --placement terminal` does the same.
+terminal. `vendetta agent create --placement terminal` does the same.
 Schedules, Telegram, Discord, and the Master start agents in the host `[launch] host`
 names, tmux by default.
 
@@ -250,7 +250,7 @@ max_entries = 200   # 1–2000
 events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
 ```
 
-Journals live in `~/.local/state/muxscope/history`, kept for seven days. They hold
+Journals live in `~/.local/state/vendetta/history`, kept for seven days. They hold
 states and target metadata, never prompts, messages, or tool arguments. Delete the
 directory to clear history.
 
@@ -275,17 +275,17 @@ alone. Besides kept and skipped conversations, auto-delete leaves live agents, t
 schedule reuses or targets by session, the Master, a manager whose team has
 members, and a member whose manager is running. `after` stays under the history's
 seven days, which a pass needs to see a conversation; one that stays past them leaves
-the history as before, its topics and chats untouched. `muxscope agent auto-delete --dry-run` lists what the next pass
+the history as before, its topics and chats untouched. `vendetta agent auto-delete --dry-run` lists what the next pass
 would delete and why each other stopped conversation stays, even while auto-delete
 is off. The worker rereads the setting and runs a pass soon after it changes, then
-every ten minutes; `muxscope agent keep` and `unkeep` take conversation keys.
+every ten minutes; `vendetta agent keep` and `unkeep` take conversation keys.
 
 An ephemeral conversation goes once it has been idle for `ephemeral_after`, whether
 auto-delete is on or not and whatever `projects` says: a live one is stopped first,
 then deleted as above. Idle means no turn running, no question or approval open, and
 no prompt sent or waiting for that long. The apps make a new chat ephemeral with the
-timer button, or an existing one from its menu; `muxscope agent create --ephemeral`
-and `muxscope agent ephemeral KEY` (`--off` to clear) do the same. Keeping a
+timer button, or an existing one from its menu; `vendetta agent create --ephemeral`
+and `vendetta agent ephemeral KEY` (`--off` to clear) do the same. Keeping a
 conversation ends its being ephemeral, and making it ephemeral stops keeping it. The
 Master, a manager whose team has members, a member while any of its managers runs, a declared
 agent, and a schedule's conversation never go this way. The worker checks every

@@ -35,7 +35,7 @@ pub(super) struct Live {
     colors: Vec<(String, Option<String>, u32)>,
     colors_read: Option<std::time::Instant>,
     /// Each provider's usage as last read, the providers it was read for, and when.
-    usage: Vec<(String, Vec<muxscope_kit::live::Usage>)>,
+    usage: Vec<(String, Vec<vendetta_kit::live::Usage>)>,
     usage_providers: Vec<String>,
     usage_read: Option<std::time::Instant>,
 }
@@ -70,20 +70,20 @@ pub(crate) struct StatusSource {
     /// Those needing the owner first, then the busiest, then by name.
     pub projects: Vec<ProjectCount>,
     /// One provider's weekly and 5-hour windows, or each provider's weekly.
-    pub usage: Vec<muxscope_kit::live::Usage>,
+    pub usage: Vec<vendetta_kit::live::Usage>,
 }
 
 /// What the status shows of each provider's windows: one provider's weekly
 /// and 5-hour, several providers' weekly each (the owner cares most for it).
 pub(crate) fn shown_usage(
-    read: &[(String, Vec<muxscope_kit::live::Usage>)],
-) -> Vec<muxscope_kit::live::Usage> {
+    read: &[(String, Vec<vendetta_kit::live::Usage>)],
+) -> Vec<vendetta_kit::live::Usage> {
     match read {
         [(_, windows)] => windows.clone(),
         _ => read
             .iter()
             .filter_map(|(_, windows)| windows.first().cloned())
-            .take(muxscope_kit::live::MAX_USAGE)
+            .take(vendetta_kit::live::MAX_USAGE)
             .collect(),
     }
 }
@@ -126,14 +126,14 @@ pub(crate) fn usage_targets(
                 .and_then(key)
                 .map(|key| ((*provider).to_owned(), key))
         })
-        .take(muxscope_kit::live::MAX_USAGE)
+        .take(vendetta_kit::live::MAX_USAGE)
         .collect()
 }
 
 /// Each project with agents in Needs you or Working, counted as the lanes
 /// count them, in the order the status shows them.
 pub(crate) fn project_counts(
-    lanes: &muxscope_protocol::overview::Lanes,
+    lanes: &vendetta_protocol::overview::Lanes,
     colors: &[(String, Option<String>, u32)],
 ) -> Vec<ProjectCount> {
     let mut counts: Vec<(String, u32, u32)> = Vec::new();
@@ -190,7 +190,7 @@ pub(crate) struct Listed {
     pub id: String,
     #[serde(default)]
     pub conversation_key: Option<String>,
-    pub content: muxscope_kit::live::Content,
+    pub content: vendetta_kit::live::Content,
     pub started_ms: i64,
     pub updated_ms: i64,
     pub state: String,
@@ -261,7 +261,7 @@ impl Router {
             return;
         };
         self.live.overview_due = false;
-        let lanes = muxscope_protocol::overview::lanes(&overview);
+        let lanes = vendetta_protocol::overview::lanes(&overview);
         let missing = lanes.needs.iter().chain(&lanes.working).any(|agent| {
             let project = agent["project"].as_str().unwrap_or_default();
             !project.is_empty()
@@ -354,16 +354,16 @@ impl Router {
         for (provider, conversation) in targets {
             let usage = match self.call("agent_info", json!({"conversation_key": conversation})) {
                 Ok(info) => {
-                    let limits: Vec<muxscope_kit::live::Limit> = info["limits"]
+                    let limits: Vec<vendetta_kit::live::Limit> = info["limits"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
                         .collect();
-                    let name = muxscope_kit::words::provider_name(
+                    let name = vendetta_kit::words::provider_name(
                         info["provider"].as_str().unwrap_or(&provider),
                     );
-                    Some(muxscope_kit::live::usage(&name, &limits))
+                    Some(vendetta_kit::live::usage(&name, &limits))
                 }
                 Err(_) => self
                     .live
@@ -383,7 +383,7 @@ impl Router {
 
 /// The title the Overview shows: clean, else the provider's name.
 fn overview_title(agent: &serde_json::Value) -> String {
-    let clean = muxscope_app_wire::clean_title(agent["title"].as_str().unwrap_or_default(), None);
+    let clean = vendetta_app_wire::clean_title(agent["title"].as_str().unwrap_or_default(), None);
     if !clean.is_empty() {
         return clean;
     }
@@ -404,8 +404,8 @@ mod tests {
         let overview = json!({
             "attention": [{"id": "q", "conversation_key": "q", "project": "fit"}],
             "running": [
-                {"id": "a", "conversation_key": "a", "project": "muxscope", "muted": true},
-                {"id": "b", "conversation_key": "b", "project": "muxscope", "muted": true},
+                {"id": "a", "conversation_key": "a", "project": "vendetta", "muted": true},
+                {"id": "b", "conversation_key": "b", "project": "vendetta", "muted": true},
                 {"id": "c", "conversation_key": "c", "project": "dot"},
                 {"id": "q2", "conversation_key": "q", "project": "fit"},
                 {"id": "d", "conversation_key": "d", "project": "fit"},
@@ -414,9 +414,9 @@ mod tests {
             "ready": [{"id": "r", "conversation_key": "r", "project": "idle-only"}],
             "ended": [],
         });
-        let lanes = muxscope_protocol::overview::lanes(&overview);
+        let lanes = vendetta_protocol::overview::lanes(&overview);
         let colors = vec![
-            ("muxscope".to_owned(), None, 6),
+            ("vendetta".to_owned(), None, 6),
             ("fit".to_owned(), None, 2),
         ];
         let rows: Vec<_> = project_counts(&lanes, &colors)
@@ -427,7 +427,7 @@ mod tests {
             rows,
             [
                 ("fit".to_owned(), Some(2), 1, 1),
-                ("muxscope".to_owned(), Some(6), 0, 2),
+                ("vendetta".to_owned(), Some(6), 0, 2),
                 ("No project".to_owned(), None, 0, 1),
                 ("dot".to_owned(), None, 0, 1),
             ]
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn one_provider_shows_its_week_and_five_hours_and_several_their_weeks() {
-        let window = |name: &str, window: &str, left| muxscope_kit::live::Usage {
+        let window = |name: &str, window: &str, left| vendetta_kit::live::Usage {
             name: name.into(),
             left,
             window: window.into(),

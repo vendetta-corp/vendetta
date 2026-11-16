@@ -1,6 +1,6 @@
 import AVFoundation
 import AVKit
-import MuxscopeKit
+import VendettaKit
 import SwiftUI
 import UIKit
 
@@ -343,7 +343,7 @@ struct VideoTile: View {
     var open: (Double, Bool, VideoPlayback?) -> Void
     @State private var poster: UIImage?
     @State private var playback: VideoPlayback?
-    /// Muxscope said the copy is gone when asked for it.
+    /// Vendetta said the copy is gone when asked for it.
     @State private var gone = false
     /// Its player is full screen: kept as it is while the viewer covers the tile.
     @State private var handedOff = false

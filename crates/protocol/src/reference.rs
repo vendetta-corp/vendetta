@@ -1,5 +1,5 @@
 //! References to an agent's chat and to one final reply in it:
-//! `muxscope://conversation/HASH` and `muxscope://conversation/HASH/reply/ANCHOR`.
+//! `vendetta://conversation/HASH` and `vendetta://conversation/HASH/reply/ANCHOR`.
 //!
 //! `HASH` names a conversation by its key alone, and `ANCHOR` a final reply by
 //! its text, so every client and transport can find both without asking.
@@ -7,7 +7,7 @@
 use sha2::{Digest, Sha256};
 
 /// What every reference link starts with.
-pub const PREFIX: &str = "muxscope://conversation/";
+pub const PREFIX: &str = "vendetta://conversation/";
 
 /// Hex digits in a conversation hash.
 pub const HASH_LEN: usize = 32;
@@ -27,7 +27,7 @@ pub fn conversation_hash(key: &str) -> String {
 }
 
 /// The first 16 lowercase hex digits of SHA-256 over `"agent\n"` and the
-/// final reply's trimmed text: the text `muxscope agent messages` returns,
+/// final reply's trimmed text: the text `vendetta agent messages` returns,
 /// before any transport renders it.
 pub fn reply_anchor(text: &str) -> String {
     hex(
@@ -102,8 +102,8 @@ mod tests {
     fn hashes_and_anchors_are_fixed_length_lowercase_hex() {
         // SHA-256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
         assert_eq!(conversation_hash("abc"), "ba7816bf8f01cfea414140de5dae2223");
-        let key = "muxscope:conversation:v1/5:codex/12:019a-session";
-        assert_eq!(conversation_hash(key), "73d64dfaf18351a9d8f0051426613ff8");
+        let key = "vendetta:conversation:v1/5:codex/12:019a-session";
+        assert_eq!(conversation_hash(key), "69c1a6c47d33a90d320fe46e4b2c9105");
         assert_ne!(conversation_hash(key), conversation_hash("other"));
         for value in [conversation_hash(key), reply_anchor("Done.")] {
             assert!(
@@ -131,7 +131,7 @@ mod tests {
         let hash = conversation_hash("conversation-a");
         let anchor = reply_anchor("The login fix is done.");
         let chat = link(&hash, None);
-        assert_eq!(chat, format!("muxscope://conversation/{hash}"));
+        assert_eq!(chat, format!("vendetta://conversation/{hash}"));
         assert_eq!(
             parse(&chat),
             Some(Reference {
@@ -142,7 +142,7 @@ mod tests {
         let reply = link(&hash, Some(&anchor));
         assert_eq!(
             reply,
-            format!("muxscope://conversation/{hash}/reply/{anchor}")
+            format!("vendetta://conversation/{hash}/reply/{anchor}")
         );
         assert_eq!(
             parse(&reply),
@@ -153,7 +153,7 @@ mod tests {
         );
         assert_eq!(
             parse(&format!(
-                " MUXSCOPE://Conversation/{}/reply/{anchor} ",
+                " VENDETTA://Conversation/{}/reply/{anchor} ",
                 hash.to_uppercase()
             )),
             Some(Reference {
@@ -169,19 +169,19 @@ mod tests {
         let anchor = "0123456789abcdef";
         for bad in [
             String::new(),
-            format!("muxscope://conversation/{}", &hash[1..]),
-            format!("muxscope://conversation/{hash}0"),
-            format!("muxscope://conversation/{}g", &hash[1..]),
-            format!("muxscope://conversation/{hash}/"),
-            format!("muxscope://conversation/{hash}/reply/"),
-            format!("muxscope://conversation/{hash}/reply/{}", &anchor[1..]),
-            format!("muxscope://conversation/{hash}/reply/{anchor}/"),
-            format!("muxscope://conversation/{hash}/reply/{anchor}?x=1"),
-            format!("muxscope://conversation/{hash}?reply={anchor}"),
-            format!("muxscope://conversation/{hash}#x"),
-            format!("muxscope://topic/{hash}"),
+            format!("vendetta://conversation/{}", &hash[1..]),
+            format!("vendetta://conversation/{hash}0"),
+            format!("vendetta://conversation/{}g", &hash[1..]),
+            format!("vendetta://conversation/{hash}/"),
+            format!("vendetta://conversation/{hash}/reply/"),
+            format!("vendetta://conversation/{hash}/reply/{}", &anchor[1..]),
+            format!("vendetta://conversation/{hash}/reply/{anchor}/"),
+            format!("vendetta://conversation/{hash}/reply/{anchor}?x=1"),
+            format!("vendetta://conversation/{hash}?reply={anchor}"),
+            format!("vendetta://conversation/{hash}#x"),
+            format!("vendetta://topic/{hash}"),
             format!("https://conversation/{hash}"),
-            "muxscope://pair?url=wss%3A%2F%2Fhost&code=X".into(),
+            "vendetta://pair?url=wss%3A%2F%2Fhost&code=X".into(),
         ] {
             assert_eq!(parse(&bad), None, "{bad}");
         }

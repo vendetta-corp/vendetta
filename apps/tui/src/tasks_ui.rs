@@ -9,13 +9,13 @@ use crate::{
 use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-pub(crate) use muxscope_ui_common::tasks::*;
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 use serde_json::{Map, Value, json};
 use std::sync::mpsc;
+pub(crate) use vendetta_ui_common::tasks::*;
 
 fn status_mark(status: Status) -> (&'static str, Color) {
     match status {
@@ -40,7 +40,7 @@ pub(crate) fn served(listing: &Value) -> bool {
     listing["services"].as_array().is_some_and(|services| {
         services
             .iter()
-            .any(|service| service["name"] == muxscope_protocol::tasks::SERVICE)
+            .any(|service| service["name"] == vendetta_protocol::tasks::SERVICE)
     })
 }
 
@@ -265,7 +265,7 @@ pub(crate) struct Screen {
 }
 
 fn mutation_id() -> String {
-    let id = muxscope_protocol::process::uuid().unwrap_or_else(|_| {
+    let id = vendetta_protocol::process::uuid().unwrap_or_else(|_| {
         format!(
             "{}-{}",
             std::process::id(),
@@ -339,8 +339,8 @@ impl Screen {
                 .and_then(|server| {
                     server.call(
                         "service_call",
-                        json!({"service": muxscope_protocol::tasks::SERVICE,
-                            "method": muxscope_protocol::tasks::TASK_MUTATE, "args": request}),
+                        json!({"service": vendetta_protocol::tasks::SERVICE,
+                            "method": vendetta_protocol::tasks::TASK_MUTATE, "args": request}),
                     )
                 })
                 .map_err(|error| format!("{error:#}"));
@@ -1316,7 +1316,7 @@ impl Screen {
                 Style::default().fg(MUTED),
             )],
             6 => vec![Line::styled(
-                "Muxscope project names, separated by commas; none keeps it personal.",
+                "Vendetta project names, separated by commas; none keeps it personal.",
                 Style::default().fg(MUTED),
             )],
             _ => Vec::new(),
@@ -1601,14 +1601,14 @@ mod tests {
             "complete": true,
             "timezone": "Europe/Athens",
             "pending": [{}],
-            "project_names": {"muxscope": "Muxscope"},
+            "project_names": {"vendetta": "Vendetta"},
             "tasks": [
                 {"id": "late", "hash": "h1", "title": "Pay invoice", "status": "open", "priority": "normal",
                  "deadline": {"date": "2026-10-20", "zone": "Europe/Athens"}, "project_ids": []},
                 {"id": "call", "hash": "h2", "title": "Call", "status": "in_progress", "priority": "urgent",
-                 "scheduled": {"instant": "2026-10-26T12:30:00Z", "zone": "Europe/Athens"}, "project_ids": ["muxscope"]},
+                 "scheduled": {"instant": "2026-10-26T12:30:00Z", "zone": "Europe/Athens"}, "project_ids": ["vendetta"]},
                 {"id": "plan", "hash": "h3", "title": "Plan", "status": "open", "priority": "high",
-                 "scheduled": {"date": "2026-10-22", "zone": "Europe/Athens"}, "project_ids": ["muxscope"]},
+                 "scheduled": {"date": "2026-10-22", "zone": "Europe/Athens"}, "project_ids": ["vendetta"]},
                 {"id": "idea", "hash": "h4", "title": "Someday", "status": "open", "priority": "low", "project_ids": []},
                 {"id": "gone", "hash": "h5", "title": "Old", "status": "done", "priority": "low", "project_ids": []},
                 {"id": "broken", "title": "No hash"}
@@ -1622,8 +1622,8 @@ mod tests {
         let list = TaskList::parse(&snapshot()).unwrap();
         assert_eq!(list.tasks.len(), 5);
         assert_eq!(list.pending, 1);
-        assert_eq!(list.open_in("muxscope"), 2);
-        assert_eq!(list.name("muxscope"), "Muxscope");
+        assert_eq!(list.open_in("vendetta"), 2);
+        assert_eq!(list.name("vendetta"), "Vendetta");
     }
 
     #[test]
@@ -1639,7 +1639,7 @@ mod tests {
             groups,
             vec![
                 (None, vec!["late", "idea"]),
-                (Some("muxscope"), vec!["plan", "call"])
+                (Some("vendetta"), vec!["plan", "call"])
             ]
         );
     }
@@ -1665,7 +1665,7 @@ mod tests {
         assert_eq!(ids, ["late", "plan", "call"]);
         assert_eq!(today["items"][0]["overdue"], true);
         assert_eq!(today["items"][0]["all_day"], true);
-        assert_eq!(today["items"][2]["project"], "Muxscope");
+        assert_eq!(today["items"][2]["project"], "Vendetta");
         assert_eq!(today["items"][2]["all_day"], false);
         assert_eq!(today["pending"], 1);
     }
@@ -1743,11 +1743,11 @@ mod tests {
             json!({"title": "Call", "scheduled": task.scheduled.as_ref().unwrap().json(), "deadline": null})
         );
         editor.priority = Priority::Low;
-        editor.projects = "muxscope, dot".into();
+        editor.projects = "vendetta, dot".into();
         editor.due = "2026-11-03".into();
         let patch = editor.patch(list.zone).unwrap();
         assert_eq!(patch["priority"], "low");
-        assert_eq!(patch["project_ids"], json!(["muxscope", "dot"]));
+        assert_eq!(patch["project_ids"], json!(["vendetta", "dot"]));
         assert_eq!(
             patch["deadline"],
             json!({"date": "2026-11-03", "zone": "Europe/Athens"})

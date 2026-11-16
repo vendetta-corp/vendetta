@@ -1,12 +1,12 @@
 import AVFoundation
-import MuxscopeKit
+import VendettaKit
 import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// A marked send on a video frame and an audio file's segment, as
 /// fixtures/app/media-voice.json has it: exact on the wire, no picture of the sound.

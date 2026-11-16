@@ -1,10 +1,10 @@
 import AVFoundation
 import UIKit
-import MuxscopeKit
+import VendettaKit
 import UniformTypeIdentifiers
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// Which videos go as they are, which are converted, and which go as files.
 final class VideoPlanTests: XCTestCase {
@@ -170,7 +170,7 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(start["file_name"], "clip.mov")
         // Played from this device's own copy, never downloaded.
         XCTAssertNotNil(model.videoCache.file(blob))
-        // Accepted: Muxscope lets go of the upload.
+        // Accepted: Vendetta lets go of the upload.
         let cancelled = await wait { MockSocket.uploads.frames.contains { $0["type"] == "upload_cancel" && $0["upload"] == .string(upload) } }
         XCTAssertTrue(cancelled)
         XCTAssertTrue(model.uploadSends.isEmpty)
@@ -248,17 +248,17 @@ final class UploadTests: XCTestCase {
         let attachments = [try video(), photo]
         model.send(text: text, topic: "t-running", attachments: attachments, mentions: AppModel.photoMentions(text, attachments))
         let sending = try XCTUnwrap(message(model, text))
-        XCTAssertEqual(sending.mentions?.map(\.link), ["muxscope://photo/2"])
+        XCTAssertEqual(sending.mentions?.map(\.link), ["vendetta://photo/2"])
         let failed = await wait { self.message(model, text)?.delivery == .failed }
         XCTAssertTrue(failed)
         let message = try XCTUnwrap(message(model, text))
-        XCTAssertEqual(message.mentions?.map(\.link), ["muxscope://photo/2"])
+        XCTAssertEqual(message.mentions?.map(\.link), ["vendetta://photo/2"])
         model.resend(message)
-        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["muxscope://photo/2"], "again while it goes")
+        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["vendetta://photo/2"], "again while it goes")
         let accepted = await wait { self.message(model, text)?.delivery == .accepted }
         XCTAssertTrue(accepted)
-        // Muxscope's copy names it too: the send again carried the mention.
-        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["muxscope://photo/2"])
+        // Vendetta's copy names it too: the send again carried the mention.
+        XCTAssertEqual(self.message(model, text)?.mentions?.map(\.link), ["vendetta://photo/2"])
     }
 
     func testADroppedConnectionFailsItAndSendAgainGoesOnFromWhereItStopped() async throws {

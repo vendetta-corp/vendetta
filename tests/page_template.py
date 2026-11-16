@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the pages skill's starter template in headless Chrome against a stub of
-the app's page API, and check it with `muxscope page check`.
+the app's page API, and check it with `vendetta page check`.
 
 After cargo build --release --locked:
     python3 tests/page_template.py
@@ -19,14 +19,14 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / 'integrations/skills/muxscope-pages/SKILL.md'
+SKILL = ROOT / 'integrations/skills/vendetta-pages/SKILL.md'
 
 # The app's API as the page sees it, recording what the page does.
 STUB = '''<script>
 window.__log = [];
 window.addEventListener('error', (event) => __log.push(['error', String(event.message)]));
 window.addEventListener('unhandledrejection', (event) => __log.push(['error', String(event.reason)]));
-window.muxscope = {
+window.vendetta = {
   state: {
     load: async () => (__log.push(['load']), {sets: {'0-0': {kg: '100', reps: '5', done: true}}}),
     save: async (value) => { __log.push(['save', JSON.parse(JSON.stringify(value))]); },
@@ -79,27 +79,27 @@ def run(chrome, page, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/muxscope')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     parser.add_argument('--chrome', default=shutil.which('google-chrome-stable') or shutil.which('google-chrome')
                         or shutil.which('chromium'))
     args = parser.parse_args()
     assert args.chrome, 'Install Chrome or Chromium, or pass --chrome'
     starter = template()
-    with tempfile.TemporaryDirectory(prefix='muxscope-page-template-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='vendetta-page-template-') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME'):
             (root / variable.lower()).mkdir(mode=0o700)
             env[variable] = str(root / variable.lower())
-        env.pop('MUXSCOPE_CONFIG', None)
-        pages = root / 'xdg_state_home/muxscope/pages'
+        env.pop('VENDETTA_CONFIG', None)
+        pages = root / 'xdg_state_home/vendetta/pages'
         pages.mkdir(parents=True)
         page = pages / '2026-10-31-template.html'
         page.write_text(starter)
         checked = subprocess.run([str(args.binary), 'page', 'check', str(page)], env=env,
                                  capture_output=True, text=True, timeout=20)
         assert checked.returncode == 0 and checked.stdout.startswith('ok: link the page as file://'), checked
-        print('PASS the starter template passes muxscope page check')
+        print('PASS the starter template passes vendetta page check')
 
         inside = root / 'inside.html'
         inside.write_text(starter.replace('<head>', '<head>' + STUB, 1).replace('</body>', EXERCISE + '</body>', 1))

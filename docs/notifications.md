@@ -2,10 +2,10 @@
 
 The notification worker alerts you when an agent finishes a turn, asks a question,
 requests approval, or fails. Routine tool calls and idle sessions don't alert, nor
-do muted agents (`muxscope agent mute`): a muted team member's alerts go to its
+do muted agents (`vendetta agent mute`): a muted team member's alerts go to its
 [manager](master.md#managers), whose replies to them alert you only when it flags
 one as needing you. Their own
-`muxscope alert` and `muxscope timer` still sound. Alerts never send input or approve
+`vendetta alert` and `vendetta timer` still sound. Alerts never send input or approve
 anything.
 
 ```toml
@@ -18,11 +18,11 @@ label = ""            # optional machine name shown in each alert
 ```
 
 ```sh
-muxscope notify start   # detached; repeated starts are harmless
-muxscope notify status
-muxscope notify test    # send a test to every destination; needs the worker
-muxscope notify stop
-muxscope notify run     # foreground, for a service manager
+vendetta notify start   # detached; repeated starts are harmless
+vendetta notify status
+vendetta notify test    # send a test to every destination; needs the worker
+vendetta notify stop
+vendetta notify run     # foreground, for a service manager
 ```
 
 With [`[plugins.hud]`](hud.md#desktop-hud) enabled, alerts go to its notifications
@@ -35,13 +35,13 @@ Start the worker from your graphical session so desktop alerts reach D-Bus.
 It applies a changed config by itself ([Configuration](configuration.md#configuration));
 restart it after changing credentials.
 
-To run it at login on Linux, write a systemd user service around `muxscope notify run`
+To run it at login on Linux, write a systemd user service around `vendetta notify run`
 with `Restart=always` and `RestartSec=5`. Stop or restart it through
 `systemctl --user`, since `notify stop` alone would be restarted. On macOS, `install.sh`
 already runs it through launchd.
 
 `notify start` logs the worker and its plugins to
-`~/.local/state/muxscope/notifications/worker.log`; under a service manager,
+`~/.local/state/vendetta/notifications/worker.log`; under a service manager,
 `notify run` logs to standard error, such as the systemd journal
 (`journalctl --user -u <unit>`).
 
@@ -52,8 +52,8 @@ The `ntfy` plugin pushes each alert to an [ntfy](https://ntfy.sh) topic, for you
 ```toml
 [plugins.ntfy]
 url = "https://ntfy.example.com/my-protected-topic"
-token = { env = "MUXSCOPE_NTFY_TOKEN" } # or { command = ["pass", "show", "ntfy"] }; optional
-app_links = false     # tapping opens the chat in the Muxscope app
+token = { env = "VENDETTA_NTFY_TOKEN" } # or { command = ["pass", "show", "ntfy"] }; optional
+app_links = false     # tapping opens the chat in the Vendetta app
 ```
 
 - Use a protected topic; an obscure name is not access control. The token is read
@@ -65,7 +65,7 @@ app_links = false     # tapping opens the chat in the Muxscope app
 - Alerts carry the provider, the event, and your `label`, and the title and start of
   the reply only when `[notifications]` enables them. They never carry prompts or paths.
 - Delivery is best-effort: alerts expire after 60 s, are tried three times, and are
-  not replayed after downtime. `muxscope notify test` fails when ntfy does.
+  not replayed after downtime. `vendetta notify test` fails when ntfy does.
 - With [`[plugins.messaging.app]`](apps.md) configured, an alert waits until the
   agent's chat shows what it announces, up to 12 s, so the push never beats the
   message.

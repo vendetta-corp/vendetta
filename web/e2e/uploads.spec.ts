@@ -1,5 +1,5 @@
 // The owner's videos and large files upload in pieces before their message, which then
-// shows them as Muxscope keeps them (docs/app-protocol.md "Uploads").
+// shows them as Vendetta keeps them (docs/app-protocol.md "Uploads").
 import { readFileSync } from "node:fs";
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open } from "./helpers";
@@ -36,7 +36,7 @@ test("a picked MP4 uploads with its progress, then shows as a video that plays a
   await expect(mine(page).locator(".video-tile--local video")).toBeVisible();
   await expect.poll(async () => Number(await bar.getAttribute("aria-valuenow"))).toBeGreaterThan(20);
   await mine(page).screenshot({ path: `${shots}/upload-progress.png` });
-  // Once whole, the message goes naming the upload, and Muxscope's copy replaces this browser's.
+  // Once whole, the message goes naming the upload, and Vendetta's copy replaces this browser's.
   const tile = mine(page).locator('.video-tile[data-blob^="m-"]');
   await expect(tile).toBeVisible({ timeout: 15_000 });
   await expect(bar).toHaveCount(0);
@@ -46,7 +46,7 @@ test("a picked MP4 uploads with its progress, then shows as a video that plays a
   inOrder(log, log.starts[0].upload);
   // Accepted: the upload is no longer needed.
   await expect.poll(async () => (await uploads()).cancels).toEqual([log.starts[0].upload]);
-  // It plays from Muxscope's media URL, as an agent's video does.
+  // It plays from Vendetta's media URL, as an agent's video does.
   await tile.getByRole("button", { name: /^Video/ }).click();
   await expect.poll(() => tile.locator("video").evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.2);
   const blob = await tile.getAttribute("data-blob");
@@ -56,7 +56,7 @@ test("a picked MP4 uploads with its progress, then shows as a video that plays a
   await expect(page.getByRole("menuitem", { name: "Mark" })).toBeVisible();
 });
 
-test("an upload whose connection drops resumes from what Muxscope holds", async ({ page }) => {
+test("an upload whose connection drops resumes from what Vendetta holds", async ({ page }) => {
   await open(page, "#/topic/t5", {}, { upload_chunk: 200 });
   await uploads("chunk=8192");
   await attachClip(page);
@@ -72,7 +72,7 @@ test("an upload whose connection drops resumes from what Muxscope holds", async 
   await expect(mine(page).getByLabel("Delivered")).toBeVisible();
 });
 
-test("an upload Muxscope refuses tries once more from the start, then fails with why and goes with Send again", async ({ page }) => {
+test("an upload Vendetta refuses tries once more from the start, then fails with why and goes with Send again", async ({ page }) => {
   await open(page, "#/topic/t5");
   await uploads("refuse=This video is not H.264");
   await attachClip(page);
@@ -106,7 +106,7 @@ test("a stopped upload waits unsent, and Send again goes on from where it stoppe
   inOrder(after, id);
 });
 
-test("a file over 20 MB uploads first and is saved from Muxscope's copy", async ({ page }) => {
+test("a file over 20 MB uploads first and is saved from Vendetta's copy", async ({ page }) => {
   await open(page, "#/topic/t5");
   await files(page).setInputFiles({ name: "big.zip", mimeType: "application/zip", buffer: Buffer.alloc(21 * 1024 * 1024, 7) });
   await expect(page.locator(".tray__item")).toContainText("big.zip");

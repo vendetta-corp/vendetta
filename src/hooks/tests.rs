@@ -75,10 +75,10 @@ fn merge_preserves_existing_hooks_and_is_idempotent() {
     let existing =
         json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
     let mut value = json!({"description":"mine","hooks":{"PreToolUse":[existing.clone()]}});
-    assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Codex).unwrap());
+    assert!(merge(&mut value, "/tmp/it's here/vendetta", Provider::Codex).unwrap());
     assert_eq!(value["hooks"]["PreToolUse"][0], existing);
     assert_eq!(value["description"], "mine");
-    assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Codex).unwrap());
+    assert!(!merge(&mut value, "/tmp/it's here/vendetta", Provider::Codex).unwrap());
 }
 #[test]
 fn approval_question_and_completion_have_distinct_activities() {
@@ -125,7 +125,7 @@ fn provider_ancestry_stays_on_the_matching_branch() {
         (10, (1, "codex".into())),
         (20, (10, "gemini".into())),
         (30, (20, "sh".into())),
-        (40, (30, "muxscope".into())),
+        (40, (30, "vendetta".into())),
         (50, (10, "gemini".into())),
     ]);
     assert_eq!(hook_ancestor(40, &tree, Provider::Gemini), Some(20));
@@ -219,12 +219,12 @@ fn gemini_install_preserves_user_hooks_and_security_settings() {
         "hooks":[{"type":"command","command":"check-permission","timeout":9000}]
     });
     let mut value = json!({
-        "hooksConfig":{"enabled":false,"disabled":["muxscope","other"]},
+        "hooksConfig":{"enabled":false,"disabled":["vendetta","other"]},
         "security":{"folderTrust":{"enabled":true}},
         "hooks":{"Notification":[existing.clone()],"BeforeModel":[existing.clone()]}
     });
     let original = value.clone();
-    assert!(merge(&mut value, "/tmp/it's here/muxscope", Provider::Gemini).unwrap());
+    assert!(merge(&mut value, "/tmp/it's here/vendetta", Provider::Gemini).unwrap());
     assert_eq!(value["hooksConfig"], original["hooksConfig"]);
     assert_eq!(value["security"], original["security"]);
     assert_eq!(value["hooks"]["Notification"][0], existing);
@@ -234,15 +234,15 @@ fn gemini_install_preserves_user_hooks_and_security_settings() {
     );
     for event in GEMINI_EVENTS {
         let handler = &value["hooks"][*event].as_array().unwrap().last().unwrap()["hooks"][0];
-        assert_eq!(handler["name"], "muxscope");
+        assert_eq!(handler["name"], "vendetta");
         assert_eq!(handler["timeout"], 3000);
         assert_eq!(
             handler["command"],
-            "'/tmp/it'\"'\"'s here/muxscope' hook --provider gemini >/dev/null 2>&1 || true"
+            "'/tmp/it'\"'\"'s here/vendetta' hook --provider gemini >/dev/null 2>&1 || true"
         );
     }
     let installed = value.clone();
-    assert!(!merge(&mut value, "/tmp/it's here/muxscope", Provider::Gemini).unwrap());
+    assert!(!merge(&mut value, "/tmp/it's here/vendetta", Provider::Gemini).unwrap());
     assert_eq!(value, installed);
 }
 
@@ -251,25 +251,25 @@ fn aider_hooks_require_the_exact_opt_in_python_launcher() {
     assert!(hook_process_matches(
         Provider::Aider,
         "python3.13",
-        b"python3.13\0/home/me/.local/bin/muxscope-aider\0--model\0example\0"
+        b"python3.13\0/home/me/.local/bin/vendetta-aider\0--model\0example\0"
     ));
     assert!(hook_process_matches(
         Provider::Aider,
         "python3",
-        b"python3\0-B\0-I\0/home/me/.local/bin/muxscope-aider\0"
+        b"python3\0-B\0-I\0/home/me/.local/bin/vendetta-aider\0"
     ));
     for (name, command) in [
         ("aider", b"aider\0".as_slice()),
         ("python3", b"python3\0-m\0aider\0".as_slice()),
         ("python3", b"python3\0/usr/bin/aider\0".as_slice()),
-        ("python3", b"python3\0-c\0muxscope-aider\0".as_slice()),
+        ("python3", b"python3\0-c\0vendetta-aider\0".as_slice()),
         (
             "python3",
-            b"python3\0/tmp/tool.py\0muxscope-aider\0".as_slice(),
+            b"python3\0/tmp/tool.py\0vendetta-aider\0".as_slice(),
         ),
-        ("python3", b"python3\0-B\0-c\0muxscope-aider\0".as_slice()),
-        ("python3", b"python3\0-I\0-m\0muxscope-aider\0".as_slice()),
-        ("node", b"node\0/tmp/muxscope-aider\0".as_slice()),
+        ("python3", b"python3\0-B\0-c\0vendetta-aider\0".as_slice()),
+        ("python3", b"python3\0-I\0-m\0vendetta-aider\0".as_slice()),
+        ("node", b"node\0/tmp/vendetta-aider\0".as_slice()),
     ] {
         assert!(!hook_process_matches(Provider::Aider, name, command));
     }

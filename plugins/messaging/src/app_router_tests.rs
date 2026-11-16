@@ -688,7 +688,7 @@ fn app_root_commands_reply_in_the_root_chat() {
     let mut router = open_with(
         directory.path().join("state.json"),
         harness.clone(),
-        "muxscope-master",
+        "vendetta-master",
         stop,
         transport,
     );
@@ -883,12 +883,12 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
             .to_owned()
     };
     let (lead, member) = (chat("Worker"), chat("Member"));
-    let link = muxscope_protocol::reference::link(
-        &muxscope_protocol::reference::conversation_hash("conversation-b"),
+    let link = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-b"),
         None,
     );
-    let update = format!("Muxscope team update\n\n- [Member finished]({link})");
-    let hash = muxscope_protocol::reference::prompt_hash;
+    let update = format!("Vendetta team update\n\n- [Member finished]({link})");
+    let hash = vendetta_protocol::reference::prompt_hash;
     {
         let mut h = harness.lock();
         h.transcript_history = vec![
@@ -950,7 +950,7 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
 fn a_team_update_the_worker_no_longer_lists_keeps_the_origin_its_history_names() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
-    let update = "Muxscope team update: your muted members' events\n\n- \"web\" finished.";
+    let update = "Vendetta team update: your muted members' events\n\n- \"web\" finished.";
     {
         let mut h = harness.lock();
         // A restarted worker lists no prompts; its history names the update.
@@ -1007,7 +1007,7 @@ fn app_progress(hub: &crate::app::Hub) -> Vec<Value> {
 fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary() {
     let (directory, harness, hub, mut router) = app_fixture("running");
     // What lib.rs gives the app with `[plugins.messaging.progress] reasoning = false`.
-    let content = muxscope_protocol::ProgressContent {
+    let content = vendetta_protocol::ProgressContent {
         commentary: true,
         reasoning: true,
         tool_calls: false,
@@ -1111,7 +1111,7 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
 #[test]
 fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
     let (_directory, harness, hub, mut router) = app_fixture("running");
-    router.configure_progress(muxscope_protocol::ProgressContent {
+    router.configure_progress(vendetta_protocol::ProgressContent {
         commentary: true,
         reasoning: true,
         tool_calls: false,
@@ -1551,7 +1551,7 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     assert_eq!(
         sent_prompts(&harness),
         [format!(
-            "Sent from the Muxscope page \"Arms + Core\" ({}):\nEZ curl 32.5x12, 32.5x11",
+            "Sent from the Vendetta page \"Arms + Core\" ({}):\nEZ curl 32.5x12, 32.5x11",
             path.display()
         )]
     );
@@ -1611,13 +1611,13 @@ fn notes_written_after_start_reach_their_chat_once() {
         note(2, "conversation-a", "Reloaded to pick up new tools from Georgi"),
         note(3, "conversation-gone", "A note for no chat"),
     ];
-    inbox.push(muxscope_protocol::Event::Notes);
+    inbox.push(vendetta_protocol::Event::Notes);
     router.tick().unwrap();
     assert_eq!(said(&hub), ["Reloaded to pick up new tools from Georgi"]);
     // Each goes once.
-    inbox.push(muxscope_protocol::Event::Notes);
+    inbox.push(vendetta_protocol::Event::Notes);
     router.tick().unwrap();
-    inbox.push(muxscope_protocol::Event::Resync);
+    inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     assert_eq!(said(&hub).len(), 1);
 }
@@ -1661,7 +1661,7 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
         note(now as u64 * 1000 + 1, now, "ana", "On it @Bob", &["bob"]),
     ];
     harness.lock().calls.clear();
-    inbox.push(muxscope_protocol::Event::PersonNotes {
+    inbox.push(vendetta_protocol::Event::PersonNotes {
         conversation_key: "conversation-a".into(),
     });
     router.tick().unwrap();
@@ -1683,14 +1683,14 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
         "{calls:?}"
     );
     // Each note goes once; a muted chat pushes none.
-    inbox.push(muxscope_protocol::Event::Resync);
+    inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     assert_eq!(notes(&hub).len(), 3);
     harness.lock().agents[0]["muted"] = json!(true);
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     harness.lock().person_notes.push(note(now as u64 * 1000 + 2, now, "bob", "Again", &["ana"]));
-    inbox.push(muxscope_protocol::Event::PersonNotes {
+    inbox.push(vendetta_protocol::Event::PersonNotes {
         conversation_key: "conversation-a".into(),
     });
     router.tick().unwrap();
@@ -1729,7 +1729,7 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     router.tick().unwrap();
     assert!(app_alerts(&hub).is_empty());
     assert!(!harness.lock().calls.iter().any(|(name, _)| name == "alerts"));
-    inbox.push(muxscope_protocol::Event::Alerts);
+    inbox.push(vendetta_protocol::Event::Alerts);
     router.tick().unwrap();
     let alerts = app_alerts(&hub);
     let shown: Vec<(Value, Value, Value)> = alerts
@@ -1756,9 +1756,9 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     assert_eq!(set.topic.as_deref(), Some(topic.as_str()));
 
     // Each is delivered once.
-    inbox.push(muxscope_protocol::Event::Alerts);
+    inbox.push(vendetta_protocol::Event::Alerts);
     router.tick().unwrap();
-    inbox.push(muxscope_protocol::Event::Resync);
+    inbox.push(vendetta_protocol::Event::Resync);
     router.tick().unwrap();
     assert_eq!(app_alerts(&hub).len(), 3);
 }
@@ -1785,7 +1785,7 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     };
     let mut changed = |alerts: Vec<Value>| {
         harness.lock().alerts = alerts;
-        inbox.push(muxscope_protocol::Event::Alerts);
+        inbox.push(vendetta_protocol::Event::Alerts);
         router.tick().unwrap();
     };
     // Set ten seconds or more ahead, a timer starts quietly; sooner, nothing shows yet.
@@ -1839,7 +1839,7 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     assert_eq!(pushes[2].badge, 4, "a rung timer counts once");
     assert_eq!(hub.lock().unread(), 4);
     // Each change is handed on once.
-    inbox.push(muxscope_protocol::Event::Alerts);
+    inbox.push(vendetta_protocol::Event::Alerts);
     router.tick().unwrap();
     assert_eq!(app_alerts(&hub).len(), 3);
     assert!(receiver.try_recv().is_err());
@@ -1873,12 +1873,12 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     let (video, photo) = {
         let mut media = hub.media();
         let staged =
-            crate::media_store::Store::stage_media(media.directory(), &video_path, muxscope_media::video::Linked::Video).unwrap();
+            crate::media_store::Store::stage_media(media.directory(), &video_path, vendetta_media::video::Linked::Video).unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
             .unwrap();
-        let image = muxscope_media::Image::from_bytes(tiny_png(9)).unwrap();
+        let image = vendetta_media::Image::from_bytes(tiny_png(9)).unwrap();
         let photo = media
             .pin_image(&image, Some("plot.png".into()), Some(&topic), false)
             .unwrap();
@@ -1979,7 +1979,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
         format!(
             "Fix these
 
-Muxscope marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
+Vendetta marks: the owner marked 2 things you sent. Act on each numbered note. Images 1-2 below show where each mark is, with its number, not its note.
 
 Video 1 intro.mp4
 - Sent from: {}
@@ -2159,8 +2159,8 @@ struct Scripted {
     threads: Arc<Mutex<HashSet<String>>>,
 }
 
-impl muxscope_transcription::Transcriber for Scripted {
-    fn transcribe(&self, audio: muxscope_transcription::Audio, stop: &AtomicBool) -> Result<String> {
+impl vendetta_transcription::Transcriber for Scripted {
+    fn transcribe(&self, audio: vendetta_transcription::Audio, stop: &AtomicBool) -> Result<String> {
         use std::sync::atomic::Ordering::SeqCst;
         let bytes = audio.into_bytes();
         let tag = u16::from_le_bytes([bytes[bytes.len() - 2], bytes[bytes.len() - 1]]);
@@ -2184,18 +2184,18 @@ impl muxscope_transcription::Transcriber for Scripted {
     /// A text beginning `(cut) ` reports the recording ran past its limit.
     fn transcribe_up_to(
         &self,
-        audio: muxscope_transcription::Audio,
+        audio: vendetta_transcription::Audio,
         max_seconds: u32,
         stop: &AtomicBool,
-    ) -> Result<muxscope_transcription::Transcript> {
+    ) -> Result<vendetta_transcription::Transcript> {
         let text = self.transcribe(audio, stop)?;
         Ok(match text.strip_prefix("(cut) ") {
-            Some(text) => muxscope_transcription::Transcript {
+            Some(text) => vendetta_transcription::Transcript {
                 text: text.into(),
                 seconds: max_seconds,
                 cut: true,
             },
-            None => muxscope_transcription::Transcript {
+            None => vendetta_transcription::Transcript {
                 text,
                 seconds: 1,
                 cut: false,
@@ -2251,7 +2251,7 @@ fn spoken_fixture(says: &[(u16, Option<&'static str>)], waits: &[u16]) -> Spoken
     let video = {
         let mut media = hub.media();
         let staged =
-            crate::media_store::Store::stage_media(media.directory(), &video_path, muxscope_media::video::Linked::Video).unwrap();
+            crate::media_store::Store::stage_media(media.directory(), &video_path, vendetta_media::video::Linked::Video).unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
@@ -2450,7 +2450,7 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
         )
     };
     let block = format!(
-        "Muxscope marks: the owner marked 1 thing you sent. Act on each numbered note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words.
+        "Vendetta marks: the owner marked 1 thing you sent. Act on each numbered note. The owner's message above was spoken. Spoken notes and messages are transcriptions; read past misheard words.
 
 Video 1 intro.mp4
 - Sent from: {}
@@ -2561,7 +2561,7 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     assert!(
         owner_message(&spoken.hub, &id)["reason"]
             .as_str()
-            .is_some_and(|text| text.contains("longer than Muxscope transcribes"))
+            .is_some_and(|text| text.contains("longer than Vendetta transcribes"))
     );
 
     // Past the send's one deadline, the slow clip fails it.
@@ -2630,13 +2630,13 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
     let mut over = clip(1, vec![1]);
     over.duration = Some(66);
     refused(None, vec![over], "runs 1:06; one send takes at most 1:00");
-    // A clip measured past what Muxscope transcribes is refused, whatever the limit.
+    // A clip measured past what Vendetta transcribes is refused, whatever the limit.
     spoken
         .hub
         .voice_max_seconds
         .store(1800, std::sync::atomic::Ordering::Relaxed);
     let mut endless = clip(1, vec![1]);
-    endless.duration = Some(muxscope_transcription::MAX_AUDIO_SECONDS + 1);
+    endless.duration = Some(vendetta_transcription::MAX_AUDIO_SECONDS + 1);
     refused(None, vec![endless], "runs past 30:00");
     spoken
         .hub
@@ -2991,7 +2991,7 @@ fn question_cards(hub: &crate::app::Hub, topic: &str) -> Vec<Value> {
 fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
     let (_, topic) = open_two_questions(&harness, &router, far);
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     let cards = question_cards(&hub, &topic);
     assert_eq!(cards.len(), 1, "{cards:?}");
@@ -3027,14 +3027,14 @@ fn an_approval_answered_in_the_app_ends_at_the_next_tick_however_many_chats_ther
         set_state("approval");
         harness.lock().approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
             "input": {"command": "git push"}, "reason": null}));
-        inbox.push(muxscope_protocol::Event::Agents);
+        inbox.push(vendetta_protocol::Event::Agents);
         router.tick().unwrap();
         assert_eq!(topic_state(&hub, &topic), "approval");
         assert!(app_press(&hub, &topic, label));
         router.tick().unwrap();
         // The agent goes on with its turn; one that cannot tell yet reads unknown.
         set_state(after);
-        inbox.push(muxscope_protocol::Event::Agents);
+        inbox.push(vendetta_protocol::Event::Agents);
         router.tick().unwrap();
         assert_ne!(topic_state(&hub, &topic), "approval", "{label} then {after}");
     }
@@ -3078,7 +3078,7 @@ fn a_photo_refused_for_a_question_shows_its_card() {
     photo("first");
     router.tick().unwrap();
     assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     for _ in 0..8 {
         router.tick().unwrap();
     }
@@ -3101,7 +3101,7 @@ fn a_question_one_step_saw_first_is_still_shown_by_its_chat() {
     let agent = router.target(&router.state.topics[far].conversation_key.clone(), false).unwrap();
     assert!(router.sync_question(far, &agent, false).unwrap());
     assert!(question_cards(&hub, &topic).is_empty());
-    inbox.push(muxscope_protocol::Event::Agents);
+    inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
     assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
 }
@@ -3111,7 +3111,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
-    let page: muxscope_kit::ui::Page = serde_json::from_value(json!({"root": "f", "nodes": {
+    let page: vendetta_kit::ui::Page = serde_json::from_value(json!({"root": "f", "nodes": {
         "f": {"kind": "diff_file", "mark": {"item": "change c-1 r1 · a.rs"}}}}))
     .unwrap();
     let marks = [crate::app_wire::PageMark {
@@ -3155,7 +3155,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
         .find(|(name, _)| name == "send_message")
         .expect("the prompt went");
     let text = send.1["text"].as_str().unwrap();
-    assert!(text.starts_with("Look\n\nMuxscope page marks: "), "{text}");
+    assert!(text.starts_with("Look\n\nVendetta page marks: "), "{text}");
     assert!(text.ends_with("- Note: \"Split this\""), "{text}");
     let messages = app_messages(&hub);
     let owner = messages

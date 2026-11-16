@@ -118,7 +118,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
           try {
             value = JSON.parse(String(data.json));
           } catch {
-            return answer(from, data.id, { kind: "failed", message: "muxscope.state.save takes plain JSON" });
+            return answer(from, data.id, { kind: "failed", message: "vendetta.state.save takes plain JSON" });
           }
           const problem = stateProblem(value);
           if (problem) return answer(from, data.id, { kind: "failed", message: problem });
@@ -127,8 +127,8 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
       }
     };
     const listen = (event: MessageEvent) => {
-      // Only Muxscope's own script knows the token; it removes itself before the page runs.
-      if (event.source !== ref.current?.contentWindow || event.data?.muxscopePage !== token || event.data.kind !== "hello" || !event.ports[0]) return;
+      // Only Vendetta's own script knows the token; it removes itself before the page runs.
+      if (event.source !== ref.current?.contentWindow || event.data?.vendettaPage !== token || event.data.kind !== "hello" || !event.ports[0]) return;
       port?.close();
       const opened = event.ports[0];
       port = opened;
@@ -278,8 +278,8 @@ export function PageCard({ blob, topic }: { blob: Blob; topic?: string }) {
   useEffect(() => {
     // A link to this page in the reply opens it full size.
     const open = (event: Event) => (event as CustomEvent<string>).detail === blob.id && setFull(true);
-    window.addEventListener("muxscope-open-page", open);
-    return () => window.removeEventListener("muxscope-open-page", open);
+    window.addEventListener("vendetta-open-page", open);
+    return () => window.removeEventListener("vendetta-open-page", open);
   }, [blob.id]);
   const title = pageTitle(html ?? "", blob.fileName);
   const items: MenuItem[] = [

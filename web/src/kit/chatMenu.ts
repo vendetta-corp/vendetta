@@ -44,10 +44,10 @@ export interface ChatMenuOptions {
   member?: boolean;
   /** Manages a team: what its agents run on can change, and, in no team itself, it can stop managing. A sub-manager that leaves its team keeps its own. */
   manager?: boolean;
-  /** Muxscope transcribes voice, so voice notes and voice mode are offered. */
+  /** Vendetta transcribes voice, so voice notes and voice mode are offered. */
   voice?: boolean;
   /**
-   * Its project's muxscope.toml declares it: the file names it and places it in
+   * Its project's vendetta.toml declares it: the file names it and places it in
    * its team, so it is never renamed or removed from its manager here; a stop pauses it.
    */
   declared?: boolean;

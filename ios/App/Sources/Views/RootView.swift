@@ -1,4 +1,4 @@
-import MuxscopeKit
+import VendettaKit
 import ShareQueue
 import SwiftUI
 
@@ -56,9 +56,9 @@ struct RootView: View {
                 } else if ShareQueue.shareID(url) != nil {
                     // The share extension left files for a chat or a new chat.
                     model.takeShares()
-                } else if url.scheme == "muxscope", url.host() == "voice" {
-                    // muxscope://voice talks to Master from wherever you are;
-                    // muxscope://voice/<topic> opens that agent's chat to talk there.
+                } else if url.scheme == "vendetta", url.host() == "voice" {
+                    // vendetta://voice talks to Master from wherever you are;
+                    // vendetta://voice/<topic> opens that agent's chat to talk there.
                     if let id = url.pathComponents.dropFirst().first {
                         model.show(.topic(id))
                         model.startVoiceMode(topic: id)
@@ -110,7 +110,7 @@ struct SplitLayout: View {
                 } else {
                     ContentUnavailableView(
                         "Choose a Conversation", systemImage: "bubble.left.and.bubble.right",
-                        description: Text("Master, Muxscope, and every agent are in the list."))
+                        description: Text("Master, Vendetta, and every agent are in the list."))
                 }
             }
         }
@@ -240,7 +240,7 @@ struct InspectionSheet: View {
         } else {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("Asking Muxscope…").font(.subheadline).foregroundStyle(.secondary)
+                Text("Asking Vendetta…").font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

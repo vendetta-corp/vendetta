@@ -1,5 +1,5 @@
 import Foundation
-import MuxscopeKit
+import VendettaKit
 
 /// Agent pages: requests for a page's state, and pins.
 extension AppModel {

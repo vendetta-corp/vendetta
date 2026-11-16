@@ -159,7 +159,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 ## iOS and the chooser
 
 iOS draws the same nodes natively (`PluginPageViews.swift`, `PluginUIModel.swift`, the
-kit's `ui_apply`/`ui_visible` in MuxscopeKit's `PluginUI.swift`): the header in the
+kit's `ui_apply`/`ui_visible` in VendettaKit's `PluginUI.swift`): the header in the
 navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
 and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
@@ -188,10 +188,10 @@ say where to go, since a terminal has neither. It skips `usage`, `connections`, 
 
 ## Validation
 
-Changes here run `cargo test -p muxscope-kit ui::`, the worker's `plugin_ui`,
-`plugin_calls`, and `connections` tests, `cargo test -p muxscope-claude-proxy people`,
-`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p muxscope-dashboard`, `cargo test -p muxscope-diff`,
+Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,
+`plugin_calls`, and `connections` tests, `cargo test -p vendetta-claude-proxy people`,
+`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
-renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p muxscope-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`,
+renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p vendetta-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`,
 `ios/scripts/linux-check.sh --isim`, and `ios/scripts/isim-diff.sh`.

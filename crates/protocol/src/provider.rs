@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
-/// An agent harness Muxscope recognizes. Serialized as its lowercase name in
+/// An agent harness Vendetta recognizes. Serialized as its lowercase name in
 /// every wire and file format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,7 +35,7 @@ impl Provider {
         }
     }
 
-    /// Transcripts Muxscope can read, resolve, and resume exactly.
+    /// Transcripts Vendetta can read, resolve, and resume exactly.
     pub const fn has_transcripts(self) -> bool {
         matches!(self, Self::Omp | Self::Codex | Self::Claude)
     }
@@ -150,7 +150,7 @@ impl PartialEq<Provider> for String {
     }
 }
 
-/// The providers Muxscope starts agents of.
+/// The providers Vendetta starts agents of.
 pub const LAUNCHABLE: [Provider; 4] = [
     Provider::Codex,
     Provider::Omp,

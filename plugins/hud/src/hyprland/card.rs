@@ -5,11 +5,11 @@ use crate::{
 };
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
-use muxscope_hyprland_ui::{
+use std::f64::consts::FRAC_PI_2;
+use vendetta_hyprland_ui::{
     panel::{self, Card},
     theme::Theme,
 };
-use std::f64::consts::FRAC_PI_2;
 
 pub const CSS: &str = "
     .section-glyph { min-width: 1.3em; }

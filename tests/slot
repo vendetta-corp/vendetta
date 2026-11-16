@@ -2,11 +2,11 @@
 # tests/slot CMD...               run CMD in one of the shared build slots (cargo build/test/clippy)
 # tests/slot --integration CMD... run CMD holding an integration-test lock: tmux/worker tests one
 #                                 at a time; iOS simulator/Swift has its own lock; web e2e runs up
-#                                 to MUXSCOPE_WEB_SLOTS (3) at once, each on its own ports
+#                                 to VENDETTA_WEB_SLOTS (3) at once, each on its own ports
 # Waits for a free slot. Every checkout of this repo shares the locks, so agents in
-# separate worktrees take turns. MUXSCOPE_SLOTS sets the build slots (2).
+# separate worktrees take turns. VENDETTA_SLOTS sets the build slots (2).
 set -u
-dir=${MUXSCOPE_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/muxscope-slots}
+dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 if [ "${1:-}" = "--integration" ]; then
   shift
@@ -16,7 +16,7 @@ if [ "${1:-}" = "--integration" ]; then
     *) lock=integration ;;
   esac
   if [ "$lock" = web ]; then
-    n=${MUXSCOPE_WEB_SLOTS:-3}
+    n=${VENDETTA_WEB_SLOTS:-3}
     while :; do
       for i in $(seq 1 "$n"); do
         name=web; [ "$i" -gt 1 ] && name=web$i
@@ -28,7 +28,7 @@ if [ "${1:-}" = "--integration" ]; then
   fi
   exec flock "$dir/$lock" "$@"
 fi
-n=${MUXSCOPE_SLOTS:-2}
+n=${VENDETTA_SLOTS:-2}
 while :; do
   for i in $(seq 1 "$n"); do
     flock -n -E 200 "$dir/slot$i" "$@"; rc=$?

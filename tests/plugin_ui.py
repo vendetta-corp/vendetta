@@ -30,12 +30,12 @@ from app_transport import LAUNCHER, Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/muxscope'
+BINARY = ROOT / 'target/release/vendetta'
 
 NOTES = r'''
 import json, os, socket, sys, threading, time
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
-control = socket.socket(socket.AF_UNIX); control.connect(os.environ["MUXSCOPE_CONTROL_SOCKET"])
+control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()
 lock = threading.Lock()
 pending = {}
@@ -101,10 +101,10 @@ def pid_of(script):
 def main():
     assert BINARY.exists(), 'Build first: cargo build --release --locked'
     for name in ('messaging', 'dashboard'):
-        assert (BINARY.parent / f'muxscope-{name}').is_file(), f'Build muxscope-{name} beside muxscope'
-    with tempfile.TemporaryDirectory(prefix='muxscope-plugin-ui-', dir='/tmp') as temporary:
+        assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
+    with tempfile.TemporaryDirectory(prefix='vendetta-plugin-ui-', dir='/tmp') as temporary:
         root = Path(temporary)
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'MUXSCOPE'))}
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
             directory = root / variable.lower()
             directory.mkdir(mode=0o700)
@@ -113,8 +113,8 @@ def main():
         tmux = root / 'tmux.sock'
         notes = root / 'notes.py'
         notes.write_text(NOTES)
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope').mkdir()
-        (Path(env['XDG_CONFIG_HOME']) / 'muxscope/config.toml').write_text(
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
+        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "ui-master"\n'
             f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
@@ -137,7 +137,7 @@ def main():
             assert 'kind' in mine[('notes', 'note')]['on']['args'], 'published args are kept'
             print('PASS the worker lists both plugins\' contributions')
 
-            pairing = subprocess.run([str(BINARY.parent / 'muxscope-messaging'), 'app', 'pair'], env=env,
+            pairing = subprocess.run([str(BINARY.parent / 'vendetta-messaging'), 'app', 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             device = Client(port)
@@ -152,7 +152,7 @@ def main():
             # A fixture agent, idle, then asking.
             project = root / 'ui-project'
             (project / '.git').mkdir(parents=True)
-            hooks = Path(env['XDG_STATE_HOME']) / 'muxscope'
+            hooks = Path(env['XDG_STATE_HOME']) / 'vendetta'
             hooks.mkdir(mode=0o700, exist_ok=True)
             ready = root / 'fixture-ready'
             launcher = root / 'launcher.py'

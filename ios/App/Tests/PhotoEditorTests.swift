@@ -1,8 +1,8 @@
-import MuxscopeKit
+import VendettaKit
 import UIKit
 import XCTest
 
-@testable import Muxscope
+@testable import Vendetta
 
 /// The photo editor's turns, crops, and drawing, as baked into what is sent.
 final class PhotoEditorTests: XCTestCase {

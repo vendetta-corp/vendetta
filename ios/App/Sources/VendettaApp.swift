@@ -1,0 +1,139 @@
+import VendettaKit
+import SwiftUI
+import UIKit
+import UserNotifications
+
+@main
+struct VendettaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var phase
+    @State private var model: AppModel
+    @State private var playback = AudioPlayback()
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+
+    init() {
+        let model: AppModel
+        if let testing = Self.testModel() {
+            model = testing
+        } else {
+            model = AppModel(
+                factory: URLSessionSocketFactory(), keychain: KeychainStore(),
+                persistence: .standard(), blobs: .standard())
+        }
+        _model = State(initialValue: model)
+        AppDelegate.model = model
+    }
+
+    /// The in-process mock server's model under `-UITestScenario`; debug builds only.
+    static func testModel() -> AppModel? {
+        #if DEBUG
+            UITestScenario.current?.makeModel()
+        #else
+            nil
+        #endif
+    }
+
+    /// Whether this launch runs against the mock server.
+    static var testing: Bool {
+        #if DEBUG
+            UITestScenario.current != nil
+        #else
+            false
+        #endif
+    }
+
+    /// The app, or under `-UITestScenario liveactivity` the Live Activity views.
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+            if let gallery = LiveActivityGallery.current { gallery } else { RootView() }
+        #else
+            RootView()
+        #endif
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            root
+                .environment(model)
+                .environment(playback)
+                .preferredColorScheme(appearance.scheme)
+                .onAppear { model.start() }
+                .onOpenURL { url in
+                    if let link = PairingLink(url.absoluteString), !model.hasCredentials {
+                        model.pair(link, deviceName: UIDevice.current.name)
+                    }
+                }
+        }
+        .onChange(of: phase) { _, phase in
+            // Inactive comes between the two, as on the way back from the lock
+            // screen; it neither leaves nor returns.
+            switch phase {
+            case .active: model.setForeground(true)
+            case .background: model.setForeground(false)
+            default: break
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static var model: AppModel?
+
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let open = UNNotificationAction(identifier: "OPEN", title: "Answer", options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "QUESTION", actions: [open], intentIdentifiers: [])
+        ])
+        if !VendettaApp.testing {
+            Task { @MainActor in await Self.requestNotifications() }
+        }
+        return true
+    }
+
+    @MainActor
+    static func requestNotifications() async {
+        let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        #if DEBUG
+            let sandbox = true
+        #else
+            let sandbox = false
+        #endif
+        Task { @MainActor in Self.model?.registerPush(token: token, sandbox: sandbox) }
+    }
+
+    /// A clear push: its badge is already shown; the notices it names go.
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        let clears = DeliveredNotices.parse(userInfo["clear"])
+        guard !clears.isEmpty else { return .noData }
+        DeliveredNotices.remove(clears)
+        return .newData
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        let info = notification.request.content.userInfo
+        let topic = info["topic"] as? String
+        // An agent's alert plays its own bundled sound, even from a muted chat.
+        let alert = ((info["aps"] as? [String: Any])?["sound"] as? String)?.hasPrefix("alert-") == true
+        let (viewing, muted) = await MainActor.run {
+            (Self.model?.isViewing(topic) ?? false, topic.flatMap { Self.model?.state.topics[$0]?.muted } ?? false)
+        }
+        return viewing || (muted && !alert) ? [] : [.banner, .list, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let topic = response.notification.request.content.userInfo["topic"] as? String
+        await MainActor.run { Self.model?.open(topic: topic) }
+    }
+}

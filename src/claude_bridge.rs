@@ -4,7 +4,6 @@ use crate::{
     prompts::Delivery, providers::commands::Reported,
 };
 use anyhow::{Context, Result, bail, ensure};
-use muxscope_protocol::{Answer, Provider, Question};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +20,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_protocol::{Answer, Provider, Question};
 
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a helper removes records its root's gone helpers left.
@@ -73,7 +73,7 @@ struct Snapshot {
     #[serde(default)]
     stopped: bool,
     /// The main loop's permission dialog open now, which the owner can answer
-    /// from Muxscope.
+    /// from Vendetta.
     #[serde(default)]
     approval: Option<Approval>,
 }
@@ -305,7 +305,7 @@ struct Queued {
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
         let path = crate::providers::resolve_session_file(
-            muxscope_protocol::Provider::Claude,
+            vendetta_protocol::Provider::Claude,
             session_id,
             None,
         )
@@ -353,10 +353,10 @@ struct Host {
 }
 
 fn uid() -> u32 {
-    muxscope_protocol::process::uid()
+    vendetta_protocol::process::uid()
 }
 fn parent(pid: u32) -> Result<u32> {
-    muxscope_protocol::process::info(pid)
+    vendetta_protocol::process::info(pid)
         .map(|(parent, _)| parent)
         .context("Missing process parent")
 }
@@ -366,14 +366,14 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
         "Stale Claude root"
     );
     ensure!(
-        muxscope_protocol::process::owner(pid) == Some(uid()),
+        vendetta_protocol::process::owner(pid) == Some(uid()),
         "Claude owner mismatch"
     );
-    let (_, name) = muxscope_protocol::process::info(pid).context("Missing Claude root")?;
-    let args = muxscope_protocol::process::command_line(pid).context("Missing Claude arguments")?;
+    let (_, name) = vendetta_protocol::process::info(pid).context("Missing Claude root")?;
+    let args = vendetta_protocol::process::command_line(pid).context("Missing Claude arguments")?;
     ensure!(
         crate::providers::detect::process_provider(&name, &args)
-            == Some(muxscope_protocol::Provider::Claude),
+            == Some(vendetta_protocol::Provider::Claude),
         "Not a Claude root"
     );
     Ok(())
@@ -384,7 +384,7 @@ fn named(args: &[u8]) -> bool {
         .take_while(|arg| *arg != b"--")
         .any(|arg| arg == b"-n" || arg == b"--name" || arg.starts_with(b"--name="))
 }
-/// Exact direct child only; descendants and other installed Muxscope copies are not trusted.
+/// Exact direct child only; descendants and other installed Vendetta copies are not trusted.
 pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
     root_valid(root, start)?;
     let helper_start = crate::codex::process_start(helper);
@@ -394,14 +394,14 @@ pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
         "Invalid Claude helper parent"
     );
     ensure!(
-        muxscope_protocol::process::owner(helper) == Some(uid()),
+        vendetta_protocol::process::owner(helper) == Some(uid()),
         "Helper owner mismatch"
     );
-    let ours = muxscope_protocol::process::program(std::process::id())
+    let ours = vendetta_protocol::process::program(std::process::id())
         .context("Missing own executable")?;
     let theirs =
-        muxscope_protocol::process::program(helper).context("Missing helper executable")?;
-    let path = |pid| muxscope_protocol::process::executable(pid).context("Missing executable path");
+        vendetta_protocol::process::program(helper).context("Missing helper executable")?;
+    let path = |pid| vendetta_protocol::process::executable(pid).context("Missing executable path");
     // Reinstalling replaces the binary at the same path; long-lived workers and
     // restarted helpers then run different inodes of the same installation.
     ensure!(
@@ -572,7 +572,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
 }
 
 fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
-    muxscope_protocol::process::peer(stream).context("Missing peer identity")
+    vendetta_protocol::process::peer(stream).context("Missing peer identity")
 }
 fn valid_session(session: &str) -> bool {
     !session.is_empty() && session.len() <= 4096 && !session.chars().any(char::is_control)
@@ -632,15 +632,15 @@ fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
         pid > 1 && !start.is_empty() && start.bytes().all(|byte| byte.is_ascii_digit()),
         "Invalid helper lifetime"
     );
-    let actual = muxscope_protocol::process::process_start(pid);
+    let actual = vendetta_protocol::process::process_start(pid);
     if actual.is_empty() {
         ensure!(
-            !muxscope_protocol::process::alive(pid),
+            !vendetta_protocol::process::alive(pid),
             "Unknown helper lifetime"
         );
         return Ok(true);
     }
-    Ok(actual != start || muxscope_protocol::process::zombie(pid))
+    Ok(actual != start || vendetta_protocol::process::zombie(pid))
 }
 
 fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
@@ -1416,11 +1416,11 @@ impl Host {
                 // A shared conversation's prompts start with their sender's
                 // line; the session is named from what follows it.
                 let naming = match naming {
-                    None if muxscope_protocol::sharing::read_sender(&text).is_some() => Some(
-                        Naming::From(muxscope_protocol::sharing::without_sender(&text).to_owned()),
+                    None if vendetta_protocol::sharing::read_sender(&text).is_some() => Some(
+                        Naming::From(vendetta_protocol::sharing::without_sender(&text).to_owned()),
                     ),
                     Some(Naming::From(from)) => Some(Naming::From(
-                        muxscope_protocol::sharing::without_sender(&from).to_owned(),
+                        vendetta_protocol::sharing::without_sender(&from).to_owned(),
                     )),
                     naming => naming,
                 };
@@ -1637,7 +1637,7 @@ pub(crate) fn run() -> Result<()> {
     prune(&earlier);
     let mut prune_deadline = Instant::now() + PRUNE_EVERY;
     // A session named at launch keeps its name; the mod never retitles it.
-    let named = muxscope_protocol::process::command_line(root).is_some_and(|args| named(&args));
+    let named = vendetta_protocol::process::command_line(root).is_some_and(|args| named(&args));
     println!(
         "{}",
         json!({"v":1,"control_socket":control.path,"identity":host.identity,"named":named})
@@ -1700,7 +1700,7 @@ pub(crate) fn run() -> Result<()> {
     }
 }
 
-/// The running muxscope binary, to notice an upgrade replacing it.
+/// The running vendetta binary, to notice an upgrade replacing it.
 struct Executable {
     path: PathBuf,
     dev: u64,
@@ -1712,7 +1712,7 @@ impl Executable {
         use std::os::unix::fs::MetadataExt;
         let path = std::env::current_exe()?;
         // Inspect the running inode, not a replacement racing startup at path.
-        let metadata = muxscope_protocol::process::program(std::process::id())
+        let metadata = vendetta_protocol::process::program(std::process::id())
             .ok_or_else(|| std::io::Error::other("The running program is unknown"))?;
         Ok(Self {
             path,

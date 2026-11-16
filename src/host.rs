@@ -3,7 +3,7 @@
 //! The core finds, identifies, and controls agents on its own. Hosts only answer
 //! where an agent is shown and what can be done there: their panes, the project
 //! sessions that hold them, typed input, screen capture, and placing a launch.
-//! [`Hosts`] is every host this user has, each behind `muxscope_host::Backend`;
+//! [`Hosts`] is every host this user has, each behind `vendetta_host::Backend`;
 //! the core's launch rules (`crate::launch`) run on top. Agents outside every
 //! host need none of this.
 use crate::{
@@ -12,20 +12,20 @@ use crate::{
     master_start::{Guard, Receipt},
 };
 use anyhow::Result;
-use muxscope_host::{Backend, client};
-use muxscope_protocol::Provider;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use vendetta_host::{Backend, client};
+use vendetta_protocol::Provider;
 
-pub(crate) use muxscope_host::{
+pub(crate) use vendetta_host::{
     Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, Pin, Screen, Session, TerminalRef,
     Viewport, is_shell,
 };
 
 /// A host pane with the agents the core placed in it.
-pub(crate) type Pane = muxscope_host::Pane<Agent>;
+pub(crate) type Pane = vendetta_host::Pane<Agent>;
 
 /// Input pinned to one pane's exact process. Each call rechecks that the
 /// process still owns the pane before anything is typed.
@@ -44,7 +44,7 @@ pub(crate) fn at(socket: &Path) -> Arc<Hosts> {
     Arc::new(Hosts::new(socket.to_owned()))
 }
 
-/// Every host of this user ([`muxscope_host::client::Hosts`]), with the
+/// Every host of this user ([`vendetta_host::client::Hosts`]), with the
 /// worker's own rules: where launches go, and the [`Host`] the launch rules
 /// run on.
 #[derive(Clone)]
@@ -89,7 +89,7 @@ pub(crate) use client::{pinned, resolve_socket};
 /// Unit tests reach tmux in this process, never the hosts the owner runs.
 #[cfg(test)]
 fn local_tmux(socket: &Path) -> Vec<Arc<dyn Backend>> {
-    vec![Arc::new(muxscope_tmux::Tmux {
+    vec![Arc::new(vendetta_tmux::Tmux {
         socket: socket.to_owned(),
     })]
 }
@@ -243,7 +243,7 @@ impl Host for Hosts {
 
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of host it ran in, wherever new launches go now.
-        let kind = muxscope_host::server_kind(&entry.server).map(str::to_owned);
+        let kind = vendetta_host::server_kind(&entry.server).map(str::to_owned);
         crate::launch::restore(&self.preferring(kind), entry)
     }
 
