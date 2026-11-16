@@ -54,7 +54,7 @@ targets:
           - audio
           - remote-notification
         CFBundleURLTypes:
-          - CFBundleURLName: dev.gngeorgiev.muxscope.pair
+          - CFBundleURLName: dev.gngeorgiev.vendetta.pair
             CFBundleURLSchemes:
               - vendetta
         CFBundleDocumentTypes:
@@ -76,10 +76,10 @@ targets:
       properties:
         aps-environment: development
         com.apple.security.application-groups:
-          - group.dev.gngeorgiev.muxscope
+          - group.dev.gngeorgiev.vendetta
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -115,10 +115,10 @@ targets:
       path: Share/VendettaShare.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.dev.gngeorgiev.muxscope
+          - group.dev.gngeorgiev.vendetta
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.share
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta.share
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -142,7 +142,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta.widgets
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -155,7 +155,7 @@ targets:
       - target: Vendetta
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.tests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta.tests
         GENERATE_INFOPLIST_FILE: YES
   VendettaUITests:
     type: bundle.ui-testing
@@ -166,7 +166,7 @@ targets:
       - target: Vendetta
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.muxscope.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.gngeorgiev.vendetta.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Vendetta
 schemes:

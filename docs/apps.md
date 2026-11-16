@@ -297,7 +297,7 @@ https://ipa.gngeorgiev.dev/<prefix>/<version>/<build>/<sha256>.html
 ```
 
 Each identity signs with its own profile's bundle ID, team, push environment, and optional
-`display_name`, so each gets its own link: prefix `adhoc/dev.gngeorgiev.muxscope.dev` is the
+`display_name`, so each gets its own link: prefix `adhoc/dev.gngeorgiev.vendetta.dev` is the
 owner's "Vendetta Dev", a separate app beside the TestFlight one. The links are in the run's `summary.txt` on
 the `ci-logs` branch (`install NAME: URL`). The
 version is `VERSION` plus the build, and the build is the run number plus 34.
@@ -316,11 +316,13 @@ With both App Store secrets set, every run also signs the build with the App Sto
 and uploads it to TestFlight (`ios/scripts/testflight-upload.py`, App Store Connect's build
 upload API); `summary.txt` says `testflight: uploaded` or `FAILED`. Runs with `test_prefix`
 skip it. Store them with `set-signing-secret.py appstore DIR` and `asc-key DIR`.
+The App Store Connect app is "Vendetta Terminal" (the store name "Vendetta" is taken); the
+home screen shows "Vendetta".
 
 The share extension (`VendettaShare.appex`) is signed with `share_profile`, a profile for
 the app's bundle ID plus `.share`; an identity without one installs without the extension.
 Both profiles need the App Group `group.` plus the app's bundle ID
-(`group.dev.gngeorgiev.muxscope`, `group.dev.gngeorgiev.muxscope.dev`), through which the
+(`group.dev.gngeorgiev.vendetta`, `group.dev.gngeorgiev.vendetta.dev`), through which the
 extension hands shares to the app. App Groups are created and assigned to App IDs in the
 developer portal; App Store Connect's API cannot. Changing an App ID's capabilities
 invalidates its profiles: make new ones and store the identities again.
@@ -330,7 +332,7 @@ optionally `share.mobileprovision` and `display_name` in a folder and store it u
 prefix, with a Forgejo token on stdin:
 
 ```sh
-ios/scripts/set-signing-secret.py adhoc /path/to/folder adhoc/dev.gngeorgiev.muxscope.dev < forgejo-token
+ios/scripts/set-signing-secret.py adhoc /path/to/folder adhoc/dev.gngeorgiev.vendetta.dev < forgejo-token
 ```
 
 The next run signs with it too. Run the workflow by hand with `test_prefix` (for

@@ -120,8 +120,8 @@ if [ -n "$APP" ]; then
   xcrun simctl install "$UDID" "$APP"
   for style in dark light; do
     xcrun simctl ui "$UDID" appearance "$style"
-    xcrun simctl terminate "$UDID" dev.gngeorgiev.muxscope 2>/dev/null || true
-    xcrun simctl launch "$UDID" dev.gngeorgiev.muxscope -UITestScenario paired > /dev/null
+    xcrun simctl terminate "$UDID" dev.gngeorgiev.vendetta 2>/dev/null || true
+    xcrun simctl launch "$UDID" dev.gngeorgiev.vendetta -UITestScenario paired > /dev/null
     sleep 4
     xcrun simctl io "$UDID" screenshot "$OUT/screens/app-$style.png" > /dev/null 2>&1 || true
   done

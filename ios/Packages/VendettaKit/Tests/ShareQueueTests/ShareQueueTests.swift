@@ -117,10 +117,10 @@ final class ShareQueueTests: XCTestCase {
     }
 
     func testGroupIdentifier() {
-        XCTAssertEqual(ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.muxscope"), "group.dev.gngeorgiev.muxscope")
-        XCTAssertEqual(ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.muxscope.share"), "group.dev.gngeorgiev.muxscope")
+        XCTAssertEqual(ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.vendetta"), "group.dev.gngeorgiev.vendetta")
+        XCTAssertEqual(ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.vendetta.share"), "group.dev.gngeorgiev.vendetta")
         XCTAssertEqual(
-            ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.muxscope.dev.share"), "group.dev.gngeorgiev.muxscope.dev")
+            ShareQueue.groupIdentifier(bundleIdentifier: "dev.gngeorgiev.vendetta.dev.share"), "group.dev.gngeorgiev.vendetta.dev")
     }
 
     func testTargetsRoundTrip() throws {
