@@ -139,10 +139,13 @@ export function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { r
     if (!(await recorder.start())) {
       if (press.current) press.current.settled = true;
       setHolding(false);
+      // A slide up while the microphone was starting locked a recording that never began.
+      recorder.locked = false;
+      store.changed();
       store.showToast("Microphone access is needed for voice notes.", true);
       return;
     }
-    if (lock) {
+    if (lock && recorder.active) {
       recorder.locked = true;
       store.changed();
     }
@@ -175,7 +178,9 @@ export function VoiceButton({ recorder, onNote, cancelling, setCancelling }: { r
         }}
         onPointerMove={(event) => {
           const current = press.current;
-          if (!current || current.sendsLocked || current.settled || !recorder.active) return;
+          // The gesture counts from the press, not from when the microphone is live: a microphone can take
+          // a moment to start, and a slide made meanwhile would otherwise be lost.
+          if (!current || current.sendsLocked || current.settled) return;
           const dx = event.clientX - current.x;
           const dy = event.clientY - current.y;
           setLift(Math.min(1, Math.max(0, -dy / 70)));

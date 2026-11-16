@@ -280,3 +280,68 @@ test("a voice note from the list closed without Send or Delete waits unsent in i
   await row(page, "Checkout copy").click();
   await expect(page.locator(".message--owner").last().locator(".failed-mark")).toContainText("Not sent: the voice note was closed");
 });
+
+/** A microphone that takes a moment to start, as a real one does, before all on its first use. */
+async function slowMicrophone(page: Page, ms = 700) {
+  await page.addInitScript((ms) => {
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (constraints) => new Promise((resolve) => setTimeout(resolve, ms)).then(() => open(constraints));
+  }, ms);
+}
+
+/** Presses the microphone, slides straight up past the lock, rests there, and lets go: by touch or with the mouse. */
+async function slideUpToLock(page: Page, by: "touch" | "mouse") {
+  const mic = page.getByRole("button", { name: "Record a voice message" });
+  const box = (await mic.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const cdp = by === "touch" ? await page.context().newCDPSession(page) : undefined;
+  const at = async (type: "touchStart" | "touchMove" | "touchEnd", to: number) => cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: to }] });
+  if (cdp) await at("touchStart", y);
+  else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+  }
+  for (let step = 1; step <= 10; step++) {
+    if (cdp) await at("touchMove", y - step * 10);
+    else await page.mouse.move(x, y - step * 10);
+    await page.waitForTimeout(16);
+  }
+  // Resting at the top: no more moves arrive while the microphone finishes starting.
+  await page.waitForTimeout(1000);
+  if (cdp) await at("touchEnd", y - 100);
+  else await page.mouse.up();
+}
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("a slide up locks while the microphone is still starting, and the send arrow sends", async ({ page }) => {
+    await slowMicrophone(page);
+    await fetch(`${MOCK}/reset`);
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("muxscope.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+    await page.goto("/#/topic/t5");
+    await page.reload();
+    await slideUpToLock(page, "touch");
+    // Locked: still recording, hands-free, after the finger lifted.
+    await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+    await page.getByRole("button", { name: "Send voice message" }).tap();
+    await expect(page.locator(".message--owner .audio")).toBeVisible();
+    await expect(page.getByRole("status", { name: "Recording" })).toHaveCount(0);
+  });
+});
+
+test("with the mouse, a slide up locks while the microphone is still starting, and the send arrow sends", async ({ page }) => {
+  await slowMicrophone(page);
+  await open(page, "#/topic/t5");
+  await slideUpToLock(page, "mouse");
+  await expect(page.getByRole("button", { name: "Delete recording" })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+  await page.getByRole("button", { name: "Send voice message" }).click();
+  await expect(page.locator(".message--owner .audio")).toBeVisible();
+});
