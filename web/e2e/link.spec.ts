@@ -20,6 +20,23 @@ async function open(page: Page, route = "#/") {
 /** Makes the link go bad: `silent`, `refuse`, `drop`, or `clear`. */
 const link = async (...what: string[]): Promise<{ heard: string[]; refusing: boolean }> => (await fetch(`${MOCK}/link?${what.join("&")}`)).json();
 
+/**
+ * Clears the link and taps the banner to retry. The app retries on its own too, on a timer:
+ * should that timer fire between the link clearing and the tap, the banner is gone before
+ * the tap lands. The page's timers hold still from just before the link clears until the
+ * tap has brought it back, so only the tap can.
+ */
+async function clearAndTapRetry(page: Page) {
+  await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1));
+  // Waiting, with the timers held: nothing changes it now but the tap.
+  const banner = page.locator(".banner--button:visible").first();
+  await expect(banner).toBeVisible();
+  await link("clear");
+  await banner.click();
+  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await page.clock.resume();
+}
+
 /** Sends a message from the open chat; the time it went, in ms. */
 async function send(page: Page, text: string): Promise<number> {
   await page.getByLabel("Message", { exact: true }).fill(text);
@@ -33,6 +50,8 @@ const mine = (page: Page, text: string) => page.locator(".message--owner", { has
 test.setTimeout(60_000);
 
 test("a send on a dead link, with no fresh one to be had, reads Offline. Not sent. within about 11 s", async ({ page }) => {
+  // The page's clock runs as usual until the retry tap holds it.
+  await page.clock.install();
   await open(page, "#/topic/t4");
   await link("silent", "refuse");
   // Quiet past 15 s, the link must prove itself before a send goes.
@@ -48,9 +67,7 @@ test("a send on a dead link, with no fresh one to be had, reads Offline. Not sen
   const banner = page.locator(".sidebar").getByRole("button", { name: "Offline · tap to retry" });
   await expect(banner).toBeVisible({ timeout: 15_000 });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/offline-desktop.png` });
-  await link("clear");
-  await banner.click();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await clearAndTapRetry(page);
   await expect(page.locator(".sidebar .banner")).toHaveCount(0);
   // Not sent, it goes again at once.
   await failed.click();
@@ -102,14 +119,13 @@ test("a send whose link died after it went asks Send this again?, to discard or 
 
 test("the chat list says the link is down, at phone width too", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
   await open(page);
   await link("refuse", "drop");
   const banner = page.getByRole("button", { name: "Offline · tap to retry" });
   await expect(banner.first()).toBeVisible({ timeout: 15_000 });
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/offline-phone.png` });
-  await link("clear");
-  await banner.first().click();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await clearAndTapRetry(page);
 });
 
 test("going offline shows the link down at once, and coming back online replaces it", async ({ page, context }) => {
