@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.svg" width="64" height="64" alt="">
+  <img src="docs/images/logo.svg" width="98" height="64" alt="Vendetta">
 </p>
 
 <h1 align="center">Vendetta</h1>

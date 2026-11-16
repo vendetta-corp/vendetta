@@ -66,12 +66,13 @@ export const stateTone: Record<AgentState, string> = {
   exited: "quiet",
 };
 
-/** Vendetta's mark: a prompt that has typed "v", its cursor in the brand red. */
+/** Vendetta's mark: "VT" at a prompt, its underscore cursor in the brand red. */
 export function Logo({ size = 16 }: { size?: number }) {
   return (
-    <svg className="logo" width={size} height={size} viewBox="4 10 56 44" aria-hidden>
-      <path d="M6 14h10.5L24 39.5 31.5 14H42L30 50H18Z" fill="currentColor" />
-      <rect x="46" y="14" width="12" height="36" fill="#ff4d5e" />
+    <svg className="logo" width={(size * 94) / 40} height={size} viewBox="3 12 94 40" aria-hidden>
+      <path d="M4 14h10.5L22 39.5 29.5 14H40L28 50H16Z" fill="currentColor" />
+      <path d="M42 14h33v9H63v27H54V23H42Z" fill="currentColor" />
+      <rect x="78" y="45" width="18" height="5" fill="#ff4d5e" />
     </svg>
   );
 }
