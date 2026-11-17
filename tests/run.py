@@ -5,6 +5,11 @@
     python3 tests/run.py PATH...            what changing these files needs
     python3 tests/run.py ... --run          run them through tests/slot, which shares build slots between checkouts
     python3 tests/run.py --check            the map covers every test and its globs match files
+    python3 tests/run.py --all --run        every mapped check, for a baseline
+
+`--run` times each command: how long it ran, apart from any wait for its slot, and the load
+average as it ended. It prints a summary, slowest first, and appends each timing to
+`timings.tsv` beside the slot locks (VENDETTA_TIMINGS names another file).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands
@@ -18,7 +23,10 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,10 +147,66 @@ def slot():
     return os.environ.get('VENDETTA_SLOT') or str(ROOT / 'tests' / 'slot')
 
 
-def run(command, integration):
-    argv = [slot(), *(['--integration'] if integration else []), 'bash', '-c', command]
+def timings_file():
+    if os.environ.get('VENDETTA_TIMINGS'):
+        return Path(os.environ['VENDETTA_TIMINGS'])
+    locks = os.environ.get('VENDETTA_SLOT_LOCKS') or Path(os.environ.get('XDG_RUNTIME_DIR', '/tmp')) / 'vendetta-slots'
+    return Path(locks) / 'timings.tsv'
+
+
+def run(command, integration, timings):
+    """Runs `command` in a slot; returns its exit code and records its time. The time
+    counts from when the slot let it start, so waiting behind other checkouts is apart."""
+    handle, name = tempfile.mkstemp(prefix='vendetta-run-')
+    os.close(handle)
+    started = Path(name)
+    marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
+    argv = [slot(), *(['--integration'] if integration else []), 'bash', '-c', marked]
     print(f'\n$ {command}', flush=True)
-    return subprocess.run(argv, cwd=ROOT).returncode
+    asked = time.time()
+    code = subprocess.run(argv, cwd=ROOT).returncode
+    ended = time.time()
+    try:
+        began = float(started.read_text())
+    except (OSError, ValueError):
+        began = asked
+    started.unlink(missing_ok=True)
+    timing = {'command': command, 'seconds': ended - began, 'waited': max(0.0, began - asked),
+              'code': code, 'load': os.getloadavg()[0]}
+    timings.append(timing)
+    print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
+          f', load {timing["load"]:.1f}] {"ok" if code == 0 else f"exit {code}"}: {command}', flush=True)
+    record(timing)
+    return code
+
+
+def record(timing):
+    """Appends one timing: when, checkout, branch, seconds, waited, exit code, load, command."""
+    path = timings_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = not path.exists()
+        branch = git('rev-parse', '--abbrev-ref', 'HEAD')[0]
+        with path.open('a') as file:
+            if new:
+                file.write('when\tcheckout\tbranch\tseconds\twaited\tcode\tload\tcommand\n')
+            file.write('\t'.join([datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), ROOT.name, branch,
+                                   f'{timing["seconds"]:.1f}', f'{timing["waited"]:.1f}', str(timing['code']),
+                                   f'{timing["load"]:.2f}', timing['command']]) + '\n')
+    except OSError as error:
+        print(f'(timing not recorded: {error})', file=sys.stderr)
+
+
+def summary(timings):
+    if not timings:
+        return
+    total = sum(timing['seconds'] for timing in timings)
+    waited = sum(timing['waited'] for timing in timings)
+    print(f'\nTimes, slowest first ({total / 60:.1f} min running'
+          f'{f", {waited / 60:.1f} min waiting for slots" if waited >= 1 else ""}):')
+    for timing in sorted(timings, key=lambda timing: -timing['seconds']):
+        mark = '' if timing['code'] == 0 else '  FAILED'
+        print(f'  {timing["seconds"]:7.1f}s  {timing["command"]}{mark}')
 
 
 def check(config):
@@ -177,6 +241,7 @@ def main():
     parser.add_argument('--changed', nargs='?', const='main', metavar='BASE')
     parser.add_argument('--run', action='store_true')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--all', action='store_true', help='every check the map selects by path')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     config = load()
@@ -185,9 +250,13 @@ def main():
     paths = list(args.paths)
     if args.changed:
         paths += changed(args.changed)
-    if not paths:
-        parser.error('give --changed [BASE] or paths')
-    selected = [(entry, why) for entry, why in select(paths, config) if entry['paths'] or set(test_files(entry)) & set(paths)]
+    if args.all:
+        selected = [(entry, ['--all']) for entry in config['test'] if entry['paths']]
+    elif not paths:
+        parser.error('give --changed [BASE], --all, or paths')
+    else:
+        selected = [(entry, why) for entry, why in select(paths, config)
+                    if entry['paths'] or set(test_files(entry)) & set(paths)]
     befores = []
     for entry, _ in selected:
         for name in entry.get('before', []):
@@ -212,14 +281,17 @@ def main():
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
         return 0
     failed = []
+    timings = []
     for name in befores:
-        if run(config['before'][name], integration=False):
+        if run(config['before'][name], integration=False, timings=timings):
+            summary(timings)
             print(f'\nfailed: {config["before"][name]}')
             return 1
     for entry, _ in selected:
         integration = not entry['run'].startswith('cargo ')
-        if run(entry['run'], integration):
+        if run(entry['run'], integration, timings):
             failed.append(entry['run'])
+    summary(timings)
     print(f'\n{len(selected) - len(failed)} of {len(selected)} passed')
     for command in failed:
         print(f'failed: {command}')
