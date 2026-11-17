@@ -328,41 +328,7 @@ pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Resu
     Ok(())
 }
 
-/// Offline management of paired app devices.
-pub mod app_pairing {
-    use anyhow::Result;
-    use serde_json::{Value, json};
-    use std::path::Path;
-
-    /// Start a pairing and return its one-time code.
-    pub fn begin(directory: &Path) -> Result<String> {
-        crate::app_devices::store_for(directory).begin_pairing()
-    }
-
-    pub fn ttl_minutes() -> u64 {
-        crate::app_devices::PAIRING_TTL.as_secs() / 60
-    }
-
-    pub fn devices(directory: &Path) -> Result<Value> {
-        let devices = crate::app_devices::store_for(directory).read()?;
-        Ok(Value::Array(
-            devices
-                .devices
-                .iter()
-                .map(|device| {
-                    json!({
-                        "id": device.id, "name": device.name, "created_ms": device.created_ms,
-                        "last_seen_ms": device.last_seen_ms, "push": device.push.is_some(),
-                    })
-                })
-                .collect(),
-        ))
-    }
-
-    pub fn revoke(directory: &Path, id: &str) -> Result<bool> {
-        crate::app_devices::store_for(directory).revoke(id)
-    }
-}
+pub use app_devices::pairing as app_pairing;
 
 pub(crate) use vendetta_protocol::Destination;
 
