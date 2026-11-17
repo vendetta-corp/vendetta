@@ -41,9 +41,9 @@ from tmux_message_resume import wait_for
 from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'router::lifecycle_smoke::telegram_owned_lifecycle_smoke'
-MASTER_TEST = 'router::lifecycle_smoke::telegram_owned_master_reset_smoke'
-WIZARD_TEST = 'router::lifecycle_smoke::telegram_owned_session_wizard_smoke'
+TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
+MASTER_TEST = 'lifecycle_smoke::telegram_owned_master_reset_smoke'
+WIZARD_TEST = 'lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
 TODO_PROMPT = 'OWNED_NATIVE_TODO_SEQUENCE'
 TODO_TASKS = ['OWNED_TODO_DONE', 'OWNED_TODO_ACTIVE', 'OWNED_TODO_BLOCKED', 'OWNED_TODO_PENDING']

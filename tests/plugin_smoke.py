@@ -20,10 +20,11 @@ END = '# --- end owned plugin smoke ---'
 
 
 def test_binary(explicit, test):
-    """The vendetta-messaging unit-test executable that lists `test`."""
+    """The messaging plugin's or chat router's unit-test executable that lists `test`."""
     if explicit:
         return explicit.resolve()
-    candidates = sorted((ROOT / 'target/debug/deps').glob('vendetta_messaging-*'),
+    deps = ROOT / 'target/debug/deps'
+    candidates = sorted([*deps.glob('vendetta_messaging-*'), *deps.glob('vendetta_chat_router-*')],
                         key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in candidates:
         if path.suffix or not os.access(path, os.X_OK):

@@ -30,7 +30,7 @@ from tmux_omp_submit import assert_model_image_batch
 from fixtures import openai_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'router::lifecycle_smoke::telegram_owned_idle_timeout_smoke'
+TEST = 'lifecycle_smoke::telegram_owned_idle_timeout_smoke'
 
 
 def main():
