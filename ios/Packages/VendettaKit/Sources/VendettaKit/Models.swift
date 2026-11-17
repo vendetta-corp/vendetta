@@ -495,6 +495,12 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var isThinking: Bool?
     /// The agent's todo list during a turn.
     public var plan: WirePlan?
+    /// A `progress_card`'s plan: the agent's Progress as it was when created or replaced.
+    public var progress: WireProgress?
+    /// A `progress_update`'s change of the agent's Progress.
+    public var progressUpdate: WireProgressUpdate?
+    /// The Progress item an owner message replied to.
+    public var progressItem: WireProgressItemRef?
     /// A question menu as a card.
     public var question: WireQuestion?
     /// On the receipt of an answer the agent took: each question with what

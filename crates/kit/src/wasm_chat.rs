@@ -89,6 +89,12 @@ struct WebMessage<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<&'a wire::Plan>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<&'a wire::Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress_update: Option<&'a wire::ProgressUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress_item: Option<&'a wire::ProgressItemRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     question: Option<&'a wire::Question>,
     #[serde(skip_serializing_if = "Option::is_none")]
     answered: Option<&'a wire::Answered>,
@@ -185,6 +191,9 @@ fn message(m: &Message) -> WebMessage<'_> {
         responses: m.responses.as_deref(),
         thinking: m.thinking.as_deref(),
         plan: m.plan.as_ref(),
+        progress: m.progress.as_ref(),
+        progress_update: m.progress_update.as_ref(),
+        progress_item: m.progress_item.as_ref(),
         question: m.question.as_ref(),
         answered: m.answered.as_ref(),
         approval: m.approval.as_ref(),
@@ -334,6 +343,7 @@ fn report(
         changes.topics = state.topics.keys().cloned().collect();
         changes.groups = true;
         changes.queues = true;
+        changes.progress = true;
         changes.dropped = true;
         changes.messages = state
             .messages
@@ -388,6 +398,9 @@ fn report(
     }
     if changes.queues {
         out.insert("queues".into(), json!(state.queues));
+    }
+    if changes.progress {
+        out.insert("progress".into(), json!(state.progress));
     }
     if changes.dropped {
         out.insert("dropped".into(), json!(state.dropped));
@@ -457,7 +470,7 @@ fn rows_json(drawn: &rows::ChatRows) -> String {
 }
 
 /// The store's one chat engine. Every call answers with a report, as JSON:
-/// `{effects, scalars, topics, removedTopics, groups?, queues?, dropped?,
+/// `{effects, scalars, topics, removedTopics, groups?, queues?, progress?, dropped?,
 /// chats: [{key, gone?, order?, changed, updated?, appended?}]}`.
 #[wasm_bindgen(js_name = ChatEngine)]
 pub struct WebChatEngine {

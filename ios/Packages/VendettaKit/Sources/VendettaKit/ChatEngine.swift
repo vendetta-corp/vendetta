@@ -19,6 +19,8 @@ public struct Changes: Equatable, Sendable {
     public var groups = false
     public var queues = false
     public var dropped = false
+    /// A chat's Progress changed.
+    public var progress = false
     /// Chats, by key, whose messages changed.
     public var chats: Set<String> = []
     /// The server pushed every project file again.
@@ -26,13 +28,14 @@ public struct Changes: Equatable, Sendable {
 
     public init() {}
 
-    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && chats.isEmpty && !projectFiles }
+    public var isEmpty: Bool { topics.isEmpty && !groups && !queues && !dropped && !progress && chats.isEmpty && !projectFiles }
 
     public mutating func formUnion(_ other: Changes) {
         topics.formUnion(other.topics)
         groups = groups || other.groups
         queues = queues || other.queues
         dropped = dropped || other.dropped
+        progress = progress || other.progress
         chats.formUnion(other.chats)
         projectFiles = projectFiles || other.projectFiles
     }
@@ -94,6 +97,10 @@ extension ChatState {
         if let queues = report.queues {
             self.queues = Dictionary(queues.map { ($0.topic, MessageQueue(kit: $0)) }, uniquingKeysWith: { $1 })
             changes.queues = true
+        }
+        if let progress = report.progress {
+            self.progress = decoded(progress) ?? [:]
+            changes.progress = true
         }
         if let dropped = report.dropped {
             droppedQueues = Dictionary(
@@ -283,7 +290,8 @@ extension Message {
             replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs.map(\.kit), clientId: clientId, edited: edited,
             delivery: delivery?.rawValue, receipt: receipt?.rawValue, error: error, reason: reason, refusal: refusal?.rawValue,
             history: history == true, transcript: transcript, interrupted: interrupted == true, responses: responses,
-            thinking: thinking?.map(UInt32.init), plan: plan.flatMap(encoded), question: question.flatMap(encoded),
+            thinking: thinking?.map(UInt32.init), plan: plan.flatMap(encoded), progress: progress.flatMap(encoded),
+            progressUpdate: progressUpdate.flatMap(encoded), progressItem: progressItem.flatMap(encoded), question: question.flatMap(encoded),
             answered: answered.flatMap(encoded), approval: approval.flatMap(encoded), links: links, same: same, alert: alert?.rawValue, page: page,
             timer: timer.map { KitTimer(id: $0.id, endsMs: $0.endsMs, state: $0.state.rawValue) }, anchor: anchor,
             refs: refs.flatMap(encoded), origin: origin.flatMap(encoded),
@@ -472,6 +480,9 @@ struct Pack {
         message.responses = opt { p in p.list { $0.str() } }
         message.thinking = opt { p in p.list { Int($0.u32()) } }
         message.plan = decoded(ostr())
+        message.progress = decoded(ostr())
+        message.progressUpdate = decoded(ostr())
+        message.progressItem = decoded(ostr())
         message.question = decoded(ostr())
         message.answered = decoded(ostr())
         message.approval = decoded(ostr())

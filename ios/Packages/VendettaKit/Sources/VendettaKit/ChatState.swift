@@ -187,6 +187,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Queued messages a server restart dropped before they were sent, kept so
     /// the owner can choose to queue them again.
     public internal(set) var droppedQueues: [String: [MessageQueue.Item]] = [:]
+    /// Each chat's Progress, by topic, while its agent has a plan.
+    public internal(set) var progress: [String: WireProgress] = [:]
     /// Every project file, as the server last listed or pushed them; asked
     /// for again on each connection, so never saved.
     public var projectFiles = ProjectFiles()
@@ -208,6 +210,7 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.rootRead == b.rootRead && a.personalHub == b.personalHub && a.narration == b.narration
             && a.narrationRewrite == b.narrationRewrite && a.transcription == b.transcription
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
+            && a.progress == b.progress
             && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
             && a.masterProject == b.masterProject
             && a.awaitingCopies == b.awaitingCopies
