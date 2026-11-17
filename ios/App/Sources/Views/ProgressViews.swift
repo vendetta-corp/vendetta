@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import VendettaKit
 
 /// A Progress item the owner replies to: the composer quotes it as it quotes
@@ -57,54 +58,90 @@ extension WirePlanStatus {
 /// mark, and how many are blocked. Words in sans, figures in mono.
 struct ProgressSummaryLine: View {
     var progress: WireProgress
+    /// The width the line has, measured where it sits; nil leaves it whole.
+    var room: CGFloat? = nil
+    /// Text sizes follow the reader's; widths are measured at the default size and scaled.
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    /// What the counts, the blocked count, and the mark take, as drawn: the
+    /// text has the rest. None of them depends on the text.
+    @State private var lead: CGFloat = 0
 
     var body: some View {
-        // Where room is short, `blocked` loses its word, then the item its text
-        // but for its mark: the counts never break.
-        ViewThatFits(in: .horizontal) {
-            line(blockedWord: true, text: .infinity)
-            line(blockedWord: false, text: 140)
-            line(blockedWord: false, text: 72)
-            line(blockedWord: false, text: 0)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            ["Progress \(progress.summary.done) of \(progress.summary.total)",
-             progress.summary.blocked > 0 ? "\(progress.summary.blocked) blocked" : nil,
-             progress.headline.map { "\($0.status.spoken): \($0.text)" }]
-                .compactMap { $0 }.joined(separator: ", "))
+        let (blockedWord, text) = fit()
+        line(blockedWord: blockedWord, text: text)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                ["Progress \(progress.summary.done) of \(progress.summary.total)",
+                 progress.summary.blocked > 0 ? "\(progress.summary.blocked) blocked" : nil,
+                 progress.headline.map { "\($0.status.spoken): \($0.text)" }]
+                    .compactMap { $0 }.joined(separator: ", "))
     }
 
-    /// One way of drawing the line: the item's text at most `text` wide, none at 0.
-    private func line(blockedWord: Bool, text: CGFloat) -> some View {
+    /// Where room is short, `blocked` loses its word, then the item's text
+    /// takes what is left, cut at its end; only when not even a few
+    /// characters fit does the mark stand alone. The counts never break.
+    /// Measured rather than left to layout priorities, which simulators and
+    /// phones weigh differently. The text's width: nil whole, 0 none.
+    private func fit() -> (Bool, CGFloat?) {
+        guard let room, room > 0 else { return (true, nil) }
+        let mono = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let sans = UIFont.systemFont(ofSize: 15)
+        func width(_ text: String, _ font: UIFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width) * scale
+        }
+        let gap: CGFloat = 6
+        let blocked = progress.summary.blocked
+        let dot = gap + width("·", mono) + gap
+        let word = blocked > 0 ? dot + width("\(blocked) blocked", sans) : 0
+        let short = blocked > 0 ? gap + 16 * scale + 2 + width("\(blocked)", mono) : 0
+        let counts = width(progress.count, mono)
+        guard let item = progress.headline else { return (counts + word <= room, nil) }
+        let mark = gap + 12
+        if counts + word + mark + gap + width(item.text, sans) <= room { return (true, nil) }
+        let rest = room - (lead > 0 ? lead : counts + short + mark) - gap
+        // A few characters and the ellipsis are worth showing; fewer are not.
+        return (false, rest >= width("Fix…", sans) ? min(rest, width(item.text, sans) + 1) : 0)
+    }
+
+    private func line(blockedWord: Bool, text: CGFloat?) -> some View {
         HStack(spacing: 6) {
-            Text(progress.count)
-                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
-                .fixedSize()
-            if progress.summary.blocked > 0 {
-                Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
-                if blockedWord {
-                    Text("\(progress.summary.blocked) blocked")
-                        .font(.subheadline).foregroundStyle(Quiet.alarm)
-                        .fixedSize()
-                } else {
-                    HStack(spacing: 2) {
-                        Image(systemName: "exclamationmark.triangle").font(.caption)
-                        Text("\(progress.summary.blocked)").font(Quiet.Fonts.time).monospacedDigit()
-                    }
-                    .foregroundStyle(Quiet.alarm)
+            HStack(spacing: 6) {
+                Text(progress.count)
+                    .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
                     .fixedSize()
+                if progress.summary.blocked > 0 {
+                    if blockedWord {
+                        Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
+                        Text("\(progress.summary.blocked) blocked")
+                            .font(.subheadline).foregroundStyle(Quiet.alarm)
+                            .fixedSize()
+                    } else {
+                        // The triangle stands apart without a separator.
+                        HStack(spacing: 2) {
+                            Image(systemName: "exclamationmark.triangle").font(.caption)
+                            Text("\(progress.summary.blocked)").font(Quiet.Fonts.time).monospacedDigit()
+                        }
+                        .foregroundStyle(Quiet.alarm)
+                        .fixedSize()
+                    }
+                }
+                if let item = progress.headline {
+                    StepMarker(status: QuietStep.Status(item.status))
+                        .frame(width: 12, height: 12)
                 }
             }
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lead = $0 }
             if let item = progress.headline {
-                StepMarker(status: QuietStep.Status(item.status))
-                    .frame(width: 12, height: 12)
-                if text > 0 {
+                if text != 0 {
                     Text(item.text)
                         .font(.subheadline)
                         .foregroundStyle(item.status == .active ? Quiet.ink : Quiet.muted)
                         .lineLimit(1)
-                        .frame(maxWidth: text, alignment: .leading)
+                        .truncationMode(.tail)
+                        // The room left, given outright: stacks share leftover room differently on a simulator.
+                        .frame(width: text, alignment: .leading)
+                        .fixedSize(horizontal: text == nil, vertical: false)
                 }
             }
         }
