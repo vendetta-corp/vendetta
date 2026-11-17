@@ -59,6 +59,13 @@ final class ProgressFixturesTests: XCTestCase {
         ])
         let held = try decode(WireProgress.self, frames["snapshot_progress"][0]["progress"])
         XCTAssertEqual(state.progress["t-lead"], held, "the snapshot's progress")
+        // The steps run from a chat with no plan yet: a new snapshot replaces every chat's.
+        seq += 1
+        _ = state.apply([
+            "type": "snapshot", "epoch": "e", "seq": .number(seq), "groups": [], "topics": [], "messages": [],
+            "root_read": "0", "queues": [], "progress": [],
+        ])
+        XCTAssertNil(state.progress["t-lead"], "a snapshot without it")
 
         func apply(_ frame: JSON) {
             seq += 1
