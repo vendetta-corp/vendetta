@@ -54,6 +54,8 @@ struct MessageRow: View, Equatable {
                 }
                 if let target {
                     ReplyQuote(message: target)
+                } else if let item = message.progressItem {
+                    ProgressItemQuote(text: item.text)
                 }
                 if Self.card(message) == .note, let note = message.note {
                     NoteCard(message: message, note: note)
@@ -69,6 +71,10 @@ struct MessageRow: View, Equatable {
                     AnsweredCard(answered: answered, thread: thread)
                 } else if message.isResolvedQuestion {
                     ResolvedQuestionView(thread: thread ?? QuestionThread(menus: [message], ending: .resolved))
+                } else if message.format == .progressCard, let progress = message.progress {
+                    ProgressCard(message: message, progress: progress).turnRule()
+                } else if message.format == .progressUpdate, let update = message.progressUpdate {
+                    ProgressUpdateLine(update: update).turnRule()
                 } else if let card = Approvals.card(message) {
                     ApprovalCardView(card: card, message: message, place: place == .none ? .alone : place)
                 } else if !cardOnly {
@@ -196,7 +202,9 @@ struct MessageRow: View, Equatable {
                     .accessibilityLabel("From the transcript")
             }
             // A timer's edits are its state, not changed words.
-            if message.edited != nil && message.format != .progress && message.timer == nil { Text("edited") }
+            if message.edited != nil && message.format != .progress && message.format != .progressUpdate && message.timer == nil {
+                Text("edited")
+            }
             Text(message.date, format: .dateTime.hour().minute())
             if owner { DeliveryMark(message: message) }
         }
@@ -690,7 +698,7 @@ struct MessageContent: View {
             if QuestionCard(message: message) == nil {
                 long { RichText(linked($0)) }
             }
-        case .plain:
+        case .plain, .progressCard, .progressUpdate:
             long { RichText(linked($0)) }
         }
     }
@@ -777,14 +785,6 @@ struct ProgressContent: View {
                     text: message.text, dimQuotes: true, limit: MessageContent.progressExcerpt, tail: true,
                     collapsed: collapsed, toggle: toggle)
             }
-            if let plan = message.plan {
-                PlanView(plan: plan)
-            } else if let footer = message.footer {
-                Text(styled(footer.text, bold: footer.bold))
-                    .font(.callout)
-                    .foregroundStyle(Quiet.ink2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
     }
 }
@@ -823,7 +823,7 @@ struct MessageReader: View {
                         MarkdownView(text: message.text, dimQuotes: message.format == .progress)
                     case .styled:
                         RichText(styled(message.text, bold: message.bold))
-                    case .plain, .question:
+                    case .plain, .question, .progressCard, .progressUpdate:
                         RichText(Linkify.plain(message.text))
                     }
                 }

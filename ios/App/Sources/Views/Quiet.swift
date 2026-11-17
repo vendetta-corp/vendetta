@@ -600,69 +600,9 @@ extension QuietStep.Status {
     }
 }
 
-/// Steps joined by a hairline: a check disc when done, a turning arc when
-/// current, hollow while pending.
-struct StepTimeline: View {
-    var steps: [QuietStep]
-
-    init(_ steps: [QuietStep]) { self.steps = steps }
-
-    /// A todo list's items in order, across its phases.
-    init(plan: WirePlan) {
-        steps = plan.phases.flatMap { $0.items.map { QuietStep(text: $0.text, status: .init($0.status)) } }
-    }
-
-    @ScaledMetric(relativeTo: .subheadline) private var marker = Quiet.Metrics.stepMarker
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = Quiet.Metrics.stepPitch
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .top, spacing: 10) {
-                    StepMarker(status: step.status)
-                        .frame(width: marker, height: marker)
-                        .padding(.top, 1)
-                    text(step)
-                        .padding(.bottom, 8)
-                        .frame(minHeight: pitch, alignment: .topLeading)
-                }
-                .overlay(alignment: .topLeading) {
-                    if index < steps.count - 1 {
-                        Rectangle()
-                            .fill(Quiet.rule2)
-                            .frame(width: 1)
-                            .padding(.top, marker + 4)
-                            .padding(.bottom, 2)
-                            .padding(.leading, marker / 2 - 0.5)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(spoken(step.status))
-            }
-        }
-    }
-
-    private func text(_ step: QuietStep) -> some View {
-        let quiet = step.status == .done || step.status == .abandoned
-        return Text(step.text)
-            .font(Quiet.Fonts.rowSecondary)
-            .foregroundStyle(quiet ? Quiet.muted : step.status == .current ? Quiet.ink : Quiet.ink2)
-            .strikethrough(step.status == .abandoned, color: Quiet.muted)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func spoken(_ status: QuietStep.Status) -> String {
-        switch status {
-        case .done: "Done"
-        case .current: "In progress"
-        case .pending: "Pending"
-        case .blocked: "Blocked"
-        case .abandoned: "Abandoned"
-        }
-    }
-}
-
-private struct StepMarker: View {
+/// A step's mark: a check disc when done, a turning arc when current,
+/// hollow while pending, marked when blocked or abandoned.
+struct StepMarker: View {
     var status: QuietStep.Status
 
     var body: some View {

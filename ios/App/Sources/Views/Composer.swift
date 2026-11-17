@@ -7,6 +7,8 @@ struct Composer: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     @Binding var replyTo: Message?
+    /// A Progress item replied to instead, as the strip and cards offer.
+    @Binding var replyItem: ProgressReply?
     @State private var text = ""
     /// Saves the draft once typing pauses: every chat row shows drafts, so a
     /// save per keystroke would redraw them all.
@@ -49,8 +51,11 @@ struct Composer: View {
 
     /// The draft names a person of this shared chat: it goes to them as a note.
     private var note: NoteDraft? {
-        model.noteDraft(topic: topic, text: text, attachments: attachments.count, replying: replyTo != nil)
+        model.noteDraft(topic: topic, text: text, attachments: attachments.count, replying: replying)
     }
+
+    /// The message box quotes a message or a Progress item.
+    private var replying: Bool { replyTo != nil || replyItem != nil }
 
     /// The chat's people, for the field's chips.
     private var peopleNames: [String] { model.people(of: topic).map(\.display_name) }
@@ -72,13 +77,28 @@ struct Composer: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let replyItem {
+                HStack {
+                    ProgressItemQuote(text: replyItem.text)
+                    Spacer()
+                    Button {
+                        self.replyItem = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Cancel reply")
+                    .accessibilityIdentifier("cancel-progress-reply")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !attachments.isEmpty || model.preparing > 0 {
                 AttachmentTray(attachments: $attachments, edit: { editing = EditingPhoto(index: $0) }, removed: removed)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             // Commands do not go as replies, so none are offered while replying.
-            if let topic, let query = focused && !recorder.active && replyTo == nil ? SlashCommand.typing(in: text) : nil,
+            if let topic, let query = focused && !recorder.active && !replying ? SlashCommand.typing(in: text) : nil,
                CommandPicker.shows(model.slashCommands(topic: topic), query) {
                 CommandPicker(topic: topic, query: query) { command in
                     Haptics.select()
@@ -165,6 +185,7 @@ struct Composer: View {
         .animation(.quietMotion, value: running)
         .animation(.quietMotion, value: recorder.active)
         .animation(.quietMotion, value: replyTo?.id)
+        .animation(.quietMotion, value: replyItem)
         .animation(.quietMotion, value: attachments.count)
         .animation(.quietMotion, value: note != nil)
         .onDisappear { _ = recorder.finish(cancel: true) }
@@ -173,13 +194,15 @@ struct Composer: View {
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.state.displayName($0) } ?? "Vendetta", send: send,
                 voice: model.listing.transcription ? { note in
-                    model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+                    model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
                     replyTo = nil
+                    replyItem = nil
                 } : nil
             )
             .environment(model)
         }
         .onChange(of: replyTo?.id) { _, id in if id != nil { focused = true } }
+        .onChange(of: replyItem) { _, item in if item != nil { focused = true } }
         .onAppear {
             if text.isEmpty { text = model.draft(topic) }
             if attachments.isEmpty { attachments = model.draftAttachments(topic) }
@@ -272,8 +295,9 @@ struct Composer: View {
 
     private var voiceButton: some View {
         VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, boxed: true) { note in
-            model.send(text: "", topic: topic, replyTo: replyTo?.id, attachments: [note])
+            model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
             replyTo = nil
+            replyItem = nil
         }
         .transition(.scale.combined(with: .opacity))
     }
@@ -326,12 +350,13 @@ struct Composer: View {
         let mentions = Mention.references(text, mentions: mentioned)
         let pictures = Mention.photoReferences(text, photos: photos.map(\.number))
         model.send(
-            text: text, topic: topic, replyTo: replyTo?.id, attachments: attachments,
+            text: text, topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: attachments,
             mentions: .array((mentions.array ?? []) + (pictures.array ?? [])))
         text = ""
         mentioned = []
         attachments = []
         replyTo = nil
+        replyItem = nil
     }
 
     /// A note goes to the people it names; the draft stays until Vendetta took it.

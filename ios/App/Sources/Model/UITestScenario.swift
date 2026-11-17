@@ -469,6 +469,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "send_failed", "client_id": client, "reason": .string(refused.reason), "message": .string(refused.message)])
                 return
             }
+            // A reply to a Progress item names one the chat's plan still holds.
+            var progressItem: JSON?
+            if !frame["progress_item"].isNull {
+                switch Self.progressReply(frame, topic: topic.string) {
+                case .success(let item): progressItem = item
+                case .failure(let gone):
+                    push(["type": "send_failed", "client_id": client, "message": .string(gone.message)])
+                    return
+                }
+            }
             if let chat = topic.string, let text = frame["text"].string, !text.isEmpty { Self.prompts[chat] = text }
             // A marked send: kept for tests to read; a failed transcription
             // refuses it whole, before it is taken.
@@ -506,6 +516,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             if let blob = frame["page"].string { message["page"] = Self.page(blob)["title"] }
             if let target = frame["reply_to"].string { message["reply_to"] = .string(target) }
+            if let progressItem { message["progress_item"] = progressItem }
             if let marks = frame["marks"].array {
                 // As the server keeps it: the marks and the media they are on, never the pictures.
                 var spoken: [JSON] = []

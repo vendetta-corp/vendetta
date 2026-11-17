@@ -169,55 +169,6 @@ extension AgentState {
     }
 }
 
-/// A native checklist with progress for the agent's todo list.
-struct PlanView: View {
-    var plan: WirePlan
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(plan.title, systemImage: "list.bullet.clipboard")
-                    .font(.footnote.weight(.semibold))
-                Spacer()
-                Text("\(plan.done)/\(plan.total)")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            ProgressView(value: Double(plan.done), total: Double(max(plan.total, 1)))
-                .tint(.green)
-            ForEach(Array(plan.phases.enumerated()), id: \.offset) { _, phase in
-                VStack(alignment: .leading, spacing: 6) {
-                    if plan.phases.count > 1 {
-                        Text(phase.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(phase.items.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Group {
-                                switch item.status {
-                                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                                case .active: Image(systemName: "circle.dotted.circle.fill").foregroundStyle(.blue)
-                                case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
-                                case .blocked: Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                                case .abandoned: Image(systemName: "minus.circle").foregroundStyle(.tertiary)
-                                }
-                            }
-                            .font(.footnote)
-                            let finished = item.status == .done || item.status == .abandoned
-                            Text(item.text)
-                                .font(.subheadline)
-                                .foregroundStyle(finished ? .secondary : .primary)
-                                .strikethrough(finished, color: .secondary)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(Color(uiColor: .tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Side by side at ordinary text sizes; stacked at accessibility sizes, so words never break.
 struct AdaptiveStack<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize

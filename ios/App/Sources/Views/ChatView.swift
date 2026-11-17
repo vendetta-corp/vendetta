@@ -6,6 +6,8 @@ struct ChatView: View {
     @Environment(AppModel.self) private var model
     let topic: String?
     @State private var replyTo: Message?
+    /// A Progress item replied to instead of a message: one reference at a time.
+    @State private var replyItem: ProgressReply?
     /// How many of the newest rows are laid out, a folded run one of them;
     /// earlier ones load on request.
     @State private var shown = ChatView.opening
@@ -38,14 +40,11 @@ struct ChatView: View {
     @AppStorage(ChatView.thinkingKey) private var thinkingSetting = true
     /// The tool calls agents made, between their responses, on this device.
     @AppStorage(ChatView.toolCallsKey) private var toolCallsSetting = true
-    /// A running agent's current tool call in the working bar, on this device.
-    @AppStorage(ChatView.toolsKey) private var toolsSetting = true
     /// Simple mode shows messages and replies: what agents write between them
     /// folds, and thinking and tool calls stay out, whatever Advanced's settings say.
     private var foldResponses: Bool { model.simple || foldSetting }
     private var showThinking: Bool { !model.simple && thinkingSetting }
     private var showToolCalls: Bool { !model.simple && toolCallsSetting }
-    private var showTools: Bool { !model.simple && toolsSetting }
     /// Folded runs opened in this chat.
     @State private var unfolded: Set<String> = []
     /// A pinned page open full screen.
@@ -57,7 +56,6 @@ struct ChatView: View {
     static let foldKey = "foldResponses"
     static let thinkingKey = "showThinking"
     static let toolCallsKey = "showToolCalls"
-    static let toolsKey = "showTools"
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// This chat's part of the state: the chat redraws when it changes, not when any chat does.
@@ -208,7 +206,6 @@ struct ChatView: View {
         // pages as one card, folded runs, and the running turn's status, which
         // shows in a bar above the composer, not in the list.
         let drawn = model.rows(topic, options(rows: shown))
-        let status = drawn.status
         let messages = drawn.shown
         let threads = drawn.threads
         let found = matches(in: messages)
@@ -422,14 +419,14 @@ struct ChatView: View {
                         QueueBar(topic: topic)
                             .transition(.opacity)
                     }
-                    if running || resuming {
-                        // The bar reads the tool calls itself: they change all through a turn.
+                    // Working, and the agent's Progress while it has one, all done included.
+                    if running || resuming || feed.progress != nil {
                         WorkingBar(
-                            status: status, tool: { showTools && running ? feed.currentTool : nil },
-                            queued: feed.queued ? topic : nil, turn: { feed.messages },
+                            working: running || resuming, progress: feed.progress,
+                            queued: feed.queued && (running || resuming) ? topic : nil, turn: { feed.messages },
                             label: running ? "Working" : AgentState.starting.label
                         ) {
-                            if model.voiceMode?.topic != topic {
+                            if (running || resuming) && model.voiceMode?.topic != topic {
                                 ComposerModes(topic: topic, compact: true)
                             }
                         }
@@ -442,10 +439,13 @@ struct ChatView: View {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
                     } else {
-                        Composer(topic: topic, replyTo: $replyTo, running: running, showsModes: !running, ruled: !(running || resuming))
+                        Composer(
+                            topic: topic, replyTo: $replyTo, replyItem: $replyItem, running: running, showsModes: !running,
+                            ruled: !(running || resuming || feed.progress != nil))
                     }
                 }
                 .animation(.quietMotion, value: running || resuming)
+                .animation(.quietMotion, value: feed.progress == nil)
                 .animation(.quietMotion, value: model.speaker.current?.id)
                 .animation(.quietMotion, value: model.voiceMode?.topic)
                 // The bars and message box growing must not cover the newest message.
@@ -465,6 +465,11 @@ struct ChatView: View {
             Task { await model.openReference(reference, refs: refs, from: topic) }
         }
         .environment(\.openPluginPage) { plugin, page in model.push(.plugin(plugin: plugin, page: page)) }
+        .environment(\.replyToProgressItem) { item in
+            replyTo = nil
+            replyItem = item
+        }
+        .onChange(of: replyTo?.id) { _, id in if id != nil { replyItem = nil } }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1325,73 +1330,44 @@ struct ApprovalBanner: View {
     }
 }
 
-/// The agent's working state above the composer, on one line: the call in
-/// flight, the todo's progress, and what is queued, opening to the whole todo
-/// as a timeline. The choice is remembered. The call's argument says the most,
-/// so where room is short the counts give way first: `todo` goes, then `+n`,
-/// then the queue's words, and the argument keeps about 20 characters.
+/// The line above the composer: while the agent works, `Working` and how
+/// long the turn has taken; while it has a Progress, its counts and the item
+/// in progress, opening to every item by phase. What is queued and the
+/// accessory sit on the right. The choice to open it is remembered.
 struct WorkingBar<Accessory: View>: View {
-    /// The running turn's status message, with its plan or footer.
-    var status: Message?
-    /// The newest tool call in flight, and how many others are, or with none
-    /// open the turn's last, done. Read as the bar is drawn, so a new call
-    /// redraws the bar, not the view around it.
-    var tool: () -> (call: ToolCall, others: Int)?
+    /// The agent works, or its conversation resumes: the dot, the label, and the time.
+    var working = true
+    /// The agent's Progress, while it has one.
+    var progress: WireProgress?
     /// The chat whose queue the line counts, when anything is queued.
     var queued: String? = nil
     /// The chat's messages, read as the elapsed time is drawn: the owner's prompt starts the turn.
     var turn: () -> [Message] = { [] }
-    /// What the line says without a tool call in flight: "Starting…" while a conversation resumes.
+    /// What the line says while working: "Starting…" while a conversation resumes.
     var label = "Working"
     /// Shown on the right of the line, such as the composer's modes.
     @ViewBuilder var accessory: Accessory
-    @AppStorage("workingBarExpanded") private var expanded = false
+    @AppStorage("progressExpanded") private var expanded = false
     /// When this device first saw the turn running, the bar appearing with it.
     @State private var seen = Date()
     @State private var queueOpen = false
-    /// The room the line has, beside the accessory.
-    @State private var room: CGFloat = 0
-    /// Text sizes follow the reader's; widths are measured at the default size and scaled.
-    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
-    @Environment(AppModel.self) private var model
-
-    /// How much of the counts a line keeps, most first.
-    enum Counts { case full, noWord, progress, none }
 
     var body: some View {
-        let summary = status?.plan
-        let footer = status?.footer
-        let plan = summary != nil || footer != nil ? status : nil
-        let tool = tool()
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                let (counts, shortQueue, argument) = fit(tool, summary)
-                line(tool, summary, plan: plan, counts: counts, shortQueue: shortQueue, argument: argument)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+                line.frame(maxWidth: .infinity, alignment: .leading)
                 accessory
             }
-            // The line opens to the call in flight in full, which one line often cuts, and the plan.
-            if expanded, plan != nil || tool != nil {
+            if expanded, let progress {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if let tool {
-                            FullToolCall(call: tool.call)
-                            if plan != nil { Hairline() }
-                        }
-                        if let summary {
-                            StepTimeline(plan: summary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else if let footer {
-                            Text(styled(footer.text, bold: footer.bold)).font(.callout).foregroundStyle(Quiet.ink2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                    ProgressList(progress: progress)
+                        .padding(.top, 2)
                 }
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 300)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 8)
                 .transition(.opacity)
+                .accessibilityIdentifier("progress-list")
             }
         }
         // One quiet line on the message box, part of it: no rules around it.
@@ -1402,101 +1378,46 @@ struct WorkingBar<Accessory: View>: View {
         }
     }
 
-    /// The most of the counts that leaves the call's argument about 20
-    /// characters, measured rather than left to layout priorities, which
-    /// simulators and phones weigh differently.
-    /// Also the argument's width: all the room the rest leaves it, given
-    /// outright, since stacks share leftover room differently on a simulator.
-    private func fit(_ tool: (call: ToolCall, others: Int)?, _ summary: WirePlan?) -> (Counts, Bool, CGFloat?) {
-        guard room > 0, let tool, let detail = tool.call.detail else { return (.full, false, nil) }
-        let mono = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let sans = UIFont.systemFont(ofSize: 15, weight: .medium)
-        func width(_ text: String, _ font: UIFont) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: font]).width) * scale
-        }
-        let gap: CGFloat = 6
-        // The dot, the tool's name, and the elapsed time behind its separator.
-        let lead = 8 + gap + ToolIcon.side + gap + width(tool.call.name, sans) + gap + gap + width("·", mono) + gap
-            + width("10m 20s", mono)
-        // The dot, the tool's name, and about 20 characters of what it was given.
-        let fixed = lead + width(String(detail.prefix(21)) + (detail.count > 21 ? "…" : ""), mono)
-        let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
-        let others = tool.others > 0 ? gap + width("+\(tool.others)", mono) : 0
-        func counts(_ level: Counts) -> CGFloat {
-            let plus = level == .full || level == .noWord ? others : 0
-            guard let progress, level != .none else { return plus }
-            let words = level == .full ? "todo \(progress)" : progress
-            return plus + gap + width("·", mono) + gap + width(words, mono)
-        }
-        var queue: (full: CGFloat, short: CGFloat) = (0, 0)
-        if let queued {
-            let chat = model.feed(queued)
-            let text = QueueCount.summary(chat.queue, dropped: chat.dropped?.count ?? 0)
-            let dot = 8 + width("·", mono) + gap
-            queue = (dot + width(text, mono), dot + 16 * scale + gap + width("99", mono))
-        }
-        let levels: [(Counts, Bool)] = [(.full, false), (.noWord, false), (.progress, false), (.progress, true), (.none, true)]
-        let (level, short) = levels.first { level, short in
-            fixed + counts(level) + (short ? queue.short : queue.full) <= room
-        } ?? (.none, true)
-        let left = room - lead - counts(level) - (short ? queue.short : queue.full) - 2
-        return (level, short, max(0, min(left, width(detail, mono) + 2)))
-    }
-
-    /// One way of drawing the line, with as much of the counts as `counts` keeps.
-    private func line(
-        _ tool: (call: ToolCall, others: Int)?, _ summary: WirePlan?, plan: Message?, counts: Counts, shortQueue: Bool,
-        argument: CGFloat?
-    ) -> some View {
-        let items = summary?.phases.flatMap(\.items) ?? []
-        let progress = summary.flatMap { $0.total > 0 ? "\($0.done)/\($0.total)" : nil }
-        return HStack(spacing: 8) {
+    private var line: some View {
+        HStack(spacing: 8) {
             Button {
                 Haptics.select()
                 withAnimation(.quietMotion) { expanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    StateGlyph(state: .running, size: 8)
-                    if let tool {
-                        // The call in flight says what the agent is doing; the plan stays a tap away.
-                        CurrentToolLine(
-                            call: tool.call, others: counts == .full || counts == .noWord ? tool.others : 0, argument: argument)
-                    } else {
-                        // The words never break; the current step gives way first.
+                    if working {
+                        StateGlyph(state: .running, size: 8)
+                        // The words never break; the item gives way first.
                         Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                             .fixedSize()
-                    }
-                    // How long the turn has taken, each second.
-                    separator
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
-                            .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
-                            .fixedSize()
-                    }
-                    .accessibilityIdentifier("working-elapsed")
-                    if let progress, counts != .none {
                         separator
-                        Text(counts == .full ? "todo \(progress)" : progress)
-                            .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                        // How long the turn has taken, each second.
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
+                                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                                .fixedSize()
+                        }
+                        .accessibilityIdentifier("working-elapsed")
+                        if progress != nil { separator }
+                    } else if progress != nil {
+                        Text("Progress").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                             .fixedSize()
                     }
-                    if tool == nil, let current = items.first(where: { $0.status == .active })
-                        ?? items.first(where: { $0.status == .pending })
-                    {
-                        Text(current.text).font(.subheadline).foregroundStyle(Quiet.muted).lineLimit(1)
+                    if let progress {
+                        ProgressSummaryLine(progress: progress)
+                    }
+                    if progress != nil {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(Quiet.faint)
                     }
                 }
-                // No spacer to compete with the argument for room. Its words and a little room
-                // above and below: the 44 points a tap needs, the line's whole height.
+                // Its words and a little room above and below: the 44 points a tap needs.
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(plan == nil && tool == nil)
-            .accessibilityHint(
-                plan == nil && tool == nil ? ""
-                    : expanded ? (tool == nil ? "Hides the plan" : "Hides the whole call")
-                    : tool == nil ? "Shows the plan" : "Shows the whole call")
+            .disabled(progress == nil)
+            .accessibilityHint(progress == nil ? "" : expanded ? "Hides the Progress" : "Shows the Progress")
             .accessibilityIdentifier("working-bar")
             if let queued {
                 // Its own tap: it opens the queue, as the queue's line does.
@@ -1504,7 +1425,7 @@ struct WorkingBar<Accessory: View>: View {
                     Haptics.select()
                     queueOpen = true
                 } label: {
-                    QueueCount(topic: queued, short: shortQueue)
+                    QueueCount(topic: queued, short: progress != nil)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("queue-bar")
@@ -1514,70 +1435,6 @@ struct WorkingBar<Accessory: View>: View {
 
     private var separator: some View {
         Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
-    }
-}
-
-/// The tool call in flight in full, as the working bar opens to it: the tool
-/// in ink, then everything it was given in mono, wrapped.
-struct FullToolCall: View {
-    var call: ToolCall
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                ToolIcon(name: call.name, done: call.done, live: true)
-                Text(call.name)
-                    .font(.subheadline.weight(call.done ? .regular : .medium))
-                    .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
-            }
-            if let detail = call.detail {
-                Text(detail)
-                    .font(Quiet.Fonts.time).foregroundStyle(Quiet.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("working-tool-full")
-    }
-}
-
-/// The tool call in flight, on one line: the tool in ink, then what it was
-/// given in mono, then how many other calls are in flight. A done call, the
-/// last the agent made as it thinks before the next, is dimmed. With
-/// `argument`, what it was given takes that width.
-struct CurrentToolLine: View {
-    var call: ToolCall
-    var others: Int
-    /// The argument's width, where the line measured it.
-    var argument: CGFloat? = nil
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ToolIcon(name: call.name, done: call.done, live: true)
-            Text(call.name)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
-                .lineLimit(1)
-                .fixedSize()
-            if let detail = call.detail {
-                if let argument {
-                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
-                        .frame(width: argument, alignment: .leading)
-                } else {
-                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
-                }
-            }
-            if others > 0 {
-                Text("+\(others)").font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted).fixedSize()
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            [call.name, call.detail, call.done ? "done" : nil, others > 0 ? "and \(others) more" : nil].compactMap { $0 }
-                .joined(separator: ", "))
-        .accessibilityIdentifier("working-tool")
     }
 }
 

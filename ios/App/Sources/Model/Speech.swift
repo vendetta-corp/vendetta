@@ -535,7 +535,7 @@ final class VoiceMode {
             let text = model?.state.spokenText(message) ?? ""
             guard phase == .waiting || phase == .speaking, speaker.speak(message, text: text) else { return }
             phase = .speaking
-        case .progress:
+        case .progress, .progressCard, .progressUpdate:
             break
         }
     }

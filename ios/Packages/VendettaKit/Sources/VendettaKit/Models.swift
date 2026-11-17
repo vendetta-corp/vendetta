@@ -318,6 +318,10 @@ public enum MessageKind: String, Codable, Sendable {
 
 public enum MessageFormat: String, Codable, Sendable {
     case plain, markdown, question, progress, styled
+    /// A plan as the agent made it: `progress` holds it.
+    case progressCard = "progress_card"
+    /// A change of the plan: `progressUpdate` holds it.
+    case progressUpdate = "progress_update"
 }
 
 public enum Outcome: String, Codable, Sendable {
