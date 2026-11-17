@@ -1,6 +1,6 @@
 // What Markdown pages can use beyond plain Markdown (docs/WRITING.md):
 // code blocks with a Copy button and a file name, `console` blocks with unselectable
-// prompts and muted output, and the directives ::clip, :::path, ::::tabs, :kbd, :term.
+// prompts and muted output, and the directives ::clip, ::still, :::path, ::::tabs, :kbd, :term.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { toString } from "mdast-util-to-string";
@@ -204,9 +204,37 @@ const termId = (text: string) =>
     .replace(/[^a-z0-9 -]/g, "")
     .replace(/ /g, "-");
 
+const glossaryFile = fileURLToPath(new URL("../content/docs/start/glossary.md", import.meta.url));
+
+/** Each glossary entry's term and first sentence, by anchor, for the card a :term shows. */
+function glossaryEntries(): Map<string, { term: string; line: string }> {
+  const entries = new Map<string, { term: string; line: string }>();
+  if (!existsSync(glossaryFile)) return entries;
+  for (const block of readFileSync(glossaryFile, "utf8").split(/\n\s*\n/)) {
+    const entry = /^\*\*(.+?)\.?\*\*\s*([\s\S]+)$/.exec(block.trim());
+    if (!entry) continue;
+    const plain = entry[2]!
+      .replace(/\s*\n\s*/g, " ")
+      .replace(/:[a-z]+\[([^\]]+)\](\{[^}]*\})?/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[*_`]/g, "");
+    const sentences = plain.split(/(?<=[.!?])\s+(?=[A-Z[("])/);
+    // A first sentence too short to explain the term takes the next one with it.
+    const line =
+      sentences[0]!.length < 60 && sentences[1] && sentences[0]!.length + sentences[1].length < 170
+        ? `${sentences[0]} ${sentences[1]}`
+        : sentences[0]!;
+    entries.set(termId(entry[1]!), { term: entry[1]!, line });
+  }
+  return entries;
+}
+
+const glossaryTerms = glossaryEntries();
+
 export function remarkVendetta() {
   return (tree: Node, file: { path?: string }) => {
     const glossary = /start\/glossary\.mdx?$/.test(file?.path ?? "");
+    let termsSeen = 0;
     visit(tree as never, (raw: unknown, index: number | undefined, parentRaw: unknown) => {
       const node = raw as Node;
       const parent = parentRaw as Node | undefined;
@@ -265,8 +293,20 @@ export function remarkVendetta() {
 
       if (node.type === "textDirective" && node.name === "term") {
         const id = node.attributes?.id ?? termId(toString(node as never));
-        node.data = { hName: "a", hProperties: { class: "vt-term", href: `/start/glossary/#${id}` } };
-        return;
+        const link = { hName: "a", hProperties: { class: "vt-term", href: `/start/glossary/#${id}` } as Record<string, string> };
+        node.data = link;
+        const entry = glossaryTerms.get(id);
+        if (!entry) return;
+        // The card is in the page from the build: it shows on hover and on keyboard focus.
+        const card = `vt-term-${++termsSeen}`;
+        link.hProperties["aria-describedby"] = card;
+        parent.children[index] = el("span", { class: "vt-term-wrap" }, [
+          node,
+          html(
+            `<span class="vt-term-card" role="tooltip" id="${card}" data-pagefind-ignore><span class="vt-term-name">${esc(entry.term)}.</span> ${esc(entry.line)}</span>`,
+          ),
+        ]);
+        return [SKIP, index + 1];
       }
     });
   };

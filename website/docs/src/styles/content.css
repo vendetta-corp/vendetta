@@ -76,11 +76,58 @@
   text-decoration: underline dotted var(--color-muted);
   text-underline-offset: 3px;
 }
+/* A glossary word's card: its one-line definition, on hover and on keyboard focus. */
+.vt-term-wrap {
+  position: relative;
+}
+.vt-term-card {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  margin-top: 6px;
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  background: var(--color-paper);
+  box-shadow: var(--shadow-card);
+  color: var(--color-ink-2);
+  font: 400 14px/1.5 var(--font-body);
+  letter-spacing: 0;
+  text-align: start;
+  white-space: normal;
+  text-wrap: pretty;
+  translate: var(--vt-card-shift, 0px) 0;
+  /* Not in the layout until shown, so a card near the edge never widens the page. */
+  display: none;
+}
+/* Bridges the gap, so the pointer can move from the word onto the card. */
+.vt-term-card::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0 100% 0;
+}
+.vt-term-name {
+  color: var(--color-ink);
+  font-weight: 500;
+}
+.vt-term-wrap:is(:hover, :focus-within):not([data-closed]) > .vt-term-card {
+  display: block;
+}
 .sl-markdown-content :is(ul, ol) {
   padding-inline-start: 22px;
 }
 .sl-markdown-content li + li,
 .sl-markdown-content li > :is(ul, ol) {
+  margin-top: 6px;
+}
+/* Loose lists keep the same rhythm: Starlight would put 20px under each item's last block. */
+.sl-markdown-content li > * {
+  margin-bottom: 0;
+}
+.sl-markdown-content li > :is(p, ul, ol) + :is(p, ul, ol) {
   margin-top: 6px;
 }
 .sl-markdown-content li::marker {
@@ -358,8 +405,11 @@
     radial-gradient(circle 4px, var(--color-rule-2) 98%, transparent) 28px 50% / 8px 8px no-repeat,
     radial-gradient(circle 4px, var(--color-rule-2) 98%, transparent) 42px 50% / 8px 8px no-repeat;
 }
+/* A terminal is dark in both themes, so its bar takes its tones from the terminal's ink. */
 .vt-frame-terminal .vt-frame {
   background: var(--color-terminal);
+  --color-rule: color-mix(in oklab, var(--color-terminal-ink) 16%, transparent);
+  --color-rule-2: color-mix(in oklab, var(--color-terminal-ink) 28%, transparent);
 }
 .vt-frame-phone .vt-frame {
   max-width: 300px;
