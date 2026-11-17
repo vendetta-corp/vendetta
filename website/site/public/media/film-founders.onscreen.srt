@@ -1,35 +1,39 @@
 1
-00:00:00,000 --> 00:00:05,000
+00:00:00,000 --> 00:00:04,500
 One project, ten agents with roles
 
 2
-00:00:05,000 --> 00:00:09,500
+00:00:04,500 --> 00:00:09,000
 The chief of staff's team opens as a tree
 
 3
-00:00:09,500 --> 00:00:14,000
+00:00:09,000 --> 00:00:13,500
 A member's question opens from the tree
 
 4
-00:00:14,000 --> 00:00:19,000
-A support ticket starts a triage run
+00:00:13,500 --> 00:00:17,000
+The same team on the phone
 
 5
-00:00:19,000 --> 00:00:23,500
-A new agent takes the ticket
+00:00:17,000 --> 00:00:22,000
+A support ticket starts a triage run
 
 6
-00:00:23,500 --> 00:00:27,500
-Monday's report arrives from the chief
+00:00:22,000 --> 00:00:26,500
+A new agent takes the ticket
 
 7
-00:00:27,500 --> 00:00:31,000
-Listen reads it aloud
+00:00:26,500 --> 00:00:30,500
+Monday's report arrives from the chief
 
 8
-00:00:31,000 --> 00:00:36,000
-A lead answers with options on a page
+00:00:30,500 --> 00:00:34,000
+Listen reads it aloud
 
 9
-00:00:36,000 --> 00:00:40,500
+00:00:34,000 --> 00:00:38,500
+A lead answers with options on a page
+
+10
+00:00:38,500 --> 00:00:42,500
 A refund waits for the owner's answer
