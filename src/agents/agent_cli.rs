@@ -1324,7 +1324,7 @@ mod tests {
             "Bad vendetta://page/diff/change-xyz".into(),
             "Bad vendetta://conversation/4f1c".into(),
         ] {
-            assert!(plan(&[bad.clone()], "Plan").is_err(), "{bad}");
+            assert!(plan(std::slice::from_ref(&bad), "Plan").is_err(), "{bad}");
         }
         // A link inside the text stays text.
         let inline = plan(&[format!("See {change} first")], "Plan").unwrap();
