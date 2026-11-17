@@ -386,6 +386,42 @@ pub(crate) fn store_for(directory: &Path) -> Store {
     Store::new(directory.to_path_buf())
 }
 
+/// Offline management of paired app devices.
+pub mod pairing {
+    use anyhow::Result;
+    use serde_json::{Value, json};
+    use std::path::Path;
+
+    /// Start a pairing and return its one-time code.
+    pub fn begin(directory: &Path) -> Result<String> {
+        super::store_for(directory).begin_pairing()
+    }
+
+    pub fn ttl_minutes() -> u64 {
+        super::PAIRING_TTL.as_secs() / 60
+    }
+
+    pub fn devices(directory: &Path) -> Result<Value> {
+        let devices = super::store_for(directory).read()?;
+        Ok(Value::Array(
+            devices
+                .devices
+                .iter()
+                .map(|device| {
+                    json!({
+                        "id": device.id, "name": device.name, "created_ms": device.created_ms,
+                        "last_seen_ms": device.last_seen_ms, "push": device.push.is_some(),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    pub fn revoke(directory: &Path, id: &str) -> Result<bool> {
+        super::store_for(directory).revoke(id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
