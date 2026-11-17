@@ -42,6 +42,8 @@ from tmux_omp_submit import assert_model_image_batch
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
+# The plugin's album quiet window here (2 s in the product).
+ALBUM_QUIET = 5
 MASTER_TEST = 'lifecycle_smoke::telegram_owned_master_reset_smoke'
 WIZARD_TEST = 'lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
@@ -445,7 +447,7 @@ def main():
                                              if any(u['update_id'] in batch
                                                     and u.get('message', {}).get('document', {}).get('file_id')
                                                     == heic_ids[-1] for u in updates)]
-                                assert delivered and time.monotonic() - delivered[0] >= 2, (
+                                assert delivered and time.monotonic() - delivered[0] >= ALBUM_QUIET, (
                                     'Album acknowledged before final member quiet boundary')
                         photo_group = (incoming.get('media_group_id') or '').upper()
                         if (photo_group in photo_expectations
@@ -457,7 +459,7 @@ def main():
                                          if (u.get('message', {}).get('media_group_id') or '').upper() == photo_group]
                             delivered = [stamp for stamp, batch in update_batches
                                          if sequences[-1] in batch]
-                            assert delivered and time.monotonic() - delivered[0] >= 2, (
+                            assert delivered and time.monotonic() - delivered[0] >= ALBUM_QUIET, (
                                 'Photo album acknowledged before final quiet boundary')
                         assert incoming['from'] == {'id': 42, 'is_bot': False}, incoming
                         result = True
@@ -515,6 +517,9 @@ def main():
         # The worker of a smoke serves tmux here too, so every process shares its runtime.
         (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
         env.update(XDG_RUNTIME_DIR=str(root / 'runtime'))
+        # Albums arrive one member per poll; on a loaded machine polls can come more than
+        # the 2 s quiet window apart and split an album, so the plugin waits longer here.
+        env.update(VENDETTA_TEST_ALBUM_QUIET_MS=str(ALBUM_QUIET * 1000), VENDETTA_TEST_ALBUM_DEADLINE_MS='60000')
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
