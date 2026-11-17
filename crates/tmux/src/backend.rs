@@ -43,6 +43,7 @@ fn viewport(line: &str) -> Option<Viewport> {
         terminal: terminal.to_owned(),
         pane_tty: tty.to_owned(),
         zoomed: zoomed == "1",
+        hidden: false,
     })
 }
 

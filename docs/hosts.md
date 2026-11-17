@@ -60,7 +60,7 @@ you can, so an error means nothing happened.
 | Location | `{server, target}` |
 | Pane | `{server, session, session_name, managed_project, attached, activity, window, window_index, window_name, window_active, id, index, active, pid, command, title, cwd, dead}`. `managed_project` names the project when the pane sits in the Agents tab the host keeps for it, else `null`; `pid` is the pane's root process; `activity` grows with use. Hosts send `agents` as `[]` or leave it out. |
 | Session | `{server, id, name, cwd, attached_clients, activity}`; `server` may be empty, as callers fill it in. |
-| Viewport | `{id, pid, pane, session, session_name, window, activity, width, height, terminal, pane_tty, zoomed}`. `pid` is the terminal process behind it, which places it inside another host's window; `pane` is the pane it shows. |
+| Viewport | `{id, pid, pane, session, session_name, window, activity, width, height, terminal, pane_tty, zoomed, hidden?}`. `pid` is the terminal process behind it, which places it inside another host's window; `pane` is the pane it shows; `pane_tty` that pane's terminal; `hidden` that its terminal shows another tab now, as a Kitty window in a tab its OS window does not show. |
 | Screen | `{text, width, height, cursor_x, cursor_y, cursor_visible}`; `text` is the visible screen, lines joined by `\n`, with SGR escapes for colors and attributes. |
 | Root | `{target, server, pane_pid, pane_start}` |
 | Pin | `{location, pid, start}`: a pane pinned to the process it started with. |
