@@ -65,6 +65,15 @@
   --s-section: 128px;
   --s-block: 48px;
   --s-nav: 64px;
+  /* How far a window capture runs past the page width, toward the wide measure. */
+  --s-bleed: clamp(0px, calc((100vw - var(--s-page) - 2 * var(--s-gutter)) / 2 - 16px), 80px);
+
+  /* Footage is shot in the dark theme and keeps that chrome on a light page. */
+  --s-film: oklch(19.5% 0.005 264);
+  --s-film-screen: oklch(16.5% 0.004 264);
+  --s-film-rule: oklch(26.5% 0.006 264);
+  --s-film-rule-2: oklch(35% 0.008 264);
+  --s-film-muted: oklch(68% 0.008 264);
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-mode]) {
@@ -88,6 +97,22 @@
 html {
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: calc(var(--s-nav) + 24px);
+}
+/* On a very wide screen the whole page is set larger, so it isn't a thin column. */
+@media (min-width: 2880px) {
+  body {
+    zoom: 1.25;
+  }
+}
+@media (min-width: 3840px) {
+  body {
+    zoom: 1.5;
+  }
+}
+@media (min-width: 4800px) {
+  body {
+    zoom: 1.75;
+  }
 }
 body {
   margin: 0;
@@ -178,7 +203,6 @@ dd code {
 :focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
-  border-radius: 2px;
 }
 ::selection {
   background: var(--color-ink);
@@ -323,9 +347,6 @@ main {
 .btn.secondary:hover {
   background: var(--color-hover);
   border-color: var(--color-rule-2);
-}
-.btn:focus-visible {
-  border-radius: var(--radius-control);
 }
 .actions {
   display: flex;
@@ -598,6 +619,35 @@ main {
 .split-visual > .diagram {
   flex: 1;
 }
+@media (min-width: 1100px) {
+  .split:not(.rev) > .split-visual:has(> .media-browser, > .media-terminal),
+  .path-visual:has(> .media-browser, > .media-terminal) {
+    margin-right: calc(-1 * var(--s-bleed));
+  }
+  .split.rev > .split-visual:has(> .media-browser, > .media-terminal) {
+    margin-left: calc(-1 * var(--s-bleed));
+  }
+}
+/* Two phones on a phone: each at full size, side by side in a row that scrolls. */
+@media (max-width: 600px) {
+  .split-visual:has(> .media-phone + .media-phone) {
+    justify-content: flex-start;
+    gap: 16px;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    margin-inline: calc(-1 * var(--s-gutter));
+    padding-inline: var(--s-gutter);
+    scroll-padding-inline: var(--s-gutter);
+  }
+  .split-visual:has(> .media-phone + .media-phone)::-webkit-scrollbar {
+    display: none;
+  }
+  .split-visual:has(> .media-phone + .media-phone) > .media-phone {
+    flex: 0 0 272px;
+    scroll-snap-align: start;
+  }
+}
 @media (max-width: 900px) {
   .split > .split-text,
   .split > .split-visual,
@@ -650,19 +700,23 @@ main {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.frame.dark,
+.frame.terminal {
+  background: var(--s-film);
+  border-color: var(--s-film-rule);
+}
+.frame.dark .frame-bar,
+.frame.terminal .frame-bar {
+  border-bottom-color: var(--s-film-rule);
+  color: var(--s-film-muted);
+}
+.frame.dark .frame-bar i,
+.frame.terminal .frame-bar i {
+  background: var(--s-film-rule-2);
+}
 .frame.terminal,
 .frame.terminal .frame-bar {
   background: var(--color-terminal);
-}
-.frame.terminal {
-  border-color: oklch(26.5% 0.006 264);
-}
-.frame.terminal .frame-bar {
-  border-bottom-color: oklch(26.5% 0.006 264);
-  color: oklch(68% 0.008 264);
-}
-.frame.terminal .frame-bar i {
-  background: oklch(35% 0.008 264);
 }
 .phone {
   width: min(100%, 272px);
@@ -671,6 +725,14 @@ main {
   border-radius: 36px;
   padding: 8px;
   background: var(--color-paper);
+}
+.phone.dark {
+  border-color: var(--s-film-rule-2);
+  background: var(--s-film-screen);
+}
+.frame.dark .media-box,
+.phone.dark .media-box {
+  background: var(--s-film);
 }
 .phone .media-box {
   border-radius: 26px;
@@ -685,6 +747,26 @@ main {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* A clip lies over its poster, which is an image so it can load late and at the right size. */
+.media-box > video {
+  position: absolute;
+  inset: 0;
+}
+/* On a phone a wide window keeps a readable scale and pans inside its own frame. */
+@media (max-width: 600px) {
+  .media.pan .frame {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .media.pan .frame::-webkit-scrollbar {
+    display: none;
+  }
+  .media.pan .media-box,
+  .media.pan .frame-bar {
+    width: 760px;
+  }
 }
 .media-play {
   position: absolute;
@@ -992,11 +1074,6 @@ table.pairs td:first-child {
 .field::placeholder {
   color: var(--color-muted);
   opacity: 1;
-}
-.field:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-control);
 }
 .waitlist {
   display: flex;
