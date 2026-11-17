@@ -126,7 +126,7 @@ struct PersonCall {
 }
 
 /// The admin's link methods for people's services; `None` for any other.
-pub fn serve(
+pub(super) fn serve(
     person: &crate::people::peers::identity::Person,
     method: &str,
     params: Value,
@@ -176,7 +176,7 @@ fn call_for(
 
 /// Whether this worker takes the admin's services: `shared.json` in its
 /// state folder, which `instance share` writes.
-pub fn takes(state: &Path) -> bool {
+pub(super) fn takes(state: &Path) -> bool {
     crate::people::instances::setup::shared(state)
         .is_some_and(|modes| modes.services == crate::people::instances::registry::Mode::Proxy)
 }
@@ -203,7 +203,7 @@ fn cached_listing() -> &'static Mutex<Option<(Instant, Value)>> {
 
 /// What the admin shares with this person, as `admin_services` answers;
 /// none when this person takes none, or while the admin cannot be reached.
-pub fn admin_listing() -> Option<Value> {
+pub(super) fn admin_listing() -> Option<Value> {
     if !takes(&vendetta_protocol::state_directory()) {
         return None;
     }
@@ -222,13 +222,13 @@ pub fn admin_listing() -> Option<Value> {
 }
 
 /// Whether the admin shares anything with this person; none while unknown.
-pub fn admin_shares_any() -> Option<bool> {
+pub(super) fn admin_shares_any() -> Option<bool> {
     admin_listing().map(|listing| gives(&listing))
 }
 
 /// Whether a listing of what people may call (`services::shared`) gives them
 /// something: a method beyond one that only says what is offered (`fill`).
-pub fn gives(listing: &Value) -> bool {
+pub(super) fn gives(listing: &Value) -> bool {
     listing["services"].as_array().is_some_and(|services| {
         services.iter().any(|service| {
             service["methods"].as_array().is_some_and(|methods| {
@@ -257,7 +257,7 @@ fn admin_fills(service: &str, method: &str) -> bool {
 }
 
 /// Where a supervised plugin's service call on a person's worker goes.
-pub enum Route {
+pub(crate) enum Route {
     /// The admin's copy alone: their own plugins do not serve it.
     Admin,
     /// Both: their own answers, and the admin's fills in what it leaves.
@@ -266,7 +266,7 @@ pub enum Route {
 
 /// Whether the admin's copy answers a person's plugin's call; `None` when it
 /// is their own worker's alone.
-pub fn route(service: &str, method: &str) -> Option<Route> {
+pub(crate) fn route(service: &str, method: &str) -> Option<Route> {
     if !takes(&vendetta_protocol::state_directory()) {
         None
     } else if !crate::plugins::services::declares(service, method) {
@@ -280,7 +280,7 @@ pub fn route(service: &str, method: &str) -> Option<Route> {
 
 /// A supervised plugin's call, as [`route`] says; `own` calls their own
 /// worker's copy.
-pub fn call(
+pub(crate) fn call(
     route: Route,
     service: &str,
     method: &str,

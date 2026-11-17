@@ -7,5 +7,5 @@ pub(crate) mod instances;
 pub(crate) mod machines;
 pub(crate) mod peers;
 pub(crate) mod person;
-pub(crate) mod remote;
+mod remote;
 pub(crate) mod shared_services;

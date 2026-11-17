@@ -21,25 +21,26 @@ use vendetta_protocol::{Event, Topic};
 
 /// Registers for the worker's events: the queue, and the flag its
 /// publisher sets when it overflowed.
-pub type Subscribe = Arc<dyn Fn(Vec<Topic>) -> (Receiver<Event>, Arc<AtomicBool>) + Send + Sync>;
-pub type Publish = Arc<dyn Fn(&Event) + Send + Sync>;
+pub(crate) type Subscribe =
+    Arc<dyn Fn(Vec<Topic>) -> (Receiver<Event>, Arc<AtomicBool>) + Send + Sync>;
+pub(super) type Publish = Arc<dyn Fn(&Event) + Send + Sync>;
 
 /// What the worker gives this module.
 #[derive(Clone)]
-pub struct Context {
-    pub tmux_socket: PathBuf,
-    pub subscribe: Subscribe,
-    pub publish: Publish,
-    pub prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
-    pub scans: crate::control::methods::SharedScan,
+pub(crate) struct Context {
+    pub(crate) tmux_socket: PathBuf,
+    pub(crate) subscribe: Subscribe,
+    pub(crate) publish: Publish,
+    pub(crate) prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
+    pub(crate) scans: crate::control::methods::SharedScan,
 }
 
 /// The worker's people: its directory, and its links to the others.
-pub struct Peers {
-    pub context: Context,
-    pub state: PathBuf,
+pub(crate) struct Peers {
+    pub(super) context: Context,
+    pub(super) state: PathBuf,
     directory: Mutex<identity::Directory>,
-    pub links: link::Links,
+    pub(crate) links: link::Links,
     listeners: serve::Listeners,
     admitted: Mutex<Option<Arc<Mutex<serve::Admitted>>>>,
 }
@@ -47,18 +48,18 @@ pub struct Peers {
 static PEERS: OnceLock<Arc<Peers>> = OnceLock::new();
 
 /// The worker's people, in the worker's process once started.
-pub fn peers() -> Option<Arc<Peers>> {
+pub(crate) fn peers() -> Option<Arc<Peers>> {
     PEERS.get().cloned()
 }
 
 impl Peers {
-    pub fn directory(&self) -> identity::Directory {
+    pub(crate) fn directory(&self) -> identity::Directory {
         self.directory.lock().unwrap().clone()
     }
 
     /// Takes a directory the admin's link sent: an instance's only source of
     /// people other than the admin.
-    pub fn take_directory(self: &Arc<Self>, sent: Vec<identity::Person>) {
+    pub(super) fn take_directory(self: &Arc<Self>, sent: Vec<identity::Person>) {
         if identity::save_sent(&self.state, &sent).is_err() {
             eprintln!("People from the admin not saved");
         }
@@ -67,7 +68,7 @@ impl Peers {
 
     /// Reads the directory again (the registry or the admin's last), and
     /// links anyone new.
-    pub fn reload(self: &Arc<Self>) {
+    pub(super) fn reload(self: &Arc<Self>) {
         let display = display_name_setting();
         match identity::directory(&self.state, display.as_deref()) {
             Ok(directory) => {
@@ -104,7 +105,7 @@ fn display_name_setting() -> Option<String> {
 }
 
 /// Starts listening and linking. Inside a machine there are no people.
-pub fn start(context: Context) -> Option<Arc<Peers>> {
+pub(crate) fn start(context: Context) -> Option<Arc<Peers>> {
     if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some() {
         return None;
     }
