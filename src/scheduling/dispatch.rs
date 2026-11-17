@@ -400,6 +400,9 @@ pub(super) fn dispatch(
     if let Some(source) = &schedule.source
         && let Some(agent) = &source.agent
     {
+        if let Some(machine) = machine_project(schedule) {
+            return dispatch_declared_machine(&machine, schedule, &source.folder, agent);
+        }
         return dispatch_declared(host, schedule, &source.folder, agent);
     }
     if let Some(machine) = machine_project(schedule) {
@@ -507,34 +510,154 @@ fn machine_project(schedule: &Schedule) -> Option<String> {
         .map(|machine| machine.name)
 }
 
-/// A run in a machine project, through the worker, which holds the links:
-/// a new agent in the machine, then the prompt once it takes input.
+/// A machine's agents as the worker lists them.
+fn machine_agents(client: &vendetta_protocol::Client, machine: &str) -> Result<Vec<Value>> {
+    Ok(client.call("list_agents", json!({}))?["agents"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|agent| agent["machine"]["name"] == machine)
+        .collect())
+}
+
+fn worker_client() -> Result<vendetta_protocol::Client> {
+    vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
+        .context("A machine project's schedule runs through the worker, which is not running")
+}
+
+/// Sends the schedule's prompt to a machine's agent the worker listed.
+fn send_in_machine(
+    client: &vendetta_protocol::Client,
+    schedule: &Schedule,
+    agent: &Value,
+    mut receipt: Value,
+) -> Result<Value> {
+    receipt["process_key"] = agent["process_key"].clone();
+    receipt["conversation_key"] = agent["conversation_key"].clone();
+    let sent = client
+        .call(
+            "send_message",
+            json!({"id": agent["id"], "text": schedule.prompt,
+                "origin": {"kind": "schedule", "name": schedule.id}}),
+        )
+        .map_err(|error| uncertain(error, receipt.clone()))?;
+    ensure!(
+        sent["rejected"] != true,
+        DispatchUncertain {
+            receipt: receipt.clone(),
+            source: anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
+        }
+    );
+    receipt["submitted"] = json!(true);
+    receipt["send"] = sent;
+    Ok(receipt)
+}
+
+/// A run in a machine project, through the worker, which holds the links: a
+/// new agent in the machine, or for a reusing schedule the conversation it
+/// remembers there, prompted in place, resumed once exited, and replaced only
+/// once the machine no longer has it.
 fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
     validate_prompt(&schedule.prompt)?;
     ensure!(
-        schedule.session_id.is_none()
-            && !schedule.reuse
+        (schedule.session_id.is_none() || schedule.reuse)
             && !schedule.master
             && schedule.guard.is_none(),
-        "machine_unsupported: a machine project's schedules start a new agent each run"
+        "machine_unsupported: a machine project's schedule starts a new agent or reuses its own conversation"
     );
-    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
-        .context("A machine project's schedule runs through the worker, which is not running")?;
-    let listed = |client: &vendetta_protocol::Client| -> Result<Vec<Value>> {
-        Ok(client.call("list_agents", json!({}))?["agents"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|agent| agent["machine"]["name"] == machine)
-            .collect())
+    let client = worker_client()?;
+    let mut replaced = None;
+    if schedule.reuse
+        && let Some(session) = &schedule.session_id
+    {
+        match reuse_in_machine(&client, machine, schedule, session)? {
+            Some(receipt) => return Ok(receipt),
+            None => replaced = Some(json!({"session_id": session, "reason": "deleted"})),
+        }
+    }
+    new_in_machine(&client, machine, schedule, replaced)
+}
+
+/// A reusing run in a machine: `None` when its conversation is no longer
+/// there, live or in its history.
+fn reuse_in_machine(
+    client: &vendetta_protocol::Client,
+    machine: &str,
+    schedule: &Schedule,
+    session: &str,
+) -> Result<Option<Value>> {
+    let key = vendetta_protocol::machine_key(
+        machine,
+        &vendetta_protocol::conversation_key("", &schedule.provider, 0, "", session),
+    )
+    .context("Not a conversation of this machine")?;
+    let ours = |agent: &Value| agent["conversation_key"] == key.as_str();
+    let mut receipt = json!({"provider": schedule.provider, "action": "reuse",
+        "requested_tmux_session": schedule.tmux_session, "machine": machine,
+        "session_id": session});
+    if let Some(agent) = machine_agents(client, machine)?.into_iter().find(ours) {
+        receipt["mode"] = json!("live");
+        return send_in_machine(client, schedule, &agent, receipt).map(Some);
+    }
+    let history = client.call("list_history", json!({"limit": 2000}))?;
+    let Some(entry) = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| ours(entry))
+        .cloned()
+    else {
+        return Ok(None);
     };
-    let before: HashSet<String> = listed(&client)?
+    receipt["mode"] = json!("resumed");
+    // A refusal is certain; an ended connection may have resumed it.
+    client
+        .call_timeout("resume_agent", json!({"id": entry["id"]}), Duration::from_secs(240))
+        .map_err(|error| {
+            if vendetta_protocol::uncertain(&error) {
+                uncertain(error, receipt.clone())
+            } else {
+                error
+            }
+        })?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let agent = loop {
+        let listed = machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
+        if let Some(agent) = listed
+            .into_iter()
+            .find(|agent| ours(agent) && agent["state"] == "idle")
+        {
+            break agent;
+        }
+        if Instant::now() > deadline {
+            return Err(uncertain(
+                anyhow::anyhow!("The machine's resumed agent did not take input in time"),
+                receipt,
+            ));
+        }
+        thread::sleep(Duration::from_millis(250));
+    };
+    send_in_machine(client, schedule, &agent, receipt).map(Some)
+}
+
+/// A new agent in the machine, then the prompt once it takes input. A
+/// reusing schedule remembers its conversation from the receipt.
+fn new_in_machine(
+    client: &vendetta_protocol::Client,
+    machine: &str,
+    schedule: &Schedule,
+    replaced: Option<Value>,
+) -> Result<Value> {
+    let before: HashSet<String> = machine_agents(client, machine)?
         .iter()
         .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
         .collect();
     let mut receipt = json!({"provider": schedule.provider, "action": "new",
         "requested_tmux_session": schedule.tmux_session, "machine": machine});
+    if let Some(replaced) = replaced {
+        receipt["replaced"] = replaced;
+    }
     // A refusal is certain; an ended connection may have started the run,
     // which is never replayed.
     let created = client
@@ -553,7 +676,7 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
     receipt["launch"] = created;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
-        let fresh = listed(&client).map_err(|error| uncertain(error, receipt.clone()))?;
+        let fresh = machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
         // The agent this run's create_agent started: its pane in the machine.
         let started = receipt["launch"]["machine"]["pane"]
             .as_str()
@@ -576,25 +699,55 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
         }
         thread::sleep(Duration::from_millis(250));
     };
-    receipt["process_key"] = agent["process_key"].clone();
-    receipt["conversation_key"] = agent["conversation_key"].clone();
-    let sent = client
-        .call(
-            "send_message",
-            json!({"id": agent["id"], "text": schedule.prompt,
-                "origin": {"kind": "schedule", "name": schedule.id}}),
-        )
-        .map_err(|error| uncertain(error, receipt.clone()))?;
+    // What a reusing schedule remembers: its conversation, once named.
+    if let Some(session) = agent["session_id"].as_str().filter(|id| !id.is_empty()) {
+        receipt["session_id"] = json!(session);
+    }
+    send_in_machine(client, schedule, &agent, receipt)
+}
+
+/// A project file schedule's run for a declared agent of a machine: a prompt
+/// to its conversation there while it runs, else a certain failure.
+fn dispatch_declared_machine(
+    machine: &str,
+    schedule: &Schedule,
+    folder: &str,
+    id: &str,
+) -> Result<Value> {
+    validate_prompt(&schedule.prompt)?;
+    let declared = crate::projects::file::store()?
+        .agents
+        .into_iter()
+        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
+        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let keys = declared.keys();
     ensure!(
-        sent["rejected"] != true,
-        DispatchUncertain {
-            receipt: receipt.clone(),
-            source: anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
-        }
+        !keys.is_empty(),
+        "declared_not_running: {id} has no conversation yet"
     );
-    receipt["submitted"] = json!(true);
-    receipt["send"] = sent;
-    Ok(receipt)
+    let client = worker_client()?;
+    let agent = machine_agents(&client, machine)?
+        .into_iter()
+        .find(|agent| {
+            ["conversation_key", "process_key"]
+                .iter()
+                .any(|field| keys.iter().any(|key| agent[*field] == key.as_str()))
+        })
+        .with_context(|| {
+            format!(
+                "declared_not_running: {id} is {}",
+                if declared.paused {
+                    "paused"
+                } else if declared.failed.is_some() {
+                    "failed"
+                } else {
+                    "not running"
+                }
+            )
+        })?;
+    let receipt = json!({"provider": schedule.provider, "action": "live", "mode": "live",
+        "requested_tmux_session": schedule.tmux_session, "machine": machine});
+    send_in_machine(&client, schedule, &agent, receipt)
 }
 
 fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -> Result<Value> {

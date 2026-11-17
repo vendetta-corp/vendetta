@@ -963,6 +963,15 @@ impl Declared {
     pub(crate) fn active(&self) -> bool {
         !self.superseded && !self.untrusted
     }
+
+    /// Its recorded conversation and process keys.
+    pub(crate) fn keys(&self) -> Vec<String> {
+        [&self.conversation_key, &self.process_key]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
 }
 
 pub(crate) fn store() -> Result<Store> {
