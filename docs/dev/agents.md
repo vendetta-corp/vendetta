@@ -127,8 +127,6 @@ owner's HUD notifications.
 Project file changes also run `python3 tests/project_file.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
 owned worker and server and sees the declared team start (`--screens` prints the views).
-A container project's file is checked in `python3 tests/machines.py`: its team starts,
-restarts, pauses, and runs its schedules (one reusing) in an owned machine.
 `vendetta agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.

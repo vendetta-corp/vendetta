@@ -55,8 +55,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
   and machine targets; history: the history and overview; both with the shares; providers: their
   summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
-  least every 15 s. A prompts event makes it read their prompts, and it tells its own worker only
-  when they changed: two workers that link each other never pass one back and forth.
+  least every 15 s. A prompts event is passed on only when their prompts changed, so two
+  linked workers never bounce one.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,
   services (every service a plugin shares with people, such as transcription and narration), and any added later, each on unless the admin turns it
   off (`instance add/update --claude-login|--git|--services own`, or the People screen's switch per
@@ -84,12 +84,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.
 
-- A container project's `vendetta.toml` (owner, 2026-11-17) works as a host project's: the
-  host reads it only through its machine's worker (`read_project_file`), never from the
-  clone, and trust, approval, and every start stay the host's; a machine's worker never
-  trusts or runs one. Declared machine agents get the host's guards on routed calls, and the
-  machine's own (`set_declared`) against its agents. A person's container projects declare
-  nothing yet, and a share never trusts, approves, starts, or resumes one.
+- A container project's `vendetta.toml` (owner, 2026-11-17): the host reads it only through
+  its machine (`read_project_file`), never the clone; trust and starts are the host's, never a
+  machine's. Declared machine agents get the host's guards and the machine's (`set_declared`).
+  A person's container projects declare nothing yet; a share never trusts or resumes one.
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
