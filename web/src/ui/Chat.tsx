@@ -289,6 +289,34 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     followed.current = smooth ? -1 : el.scrollTop;
   }, []);
 
+  // Scrolled up, the message at the top of what shows and where it is on
+  // screen: as content changes it is put back there. The browser's own
+  // anchoring is off, as it would fight following the end.
+  const anchor = useRef<{ id: string; top: number } | undefined>(undefined);
+  const mark = useCallback(() => {
+    const el = scroller.current;
+    anchor.current = undefined;
+    if (!el || bottom.current) return;
+    const top = el.getBoundingClientRect().top;
+    for (const row of el.querySelectorAll<HTMLElement>("[data-message]")) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top && rect.height > 0) {
+        anchor.current = { id: row.dataset.message!, top: rect.top };
+        return;
+      }
+    }
+  }, []);
+  const hold = useCallback(() => {
+    const el = scroller.current;
+    const held = anchor.current;
+    if (!el || !held) return mark();
+    const row = el.querySelector<HTMLElement>(`[data-message="${CSS.escape(held.id)}"]`);
+    if (!row) return mark();
+    const moved = row.getBoundingClientRect().top - held.top;
+    // Its scroll event marks the same message again, where it was.
+    if (Math.abs(moved) >= 0.5) el.scrollTop += moved;
+  }, [mark]);
+
   // Open at the bottom, and follow new content while the reader is there or just sent something.
   const lastId = messages[messages.length - 1]?.id;
   // This device ended the turn: marked under it until a newer message.
@@ -318,27 +346,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
         bottom.current = near;
         setAtBottom(near);
       } else if (bottom.current) scrollToBottom();
+      else hold();
     });
     observer.observe(el);
     if (column.current) observer.observe(column.current);
     return () => observer.disconnect();
-  }, [scrollToBottom, known]);
-  // The pinned strip comes and goes above the messages: scrolled up, the
-  // reader's place stays where it was on screen; at the end, the end does.
-  useEffect(() => {
-    const strip = pinsRef.current;
-    const el = scroller.current;
-    if (!strip || !el) return;
-    let height = strip.getBoundingClientRect().height;
-    const observer = new ResizeObserver(() => {
-      const next = strip.getBoundingClientRect().height;
-      const change = next - height;
-      height = next;
-      if (change && !bottom.current) el.scrollTop += change;
-    });
-    observer.observe(strip);
-    return () => observer.disconnect();
-  }, [known]);
+  }, [scrollToBottom, hold, known]);
+  // Scrolled up, what arrives, grows, or leaves the window above, and the
+  // pinned strip coming and going, leave what shows where it was on screen.
+  useLayoutEffect(() => {
+    if (!bottom.current) hold();
+  });
   // Opening settles over a moment; follow it while still at the bottom.
   useEffect(() => {
     const timers = [100, 350, 800].map((ms) => setTimeout(() => bottom.current && scrollToBottom(), ms));
@@ -637,6 +655,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           bottom.current = near;
           if (near !== atBottom) setAtBottom(near);
+          mark();
         }}
       >
         <div className={cx("chat__column", !refreshPull.pulling && "is-pulled")} ref={column} style={refreshPull.shift ? { translate: `0 ${-refreshPull.shift}px` } : undefined}>
