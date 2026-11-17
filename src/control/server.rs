@@ -200,9 +200,21 @@ pub(crate) fn published() -> u64 {
     PUBLISHED.load(Ordering::Acquire)
 }
 
+/// How many `tasks` events the worker has published.
+static TASKS_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+
+/// The `tasks` events published so far: unchanged, the tasks plugin has
+/// announced no change.
+pub(crate) fn tasks_published() -> u64 {
+    TASKS_PUBLISHED.load(Ordering::Acquire)
+}
+
 impl Hub {
     fn publish(&mut self, event: &Event) {
         PUBLISHED.fetch_add(1, Ordering::AcqRel);
+        if matches!(event, Event::Tasks) {
+            TASKS_PUBLISHED.fetch_add(1, Ordering::AcqRel);
+        }
         let topic = event.topic();
         self.subscribers.retain(|_, subscriber| {
             if !subscriber.topics.contains(&topic) {
