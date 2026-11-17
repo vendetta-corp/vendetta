@@ -48,7 +48,8 @@ under a `MemoryMax=8G` scope, one simulator at a time.
 - `drag` over a chat's message list hangs the simulator; worlds are arranged so the wanted
   message is on screen without scrolling.
 - `shippingbox`, the container mark, draws as two pieces with one floating over nearby text.
-  `scratch_patch.py` swaps it for `shippingbox.fill` in the scratch copy.
+  Its filled form does the same. `scratch_patch.py` swaps both for `cube` in the scratch copy, which
+  the simulator has no glyph for and draws as a dashed box: wrong, but in place.
 - Symbols with no substitute draw as dashed boxes: `checkmark.message`, `checklist`,
   `calendar.badge.clock`, and others the simulator's log names.
 - Pages do not draw: this install has no web engine (`isim-webkit`), and the notice it shows in
