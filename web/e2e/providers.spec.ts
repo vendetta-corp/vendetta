@@ -125,7 +125,7 @@ test.describe("connections", () => {
     expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab", "vendetta/models", "vendetta/given-tools"]));
     expect(pages("ui_close")).toEqual([]);
     await page.goto("/#/people");
-    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "vendetta/given-tools", "vendetta/models", "vault/vault", "weather/weather"]);
+    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "vault/vault", "vendetta/given-tools", "vendetta/models", "weather/weather"]);
   });
 
   test("Simple shows Connections too, without descriptions", async ({ page }) => {
