@@ -78,7 +78,8 @@ keep_finished = 20
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
 # used by `vendetta agent create` without --provider, and listed first in Telegram.
 default = "claude"
-# models: offered when creating an agent in the chooser and apps; any other may be typed.
+# models: offered when creating an agent in the chooser and apps, replacing what the
+# provider's own picker offers (Claude's and Codex's); any other may be typed.
 # team: the model and effort of agents a manager creates, unless it names its own or
 # its team has its own (set at its creation, or later from the chooser and apps).
 # Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
@@ -90,7 +91,7 @@ args = ["--dangerously-bypass-approvals-and-sandbox"]
 args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
-models = ["opus", "sonnet", "haiku"]
+# models = ["opus", "sonnet"]
 team = { effort = "high" }
 [harnesses.opencode]
 args = []

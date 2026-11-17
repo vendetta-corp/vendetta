@@ -42,7 +42,7 @@ args = ["--dangerously-bypass-approvals-and-sandbox"]
 args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
-models = ["opus", "sonnet", "haiku"]   # offered at creation; any other may be typed
+# models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 [harnesses.opencode]
 args = []
 env = { OPENCODE_PERMISSION = '"allow"' }
@@ -52,6 +52,10 @@ These are the defaults. A model and effort chosen at creation are part of the la
 a restore starts the conversation on them again. Efforts are Claude's `low` to `max`,
 Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
 
+- `models` replaces the models offered at creation. Unset, Claude offers what its
+  `/model` picker does for your account (from Claude Code's cached model catalog and
+  extra models), else `opus`, `sonnet`, `haiku`; Codex offers what its `/model`
+  lists (`models_cache.json`); omp and OpenCode offer none. Any model may be typed.
 - `args` are passed literally, and `env` applies only to the launched process.
 - `args = []` or `env = {}` removes an injection; an omitted field keeps its default.
 - Each launch saves its arguments and profile, and restoring that conversation
