@@ -71,7 +71,9 @@ export const Media: React.FC<{ slug: string; at: number }> = ({ slug, at }) => {
 
 const kindOf = (s: Source): Kind => (s.surface === "terminal" ? "terminal" : s.surface === "iphone" || s.surface === "web-phone" ? "phone" : s.surface === "web" ? "browser" : "bare");
 
-const chrome = (kind: Kind, w: number) => {
+const chrome = (kind: Kind, w: number, native = false) => {
+  // An iPhone capture has its own rounded corners, status bar, and home indicator: the bezel follows that shape and adds nothing.
+  if (kind === "phone" && native) return { pad: Math.round(w * 0.02), top: Math.round(w * 0.02), radius: Math.round(w * 0.158) };
   if (kind === "phone") return { pad: Math.round(w * 0.032), top: Math.round(w * 0.032), radius: Math.round(w * 0.135) };
   if (kind === "bare") return { pad: 0, top: 0, radius: 10 };
   return { pad: 0, top: Math.round(Math.min(46, Math.max(26, w * 0.034))), radius: 10 };
@@ -80,7 +82,7 @@ const chrome = (kind: Kind, w: number) => {
 export function deviceSize(slug: string, w: number, kind?: Kind, crop?: Crop) {
   const s = source(slug);
   const k = kind ?? kindOf(s);
-  const c = chrome(k, w);
+  const c = chrome(k, w, s.surface === "iphone");
   const aspect = (s.height * (crop?.[3] ?? 1)) / (s.width * (crop?.[2] ?? 1));
   return { w, h: Math.round((w - 2 * c.pad) * aspect + c.top + c.pad) };
 }
@@ -101,7 +103,7 @@ const Dots: React.FC<{ size: number }> = ({ size }) => (
 export const Device: React.FC<{ slug: string; at: number; w: number; kind?: Kind; crop?: Crop; label?: string }> = ({ slug, at, w, kind, crop, label }) => {
   const s = source(slug);
   const k = kind ?? kindOf(s);
-  const c = chrome(k, w);
+  const c = chrome(k, w, s.surface === "iphone");
   const { h } = deviceSize(slug, w, k, crop);
   const innerW = w - 2 * c.pad;
   const innerH = h - c.top - c.pad;
@@ -115,7 +117,7 @@ export const Device: React.FC<{ slug: string; at: number; w: number; kind?: Kind
   );
   if (k === "phone")
     return (
-      <div style={{ width: w, height: h, boxSizing: "border-box", padding: c.pad, borderRadius: c.radius, background: "var(--color-paper-3)", boxShadow: "inset 0 0 0 2px var(--color-rule-2)" }}>{screen}</div>
+      <div style={{ width: w, height: h, boxSizing: "border-box", padding: c.pad, borderRadius: c.radius, background: s.surface === "iphone" ? "#000" : "var(--color-paper-3)", boxShadow: "inset 0 0 0 2px var(--color-rule-2)" }}>{screen}</div>
     );
   return (
     <div style={{ width: w, height: h, borderRadius: c.radius, overflow: "hidden", background: k === "terminal" ? (s.edge ?? "var(--color-terminal)") : "var(--color-paper-2)", boxShadow: "0 0 0 1px var(--color-rule-2)", position: "relative" }}>
@@ -161,7 +163,8 @@ const TitleCard: React.FC<{ title: Title; tall: boolean }> = ({ title, tall }) =
 
 const isPhone = (item: Item) => (item.kind ?? kindOf(source(item.slug))) === "phone";
 /** A phone, or something that stands like one, alone in a wide film: it gets the frame's height and the caption sits beside it. */
-export const standsAlone = (shot: Shot, tall: boolean) => !tall && !shot.title && shot.layout !== "desk" && shot.items?.length === 1 && !shot.items[0].zoom && (isPhone(shot.items[0]) || shot.items[0].side === true);
+export const standsAlone = (shot: Shot, tall: boolean) =>
+  !tall && !shot.title && ((shot.layout === "beside" && shot.items?.length === 2) || (shot.layout !== "desk" && shot.items?.length === 1 && !shot.items[0].zoom && (isPhone(shot.items[0]) || shot.items[0].side === true)));
 
 export const CAPTION_BAR = 150;
 export const CAPTION_BAR_TALL = 260;
@@ -198,6 +201,7 @@ const ShotView: React.FC<{ shot: Shot; w: number; h: number; fresh: boolean }> =
         <div style={{ flex: "none", scale: String(scale), transformOrigin: "50% 50%" }}>{dev(item, phone.w)}</div>
         <div style={{ width: columnW, display: "flex", flexDirection: "column", gap: 56 }}>
           {shot.caption && <Caption text={shot.caption} size={68} fresh={fresh} />}
+          {items[1] && dev(items[1], fitWidth(items[1].slug, columnW, phone.h - lines * 76 - 56, items[1].kind, items[1].crop))}
           {d && (
             <div style={{ width: detailW, height: detailH, borderRadius: 10, overflow: "hidden", boxShadow: "0 0 0 1px var(--color-rule-2)", position: "relative", background: "var(--color-paper-2)" }}>
               <div style={{ position: "absolute", width: detailW / d[2], height: detailH / d[3], left: (-d[0] * detailW) / d[2], top: (-d[1] * detailH) / d[3], scale: String(scale), transformOrigin: `${(d[0] + d[2] / 2) * 100}% ${(d[1] + d[3] / 2) * 100}%` }}>
