@@ -498,3 +498,41 @@ struct PageWebView: UIViewRepresentable {
         }
     }
 }
+
+/// The tool call in flight, on one line: the tool in ink, then what it was
+/// given in mono, then how many other calls are in flight. A done call, the
+/// last the agent made as it thinks before the next, is dimmed. With
+/// `argument`, what it was given takes that width.
+struct CurrentToolLine: View {
+    var call: ToolCall
+    var others: Int
+    /// The argument's width, where the line measured it.
+    var argument: CGFloat? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ToolIcon(name: call.name, done: call.done, live: true)
+            Text(call.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(call.done ? Quiet.muted : Quiet.ink)
+                .lineLimit(1)
+                .fixedSize()
+            if let detail = call.detail {
+                if let argument {
+                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                        .frame(width: argument, alignment: .leading)
+                } else {
+                    Text(detail).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1)
+                }
+            }
+            if others > 0 {
+                Text("+\(others)").font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted).fixedSize()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            [call.name, call.detail, call.done ? "done" : nil, others > 0 ? "and \(others) more" : nil].compactMap { $0 }
+                .joined(separator: ", "))
+        .accessibilityIdentifier("working-tool")
+    }
+}

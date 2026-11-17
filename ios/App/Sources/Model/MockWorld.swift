@@ -248,12 +248,6 @@ extension MockSocket {
             }
             topics.append(topic)
         }
-        let plan: JSON = [
-            "title": "Todo", "done": 1, "total": 3,
-            "phases": [["name": "Fix", "items": [
-                ["text": "Reproduce", "status": "done"], ["text": "Fix race", "status": "active"], ["text": "Verify", "status": "pending"],
-            ]]],
-        ]
         let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
         let findings = "## Findings\nThe `retry` helper races.\n\n```rust\nfn retry() -> Result<()> {\n    Ok(())\n}\n```\n- one\n- two"
         var messages: [JSON] = []
@@ -267,7 +261,7 @@ extension MockSocket {
             "It fails about one run in five: the **retry** helper races the lease timer. Fixing that now.\n\n⏺ Read(src/scheduler/retry.rs)\n⏺ Edit(src/scheduler/retry.rs)",
         ]
         messages.append(message(
-            4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1], "plan": plan]))
+            4, "t-running", "agent", 4, "", ["format": "progress", "responses": responses, "thinking": [1]]))
         // A voice note from the owner, then the question it led to.
         messages.append(message(
             18, "t-question", "owner", 4.5, "",
@@ -458,7 +452,9 @@ extension MockSocket {
         for (index, text) in ["Checked the changelog.", "Release notes drafted.", "Two links in the notes are dead."].enumerated() {
             messages.append(message(90 + index, "t-checklist", "agent", 3 + Double(index) * 0.2, text))
         }
+        messages += Self.progressMessages(message)
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
+        snapshot["progress"] = Self.progressSnapshot()
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,

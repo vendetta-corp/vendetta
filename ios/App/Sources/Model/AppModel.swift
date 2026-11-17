@@ -112,18 +112,13 @@ final class ChatFeed {
     private(set) var unread: Int
     private(set) var queue: MessageQueue?
     private(set) var dropped: [MessageQueue.Item]?
+    /// The agent's Progress, while it has one, as the strip shows it.
+    private(set) var progress: WireProgress?
 
     /// Messages wait in the chat's queue, or a server restart dropped some.
     var queued: Bool { queue != nil || dropped != nil }
     /// The chat's name, as its header shows it.
     var title: String { topic?.title ?? "Vendetta" }
-    /// The call in flight, as `Topic.currentTool` has it.
-    var currentTool: (call: ToolCall, others: Int)? {
-        guard var topic else { return nil }
-        topic.tools = tools
-        return topic.currentTool
-    }
-
     /// The chat and its tool calls, apart.
     private static func split(_ topic: Topic?) -> (Topic?, [ToolCall]) {
         guard var topic else { return (nil, []) }
@@ -141,6 +136,7 @@ final class ChatFeed {
         unread = summary.unread
         queue = summary.queue
         dropped = summary.dropped
+        progress = id.flatMap { state.progress[$0] }
     }
 
     /// Takes this chat's part of `state`, setting only what changed, so views
@@ -157,6 +153,8 @@ final class ChatFeed {
         if unread != summary.unread { unread = summary.unread }
         if queue != summary.queue { queue = summary.queue }
         if dropped != summary.dropped { dropped = summary.dropped }
+        let plan = id.flatMap { state.progress[$0] }
+        if progress != plan { progress = plan }
     }
 }
 
@@ -1050,9 +1048,10 @@ final class AppModel {
     var isOnline: Bool { link == .online }
 
     func send(
-        text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = [], mentions: JSON = []
+        text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
+        attachments: [OutgoingAttachment] = [], mentions: JSON = []
     ) {
-        post(text: text, topic: topic, replyTo: replyTo, attachments: attachments, mentions: mentions)
+        post(text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions)
     }
 
     /// How a message sent from a page ended: Vendetta took it under its ID,
@@ -1127,7 +1126,8 @@ final class AppModel {
     /// Adds the message to its chat and sends it; false when there is nothing to send.
     @discardableResult
     private func post(
-        text: String, topic: String?, replyTo: String? = nil, attachments: [OutgoingAttachment] = [], mentions: JSON = [],
+        text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
+        attachments: [OutgoingAttachment] = [], mentions: JSON = [],
         page: (blob: String, title: String)? = nil, clientId: String = UUID().uuidString
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1169,7 +1169,9 @@ final class AppModel {
         let shown = Mention.photoOutgoing(trimmed, mentions: mentions, attachments: attachments.count)
         change {
             $0.addOutgoing(
-                clientId: clientId, topic: topic, text: shown, kind: kind, blobs: local, replyTo: replyTo, page: page?.title)
+                clientId: clientId, topic: topic, text: shown, kind: kind, blobs: local, replyTo: replyTo,
+                progressItem: progressItem.map { WireProgressItemRef(plan: $0.plan, item: $0.item, text: $0.text) },
+                page: page?.title)
         }
         localUploads[clientId] = attachments.isEmpty ? nil : attachments
         var frame: [String: JSON] = [
@@ -1179,6 +1181,8 @@ final class AppModel {
         if let page { frame["page"] = .string(page.blob) }
         if mentions != [] { frame["mentions"] = mentions }
         if let replyTo { frame["reply_to"] = .string(replyTo) }
+        // One reference at a time: a message or a Progress item.
+        if let progressItem { frame["progress_item"] = ["plan": .string(progressItem.plan), "item": .string(progressItem.item)] }
         if !attachments.isEmpty { frame["attachments"] = .array(attachments.map(\.wire)) }
         Haptics.send()
         holdAwake(clientId)

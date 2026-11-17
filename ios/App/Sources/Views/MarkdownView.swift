@@ -273,7 +273,7 @@ enum Prerender {
             switch message.format {
             case .markdown, .progress: return (message.text, true)
             case .plain, .question: return (message.text, false)
-            case .styled: return nil
+            case .styled, .progressCard, .progressUpdate: return nil
             }
         }
     }

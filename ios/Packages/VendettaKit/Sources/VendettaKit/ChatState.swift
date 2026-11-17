@@ -302,7 +302,7 @@ public struct ChatState: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func addOutgoing(
         clientId: String, topic: String?, text: String, kind: MessageKind = .text,
-        blobs: [Blob] = [], replyTo: String? = nil, page: String? = nil, marks: [Mark]? = nil, marked: [Blob]? = nil,
+        blobs: [Blob] = [], replyTo: String? = nil, progressItem: WireProgressItemRef? = nil, page: String? = nil, marks: [Mark]? = nil, marked: [Blob]? = nil,
         spoken: [Spoken]? = nil, pageMarks: [WirePageMarkShown]? = nil, now: Date = Date()
     ) -> Changes {
         var fields: [String: JSON] = [
@@ -311,6 +311,11 @@ public struct ChatState: Codable, Equatable, Sendable {
         if let topic { fields["topic"] = .string(topic) }
         if !blobs.isEmpty { fields["blobs"] = .array(blobs.map(\.wire)) }
         if let replyTo { fields["reply_to"] = .string(replyTo) }
+        if let progressItem {
+            fields["progress_item"] = [
+                "plan": .string(progressItem.plan), "item": .string(progressItem.item), "text": .string(progressItem.text),
+            ]
+        }
         if let page { fields["page"] = .string(page) }
         if let marks { fields["marks"] = .array(marks.map(\.json)) }
         if let marked { fields["marked"] = .array(marked.map(\.wire)) }
