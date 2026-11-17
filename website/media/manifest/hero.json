@@ -1,0 +1,12 @@
+{
+  "slug": "hero",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/hero.mp4",
+  "poster": "/media/hero.jpg",
+  "width": 1920,
+  "height": 1200,
+  "seconds": 20,
+  "alt": "A terminal lists eight coding agents; one turns to a question mark. On the phone beside it the question arrives as a card with three options, Redis is tapped, and in the terminal the agent is working again",
+  "frame": "none"
+}
