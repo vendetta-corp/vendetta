@@ -169,8 +169,8 @@ pub(crate) enum Command {
 /// What the admin's own configuration gives people.
 struct Admin {
     config: Option<PathBuf>,
-    machines: crate::machines::Settings,
-    people: crate::person::Limits,
+    machines: crate::people::machines::Settings,
+    people: crate::people::person::Limits,
     /// What people's copies of the admin's plugins take, as they declare it.
     inherited: toml::Table,
     /// The plugin serving the apps, whose `app` table holds a person's endpoint.
@@ -221,7 +221,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             "A person's name is a letter, then lowercase letters, digits, - or _"
         );
         ensure!(
-            *name != crate::peers::identity::own_name(),
+            *name != crate::people::peers::identity::own_name(),
             "{name} is you; a person is someone else"
         );
     }
@@ -438,7 +438,7 @@ fn write_units() -> Result<()> {
 }
 
 fn root_of(name: &str) -> PathBuf {
-    crate::person::root(&vendetta_protocol::state_directory(), name)
+    crate::people::person::root(&vendetta_protocol::state_directory(), name)
 }
 
 /// What their config says, as the admin decides it now.
@@ -450,11 +450,11 @@ struct Layout {
 
 impl Layout {
     fn of(name: &str) -> Result<Layout> {
-        let runtime = crate::person::admin_runtime()?;
+        let runtime = crate::people::person::admin_runtime()?;
         Ok(Layout {
             root: root_of(name),
-            links: crate::person::links_root(&runtime),
-            runtime: crate::person::runtime(&runtime, name),
+            links: crate::people::person::links_root(&runtime),
+            runtime: crate::people::person::runtime(&runtime, name),
         })
     }
 
@@ -468,7 +468,7 @@ impl Layout {
     ) -> setup::Person<'a> {
         setup::Person {
             name,
-            admin: ADMIN_NAME.get_or_init(crate::peers::identity::own_name),
+            admin: ADMIN_NAME.get_or_init(crate::people::peers::identity::own_name),
             root: &self.root,
             links: &self.links,
             runtime: &self.runtime,
@@ -527,8 +527,8 @@ fn observe(
             has_master(admin, entry),
         ))
     });
-    let state = crate::person::state_directory(&layout.root);
-    let projects: Vec<String> = crate::machines::projects::read(&state)
+    let state = crate::people::person::state_directory(&layout.root);
+    let projects: Vec<String> = crate::people::machines::projects::read(&state)
         .map(|projects| projects.keys().cloned().collect())
         .unwrap_or_default();
     // A project is still a machine while its clone is there: removal takes it.
@@ -548,8 +548,8 @@ fn observe(
         master: projects.iter().any(|project| project == setup::MASTER),
         master_agent: master_listed(name),
         master_live: master_live(name),
-        image: crate::machines::cli::Machines::for_people(admin.config.clone())
-            .and_then(|context| crate::machines::cli::image_current(&context))
+        image: crate::people::machines::cli::Machines::for_people(admin.config.clone())
+            .and_then(|context| crate::people::machines::cli::image_current(&context))
             .unwrap_or(false),
         machines,
         targets: layout.root.join("targets").exists(),
@@ -874,12 +874,12 @@ pub(crate) fn master_live(name: &str) -> bool {
 }
 
 fn master_in(name: &str, history: bool) -> bool {
-    let Ok(runtime) = crate::person::admin_runtime() else {
+    let Ok(runtime) = crate::people::person::admin_runtime() else {
         return false;
     };
     let socket = vendetta_protocol::socket_path_in(
-        &crate::person::runtime(&runtime, name),
-        &crate::person::state_directory(&root_of(name)),
+        &crate::people::person::runtime(&runtime, name),
+        &crate::people::person::state_directory(&root_of(name)),
     );
     let Ok(client) = vendetta_protocol::Client::connect(&socket, "instance") else {
         return false;
@@ -1314,8 +1314,8 @@ fn update(
 /// Gets people's machine image in rootless Podman, as `image build` does,
 /// recorded apart from the admin's own machines' image.
 fn build_image(admin: &Admin) -> Result<()> {
-    let context = crate::machines::cli::Machines::for_people(admin.config.clone())?;
-    crate::machines::cli::obtain(&context, None)
+    let context = crate::people::machines::cli::Machines::for_people(admin.config.clone())?;
+    crate::people::machines::cli::obtain(&context, None)
 }
 
 /// `remove --plan` and `--expect`: the plan names what goes, and removal
@@ -1423,7 +1423,7 @@ fn remove(
 ) -> Result<()> {
     let entry = registered(store, name)?;
     let archive = keep_state.then(|| {
-        crate::person::people_root(&vendetta_protocol::state_directory())
+        crate::people::person::people_root(&vendetta_protocol::state_directory())
             .join(".removed")
             .join(format!("{name}-{}", chrono::Local::now().format("%Y%m%d")))
     });
@@ -1508,9 +1508,9 @@ fn remove(
                     }
                     None => remove_tree(&root)?,
                 }
-                let runtime = crate::person::admin_runtime()?;
-                remove_tree(&crate::person::runtime(&runtime, name))?;
-                remove_tree(&crate::person::links_root(&runtime).join(name))
+                let runtime = crate::people::person::admin_runtime()?;
+                remove_tree(&crate::people::person::runtime(&runtime, name))?;
+                remove_tree(&crate::people::person::links_root(&runtime).join(name))
             }
             Internal::Forget => store.update(name, |_| false),
             _ => Ok(()),
@@ -1545,7 +1545,7 @@ fn remove_tree(path: &Path) -> Result<()> {
 /// Where `instance`'s app endpoint is reached now: where the Tailscale
 /// plugin's report moved it, else the address it was given.
 fn address_in_use(instance: &Instance) -> String {
-    let state = crate::person::state_directory(&root_of(&instance.name));
+    let state = crate::people::person::state_directory(&root_of(&instance.name));
     crate::plugins::tailnet::in_use(
         crate::plugins::tailnet::read_moved(&state).as_ref(),
         &instance.public_url,
@@ -1571,7 +1571,7 @@ pub(crate) fn follow_address(
         return Ok(());
     };
     crate::plugins::tailnet::write_moved(
-        &crate::person::state_directory(&root_of(name)),
+        &crate::people::person::state_directory(&root_of(name)),
         &crate::plugins::tailnet::Moved {
             from: entry.public_url.clone(),
             url: url.clone(),
@@ -1778,7 +1778,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
                 .call(
                     "ui_page",
                     serde_json::json!({"plugin": crate::plugins::ui::WORKER,
-                        "page": format!("{}{name}", crate::connections::PEOPLE_PAGE)}),
+                        "page": format!("{}{name}", crate::people::connections::PEOPLE_PAGE)}),
                 )
                 .ok()
         });
@@ -2029,7 +2029,7 @@ fn providers(instance: &Instance) -> serde_json::Value {
                     .is_some_and(|applied| applied.get(capability) == mode);
                 let (name, description, symbol) = capability.shown();
                 let mut state = serde_json::json!({"status": if on { "shared" } else { "off" }});
-                if !crate::capabilities::available(capability) {
+                if !crate::people::capabilities::available(capability) {
                     state["detail"] = "Not set up on your side".into();
                 } else if !applied {
                     state["detail"] = "Pending update".into();

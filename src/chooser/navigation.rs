@@ -223,8 +223,8 @@ pub(crate) fn open_project(
             && std::path::Path::new(&cwd).is_dir(),
         "The saved working directory is missing or unavailable: {cwd}"
     );
-    crate::person::refuse_host("a terminal session")?;
-    crate::machines::refuse_clone(&cwd)?;
+    crate::people::person::refuse_host("a terminal session")?;
+    crate::people::machines::refuse_clone(&cwd)?;
     // A project header opens an ordinary session, not one of its archived
     // conversations. Leave provider/session IDs out of the launch path.
     backend.create_session(project, &cwd)

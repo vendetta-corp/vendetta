@@ -8,7 +8,7 @@
 
 use super::link::{Lease, Link, Links};
 use crate::control::methods::Control;
-use crate::remote::{Bounds, Wrapping, text};
+use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -24,12 +24,12 @@ pub struct Target {
     pub history: bool,
 }
 
-impl crate::remote::Target for Target {
+impl crate::people::remote::Target for Target {
     const PREFIX: &'static str = "machine";
 }
 
 /// Each connection's handles for machine agents, alongside its own.
-pub type Handles = crate::remote::Handles<Target>;
+pub type Handles = crate::people::remote::Handles<Target>;
 
 /// How a machine's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
@@ -157,7 +157,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 && deleted["deleted"] == true
                 && let Some(key) = deleted["agent"].as_str()
             {
-                crate::peers::notes::forget(key);
+                crate::people::peers::notes::forget(key);
             }
             return result;
         }
@@ -258,7 +258,7 @@ fn forward_raw(links: &Links, target: &Target, method: &str, mut args: Value) ->
     let host_id = args["id"].clone();
     args["id"] = json!(id);
     let mut result = lease.call(method, args.clone(), timeout(method, &args))?;
-    crate::remote::restore_id(&mut result, host_id);
+    crate::people::remote::restore_id(&mut result, host_id);
     Ok(result)
 }
 
@@ -345,12 +345,16 @@ fn attributed(links: &Links, target: &Target, origin: &Value, prompt: &str) -> S
         .chain(&process)
         .map(String::as_str)
         .collect();
-    if crate::peers::shares::current().given(&keys).is_empty() {
+    if crate::people::peers::shares::current()
+        .given(&keys)
+        .is_empty()
+    {
         return escaped;
     }
-    let me = crate::peers::peers().map_or_else(crate::peers::identity::own_name, |peers| {
-        peers.directory().me.display_name
-    });
+    let me = crate::people::peers::peers()
+        .map_or_else(crate::people::peers::identity::own_name, |peers| {
+            peers.directory().me.display_name
+        });
     let sender = match text(origin, "kind") {
         "person" => Sender {
             name: text(origin, "name").to_owned(),
@@ -396,7 +400,7 @@ fn keys_call(
     args: &Value,
     fields: &[&str],
 ) -> Result<Option<Value>> {
-    let keys = crate::remote::keys_in(args, fields);
+    let keys = crate::people::remote::keys_in(args, fields);
     let machines: std::collections::BTreeSet<&str> = keys
         .iter()
         .filter_map(|key| machine_identity(key).map(|(name, _)| name))
@@ -651,7 +655,7 @@ fn agent_entry(
 
 /// A person's Master is the agent in their Master's container project.
 fn master_title(machine: &str, entry: &mut Value) {
-    if crate::person::is_person()
+    if crate::people::person::is_person()
         && crate::agents::master_start::project_name().as_deref() == Some(machine)
     {
         entry["title"] = json!(crate::control::methods::MASTER);
@@ -674,7 +678,7 @@ fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resul
             }
         }
     }
-    crate::remote::extend(&mut listing, "agents", added);
+    crate::people::remote::extend(&mut listing, "agents", added);
     Ok(listing)
 }
 
@@ -800,7 +804,7 @@ fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resu
             }
         }
     }
-    crate::remote::extend(&mut listing, "entries", added);
+    crate::people::remote::extend(&mut listing, "entries", added);
     Ok(listing)
 }
 
@@ -880,7 +884,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
             continue;
         };
         let host_pane = attach_pane(control, &link).map(|pane| pane.id);
-        for section in crate::remote::SECTIONS {
+        for section in crate::people::remote::SECTIONS {
             for entry in theirs[section].as_array().cloned().unwrap_or_default() {
                 let mut entry = entry;
                 if section == "ended" {
@@ -916,7 +920,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
             }
         }
     }
-    crate::remote::sort_overview(&mut board);
+    crate::people::remote::sort_overview(&mut board);
     Ok(board)
 }
 
@@ -970,7 +974,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     refuse_kept(&name)?;
     // A person's Master runs alone in its project, as the apps show no other there.
     ensure!(
-        !(crate::person::is_person()
+        !(crate::people::person::is_person()
             && crate::agents::master_start::project_name().as_deref() == Some(name.as_str())
             && !link.snapshot().agents.is_empty()),
         "{name} is the Master's project: the Master runs alone there. Start agents in another project."

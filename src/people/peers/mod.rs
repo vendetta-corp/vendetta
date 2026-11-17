@@ -105,7 +105,7 @@ fn display_name_setting() -> Option<String> {
 
 /// Starts listening and linking. Inside a machine there are no people.
 pub fn start(context: Context) -> Option<Arc<Peers>> {
-    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
+    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some() {
         return None;
     }
     let state = vendetta_protocol::state_directory();

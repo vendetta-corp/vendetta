@@ -299,7 +299,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
     let unlisted = SHIPPED
         .iter()
         .filter(|(name, manifest)| {
-            let inside = std::env::var_os(crate::machines::INSIDE_ENV).is_some();
+            let inside = std::env::var_os(crate::people::machines::INSIDE_ENV).is_some();
             (manifest.commands_only || (inside && manifest.host_commands))
                 && !config.plugins.contains_key(*name)
         })

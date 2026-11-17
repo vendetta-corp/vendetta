@@ -222,7 +222,7 @@ impl Carry for Deletion {
             );
             for (entry, _) in &self.entries {
                 // A machine's entry is in its own history, which it deleted.
-                if crate::machines::route::entry_machine(entry).is_some() {
+                if crate::people::machines::route::entry_machine(entry).is_some() {
                     continue;
                 }
                 let mut exited = entry.clone();
@@ -296,7 +296,7 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
         Ok(())
     });
     for key in &gone {
-        crate::peers::notes::forget(key);
+        crate::people::peers::notes::forget(key);
     }
     let processes: Vec<String> = fresh
         .entries

@@ -277,13 +277,13 @@ impl Server {
 
     /// What another person's link needs of this worker: its events, its
     /// prompts and scans, and its tmux server.
-    pub(crate) fn peer_context(&self, tmux_socket: PathBuf) -> crate::peers::Context {
+    pub(crate) fn peer_context(&self, tmux_socket: PathBuf) -> crate::people::peers::Context {
         let (prompts, scans) = {
             let hub = self.hub.lock().unwrap();
             (hub.prompts.clone(), hub.scans.clone())
         };
         let hub = self.hub.clone();
-        let subscribe: crate::peers::Subscribe = Arc::new(move |topics: Vec<Topic>| {
+        let subscribe: crate::people::peers::Subscribe = Arc::new(move |topics: Vec<Topic>| {
             let (queue, events) = mpsc::sync_channel(QUEUE);
             let overflowed = Arc::new(AtomicBool::new(false));
             let mut hub = hub.lock().unwrap();
@@ -299,7 +299,7 @@ impl Server {
             );
             (events, overflowed)
         });
-        crate::peers::Context {
+        crate::people::peers::Context {
             tmux_socket,
             subscribe,
             publish: Arc::from(self.publisher()),
@@ -616,7 +616,7 @@ fn serve(
     // worker's own registrations.
     // Inside a machine, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
-    let reporter = crate::machines::report::is_reporter(peer_pid);
+    let reporter = crate::people::machines::report::is_reporter(peer_pid);
     let (prompts, scans) = {
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())
@@ -673,11 +673,11 @@ fn serve(
                     let plugin = supervision
                         .plugin(peer_pid)
                         .context("set_providers is only available to supervised plugins")?;
-                    crate::connections::set(connection, &plugin, &params["providers"])?;
+                    crate::people::connections::set(connection, &plugin, &params["providers"])?;
                     declared_providers = true;
-                    crate::connections::plumb(
+                    crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
-                        &crate::connections::machines(),
+                        &crate::people::connections::machines(),
                     );
                     Ok(json!({}))
                 })(),
@@ -736,8 +736,8 @@ fn serve(
                     // One the worker builds itself: built now.
                     if plugin == crate::plugins::ui::WORKER
                         && crate::plugins::ui::wanted(plugin, page)
-                        && crate::connections::open(page)
-                        && crate::connections::republish()?
+                        && crate::people::connections::open(page)
+                        && crate::people::connections::republish()?
                     {
                         hub.lock().unwrap().publish(&Event::Ui {
                             plugin: plugin.to_owned(),
@@ -781,9 +781,10 @@ fn serve(
                     // The worker's own nodes: it answers them itself.
                     if params["plugin"] == crate::plugins::ui::WORKER {
                         let (page, action, args) = crate::plugins::ui::worker_action(&params)?;
-                        let answer =
-                            crate::connections::worker_call(&page, &action, &args, &caller)?;
-                        if crate::connections::republish()? {
+                        let answer = crate::people::connections::worker_call(
+                            &page, &action, &args, &caller,
+                        )?;
+                        if crate::people::connections::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
                                 plugin: crate::plugins::ui::WORKER.to_owned(),
                             });
@@ -824,18 +825,18 @@ fn serve(
                 "plugin_call" => (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
                     // Inside a machine, a plugin that runs on the host: its host answers.
-                    if std::env::var_os(crate::machines::INSIDE_ENV).is_some()
+                    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
                         && !crate::plugins::ui::runs(params["plugin"].as_str().unwrap_or_default())
                     {
                         let payload = json!({"plugin": params["plugin"], "action": params["action"],
-                            "args": params["args"], "caller": crate::machines::inside::with_place(caller)});
+                            "args": params["args"], "caller": crate::people::machines::inside::with_place(caller)});
                         ensure!(
                             payload.to_string().len() <= 80 * 1024,
                             "plugin_call args: at most 64 KiB"
                         );
-                        let (call, answer) = crate::host_calls::begin(payload)?;
+                        let (call, answer) = crate::people::machines::host_calls::begin(payload)?;
                         hub.lock().unwrap().publish(&Event::HostCall { call });
-                        return crate::host_calls::wait(call, &answer);
+                        return crate::people::machines::host_calls::wait(call, &answer);
                     }
                     let (call, plugin, answer) =
                         crate::plugins::ui::begin_command(&params, caller)?;
@@ -847,13 +848,13 @@ fn serve(
                     ensure!(reporter, "{method} is only for this machine's host");
                     let call = params["call"].as_u64().unwrap_or(0);
                     if method == "host_take" {
-                        return crate::host_calls::take(call);
+                        return crate::people::machines::host_calls::take(call);
                     }
                     let result = match params["error"].as_str() {
                         Some(error) => Err(error.chars().take(400).collect()),
                         None => Ok(params["result"].clone()),
                     };
-                    crate::host_calls::reply(call, result)?;
+                    crate::people::machines::host_calls::reply(call, result)?;
                     Ok(json!({}))
                 })(),
                 "ui_take" => (|| -> Result<Value> {
@@ -877,8 +878,8 @@ fn serve(
                     )?;
                     Ok(json!({}))
                 })(),
-                "provider_inherits" => Ok(crate::connections::inherits()),
-                "capabilities" => Ok(crate::capabilities::status()),
+                "provider_inherits" => Ok(crate::people::connections::inherits()),
+                "capabilities" => Ok(crate::people::capabilities::status()),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
@@ -895,7 +896,7 @@ fn serve(
                     let method = params["method"].as_str().unwrap_or_default();
                     // A person's plugins may use the admin's copy.
                     if let Some(plugin) = supervision.plugin(peer_pid)
-                        && let Some(route) = crate::shared_services::route(service, method)
+                        && let Some(route) = crate::people::shared_services::route(service, method)
                     {
                         let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
                         let publish = |event: &Event| hub.lock().unwrap().publish(event);
@@ -906,7 +907,7 @@ fn serve(
                             on_behalf: None,
                         };
                         return while_connected(&peer, stop, |stop| {
-                            crate::shared_services::call(
+                            crate::people::shared_services::call(
                                 route,
                                 service,
                                 method,
@@ -1007,15 +1008,15 @@ fn serve(
                         .context("provider_targets is only available to supervised plugins")?;
                     let provider = params["provider"].as_str().unwrap_or_default();
                     ensure!(
-                        crate::connections::git_hosts()
+                        crate::people::connections::git_hosts()
                             .iter()
                             .any(|(id, _)| id == provider),
                         "provider_targets: {provider} serves no git host"
                     );
-                    Ok(crate::connections::targets(
+                    Ok(crate::people::connections::targets(
                         provider,
                         &vendetta_protocol::state_directory(),
-                        &crate::connections::machines(),
+                        &crate::people::connections::machines(),
                     ))
                 })(),
                 "proxy_targets" => (|| -> Result<Value> {
@@ -1057,14 +1058,14 @@ fn serve(
                 // In a machine, from its host: its sessions reload for new tools.
                 "shared_reload" => {
                     ensure!(
-                        std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
+                        std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
                         "shared_reload is a machine's, asked by its host"
                     );
                     crate::shared_reload::request(params["from"].as_str())
                 }
                 "shared_reload_status" => {
                     ensure!(
-                        std::env::var_os(crate::machines::INSIDE_ENV).is_some(),
+                        std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
                         "shared_reload_status is a machine's, asked by its host"
                     );
                     let mut status =
@@ -1078,9 +1079,9 @@ fn serve(
                 // A machine about to start: the proxy reads its targets now,
                 // not at its next pass, so the socket and gitconfig are there.
                 "proxy_sync" => {
-                    crate::connections::plumb(
+                    crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
-                        &crate::connections::machines(),
+                        &crate::people::connections::machines(),
                     );
                     hub.lock().unwrap().publish(&Event::ProxyTargets);
                     hub.lock().unwrap().publish(&Event::Machines);
@@ -1131,7 +1132,7 @@ fn serve(
                         None => prompts.lock().unwrap().list(),
                     };
                     listed.extend(
-                        crate::machines::route::machine_prompts()
+                        crate::people::machines::route::machine_prompts()
                             .into_iter()
                             .filter(|prompt| {
                                 conversation.is_none_or(|key| prompt["conversation_key"] == key)
@@ -1208,10 +1209,10 @@ fn serve(
         hub.publish(&Event::Services);
     }
     hub.deliverers.remove(&connection);
-    if declared_providers && crate::connections::forget(connection) {
-        crate::connections::plumb(
+    if declared_providers && crate::people::connections::forget(connection) {
+        crate::people::connections::plumb(
             &vendetta_protocol::state_directory(),
-            &crate::connections::machines(),
+            &crate::people::connections::machines(),
         );
     }
     if hub.actions.remove(&connection).is_some() {

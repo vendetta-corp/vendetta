@@ -111,7 +111,7 @@ impl Recorded for Entry {
     /// A machine's process is never looked for here: its machine said it
     /// exited, and checks again as it deletes.
     fn process_exited(&self) -> bool {
-        crate::machines::route::entry_machine(self).is_some()
+        crate::people::machines::route::entry_machine(self).is_some()
             || self.boot != boot_id()
             || process_exited(self.pid, &self.process_start)
     }

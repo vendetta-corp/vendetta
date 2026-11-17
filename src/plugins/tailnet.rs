@@ -63,7 +63,7 @@ pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
         "An app address is a wss:// URL"
     );
     vendetta_protocol::private_state_directory(state)?;
-    crate::instances::setup::write_replacing(
+    crate::people::instances::setup::write_replacing(
         &state.join(MOVED),
         &serde_json::to_string(moved)?,
         0o600,
@@ -116,7 +116,7 @@ pub(crate) fn endpoint() -> Option<Endpoint> {
                     let saved = match &served {
                         Some(served) => vendetta_protocol::private_state_directory(&state)
                             .and_then(|()| {
-                                crate::instances::setup::write_replacing(
+                                crate::people::instances::setup::write_replacing(
                                     &path,
                                     &serde_json::to_string(served)?,
                                     0o600,
@@ -184,8 +184,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
         });
     }
     let state = vendetta_protocol::state_directory();
-    for instance in crate::instances::registry::Store::peek(&state)?.instances {
-        if instance.state == crate::instances::registry::State::Removing {
+    for instance in crate::people::instances::registry::Store::peek(&state)?.instances {
+        if instance.state == crate::people::instances::registry::State::Removing {
             continue;
         }
         targets.push(Target {
@@ -433,7 +433,7 @@ fn follow(report: &Value) -> Result<()> {
         let result = if id == "admin" {
             follow_admin(&address)
         } else if let Some(name) = id.strip_prefix("instance:") {
-            crate::instances::follow_address(name, |current| switch_to(current, &address))
+            crate::people::instances::follow_address(name, |current| switch_to(current, &address))
         } else {
             Ok(())
         };

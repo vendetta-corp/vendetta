@@ -45,7 +45,7 @@ pub struct Plan {
 
 /// This person's home: a person's own folder under the admin's, else `HOME`.
 fn home() -> Result<PathBuf> {
-    if let Some(person) = crate::person::current() {
+    if let Some(person) = crate::people::person::current() {
         return Ok(person.root.join("home"));
     }
     Ok(PathBuf::from(
@@ -308,7 +308,7 @@ fn identity(command: &mut Process, repo: &Path) {
         .output()
         .is_ok_and(|output| output.status.success() && !output.stdout.is_empty());
     if !configured {
-        let user = crate::peers::identity::own_name();
+        let user = crate::people::peers::identity::own_name();
         for (key, value) in [
             ("GIT_AUTHOR_NAME", user.clone()),
             ("GIT_COMMITTER_NAME", user.clone()),
@@ -409,7 +409,7 @@ fn prepare(plan: &Plan) -> Result<()> {
 /// Podman restarts machines after a reboot only with this user's restart unit.
 fn enable_restart(kind: Kind) -> Result<()> {
     // A person's machines are the admin's Podman's: `instance add` enables it.
-    if kind != Kind::Podman || crate::person::is_person() {
+    if kind != Kind::Podman || crate::people::person::is_person() {
         return Ok(());
     }
     let enabled = Process::new("systemctl")
@@ -627,8 +627,8 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         machine.claude_volume, machine.state_volume, machine.tools_volume
     ));
     lines.push(format!("Its clone, {}", machine.clone.display()));
-    let directory = crate::peers::identity::directory(&state, None).ok();
-    for share in crate::peers::shares::current()
+    let directory = crate::people::peers::identity::directory(&state, None).ok();
+    for share in crate::people::peers::shares::current()
         .shares
         .iter()
         .filter(|share| share.project == name)
@@ -825,9 +825,10 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
     let context = Machines::load(config)?;
     let machine = context.machine(&name)?;
     step(&name, "shares");
-    let ended =
-        crate::peers::shares::update(|shares| Ok(shares.retain(|share| share.project != name)))?;
-    if ended && let Some(peers) = crate::peers::peers() {
+    let ended = crate::people::peers::shares::update(|shares| {
+        Ok(shares.retain(|share| share.project != name))
+    })?;
+    if ended && let Some(peers) = crate::people::peers::peers() {
         for event in [
             vendetta_protocol::Event::Shares,
             vendetta_protocol::Event::Agents,
@@ -876,7 +877,7 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
 /// a Master that is off only `with_kept`, as the admin asks.
 pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
     let state = vendetta_protocol::state_directory();
-    let shares = crate::peers::shares::current();
+    let shares = crate::people::peers::shares::current();
     let settings =
         super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
             .unwrap_or_default();
@@ -976,7 +977,7 @@ mod tests {
         assert!(
             running
                 .iter()
-                .all(|e| crate::machines::route::entry_machine(e) == Some("groceries"))
+                .all(|e| crate::people::machines::route::entry_machine(e) == Some("groceries"))
         );
         assert!(crate::agents::lifecycle::conversation(&running[0]).contains("groceries"));
         // A machine that is not running runs none of them.
