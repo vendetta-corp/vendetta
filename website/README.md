@@ -9,7 +9,8 @@ Right now this repository holds the plan only.
 | --- | --- |
 | [plan/positioning.md](plan/positioning.md) | What it is, the headline, the four audiences, voice, banned wording, claims that need proof |
 | [plan/use-cases.md](plan/use-cases.md) | Developer, founder, friends, family: cast, beats, and gaps, each played for real before it is filmed |
-| [plan/site.md](plan/site.md) | Stack, pages, design direction and rules, landing page structure |
+| [plan/site.md](plan/site.md) | Stack, pages, design direction, landing page structure |
+| [plan/design.md](plan/design.md) | Visual spec: colour, type, grid, components, layouts for the landing page and the docs |
 | [plan/copy.md](plan/copy.md) | Draft copy for every page, microcopy, repository strings |
 | [plan/media.md](plan/media.md) | Capture and Remotion pipeline, every film, clip, and still |
 | [plan/readme.md](plan/readme.md) | Changes to the product README |
@@ -17,15 +18,23 @@ Right now this repository holds the plan only.
 | [plan/release.md](plan/release.md) | What must be true before the repository is public; launch order |
 | [plan/work.md](plan/work.md) | Stages, agents, risks, the launch set |
 
-## Decisions the owner needs to make
+## Decided
+
+| Topic | Decision |
+| --- | --- |
+| Headline | "Remote control for the agents on your computer" |
+| Domain | vendetta.sh |
+| iPhone app | Public TestFlight link at launch |
+| Approvals | Required by default for agents Vendetta starts; the product's default changes |
+| Install | From source, for the technical person who administers it |
+
+## Open decisions
 
 | Decision | Recommendation |
 | --- | --- |
-| Headline | "Remote control for the agents on your computer", static, with the four audiences as tabs under it |
-| Domain, GitHub organisation, name check | Before any film is rendered with the wordmark |
-| Binaries and an installer for launch | Yes; a Rust build is the biggest drop-off |
-| iPhone app at launch | TestFlight public link; web client on a phone until then |
-| Approvals off by default for agents Vendetta starts | Ask once at first run |
+| How a self-hoster's server sends pushes to the TestFlight app | A small push relay at vendetta.sh |
+| Containers keep running without approvals | Yes, the container is the boundary; say so in the docs |
+| GitHub organisation and a name check | Before any film is rendered with the wordmark |
 | Sharing the host's provider login with people | Read the provider's terms first; guides lead with each person's own account |
 | Outside contributions | Choose a contributor agreement or decline for now, before going public |
 | First version number | 0.9, public beta |

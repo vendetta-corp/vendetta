@@ -6,7 +6,7 @@
 | --- | --- |
 | Astro, static output | Marketing pages and docs in one build, almost no client JavaScript. |
 | Own layouts for docs, with Pagefind for search | One design across marketing and docs. A stock docs theme would look like every other project's docs. |
-| Cloudflare Pages, built by Forgejo CI from this repo | Static, free, the owner already uses Cloudflare. |
+| Cloudflare Pages at vendetta.sh, built by Forgejo CI from this repo | Static, free, the owner already uses Cloudflare. |
 | Videos as MP4 (H.264) and WebM with poster images, on R2 | Self-hosted, no third-party player or tracker. |
 | Cookieless analytics, or none | The product's promise is that nothing leaves your machine unasked. The site should behave the same. |
 | Waitlist form posting to a Worker that stores the address | One field. No account, no newsletter tool on the page. |
@@ -40,6 +40,9 @@ button "Install". Footer: the same links plus Changelog, Security, Press, licenc
 
 ## Design direction
 
+The full visual spec, with tokens, components, and layouts for the landing page and
+the docs, is in [design.md](design.md).
+
 The site belongs to the product's existing look (the web client's tokens in
 `web/src/styles/tokens.css` and `quiet.css`). It does not get a brand of its own.
 
@@ -57,12 +60,12 @@ The site belongs to the product's existing look (the web client's tokens in
 
 ### Rules
 
-- Neutral carbon and white from the web client's ramp. One accent, used for the primary
-  button and nothing decorative. State tones only on state glyphs and inside product
+- Neutral carbon and white from the web client's ramp. The primary button is ink on
+  paper inverted. The logo's red cursor appears in the logo and once in the hero. State tones only on state glyphs and inside product
   footage.
 - IBM Plex Sans for words, JetBrains Mono only for commands, paths, times, and counts.
   Weights 400 and 500. Sentence case. No uppercase tracked labels.
-- 4px grid. Hairline borders. Control radius 8, cards 12. No pills, no glass, no
+- 4px grid. Hairline borders. Radii from the product: controls 6, cards 8. No pills, no glass, no
   gradients between hues, no glows, no blobs, no bento grid, no floating cards.
 - Line icons from one set at one size, only where they carry meaning. No emoji.
 - Motion: one fade-and-rise on load, hover as a surface step. Films carry the motion;

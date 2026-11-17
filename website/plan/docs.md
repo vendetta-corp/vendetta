@@ -26,7 +26,7 @@ Existing pages are kept and placed. **New** marks pages to write.
 ```
 Start
   What Vendetta is                         new (from the README's top and "Is it for you")
-  Install                                  install.md, rewritten around binaries
+  Install                                  install.md
   Your first agent                         new tutorial: start, see state, answer
   Connect your phone or browser            new tutorial, from the README quickstart and apps.md#connecting
   Words Vendetta uses                      new glossary
@@ -57,7 +57,7 @@ Using it
 Running it
   Requirements and platforms                new, from install.md's table
   Publish the apps privately                new: tailnet, the Tailscale plugin, other reverse proxies
-  The iPhone app                            from apps.md#ios-app
+  The iPhone app                            TestFlight first, building it yourself second
   People                                    instances.md
   Project machines (containers)             machines.md
   Project file                              project-file.md (user half)
@@ -67,7 +67,7 @@ Running it
   Upgrade                                   new, from install.md#upgrading
   Back up and move                          new: what is in the state and config folders
   Run at login                              from notifications.md
-  Security                                  new: the README's Safety, every outbound connection, pairing, YOLO default
+  Security                                  new: the README's Safety, every outbound connection, pairing, approvals
   Troubleshooting                           new: "agent shows unknown", pairing fails, no push, worker won't start
 
 Building on it
@@ -94,8 +94,8 @@ Reference
   connecting. Keep every fact.
 - **project-file.md** mixes the user's file format with internal state and wire details.
   The user half goes to "Running it", the rest to `docs/dev/`.
-- **install.md** assumes a Rust toolchain. Rewrite around the installer and binaries
-  once they exist ([release.md](release.md)), with "build from source" as a section.
+- **install.md** stays a source install for the person administering it. Add the
+  TestFlight link and the approval default once it changes ([release.md](release.md)).
 - Every page opens with one sentence on what it's for and who needs it, then the
   commonest task. Reference tables go below.
 - Replace the owner's hostnames in examples with `workstation.example.ts.net`.

@@ -22,7 +22,9 @@ Change three things:
 | Rotating audience word | A typewriter headline that swaps one word is one of the most copied landing page patterns. It also hides three of four audiences at any moment. | A static headline. The four audiences are four tabs under the hero, and each swaps the hero film and one line of copy. The switch does a job. |
 | "that doesn't get in the way" | An unprovable claim in the headline. | Make it a section with the facts that prove it: agents keep their own terminals, logins, and settings; quit Vendetta and they keep running. |
 
-## Headline candidates
+## Headline
+
+Decided 2026-11-17: A.
 
 | | Headline | For | Against |
 | --- | --- | --- | --- |
@@ -49,8 +51,8 @@ One product, four entry points. Each has a page, a film, a guide, and a demo wor
 Launch order: developers first. They install, they star, they file issues. The other
 three pages ship at launch but the launch posts lead with the developer story.
 
-The buyer of every use case is the same person: someone who can run a command on a
-Linux or Mac computer that stays on. Friends and family are people that person invites.
+The buyer of every use case is the same person: a technical person who builds Vendetta
+from source on a Linux or Mac computer that stays on, and administers it. Friends and family are people that person invites.
 The copy must never suggest a family member installs anything.
 
 ## What sets it apart
@@ -109,8 +111,8 @@ shown true or false, and would it be wrong on another product's site.
 
 | Claim | Status |
 | --- | --- |
-| "Install in N minutes" | Not measured. Measure on a clean VM once prebuilt binaries exist, or don't say it. |
+| "Install in N minutes" | Not measured. Don't say it. |
 | People use the host's Claude login through the proxy | Works. **Do not advertise it** until the provider's terms on sharing a subscription have been read. Public copy says each person can sign in with their own account, which the docs already cover, and the proxy is documented, not marketed. |
 | "Your agents keep running if Vendetta stops" | True by design (agents are separate processes). Verify once on a clean install for managed agents and container projects before it goes in a headline. |
-| iPhone app | No App Store build. Until TestFlight or the App Store exists, the phone in every hero is honest only if the copy says the iPhone app is built from source and the web client works on any phone. See [release.md](release.md). |
+| iPhone app | Launches on a public TestFlight link. Copy says "iPhone app on TestFlight" and links it; the web client covers every other phone. |
 | "Hosted version later" | Owner's stated intent. Copy promises one email when it opens and nothing else. |

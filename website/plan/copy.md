@@ -34,7 +34,7 @@ self-hosted.
 >
 > **[Install Vendetta]**  [Watch the tour, 90 seconds]
 >
-> Free and open source. Linux and macOS.
+> Free and open source. Linux and macOS. iPhone app on TestFlight.
 
 ### Audience switch
 
@@ -161,12 +161,14 @@ Heading: "Works with the agents you already run". The README's provider table, a
 > ## Install
 >
 > ```sh
-> curl -fsSL https://[DOMAIN]/install.sh | sh     # [NEED: installer and binaries]
+> git clone https://github.com/[NEED: org]/vendetta.git
+> cd vendetta && bash install.sh
 > vendetta notify start
 > vendetta tui
 > ```
 >
-> Then pair your phone: `vendetta messaging app pair`. [The full guide]
+> You need Linux or macOS and a Rust toolchain. Then pair your phone:
+> `vendetta messaging app pair`. [The full guide]
 
 ### FAQ
 
@@ -175,7 +177,8 @@ Reuse the README's six, in this order, plus two:
 - Do I need tmux?
 - What leaves my machine?
 - Can I approve a tool call from my phone?
-- Is there an iPhone app? *(new: state exactly what exists on launch day)*
+- Is there an iPhone app? *(new: "Yes, on TestFlight" with the link; the web client
+  works on any phone)*
 - Do the people I add need their own Claude or Codex account? *(new: answer after the
   terms check)*
 - What happens if I message an agent while it's working?
@@ -238,7 +241,7 @@ enter a code."
 | --- | --- | --- |
 | /features | Everything Vendetta does | Grouped by where you are: at your desk, away from it, with other people, on a schedule. |
 | /tour | Ninety seconds of Vendetta | The film, then every clip by capability. |
-| /install | Install Vendetta | Linux or macOS, a provider you already use, and a phone to pair. |
+| /install | Install Vendetta | Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair. |
 | /pricing | Free, and you run it | The whole product is open source under AGPL-3.0. A hosted version is planned. A commercial licence is available if AGPL doesn't suit your company. |
 | /security | What runs where | Your agents run with your privileges on your machine. This page says what Vendetta can do, what it can't, and what leaves the computer. |
 | /invited | You've been invited to Vendetta | Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in. |
@@ -261,8 +264,7 @@ your billing."
 ### /security body outline
 
 Lift the README's Safety section, then add: a table of every outbound connection and
-what turns it on; the YOLO default for agents Vendetta starts, stated plainly at the
-top; how pairing and revoking work; what a person you add can and cannot reach; how to
+what turns it on; that agents ask for approval unless you turn it off, and how to; how pairing and revoking work; what a person you add can and cannot reach; how to
 report a vulnerability.
 
 ## Microcopy
@@ -301,7 +303,6 @@ fewer, sentence case: "A question arrives", "Tap an answer", "The agent continue
 ## Launch posts
 
 Drafted after the films exist, from the developer story only. One long post for a
-developer forum (what it is, why it was built, what it doesn't do, the YOLO default
-stated up front), one short post with the hero film, one thread walking the developer
+developer forum (what it is, why it was built, what it doesn't do), one short post with the hero film, one thread walking the developer
 beats with a clip each. Written in the first person by the owner; the plan provides a
 draft and the owner rewrites it in their own words before posting.
