@@ -442,10 +442,11 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &current.process_start,
     );
     let declared = if crate::projects::file::is_declared(&conversation, &process) {
-        ensure!(
-            control.is_owner(),
-            "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)"
-        );
+        if let Err(why) = control.owner_check() {
+            bail!(
+                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
+            );
+        }
         crate::projects::file::claim_owner_resume(&[&conversation, &process])?
     } else {
         None

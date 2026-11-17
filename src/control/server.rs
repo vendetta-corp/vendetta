@@ -626,7 +626,11 @@ fn serve(
             let supervision = supervision.clone();
             move || reporter || supervision.plugin(peer_pid).is_some()
         })
-        .owner(move || reporter || owner_peer(peer_pid))
+        .owner(if reporter {
+            crate::control::owner::Owner::Always
+        } else {
+            crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer_pid)))
+        })
         .peer(peer_pid)
         .machine_link(reporter)
         .prompts(prompts)
@@ -926,7 +930,6 @@ fn serve(
                     let caller = service_caller(
                         &mut control,
                         supervision.plugin(peer_pid),
-                        owner_peer(peer_pid),
                         &allowed,
                     )
                     .map_err(|why| {
@@ -1243,10 +1246,6 @@ fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
     supervision.role(pid, method, "proxies", |manifest| manifest.proxies)
 }
 
-/// A chooser the owner runs: registered for this worker's tmux server by pid
-/// and start time, with no agent among its ancestors. Agents share the user,
-/// so this keeps them from owner methods by accident; it is not a security
-/// boundary, as same-user processes never are.
 /// The first kind of caller a method allows that this peer is: a supervised
 /// plugin, the owner, the configured Master or one under it, then
 /// anyone. The Master is looked up only when nothing before it matched; why
@@ -1254,7 +1253,6 @@ fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
 fn service_caller(
     control: &mut Control,
     plugin: Option<String>,
-    chooser: bool,
     allowed: &[CallerKind],
 ) -> Result<Caller, String> {
     let caller = |kind, plugin| Caller {
@@ -1265,10 +1263,13 @@ fn service_caller(
     if allowed.contains(&CallerKind::Plugin) && plugin.is_some() {
         return Ok(caller(CallerKind::Plugin, plugin));
     }
-    if allowed.contains(&CallerKind::Owner) && chooser {
-        return Ok(caller(CallerKind::Owner, None));
-    }
     let mut why = String::new();
+    if allowed.contains(&CallerKind::Owner) {
+        match control.owner_check() {
+            Ok(()) => return Ok(caller(CallerKind::Owner, None)),
+            Err(refusal) => why = format!(": owner_only: {refusal}"),
+        }
+    }
     if allowed.contains(&CallerKind::Master) {
         let project = crate::config::load_current()
             .map(|config| config.master.project)
@@ -1285,30 +1286,6 @@ fn service_caller(
         return Ok(caller(CallerKind::Any, None));
     }
     Err(why)
-}
-
-/// Whether `pid` acts for the owner: a process of this user with no agent
-/// among it and its ancestors, as an owner's shell or the chooser is.
-fn owner_peer(pid: u32) -> bool {
-    if crate::agents::discovery::process_start(pid).is_empty() {
-        return false;
-    }
-    let processes = crate::agents::discovery::processes();
-    let mut current = pid;
-    for _ in 0..128 {
-        let Some((parent, name)) = processes.get(&current) else {
-            break;
-        };
-        let command_line = vendetta_protocol::process::command_line(current).unwrap_or_default();
-        if crate::agents::providers::detect::process_provider(name, &command_line).is_some() {
-            return false;
-        }
-        if *parent <= 1 || *parent == current {
-            break;
-        }
-        current = *parent;
-    }
-    true
 }
 
 #[derive(Deserialize)]

@@ -365,12 +365,14 @@ fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Resul
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    // Not "no agent among the caller's ancestors": an agent escapes
-    // its ancestry with a detached tmux window, setsid, or a timer.
-    ensure!(
-        control.is_owner(),
-        "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Vendetta app"
-    );
+    // The owner as rules 1 and 2 say (`crate::control::owner`): no agent
+    // runs the caller, and its terminal shows to a person, which a
+    // detached tmux window, setsid, or a timer an agent starts does not.
+    control.owner_check().map_err(|why| {
+        anyhow::anyhow!(
+            "owner_only: only the owner trusts a project folder, approves what its file adds, or starts its agents, from the chooser or the Vendetta app: {why}"
+        )
+    })?;
     let args: ProjectItem = serde_json::from_value(arguments)?;
     if name == "approve_project_item" {
         let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {

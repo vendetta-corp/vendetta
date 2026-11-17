@@ -4,6 +4,7 @@ use crate::{
     agents::discovery::{self, Agent, Discovered, Monitor, State},
     agents::transcripts,
     chooser::history,
+    control::owner::{Owner, Refusal},
     hosts::host::{Host, Input, LaunchDestination, Pane, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -197,7 +198,8 @@ pub(crate) struct Control {
     next: u64,
     namespace: String,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
-    owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
+    /// Who the owner is on this control (`crate::control::owner`).
+    owner: Option<Owner>,
     /// The connected process, for a socket client.
     peer: Option<u32>,
     /// The worker's manager relay, whose team updates keep a turn quiet.
@@ -479,14 +481,23 @@ impl Control {
         self.is_owner()
     }
 
+    /// The owner, or the worker itself on an in-process control: what a
+    /// change the worker also makes on its own needs from a socket peer.
+    pub(crate) fn require_owner_or_worker(&self, name: &str) -> Result<()> {
+        if self.peer.is_none() {
+            return Ok(());
+        }
+        self.require_owner(name)
+    }
+
     pub(crate) fn supervised_caller(&self) -> bool {
         self.supervised.as_ref().is_some_and(|check| check())
     }
 
-    /// Whether an agent makes this call: a socket peer that is not the owner
-    /// and that an agent runs.
+    /// Whether an agent makes this call: a socket peer no supervised plugin
+    /// is, that a listed agent runs. Refused as the owner does not make one.
     pub(crate) fn agent_caller(&mut self) -> bool {
-        self.peer.is_some() && !self.is_owner() && self.launcher().is_some()
+        self.peer.is_some() && !self.supervised_caller() && self.launcher().is_some()
     }
 
     pub(crate) fn machine_handles(&self) -> &crate::people::machines::route::Handles {
@@ -563,13 +574,10 @@ impl Control {
         self
     }
 
-    /// Let the owner use owner methods: deletions and the Master's
-    /// schedules, from a process no agent runs, as the chooser or a shell.
-    pub(crate) fn owner(
-        mut self,
-        check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
-    ) -> Self {
-        self.owner = Some(std::sync::Arc::new(check));
+    /// Who the owner is on this control: always (a link that checked
+    /// already), or as its connection's gate decides.
+    pub(crate) fn owner(mut self, owner: Owner) -> Self {
+        self.owner = Some(owner);
         self
     }
 
@@ -676,7 +684,7 @@ impl Control {
         }
         // An in-process control's caller is the worker itself.
         if self.peer.is_some()
-            && !self.is_owner()
+            && !self.supervised_caller()
             && let Some(key) = self.launcher()
         {
             let name = self
@@ -706,18 +714,52 @@ impl Control {
         self.peer.unwrap_or_else(std::process::id)
     }
 
-    /// Supervised plugins and the owner.
+    /// Supervised plugins and the owner (rules 1 and 2), or why not.
+    pub(crate) fn owner_check(&self) -> Result<(), Refusal> {
+        if self.supervised_caller() {
+            return Ok(());
+        }
+        match &self.owner {
+            Some(Owner::Always) => Ok(()),
+            Some(Owner::Gate(gate)) => gate.owner(&self.host),
+            None => Err(Refusal::Worker),
+        }
+    }
+
+    /// Supervised plugins and callers no agent of this worker's runs (rule 1
+    /// alone), or why not: what reads and desktop focus need.
+    pub(crate) fn not_agent_check(&self) -> Result<(), Refusal> {
+        if self.supervised_caller() {
+            return Ok(());
+        }
+        match &self.owner {
+            Some(Owner::Always) => Ok(()),
+            Some(Owner::Gate(gate)) => gate.not_agent(),
+            None => Err(Refusal::Worker),
+        }
+    }
+
+    /// The schedule worker of this state directory, as its own record says,
+    /// run by no agent: it records who sent the prompts it submits.
+    pub(crate) fn scheduler_caller(&self) -> bool {
+        matches!(&self.owner, Some(Owner::Gate(gate)) if gate.not_agent().is_ok() && gate.scheduler())
+    }
+
     fn is_owner(&self) -> bool {
-        self.supervised.as_ref().is_some_and(|check| check())
-            || self.owner.as_ref().is_some_and(|check| check())
+        self.owner_check().is_ok()
     }
 
     fn require_owner(&self, name: &str) -> Result<()> {
-        ensure!(
-            self.is_owner(),
-            "{name} is only available to the owner and plugins supervised by this worker"
-        );
-        Ok(())
+        self.owner_check().map_err(|why| {
+            anyhow::anyhow!(
+                "owner_only: {name} is only for the owner and plugins this worker supervises: {why}"
+            )
+        })
+    }
+
+    pub(crate) fn require_not_agent(&self, name: &str) -> Result<()> {
+        self.not_agent_check()
+            .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))
     }
 
     fn require_supervised(&self, name: &str) -> Result<()> {
@@ -1026,7 +1068,7 @@ impl Control {
     /// Notes final replies of a muted member one of its managers read, so
     /// the relay does not tell that manager of them again.
     fn read_by_manager(&mut self, member: &str, anchors: impl Iterator<Item = String>) {
-        if self.is_owner() || !crate::agents::mutes::current().contains(member) {
+        if !crate::agents::mutes::current().contains(member) {
             return;
         }
         let Some(caller) = self.launcher() else {
@@ -1375,7 +1417,10 @@ impl Control {
             keys.len() <= MAX_TEAM_CALL,
             "At most {MAX_TEAM_CALL} agents at once"
         );
-        let owner = self.is_owner() || caller.is_none();
+        let owner = caller.is_none();
+        if owner {
+            self.require_owner_or_worker("release_agents")?;
+        }
         let manager = match (manager, caller) {
             (Some(manager), Some(caller)) if !owner => {
                 ensure!(
@@ -1489,9 +1534,10 @@ impl Control {
     /// `assign_agents` and `release_agents` tell them. All or nothing.
     fn set_managers(&mut self, agent: &str, managers: &[String]) -> Result<Value> {
         ensure!(
-            self.is_owner() || self.launcher().is_none(),
+            self.launcher().is_none(),
             "Only the owner sets an agent's managers; a manager adopts or releases"
         );
+        self.require_owner_or_worker("set_managers")?;
         ensure!(
             !managers.iter().any(|manager| manager == agent),
             "An agent cannot manage itself"
@@ -1592,9 +1638,7 @@ impl Control {
                 conversations.push(conversation);
             }
         }
-        if !self.is_owner()
-            && let Some(caller) = self.launcher()
-        {
+        if let Some(caller) = self.launcher().filter(|_| !self.supervised_caller()) {
             let teams = crate::agents::teams::current();
             for key in &conversations {
                 ensure!(
@@ -1602,6 +1646,8 @@ impl Control {
                     "An agent may mute or unmute only members of its own team"
                 );
             }
+        } else {
+            self.require_owner_or_worker("mute_agents")?;
         }
         crate::agents::mutes::update(|mutes| {
             crate::agents::mutes::set(mutes, &conversations, muted)
@@ -1622,13 +1668,16 @@ impl Control {
     /// whose team still has members, and, for a manager, any other agent.
     fn delete_agent(&mut self, key: &str) -> Result<Value> {
         let rejected = |reason: &str| json!({"agent": key, "deleted": false, "rejected": true, "reason": reason});
-        let caller = if self.is_owner() {
-            None
-        } else {
-            let Some(caller) = self.launcher() else {
-                return Ok(rejected("Only the owner or an agent's manager deletes it"));
-            };
-            Some(caller)
+        let caller = match self.owner_check() {
+            Ok(()) => None,
+            Err(why) => {
+                let Some(caller) = self.launcher() else {
+                    return Ok(rejected(&format!(
+                        "owner_only: only the owner or an agent's manager deletes it: {why}"
+                    )));
+                };
+                Some(caller)
+            }
         };
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
@@ -1802,9 +1851,13 @@ impl Control {
             "At most {MAX_TEAM_CALL} agents at once"
         );
         ensure!(
-            self.is_owner() || self.launcher().is_none(),
+            self.launcher().is_none(),
             "Only the owner {what}; an agent may not"
         );
+        if self.peer.is_some() {
+            self.owner_check()
+                .map_err(|why| anyhow::anyhow!("owner_only: only the owner {what}: {why}"))?;
+        }
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
         let stored = store.current();
@@ -3168,10 +3221,10 @@ impl Control {
         if members.is_empty() {
             return;
         }
-        if self.is_owner() {
-            crate::agents::relay::acted(None, &members);
-        } else if let Some(caller) = self.launcher() {
+        if let Some(caller) = self.launcher().filter(|_| !self.supervised_caller()) {
             crate::agents::relay::acted(Some(&caller), &members);
+        } else if self.is_owner() {
+            crate::agents::relay::acted(None, &members);
         }
     }
 }

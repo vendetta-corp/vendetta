@@ -7,7 +7,8 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - `src/worker/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status. Turn ends come from listed states: an unknown state keeps the last known one, and the processes whose turn runs are kept in `running.json` (rewritten each minute), so a worker that restarts within five minutes tells of a turn that ended meanwhile.
 - `src/worker/mod.rs`'s `timer`: product timers an owned test worker shortens with `VENDETTA_TEST_<NAME>_MS` (`RELAY_WINDOW`, `ALERT_REPEAT`, `AUTO_DELETE_FIRST`, `AUTO_DELETE_CHECK`, `LINK_SILENCE`); only tests set them, and unit tests keep the real durations.
 - `src/worker/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `vendetta config check`/`reload`.
-- `src/control/server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
+- `src/control/server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner by `src/control/owner.rs`.
+- `src/control/owner.rs`: who the owner is (docs/protocol.md, "Who may call"): rule 1, no agent of this worker's among the caller and its ancestors; rule 2, its controlling terminal shows to a person (a host's pane in a shown tab, a popup of a server an owner's viewport shows, or a terminal no agent holds). A connection's `Gate` checks at its first owner call and keeps a grant; a refusal (`Refusal`) says why and what to do. `Control::owner_check` is the owner tier, `not_agent_check` rule 1 alone; `require_owner_or_worker` lets the worker's own in-process controls through. No setting grants it to terminal-less callers: supervision and a machine's link are owners by how they started, and the schedule worker of this state directory, by its own record, may only `record_prompt`.
 - `src/chooser/choosers.rs`: the full choosers that said they show (`chooser_shown`), until their connection ends, for `window_viewports` and the Master key (`chooser_focus_master`, then `focus_master` to the chooser).
 - `crates/ui-common`: what the worker, chooser, and plugins draw alike, tied to no terminal library: glyphs, ranking, team tags (worded by the kit), Hyprland access, runtime files, and the plugin feed.
 - `src/plugins/commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta app`, `vendetta telegram`, `vendetta discord`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
@@ -65,6 +66,12 @@ reminder still runs on its second, and `cargo test -p vendetta-personal-hub` for
 Plugin UI or dashboard plugin changes also run `python3 tests/plugin_ui.py`, which has an owned
 worker run the real messaging and dashboard plugins and a scripted one, and a paired device follow a
 fixture agent's card between lanes by patch, run a chat menu action, and see a plugin's end close its page.
+
+Owner check changes also run `python3 tests/owner_check.py`, which has an owned worker on an
+owned tmux server refuse a probe in a detached window, under `run-shell -b`, and double-forked,
+with why, and grant one in a shown window, a popup over an attached client, and a hidden one once
+shown; and `python3 tests/project_file.py`. Tests that act as the owner from a chooser or shell
+attach a client to its session first (`owned_worker.attach`).
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in
