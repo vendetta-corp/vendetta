@@ -553,6 +553,10 @@ impl Transport for App {
         self.create_group(project)
     }
 
+    fn opened_for(&mut self, agent: &crate::router::Agent) -> crate::Opened {
+        self.hub.lock().opened_for(agent)
+    }
+
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
         self.create(name, group)
     }

@@ -198,14 +198,14 @@ pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value>
 /// A new agent's first message, checked: its caption, its photos (also in
 /// the worker's arguments), documents, or a voice note to transcribe.
 pub(super) struct FirstMessage {
-    text: Option<String>,
-    attachments: Vec<Attachment>,
+    pub(super) text: Option<String>,
+    pub(super) attachments: Vec<Attachment>,
 }
 
 /// `create` with attachments: everything checked here, before anything
-/// starts, with `send`'s limits. Photos go to the worker's `create_agent`
-/// with the first message; documents and a voice note are handled in
-/// [`create_and_send`].
+/// starts, with `send`'s limits. Photos go to the worker with the first
+/// message; documents and a voice note are handled by the start
+/// (`starting.rs`).
 pub(super) fn create_with_attachments(
     shared: &Shared,
     device: &str,
@@ -262,133 +262,6 @@ pub(super) fn create_with_attachments(
         }
     }
     Ok((arguments, FirstMessage { text, attachments }))
-}
-
-/// Starts the agent with its first message as a chat's send would deliver
-/// it: a voice note transcribed and documents saved privately, the prompt
-/// naming them, before anything starts. Once the message went, its chat shows
-/// it as the owner's when the chat appears. The agent runs whatever becomes
-/// of the message.
-pub(super) fn create_and_send(
-    worker: &Shared,
-    mut arguments: Value,
-    first: FirstMessage,
-) -> Result<Value> {
-    let mut transcript = None;
-    if let Some(voice) = first
-        .attachments
-        .iter()
-        .find(|attachment| attachment.kind == AttachmentKind::Voice)
-    {
-        let client = client(worker)?;
-        let transcriber =
-            vendetta_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
-                .context("Voice needs transcription, which is not set up")?;
-        let max_seconds = worker
-            .hub
-            .voice_max_seconds
-            .load(std::sync::atomic::Ordering::Relaxed);
-        let heard = vendetta_transcription::Transcriber::transcribe_up_to(
-            &transcriber,
-            vendetta_transcription::Audio::from_bytes(voice.bytes.clone())?,
-            max_seconds,
-            &worker.stop,
-        )?;
-        ensure!(
-            !heard.text.trim().is_empty(),
-            "Nothing was heard in the voice note"
-        );
-        arguments["prompt"] = json!(heard.text);
-        transcript = Some(heard.text);
-    }
-    // Documents as a chat's send gives them: private files in the app
-    // router's cache, the prompt naming each after its quoted metadata.
-    let mut written = Vec::new();
-    let documents: Vec<&Attachment> = first
-        .attachments
-        .iter()
-        .filter(|attachment| {
-            matches!(
-                attachment.kind,
-                AttachmentKind::Document | AttachmentKind::Video
-            )
-        })
-        .collect();
-    if !documents.is_empty() {
-        let mut cache = crate::photo_cache::Cache::new(worker.directory.join(format!(
-            "messaging-app-{}-{}.media",
-            crate::app::ACCOUNT,
-            crate::app::OWNER
-        )))?;
-        let mut entries = Vec::new();
-        for document in documents {
-            let path = match &document.video {
-                Some(staged) => cache.put_file(
-                    staged.path(),
-                    document.kind == AttachmentKind::Video,
-                    &document.mime,
-                    document.file_name.as_deref(),
-                )?,
-                None => cache.put_document(&document.bytes, document.file_name.as_deref())?,
-            };
-            written.push(path.clone());
-            // The caption belongs to the first attachment, as in an album.
-            let caption = std::ptr::eq(document, &first.attachments[0])
-                .then_some(first.text.as_deref())
-                .flatten();
-            entries.push(crate::router::document_entry(
-                if document.kind == AttachmentKind::Video {
-                    "Current video"
-                } else {
-                    "Current document"
-                },
-                document.file_name.as_deref(),
-                Some(&document.mime),
-                caption,
-                &path,
-            )?);
-        }
-        arguments["prompt"] = json!(crate::router::with_documents(
-            &entries,
-            first.text.as_deref().unwrap_or_default()
-        ));
-        arguments["files"] = json!(true);
-    }
-    let created = vendetta_protocol::Client::connect(&worker.control, "messaging")
-        .and_then(|client| client.call_timeout("create_agent", arguments, RUN_TIMEOUT));
-    let mut value = match created {
-        Ok(value) => value,
-        Err(error) => {
-            // Refused, as for a project machine: no agent reads them. An
-            // uncertain call may have started one that does.
-            if !vendetta_protocol::uncertain(&error) {
-                for path in written {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-            return Err(error);
-        }
-    };
-    if value["prompted"] == true
-        && let Some(conversation) = value["conversation_key"].as_str()
-    {
-        worker.hub.expect_first(
-            conversation.to_owned(),
-            crate::app::FirstMessage {
-                text: first.text,
-                transcript,
-                attachments: first.attachments,
-                ts_ms: crate::app_devices::now_ms(),
-                at: std::time::Instant::now(),
-            },
-        );
-    }
-    if let Some(conversation) = value["conversation_key"].as_str()
-        && let Some(topic) = chats(worker).remove(conversation)
-    {
-        value["topic"] = json!(topic);
-    }
-    Ok(value)
 }
 
 /// An owner's attachments, checked and measured as `send` takes them; a

@@ -1,0 +1,678 @@
+//! A new agent from the app: `agents create` opens its chat and replies at
+//! once, and a thread of its own starts the agent and delivers its first
+//! message, the chat's `start` showing each phase (docs/app-protocol.md, A
+//! new agent's start); `retry` runs a failed start again, and deleting a
+//! starting chat stops it.
+use super::*;
+use crate::app::{FirstMessage, LaunchRecord, Prepared, StartRecord};
+use vendetta_app_wire::StartPhase;
+
+/// How long one `deliver_first` waits in the worker.
+const DELIVER_WAIT_MS: u64 = 10_000;
+/// How long a start may wait for the agent to take input.
+#[cfg(not(test))]
+const WAITING_LIMIT: Duration = Duration::from_secs(90);
+#[cfg(test)]
+const WAITING_LIMIT: Duration = Duration::from_secs(3);
+/// How long a provider dialog may wait on the owner.
+const NEEDS_YOU_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// What the worker's `create_agent` is given, but the first message.
+const FIRST_FIELDS: &[&str] = &[
+    "prompt",
+    "images",
+    "files",
+    "attachments",
+    "task",
+    "defer_prompt",
+];
+
+/// `agents create`, not in a terminal window: checks everything, opens the
+/// chat with its first message, starts the agent on a thread of its own,
+/// and replies `{topic}` at once.
+pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result<Value> {
+    let manager = args["manager"] == true;
+    let (arguments, first) = if args["attachments"]
+        .as_array()
+        .is_some_and(|list| !list.is_empty())
+    {
+        let (arguments, first) = create_with_attachments(shared, device, args)?;
+        (arguments, Some(first))
+    } else {
+        let arguments = create_args(shared, args)?;
+        let text = (!manager)
+            .then(|| {
+                args["prompt"]
+                    .as_str()
+                    .filter(|text| !text.trim().is_empty())
+            })
+            .flatten()
+            .map(str::to_owned);
+        let first = text.map(|text| crate::app_server::agents::FirstMessage {
+            text: Some(text),
+            attachments: Vec::new(),
+        });
+        (arguments, first)
+    };
+    let project = arguments["project"]
+        .as_str()
+        .filter(|project| !project.is_empty())
+        .context("Missing project")?
+        .to_owned();
+    let provider = arguments["provider"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let title = if manager {
+        "Manager".to_owned()
+    } else if provider.is_empty() {
+        "Agent".to_owned()
+    } else {
+        provider_title(&provider).to_owned()
+    };
+    // The first message, as the worker takes it; documents saved now.
+    let mut prepared = Prepared {
+        prompt: arguments["prompt"].as_str().map(str::to_owned),
+        images: arguments["images"].as_array().cloned().unwrap_or_default(),
+        files: false,
+        written: Vec::new(),
+    };
+    let mut shown = None;
+    let mut voice = None;
+    if let Some(first) = first {
+        let (text, attachments) = (first.text, first.attachments);
+        voice = attachments
+            .iter()
+            .find(|attachment| attachment.kind == AttachmentKind::Voice)
+            .map(|attachment| attachment.bytes.to_vec());
+        save_documents(shared, &attachments, text.as_deref(), &mut prepared)?;
+        shown = Some(FirstMessage {
+            text,
+            transcript: None,
+            attachments,
+            ts_ms: crate::app_devices::now_ms(),
+        });
+    }
+    // The worker checks everything a launch would; a refusal opens no chat.
+    let mut check = arguments.clone();
+    check["check_only"] = json!(true);
+    if let Some(prompt) = &prepared.prompt {
+        check["prompt"] = json!(prompt);
+    }
+    if prepared.files {
+        check["files"] = json!(true);
+    }
+    if let Err(error) = worker_call(shared, "create_agent", check, CALL_TIMEOUT) {
+        forget_files(&prepared.written);
+        return Err(error);
+    }
+    let mut choices = arguments.clone();
+    if let Some(fields) = choices.as_object_mut() {
+        for field in FIRST_FIELDS {
+            fields.remove(*field);
+        }
+    }
+    let record = StartRecord {
+        phase: StartPhase::Launching,
+        reason: None,
+        since_ms: crate::app_devices::now_ms(),
+        retry: false,
+        manager,
+        choices,
+    };
+    let launch = LaunchRecord {
+        provider,
+        project: project.clone(),
+        ..LaunchRecord::default()
+    };
+    let topic = {
+        let mut state = shared.hub.lock();
+        let topic = state.open_chat(&project, &title, record, launch)?;
+        let run = state.run_mut(&topic);
+        run.first = Some(prepared);
+        run.voice = voice;
+        run.running = true;
+        topic
+    };
+    shared.hub.changed.notify_all();
+    if let Some(first) = shown
+        && let Err(error) = shared.hub.show_waiting_first(&topic, first)
+    {
+        eprintln!("app: a new agent's first message was not shown: {error:#}");
+    }
+    spawn_start(
+        shared,
+        topic.clone(),
+        manager.then_some(args["task"].clone()),
+    );
+    Ok(json!(wire::CreatedAgent { topic }))
+}
+
+/// A new chat's name until its agent names it.
+fn provider_title(provider: &str) -> &'static str {
+    match provider {
+        "claude" => "Claude",
+        "codex" => "Codex",
+        "omp" => "OMP",
+        "opencode" => "OpenCode",
+        "gemini" => "Gemini",
+        "aider" => "Aider",
+        _ => "Agent",
+    }
+}
+
+/// Documents and videos as a chat's send gives them: private files in the
+/// app router's cache, the prompt naming each after its quoted metadata.
+fn save_documents(
+    shared: &Shared,
+    attachments: &[Attachment],
+    text: Option<&str>,
+    prepared: &mut Prepared,
+) -> Result<()> {
+    let documents: Vec<&Attachment> = attachments
+        .iter()
+        .filter(|attachment| {
+            matches!(
+                attachment.kind,
+                AttachmentKind::Document | AttachmentKind::Video
+            )
+        })
+        .collect();
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let mut cache = crate::photo_cache::Cache::new(shared.directory.join(format!(
+        "messaging-app-{}-{}.media",
+        crate::app::ACCOUNT,
+        crate::app::OWNER
+    )))?;
+    let mut entries = Vec::new();
+    let result = (|| -> Result<()> {
+        for document in &documents {
+            let path = match &document.video {
+                Some(staged) => cache.put_file(
+                    staged.path(),
+                    document.kind == AttachmentKind::Video,
+                    &document.mime,
+                    document.file_name.as_deref(),
+                )?,
+                None => cache.put_document(&document.bytes, document.file_name.as_deref())?,
+            };
+            prepared.written.push(path.clone());
+            // The caption belongs to the first attachment, as in an album.
+            let caption = std::ptr::eq(*document, &attachments[0])
+                .then_some(text)
+                .flatten();
+            entries.push(crate::router::document_entry(
+                if document.kind == AttachmentKind::Video {
+                    "Current video"
+                } else {
+                    "Current document"
+                },
+                document.file_name.as_deref(),
+                Some(&document.mime),
+                caption,
+                &path,
+            )?);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        forget_files(&prepared.written);
+        return Err(error);
+    }
+    prepared.prompt = Some(crate::router::with_documents(
+        &entries,
+        text.unwrap_or_default(),
+    ));
+    prepared.files = true;
+    Ok(())
+}
+
+fn forget_files(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+fn spawn_start(shared: &Arc<Shared>, topic: String, task: Option<Value>) {
+    let shared = shared.clone();
+    std::thread::Builder::new()
+        .name("app-start".into())
+        .spawn(move || {
+            let outcome = run_start(&shared, &topic, task);
+            let cancelled = {
+                let mut state = shared.hub.lock();
+                let run = state.run_mut(&topic);
+                run.running = false;
+                let cancelled = run.cancelled;
+                if let Err(error) = &outcome
+                    && !cancelled
+                {
+                    let _ = state.set_phase(
+                        &topic,
+                        StartPhase::Failed,
+                        Some(error.reason.clone()),
+                        error.retry,
+                    );
+                }
+                cancelled
+            };
+            if cancelled {
+                cancel_started(&shared, &topic);
+            }
+            shared.hub.changed.notify_all();
+        })
+        .expect("start thread");
+}
+
+/// Why a start failed, and whether Retry is offered.
+struct Failure {
+    reason: String,
+    retry: bool,
+}
+
+fn failed(reason: impl Into<String>) -> Failure {
+    Failure {
+        reason: reason.into(),
+        retry: true,
+    }
+}
+
+fn worker_call(shared: &Shared, method: &str, args: Value, timeout: Duration) -> Result<Value> {
+    vendetta_protocol::Client::connect(&shared.control, "messaging")?
+        .call_timeout(method, args, timeout)
+}
+
+fn phase(shared: &Shared, topic: &str, phase: StartPhase, reason: Option<String>) {
+    let mut state = shared.hub.lock();
+    if let Err(error) = state.set_phase(topic, phase, reason, false) {
+        eprintln!("app: a start's phase was not saved: {error:#}");
+    }
+    drop(state);
+    shared.hub.changed.notify_all();
+}
+
+fn cancelled(shared: &Shared, topic: &str) -> bool {
+    shared.hub.lock().run(topic).is_none_or(|run| run.cancelled)
+        || shared.stop.load(Ordering::Relaxed)
+}
+
+/// Starts the agent behind a starting chat, or waits again on one a failed
+/// start left running, and delivers its first message.
+fn run_start(
+    shared: &Shared,
+    topic: &str,
+    task: Option<Value>,
+) -> std::result::Result<(), Failure> {
+    let (record, launch) = {
+        let state = shared.hub.lock();
+        (
+            state.start_of(topic).cloned(),
+            state.launch_of(topic).cloned(),
+        )
+    };
+    let record = record.ok_or_else(|| failed("This chat has no start"))?;
+    let mut launch = launch.unwrap_or_default();
+    transcribe(shared, topic)?;
+    // A process an earlier start left running is waited on again.
+    let alive = launch.process_key.as_deref().is_some_and(|key| {
+        worker_call(
+            shared,
+            "process_gone",
+            json!({"process_key": key}),
+            CALL_TIMEOUT,
+        )
+        .is_ok_and(|reply| reply["gone"] == false)
+    });
+    if !alive {
+        phase(shared, topic, StartPhase::Launching, None);
+        launch = self::launch(shared, topic, &record, launch, task)?;
+        if record.manager {
+            return Ok(());
+        }
+    }
+    deliver(shared, topic, &launch)
+}
+
+fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
+    let Some(bytes) = shared
+        .hub
+        .lock()
+        .run(topic)
+        .and_then(|run| run.voice.clone())
+    else {
+        return Ok(());
+    };
+    let heard = (|| -> Result<String> {
+        let client = client(shared)?;
+        let transcriber =
+            vendetta_transcription::Worker::offered(&client, shared.control.clone(), "messaging")?
+                .context("Voice needs transcription, which is not set up")?;
+        let max_seconds = shared
+            .hub
+            .voice_max_seconds
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let heard = vendetta_transcription::Transcriber::transcribe_up_to(
+            &transcriber,
+            vendetta_transcription::Audio::from_bytes(bytes)?,
+            max_seconds,
+            &shared.stop,
+        )?;
+        ensure!(
+            !heard.text.trim().is_empty(),
+            "Nothing was heard in the voice note"
+        );
+        Ok(heard.text)
+    })()
+    .map_err(|error| failed(format!("The voice note was not transcribed: {error:#}")))?;
+    let mut state = shared.hub.lock();
+    let run = state.run_mut(topic);
+    run.voice = None;
+    if let Some(first) = run.first.as_mut() {
+        first.prompt = Some(heard.clone());
+    }
+    state.first_transcript(topic, heard);
+    Ok(())
+}
+
+/// The worker's `create_agent`: deferring an agent's first message, or a
+/// manager's whole start with its brief. The router holds new agents of its
+/// provider in its project until the receipt names this one.
+fn launch(
+    shared: &Shared,
+    topic: &str,
+    record: &StartRecord,
+    mut launch: LaunchRecord,
+    task: Option<Value>,
+) -> std::result::Result<LaunchRecord, Failure> {
+    let mut arguments = record.choices.clone();
+    if record.manager {
+        if let Some(task) = task.filter(|task| task.is_string()) {
+            arguments["task"] = task;
+        }
+    } else {
+        let first = shared
+            .hub
+            .lock()
+            .run(topic)
+            .and_then(|run| run.first.clone())
+            .unwrap_or_default();
+        if let Some(prompt) = &first.prompt {
+            arguments["prompt"] = json!(prompt);
+        }
+        if !first.images.is_empty() {
+            arguments["images"] = json!(first.images);
+        }
+        if first.files {
+            arguments["files"] = json!(true);
+        }
+        arguments["defer_prompt"] = json!(true);
+    }
+    launch.in_flight = true;
+    let _ = shared.hub.lock().set_launch(topic, Some(launch.clone()));
+    let created = worker_call(shared, "create_agent", arguments, RUN_TIMEOUT);
+    launch.in_flight = false;
+    let receipt = match created {
+        Ok(receipt) => receipt,
+        Err(error) => {
+            let _ = shared.hub.lock().set_launch(topic, Some(launch));
+            if vendetta_protocol::uncertain(&error) {
+                return Err(failed(
+                    "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
+                ));
+            }
+            let text = error.to_string();
+            let sentence = wire::Refusal::parse(&text)
+                .map_or(text.clone(), |(_, sentence)| sentence.to_owned());
+            return Err(failed(sentence));
+        }
+    };
+    let text = |field: &str| {
+        receipt[field]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(provider) = text("provider") {
+        launch.provider = provider;
+    }
+    launch.process_key = text("process_key");
+    launch.conversation_key = text("conversation_key");
+    // A machine's receipt names the host's attach pane, not the agent's.
+    if receipt["machine"].is_null() {
+        launch.server_key = text("server_key");
+        launch.pane = text("pane");
+    }
+    {
+        let mut state = shared.hub.lock();
+        let _ = state.set_launch(topic, Some(launch.clone()));
+        if record.manager {
+            if receipt["briefed"] == false {
+                let why = receipt["brief_error"]
+                    .as_str()
+                    .unwrap_or("it did not take input");
+                state.notice(
+                    topic,
+                    &format!(
+                        "The manager started but was not briefed: {why}. Tell it its task here."
+                    ),
+                );
+            }
+            let _ = state.end_start(topic);
+        }
+    }
+    shared.hub.changed.notify_all();
+    Ok(launch)
+}
+
+/// Waits for the agent to take input, a bounded call at a time, and sends
+/// its first message once.
+fn deliver(
+    shared: &Shared,
+    topic: &str,
+    launch: &LaunchRecord,
+) -> std::result::Result<(), Failure> {
+    use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
+    let first = shared
+        .hub
+        .lock()
+        .run(topic)
+        .and_then(|run| run.first.clone())
+        .unwrap_or_default();
+    let mut agent = launch
+        .process_key
+        .clone()
+        .or_else(|| launch.conversation_key.clone())
+        .ok_or_else(|| {
+            failed("The agent's process is unknown. Check its terminal before you retry.")
+        })?;
+    phase(shared, topic, StartPhase::Waiting, None);
+    let mut current = StartPhase::Waiting;
+    let mut since = Instant::now();
+    loop {
+        if cancelled(shared, topic) {
+            return Ok(());
+        }
+        let mut arguments = json!({"agent": agent, "wait_ms": DELIVER_WAIT_MS});
+        if let (Some(server), Some(pane)) = (&launch.server_key, &launch.pane) {
+            arguments["server_key"] = json!(server);
+            arguments["pane"] = json!(pane);
+        }
+        if let Some(prompt) = &first.prompt {
+            arguments["prompt"] = json!(prompt);
+        }
+        if !first.images.is_empty() {
+            arguments["images"] = json!(first.images);
+        }
+        let reply = worker_call(
+            shared,
+            "deliver_first",
+            arguments,
+            Duration::from_millis(DELIVER_WAIT_MS) + CALL_TIMEOUT,
+        );
+        let delivered: Delivered = match reply.and_then(|value| Ok(serde_json::from_value(value)?))
+        {
+            Ok(delivered) => delivered,
+            Err(error) if vendetta_protocol::uncertain(&error) => {
+                // It may have gone: never sent again; the owner may Resend.
+                let mut state = shared.hub.lock();
+                state.first_outcome(
+                    topic,
+                    false,
+                    Some("Vendetta could not tell whether the agent got this message.".into()),
+                );
+                let _ = state.end_start(topic);
+                return Ok(());
+            }
+            Err(error) => {
+                if since.elapsed() >= WAITING_LIMIT {
+                    return Err(failed(format!("{error:#}")));
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+        };
+        if let Some(key) = &delivered.conversation_key {
+            agent = key.clone();
+            let mut state = shared.hub.lock();
+            if let Some(mut launch) = state.launch_of(topic).cloned()
+                && launch.conversation_key.as_deref() != Some(key.as_str())
+            {
+                launch.conversation_key = Some(key.clone());
+                let _ = state.set_launch(topic, Some(launch));
+            }
+        }
+        let ready = |taken: Option<(bool, Option<String>)>| {
+            let mut state = shared.hub.lock();
+            if let Some((taken, reason)) = taken {
+                state.first_outcome(topic, taken, reason);
+            }
+            let _ = state.end_start(topic);
+            drop(state);
+            shared.hub.changed.notify_all();
+        };
+        match delivered.outcome {
+            FirstOutcome::Sent => {
+                ready(Some((true, None)));
+                return Ok(());
+            }
+            FirstOutcome::Ready => {
+                ready(None);
+                return Ok(());
+            }
+            FirstOutcome::Refused => {
+                ready(Some((false, delivered.reason)));
+                return Ok(());
+            }
+            FirstOutcome::Gone => {
+                return Err(failed(
+                    delivered
+                        .reason
+                        .unwrap_or_else(|| "The agent exited before it took input".into()),
+                ));
+            }
+            FirstOutcome::NeedsYou => {
+                if current != StartPhase::NeedsYou {
+                    current = StartPhase::NeedsYou;
+                    since = Instant::now();
+                }
+                phase(shared, topic, StartPhase::NeedsYou, delivered.reason);
+                if since.elapsed() >= NEEDS_YOU_LIMIT {
+                    return Err(failed(
+                        "Nothing was answered in its terminal for 30 minutes.",
+                    ));
+                }
+            }
+            FirstOutcome::Waiting => {
+                if current != StartPhase::Waiting {
+                    current = StartPhase::Waiting;
+                    since = Instant::now();
+                    phase(shared, topic, StartPhase::Waiting, None);
+                }
+                if since.elapsed() >= WAITING_LIMIT {
+                    return Err(failed(
+                        format!(
+                            "It did not take input in {} seconds. {}",
+                            WAITING_LIMIT.as_secs(),
+                            delivered.reason.unwrap_or_default()
+                        )
+                        .trim_end()
+                        .to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// `agents retry {topic}`: a failed start with Retry runs again.
+pub(super) fn retry(shared: &Arc<Shared>, args: &Value) -> Result<Value> {
+    let topic = args["topic"].as_str().context("Missing chat")?.to_owned();
+    {
+        let mut state = shared.hub.lock();
+        let start = state
+            .start_of(&topic)
+            .context("That chat is not starting")?
+            .clone();
+        ensure!(
+            start.phase == StartPhase::Failed && start.retry,
+            "Only a failed start is retried"
+        );
+        ensure!(
+            !state.run(&topic).is_some_and(|run| run.running),
+            "This chat's start is running"
+        );
+        let run = state.run_mut(&topic);
+        run.running = true;
+        run.cancelled = false;
+        state.set_phase(&topic, StartPhase::Launching, None, false)?;
+    }
+    shared.hub.changed.notify_all();
+    spawn_start(shared, topic.clone(), None);
+    Ok(json!(wire::RetriedStart { topic }))
+}
+
+/// Whether a chat is a new agent's that the router has not bound yet: one
+/// starting, or ready with its launch still unbound.
+pub(super) fn starting_chat(shared: &Shared, topic: &str) -> bool {
+    let state = shared.hub.lock();
+    state.start_of(topic).is_some() || state.launch_of(topic).is_some()
+}
+
+/// `delete {topic}` of a starting chat: the chat goes at once and its first
+/// message never does; a process the start began goes as `delete_agent`
+/// deletes, once the start's thread has stopped.
+pub(super) fn delete_starting(shared: &Arc<Shared>, topic: &str) -> Result<Value> {
+    let running = {
+        let mut state = shared.hub.lock();
+        let run = state.run_mut(topic);
+        run.cancelled = true;
+        let running = run.running;
+        state.delete_starting(topic)?;
+        running
+    };
+    shared.hub.changed.notify_all();
+    if !running {
+        cancel_started(shared, topic);
+    }
+    Ok(json!({"topic": topic}))
+}
+
+/// After a starting chat was deleted: its first message's files and any
+/// process the start began.
+fn cancel_started(shared: &Shared, topic: &str) {
+    let (run, launch) = {
+        let mut state = shared.hub.lock();
+        (state.forget_run(topic), state.take_launch(topic))
+    };
+    if let Some(first) = run.and_then(|run| run.first) {
+        forget_files(&first.written);
+    }
+    let Some(key) = launch.and_then(|launch| launch.conversation_key.or(launch.process_key)) else {
+        return;
+    };
+    if let Err(error) = worker_call(shared, "delete_agent", json!({"agent": key}), RUN_TIMEOUT) {
+        eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
+    }
+}

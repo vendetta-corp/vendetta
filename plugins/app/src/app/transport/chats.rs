@@ -42,6 +42,8 @@ impl App {
             read: 0,
             avatar: None,
             pins: Vec::new(),
+            start: None,
+            launch: None,
         };
         state.persisted.topics.insert(id.clone(), topic.clone());
         state.save()?;
@@ -148,11 +150,11 @@ impl App {
                     reload_pending: chat.reload_pending,
                 })
             })
-            .collect();
+            .collect::<Vec<BoundChat>>();
+        let bound: Vec<String> = chats.iter().map(|chat| chat.topic.clone()).collect();
+        state.launches_bound(&bound);
         state.set_chats(chats);
         drop(state);
         self.hub.changed.notify_all();
-        // A new agent's first message shows once its chat is there.
-        self.hub.show_firsts();
     }
 }

@@ -1,0 +1,365 @@
+//! A new agent's chat: opened at once on Create, its start's phases, its
+//! first message, Retry, deleting it while it starts, and refusals that open
+//! no chat (docs/app-protocol.md, A new agent's start).
+use super::*;
+use std::sync::atomic::AtomicUsize;
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn start(fixture: &Fixture, topic: &str) -> Option<Value> {
+    let state = fixture.hub.lock();
+    state.start_of(topic).map(|start| json!(start.wire()))
+}
+
+fn first(fixture: &Fixture, topic: &str) -> wire::Message {
+    let state = fixture.hub.lock();
+    state.messages[&Some(topic.to_owned())]
+        .iter()
+        .find(|message| message.from == wire::Sender::Owner)
+        .cloned()
+        .unwrap()
+}
+
+fn methods(calls: &Arc<Mutex<Vec<(String, Value)>>>) -> Vec<String> {
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(m, _)| m.clone())
+        .collect()
+}
+
+fn agent(process: &str, conversation: &str, pane: &str) -> crate::router::Agent {
+    serde_json::from_value(
+        json!({"id":"live","provider":"omp","conversation_key":conversation,
+        "process_key":process,"session_id":"s","project":"p","title":"New","state":"idle",
+        "server_key":"server","tmux_session_id":"$1","window":"@1","pane":pane}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let delivers = Arc::new(AtomicUsize::new(0));
+    let counted = delivers.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            // A launch that takes a while: Create has answered long before.
+            thread::sleep(Duration::from_millis(500));
+            Some(Ok(json!({"process_key":"proc-1","provider":"omp",
+                "server_key":"server","pane":"%9","target":"p:@1.%9"})))
+        }
+        "deliver_first" => Some(Ok(match counted.fetch_add(1, Ordering::SeqCst) {
+            0 => json!({"outcome":"waiting","reason":"starting"}),
+            1 => json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
+            _ => json!({"outcome":"sent","conversation_key":"conv-1"}),
+        })),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","prompt":"Fix the test"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    let topic = created.topic;
+    // The chat is there at once, launching, while the launch still runs.
+    let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
+    let opened = fixture.hub.lock().wire_topic(&meta);
+    assert_eq!(opened.title, "OMP");
+    assert_eq!(opened.state, wire::TopicState::Starting);
+    assert_eq!(
+        opened.start.as_ref().map(|start| start.phase),
+        Some(crate::app_wire::StartPhase::Launching)
+    );
+    wait_until("the first message", || {
+        fixture
+            .hub
+            .lock()
+            .messages
+            .get(&Some(topic.clone()))
+            .is_some_and(|list| list.iter().any(|m| m.from == wire::Sender::Owner))
+    });
+    // The router holds the agent while the launch has no receipt, then binds
+    // it to this chat by its launch.
+    wait_until("the receipt", || {
+        fixture
+            .hub
+            .lock()
+            .launch_of(&topic)
+            .is_some_and(|launch| launch.process_key.as_deref() == Some("proc-1"))
+    });
+    assert_eq!(
+        fixture
+            .hub
+            .lock()
+            .opened_for(&agent("proc-1", "proc-1", "%1")),
+        crate::Opened::Bind(crate::Destination {
+            channel: crate::app::CHANNEL.into(),
+            thread: Some(topic.clone()),
+            group: meta.group.clone(),
+        })
+    );
+    assert_eq!(
+        fixture
+            .hub
+            .lock()
+            .opened_for(&agent("other", "other", "%2")),
+        crate::Opened::None
+    );
+    // Discovery may name another process in its pane: still this chat.
+    assert!(matches!(
+        fixture
+            .hub
+            .lock()
+            .opened_for(&agent("child", "child", "%9")),
+        crate::Opened::Bind(_)
+    ));
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    let message = first(&fixture, &topic);
+    assert_eq!(message.text, "Fix the test");
+    assert_eq!(message.outcome, Some(wire::Outcome::Accepted));
+    assert_eq!(message.receipt, Some(wire::Receipt::Read));
+    let calls = calls.lock().unwrap().clone();
+    let launched = calls
+        .iter()
+        .find(|(m, p)| m == "create_agent" && p["defer_prompt"] == true)
+        .unwrap();
+    assert_eq!(launched.1["prompt"], "Fix the test");
+    let delivered: Vec<&Value> = calls
+        .iter()
+        .filter(|(m, _)| m == "deliver_first")
+        .map(|(_, p)| p)
+        .collect();
+    assert_eq!(delivered.len(), 3);
+    assert_eq!(delivered[0]["agent"], "proc-1");
+    assert_eq!(delivered[0]["pane"], "%9");
+    assert_eq!(delivered[2]["prompt"], "Fix the test");
+    // Bound by the router: the launch has done its work.
+    fixture
+        .hub
+        .lock()
+        .launches_bound(std::slice::from_ref(&topic));
+    assert!(fixture.hub.lock().launch_of(&topic).is_none());
+}
+
+#[test]
+fn a_failed_start_shows_why_and_retry_starts_it_again_in_the_same_chat() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let launches = Arc::new(AtomicUsize::new(0));
+    let counted = launches.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(match counted.fetch_add(1, Ordering::SeqCst) {
+            0 => Err("The pane could not be made".into()),
+            _ => Ok(
+                json!({"process_key":"proc-2","provider":"claude","server_key":"server","pane":"%3"}),
+            ),
+        }),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-2"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the failure", || {
+        start(&fixture, &topic).is_some_and(|start| start["phase"] == "failed")
+    });
+    let failed = start(&fixture, &topic).unwrap();
+    assert_eq!(failed["reason"], "The pane could not be made");
+    assert_eq!(failed["retry"], true);
+    let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
+    assert_eq!(
+        fixture.hub.lock().wire_topic(&meta).state,
+        wire::TopicState::Exited
+    );
+    // The message waits for the retry; a send to the chat is refused meanwhile.
+    assert_eq!(
+        first(&fixture, &topic).receipt,
+        Some(wire::Receipt::Waiting)
+    );
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"x1","topic":topic,"text":"more"}),
+    );
+    let refused = next_of(&mut socket, "send_failed");
+    assert_eq!(refused["reason"], "starting", "{refused}");
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r","action":"retry","args":{"topic":topic}}),
+    );
+    let retried = next_of(&mut socket, "agents_result");
+    assert_eq!(retried["value"], json!({"topic": topic}), "{retried}");
+    wait_until("the retried start's end", || {
+        start(&fixture, &topic).is_none()
+    });
+    assert_eq!(
+        first(&fixture, &topic).outcome,
+        Some(wire::Outcome::Accepted)
+    );
+    // A retry is only for a failed start.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"r2","action":"retry","args":{"topic":topic}}),
+    );
+    assert_eq!(next_of(&mut socket, "error")["id"], "r2");
+    let launched = methods(&calls)
+        .iter()
+        .filter(|m| *m == "create_agent")
+        .count();
+    assert_eq!(launched, 3, "one check, two launches");
+}
+
+#[test]
+fn deleting_a_starting_chat_stops_its_start_and_deletes_what_it_began() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-3","provider":"omp"}))),
+        "deliver_first" => {
+            thread::sleep(Duration::from_millis(50));
+            Some(Ok(json!({"outcome":"waiting"})))
+        }
+        "delete_agent" => Some(Ok(json!({"deleted":true,"agent":params["agent"]}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the wait", || {
+        methods(&calls).iter().any(|m| m == "deliver_first")
+    });
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"d","action":"delete","args":{"topic":topic}}),
+    );
+    assert_eq!(
+        next_of(&mut socket, "agents_result")["value"],
+        json!({"topic": topic})
+    );
+    assert_eq!(
+        next_of(&mut socket, "topic_deleted")["topic"],
+        topic.as_str()
+    );
+    wait_until("the agent's deletion", || {
+        methods(&calls).iter().any(|m| m == "delete_agent")
+    });
+    let calls = calls.lock().unwrap().clone();
+    let (_, deleted) = calls.iter().find(|(m, _)| m == "delete_agent").unwrap();
+    assert_eq!(deleted["agent"], "proc-3");
+    assert!(
+        calls
+            .iter()
+            .all(|(m, p)| m != "deliver_first" || p["prompt"] == "Go"),
+        "only the first message ever went"
+    );
+}
+
+#[test]
+fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["project"] == "machine" => Some(Err(
+            "Documents cannot reach an agent in a project machine yet. Nothing was started.".into(),
+        )),
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        // The launch never answers in time: the start stays launching.
+        "create_agent" => {
+            thread::sleep(Duration::from_secs(5));
+            None
+        }
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    let notes = json!({"kind":"document","mime":"text/plain","file_name":"notes.txt",
+        "data":STANDARD.encode(b"file body")});
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
+            "project":"machine","attachments":[notes]}}),
+    );
+    let refused = next_of(&mut socket, "agents_result");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Documents cannot reach")),
+        "{refused}"
+    );
+    let cache = fixture.directory.join("messaging-app-native-owner.media");
+    assert_eq!(
+        std::fs::read_dir(&cache).map_or(0, |files| files.count()),
+        0,
+        "its files went"
+    );
+    assert!(fixture.hub.lock().group_of("machine").is_none(), "no chat");
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the launch", || {
+        methods(&calls)
+            .iter()
+            .filter(|m| *m == "create_agent")
+            .count()
+            == 3
+    });
+    assert_eq!(start(&fixture, &topic).unwrap()["phase"], "launching");
+    // The router holds a new agent of that provider in that project meanwhile.
+    assert_eq!(
+        fixture
+            .hub
+            .lock()
+            .opened_for(&agent("proc-x", "proc-x", "%5")),
+        crate::Opened::Hold
+    );
+    // The plugin restarts: the start is failed with Retry, and holds nothing.
+    let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
+    let state = hub.lock();
+    let start = state.start_of(&topic).unwrap();
+    assert_eq!(start.phase, crate::app_wire::StartPhase::Failed);
+    assert!(start.retry);
+    assert!(start.reason.as_deref().unwrap().contains("restarted"));
+    assert_eq!(
+        state.opened_for(&agent("proc-x", "proc-x", "%5")),
+        crate::Opened::None
+    );
+}
