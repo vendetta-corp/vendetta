@@ -1,0 +1,265 @@
+// What Markdown pages can use beyond plain Markdown (docs/WRITING.md):
+// code blocks with a Copy button and a file name, `console` blocks with unselectable
+// prompts and muted output, and the directives ::clip, :::path, ::::tabs, :kbd, :term.
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { toString } from "mdast-util-to-string";
+import { SKIP, visit } from "unist-util-visit";
+import { MEDIA_BASE } from "../consts";
+
+type Node = {
+  type: string;
+  name?: string;
+  value?: string;
+  lang?: string | null;
+  meta?: string | null;
+  depth?: number;
+  attributes?: Record<string, string | null | undefined> | null;
+  data?: Record<string, unknown>;
+  children?: Node[];
+};
+
+type Manifest = {
+  slug: string;
+  kind: "clip" | "film" | "still";
+  src: string;
+  srcLight?: string;
+  poster?: string;
+  width?: number;
+  height?: number;
+  alt?: string;
+  frame?: "phone" | "browser" | "terminal" | "none";
+};
+
+/** Slugs pages asked for that have no manifest, printed once the build ends. */
+export const missingMedia = new Set<string>();
+
+const manifests = fileURLToPath(new URL("../../../media/manifest/", import.meta.url));
+const SHELLS = new Set(["sh", "bash", "shell", "zsh", "fish"]);
+
+const esc = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const html = (value: string): Node => ({ type: "html", value });
+const el = (tag: string, props: Record<string, unknown>, children: Node[]): Node => ({
+  type: "vendetta",
+  data: { hName: tag, hProperties: props },
+  children,
+});
+
+/** A command-and-output block: prompts can't be selected, output is muted, Copy takes the commands. */
+function consoleBlock(source: string): { markup: string; copy: string } {
+  const commands: string[] = [];
+  let continued = false;
+  const lines = source.split("\n").map((line) => {
+    if (line.startsWith("$ ")) {
+      const command = line.slice(2);
+      commands.push(command);
+      continued = command.endsWith("\\");
+      return `<span class="vt-prompt">$ </span><span class="vt-cmd">${esc(command)}</span>`;
+    }
+    if (continued) {
+      commands.push(line);
+      continued = line.endsWith("\\");
+      return `<span class="vt-cmd">${esc(line)}</span>`;
+    }
+    return `<span class="vt-out">${esc(line)}</span>`;
+  });
+  return {
+    markup: `<pre class="vt-console" tabindex="0" dir="ltr"><code>${lines.join("\n")}</code></pre>`,
+    copy: commands.join("\n"),
+  };
+}
+
+function codeFigure(node: Node): Node {
+  const lang = node.lang ?? "";
+  const title = /title="([^"]+)"/.exec(node.meta ?? "")?.[1];
+  const source = node.value ?? "";
+  const isConsole = lang === "console" || (SHELLS.has(lang) && /^\$ /m.test(source));
+  const children: Node[] = [];
+  if (title) children.push(html(`<figcaption class="vt-code-title">${esc(title)}</figcaption>`));
+  let copy = "";
+  if (isConsole) {
+    const block = consoleBlock(source);
+    copy = ` data-copy="${esc(block.copy)}"`;
+    children.push(html(block.markup));
+  } else {
+    children.push(node);
+  }
+  children.push(html(`<button class="vt-copy" type="button"${copy}>Copy</button>`));
+  return el("figure", { class: "vt-code" }, children);
+}
+
+function readManifest(slug: string): Manifest | undefined {
+  if (!/^[a-z0-9-]+$/.test(slug)) return undefined;
+  const path = `${manifests}${slug}.json`;
+  if (!existsSync(path)) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Manifest;
+  } catch {
+    return undefined;
+  }
+}
+
+const mediaUrl = (path: string) => (/^https?:/.test(path) ? path : `${MEDIA_BASE}${path}`);
+
+/** A clip, film, or still by media slug. Nothing when the slug has no manifest. */
+function media(slug: string, caption: string | undefined): Node | undefined {
+  const manifest = readManifest(slug);
+  if (!manifest) {
+    missingMedia.add(slug);
+    return undefined;
+  }
+  const size =
+    manifest.width && manifest.height ? ` width="${manifest.width}" height="${manifest.height}"` : "";
+  const alt = esc(manifest.alt ?? "");
+  let body: string;
+  if (manifest.kind === "still") {
+    const dark = `<img src="${esc(mediaUrl(manifest.src))}" alt="${alt}"${size} loading="lazy" decoding="async"`;
+    body = manifest.srcLight
+      ? `${dark} class="vt-on-dark"><img src="${esc(mediaUrl(manifest.srcLight))}" alt="${alt}"${size} loading="lazy" decoding="async" class="vt-on-light">`
+      : `${dark}>`;
+  } else {
+    const poster = manifest.poster ? ` poster="${esc(mediaUrl(manifest.poster))}"` : "";
+    // A film has sound and is started by the reader; a clip loops silently while in view.
+    const play = manifest.kind === "film" ? " controls" : " muted loop data-vt-clip";
+    body = `<video src="${esc(mediaUrl(manifest.src))}"${poster}${size} playsinline preload="none" aria-label="${alt}"${play}></video>`;
+  }
+  const frame = manifest.frame ?? "none";
+  const bar = frame === "browser" || frame === "terminal" ? `<span class="vt-frame-bar" aria-hidden="true"></span>` : "";
+  const text = caption ? `<figcaption>${esc(caption)}</figcaption>` : "";
+  return html(
+    `<figure class="vt-media vt-media-${manifest.kind} vt-frame-${frame}"><div class="vt-frame">${bar}${body}</div>${text}</figure>`,
+  );
+}
+
+/** :::path — each heading inside starts a stage on the line. Nothing is numbered. */
+function path(node: Node): Node {
+  const children = node.children ?? [];
+  const depths = children.filter((child) => child.type === "heading").map((child) => child.depth ?? 6);
+  if (depths.length === 0) return el("div", { class: "vt-path" }, [el("div", { class: "vt-stage" }, children)]);
+  const depth = Math.min(...depths);
+  const before: Node[] = [];
+  const stages: Node[][] = [];
+  for (const child of children) {
+    if (child.type === "heading" && child.depth === depth) stages.push([child]);
+    else if (stages.length === 0) before.push(child);
+    else stages[stages.length - 1]!.push(child);
+  }
+  const line = el(
+    "div",
+    { class: "vt-path" },
+    stages.map((stage) => el("div", { class: "vt-stage" }, stage)),
+  );
+  return before.length > 0 ? el("div", {}, [...before, line]) : line;
+}
+
+/** The text in a directive's square brackets, removed from its children. */
+function takeLabel(node: Node): string | undefined {
+  const first = node.children?.[0];
+  if (first?.type === "paragraph" && first.data?.directiveLabel) {
+    node.children!.shift();
+    return toString(first as never);
+  }
+  return undefined;
+}
+
+let tabsSeen = 0;
+
+/** ::::tabs with :::tab[Label] inside. Readers' choices are remembered by label. */
+function tabs(node: Node): Node {
+  const group = `vt-tabs-${++tabsSeen}`;
+  const panels = (node.children ?? []).filter(
+    (child) => child.type === "containerDirective" && child.name === "tab",
+  );
+  const labels = panels.map((panel, index) => takeLabel(panel) ?? panel.attributes?.label ?? `Tab ${index + 1}`);
+  const buttons = labels
+    .map(
+      (label, index) =>
+        `<button type="button" role="tab" id="${group}-t${index}" aria-controls="${group}-p${index}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}">${esc(label)}</button>`,
+    )
+    .join("");
+  return el("div", { class: "vt-tabs", "data-vt-tabs": "" }, [
+    html(`<div class="vt-tablist" role="tablist">${buttons}</div>`),
+    ...panels.map((panel, index) =>
+      el(
+        "div",
+        {
+          class: "vt-tabpanel",
+          role: "tabpanel",
+          id: `${group}-p${index}`,
+          "aria-labelledby": `${group}-t${index}`,
+          "data-label": labels[index],
+          hidden: index !== 0,
+        },
+        panel.children ?? [],
+      ),
+    ),
+  ]);
+}
+
+const termId = (text: string) =>
+  text
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9 -]/g, "")
+    .replace(/ /g, "-");
+
+export function remarkVendetta() {
+  return (tree: Node) => {
+    visit(tree as never, (raw: unknown, index: number | undefined, parentRaw: unknown) => {
+      const node = raw as Node;
+      const parent = parentRaw as Node | undefined;
+      if (!parent?.children || index === undefined) return;
+
+      if (node.type === "code") {
+        parent.children[index] = codeFigure(node);
+        return [SKIP, index + 1];
+      }
+
+      // A table scrolls sideways inside its own box on a phone.
+      if (node.type === "table") {
+        if ((parent.data?.hProperties as { class?: string } | undefined)?.class === "vt-table") return;
+        parent.children[index] = el("div", { class: "vt-table" }, [node]);
+        return index;
+      }
+
+      if (node.type === "containerDirective" && node.name === "path") {
+        parent.children[index] = path(node);
+        return index;
+      }
+      if (node.type === "containerDirective" && node.name === "tabs") {
+        parent.children[index] = tabs(node);
+        return index;
+      }
+
+      if (node.type === "leafDirective" && (node.name === "clip" || node.name === "still")) {
+        const label = toString(node as never).trim();
+        const slug = node.attributes?.slug ?? label;
+        const caption = node.attributes?.caption ?? (node.attributes?.slug ? label : "");
+        const figure = media(slug ?? "", caption || undefined);
+        if (figure) {
+          parent.children[index] = figure;
+          return [SKIP, index + 1];
+        }
+        parent.children.splice(index, 1);
+        return [SKIP, index];
+      }
+
+      if (node.type === "textDirective" && node.name === "kbd") {
+        const keys = toString(node as never)
+          .split(/\s*\+\s*|\s+/)
+          .filter(Boolean)
+          .map((key) => `<kbd>${esc(key)}</kbd>`)
+          .join("");
+        parent.children[index] = html(`<span class="vt-keys">${keys}</span>`);
+        return [SKIP, index + 1];
+      }
+
+      if (node.type === "textDirective" && node.name === "term") {
+        const id = node.attributes?.id ?? termId(toString(node as never));
+        node.data = { hName: "a", hProperties: { class: "vt-term", href: `/start/glossary/#${id}` } };
+        return;
+      }
+    });
+  };
+}

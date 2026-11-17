@@ -1,0 +1,20 @@
+---
+// The site's nav bar, slimmer: logo, "Docs", search in the middle, GitHub, Install.
+import Search from "virtual:starlight/components/Search";
+import logo from "../../../shared/logo.svg?url";
+import { INSTALL_URL, REPO, SITE_URL } from "../consts";
+---
+
+<div class="vt-nav">
+  <a class="vt-logo" href={SITE_URL} aria-label="Vendetta">
+    <img src={logo} alt="" width="37" height="24" />
+  </a>
+  <a class="vt-docs" href="/">Docs</a>
+  <div class="vt-search print:hidden"><Search /></div>
+  <a class="vt-github" href={REPO}>GitHub</a>
+  <a class="vt-install" href={INSTALL_URL}>Install</a>
+</div>
+
+<script>
+  import "../scripts/client";
+</script>

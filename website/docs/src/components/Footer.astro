@@ -1,0 +1,18 @@
+---
+// Page foot: previous and next, then edit, issue, and the date of the last change.
+import Pagination from "virtual:starlight/components/Pagination";
+import { REPO } from "../consts";
+
+const { editUrl, lastUpdated, entry } = Astro.locals.starlightRoute;
+const issue = `${REPO}/issues/new?title=${encodeURIComponent(`Docs: ${entry.data.title}`)}`;
+const date = lastUpdated?.toISOString().slice(0, 10);
+---
+
+<footer class="vt-foot">
+  <Pagination />
+  <p class="vt-foot-meta print:hidden">
+    {editUrl && <a href={editUrl}>Edit this page</a>}
+    <a href={issue}>Wrong or unclear? Open an issue</a>
+    {date && <time datetime={date}>{date}</time>}
+  </p>
+</footer>

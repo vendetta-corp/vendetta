@@ -1,0 +1,25 @@
+---
+// Page head: breadcrumb, title, and the description as a one-sentence lead.
+const { entry, sidebar } = Astro.locals.starlightRoute;
+
+let crumb: [string, string] | undefined;
+for (const group of sidebar) {
+  if (group.type !== "group") continue;
+  const current = group.entries.find((item) => item.type === "link" && item.isCurrent);
+  if (current) crumb = [group.label, current.label];
+}
+const data = entry.data as { title: string; description?: string; lead?: boolean };
+const lead = data.lead !== false ? data.description : undefined;
+---
+
+{
+  crumb && (
+    <p class="vt-crumb">
+      <span>{crumb[0]}</span>
+      <span aria-hidden="true">›</span>
+      <span>{crumb[1]}</span>
+    </p>
+  )
+}
+<h1 id="_top">{data.title}</h1>
+{lead && <p class="vt-lead">{lead}</p>}
