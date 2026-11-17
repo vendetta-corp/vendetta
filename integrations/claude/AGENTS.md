@@ -81,6 +81,11 @@ Bridge helper, native record, or `/proc` reading changes also run `python3 tests
 and the worker restarts (from an older build, given its release folder), after its helper is
 killed, and after its records could not be written for a while, as on a full disk, reading
 unknown meanwhile.
+Bridge helper, Mod, install, or worker turn-end changes also run `python3 tests/claude_deploy.py
+[OLD_DIR]`, which deploys under sessions idle, waiting on the model, and running a tool, on a Mod
+from another release (or the release built in OLD_DIR): each reads its state throughout, a turn
+that ends while the worker restarts is told once it is back, a send meanwhile fails cleanly, and
+each takes prompts after.
 Bridge helper or native record changes also run `python3 tests/claude_activity_time.py`, which
 checks an idle session keeps its activity time across a reinstall and worker restart and a killed
 helper, and that replaced helpers' records are removed.
