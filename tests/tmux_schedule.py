@@ -2,7 +2,8 @@
 """Exercise cron and one-time scheduling with real owned OMP and loopback traffic.
 
 Run after the integrated owner build: python3 tests/tmux_schedule.py --binary PATH.
-Requires tmux and OMP. Waits for a real UTC minute boundary; never changes HOME or
+Requires tmux and OMP. Never waits for a real cron minute (the scheduler's unit tests own
+cron timing); never changes HOME or
 CODEX_HOME, contacts a real model, or targets an existing tmux server. Trust and
 question prompts are not synthesized: this fixture cannot safely trigger those
 native provider states.
@@ -529,19 +530,16 @@ def main():
             assert call('close_agent', {'id': recreated['id']})['terminated']
             wait_for(lambda: not Path(f'/proc/{recreated["pid"]}').exists(),
                      'Owned OMP did not exit before detached-worker restore')
-            # Leave enough setup time to ensure the next minute is after add.
-            if time.time() % 60 > 45:
-                time.sleep(61 - time.time() % 60)
-            cron_prompt = 'Owned real UTC cron occurrence ' + uuid.uuid4().hex
-            add('clock', cron_prompt, session_id, session_file)
-            created_minute = int(time.time() // 60)
+            # A one-off a few seconds ahead: no real cron minute to wait for. Cron's own
+            # timing and claims are the scheduler's unit tests (src/scheduling/tests.rs).
+            clock_at = datetime.fromtimestamp(int(time.time()) + 4, timezone.utc)
+            cron_prompt = 'Owned detached worker occurrence ' + uuid.uuid4().hex
+            add('clock', cron_prompt, session_id, session_file, at=clock_at.isoformat(timespec='seconds'))
             assert schedule('start')['running']
             wait_for(lambda: schedule('status')['running'], 'Detached worker did not start')
-            wait_for(lambda: int(time.time() // 60) > created_minute,
-                     'Real UTC minute boundary did not arrive', timeout=65)
             received(cron_prompt, 1)
-            clock_agent = wait_for(lambda: ready(session_id), 'Cron restored OMP did not finish')
-            assert clock_agent['pid'] != recreated['pid'], 'Cron reused a dead process'
+            clock_agent = wait_for(lambda: ready(session_id), 'The detached worker\'s restore did not finish')
+            assert clock_agent['pid'] != recreated['pid'], 'The detached worker reused a dead process'
             assert_native_arguments(clock_agent, ['--resume', str(session_file)])
             assert_managed(clock_agent, 'owned-placement')
             assert_receipt('clock', clock_agent)
@@ -556,10 +554,10 @@ def main():
             schedule('stop')
             received(cron_prompt, 1)
             row = next(row for row in schedule('list') if row['schedule']['id'] == 'clock')
-            assert row['last_claimed_minute'] == created_minute + 1, row
+            assert datetime.fromisoformat(row['last_claimed_at']) == clock_at, row
             assert row['last_outcome']['status'] == 'succeeded', row
             remove('clock')
-            print('PASS actual cron worker fires; concurrent ticks and worker restart do not replay')
+            print('PASS the detached worker restores a stopped agent; concurrent ticks and worker restart do not replay')
 
             # Exact-second one-offs use the same real provider and worker.
             # Create through the worker in an explicit local offset, then prove the
@@ -657,7 +655,7 @@ def main():
             assert all(record['session_id'] is None for record in histories['fresh'])
             assert histories['live'][0]['receipt']['tmux_session'] == 'owned-live'
             assert histories['resume'][0]['receipt']['tmux_session'] == 'owned-placement'
-            assert histories['clock'][0]['scheduled_minute'] == created_minute + 1
+            assert datetime.fromisoformat(histories['clock'][0]['scheduled_at']) == clock_at
             assert len(schedule('history')) == sum(map(len, histories.values())) + reuse_runs
             print('PASS durable history preserves success, failure and fresh identities after removal/restart')
             print('SKIP native trust/question gating: loopback OMP fixture has no safe native trigger')
