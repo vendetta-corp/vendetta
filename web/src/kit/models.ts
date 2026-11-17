@@ -294,12 +294,6 @@ export interface Choice {
   role?: Wire.ButtonRole;
 }
 
-/** Literal text with bold UTF-16 ranges. */
-export interface Styled {
-  text: string;
-  bold: [number, number][];
-}
-
 /** An `@Name` an owner message names: the link it opens and where the shown text has it, in UTF-16 offsets. */
 export interface MentionLink {
   name: string;
@@ -320,13 +314,10 @@ export interface Message {
   text: string;
   format: MessageFormat;
   bold: [number, number][];
-  footer?: Styled;
   /** Each separate agent response of a running turn. */
   responses?: string[];
   /** Which `responses` are the agent's thinking, by index. */
   thinking?: number[];
-  /** The agent's todo list during a turn. */
-  plan?: Wire.Plan;
   /** A `progress_card`'s plan: the agent's Progress as it was when created or replaced. */
   progress?: Wire.Progress;
   /** A `progress_update`'s change of the agent's Progress. */
@@ -456,10 +447,8 @@ export function fromWire(message: Wire.Message): Message {
     text: message.text,
     format: message.format,
     bold: message.bold ?? [],
-    footer: message.footer && { text: message.footer.text, bold: message.footer.bold ?? [] },
     responses: message.responses,
     thinking: message.responses && message.thinking?.length ? message.thinking : undefined,
-    plan: message.plan,
     ...(message.progress ? { progress: message.progress } : {}),
     ...(message.progress_update ? { progressUpdate: message.progress_update } : {}),
     ...(message.progress_item ? { progressItem: message.progress_item } : {}),
@@ -605,9 +594,7 @@ export function isBlank(message: Message): boolean {
     !message.text.trim() &&
     !message.responses?.length &&
     message.blobs.length === 0 &&
-    message.buttons.length === 0 &&
-    !message.footer &&
-    !message.plan
+    message.buttons.length === 0
   );
 }
 

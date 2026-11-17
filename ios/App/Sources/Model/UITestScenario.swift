@@ -1107,7 +1107,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 event([
                     "type": "progress", "topic": .string(chat), "id": .string(progress), "base": .number(rev - 7),
                     "rev": .number(rev), "from": .number(Double(step)), "responses": [response],
-                    "same": [.string("\(progress)-\(step)")], "plan_unchanged": true, "edited": now(),
+                    "same": [.string("\(progress)-\(step)")], "edited": now(),
                 ])
             }
             running["tools"] = [["name": "Bash", "detail": .string("cargo test step \(step)")]]

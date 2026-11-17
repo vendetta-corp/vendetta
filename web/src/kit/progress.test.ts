@@ -25,7 +25,6 @@ const delta = (seq: number, base: number, rev: number, from: number, responses: 
   from,
   responses,
   same: responses.map((r) => `agent:${r}`),
-  plan_unchanged: true,
   edited: 2,
 });
 

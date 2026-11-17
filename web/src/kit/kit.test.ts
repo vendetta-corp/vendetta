@@ -352,7 +352,7 @@ describe("messages", () => {
   });
 
   it("shows each progress response as its own message, reading its prose", () => {
-    const sent = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"], footer: { text: "Todo" } });
+    const sent = wire({ id: "9", topic: "t", from: "agent", format: "progress", responses: ["First look", "Then a fix\n\nwith detail"] });
     const progress: Message = engineMessage(sent);
     const state = engineState([sent]);
     const drawn = engineRows([sent]);
@@ -360,9 +360,7 @@ describe("messages", () => {
     expect(shown.map((m) => m.id)).toEqual(["9~0", "9~1", "9"]);
     expect(shown.map((m) => m.text)).toEqual(["First look", "Then a fix\n\nwith detail", ""]);
     expect(shown[0].format).toBe("markdown");
-    expect(shown[0].footer).toBeUndefined();
     expect(chat.spokenText(state, shown[1])).toBe("Then a fix. with detail.");
-    expect(shown[2].footer?.text).toBe("Todo");
     expect(shown.map((m) => !!m.isStatus)).toEqual([false, false, true]);
     expect(chat.preview(state, progress)).toBe("Then a fix");
     expect(engineRows([{ ...sent, responses: undefined, text: "No responses" }]).shown).toHaveLength(1);

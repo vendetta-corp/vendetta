@@ -1,5 +1,5 @@
 {
- "about": "A chat whose newest rows are one run of 60 in-between responses under two messages, then a turn with thinking and a bare status. start is where a chat showing its newest rows rows begins; count is how many rows messages from index on draw.",
+ "about": "A chat whose newest rows are one run of 60 in-between responses under two messages, then a turn with thinking. start is where a chat showing its newest rows rows begins; count is how many rows messages from index on draw.",
  "messages": [
   {
    "id": "1000",
@@ -634,21 +634,6 @@
    "thinking": [
     0
    ]
-  },
-  {
-   "id": "1063",
-   "kind": "text",
-   "rev": 0,
-   "ts": 1700000063000,
-   "from": "agent",
-   "format": "progress",
-   "text": "",
-   "plan": {
-    "title": "Todo",
-    "done": 0,
-    "total": 1,
-    "phases": []
-   }
   }
  ],
  "windows": [
@@ -707,12 +692,6 @@
    "folding": true,
    "showThinking": true,
    "count": 1
-  },
-  {
-   "from": 63,
-   "folding": true,
-   "showThinking": true,
-   "count": 0
   },
   {
    "from": 0,

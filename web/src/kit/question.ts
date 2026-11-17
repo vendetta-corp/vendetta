@@ -51,8 +51,6 @@ export function questionCard(message: Message): QuestionCard | undefined {
   };
 }
 
-export type Plan = Wire.Plan;
-
 /** A question menu that takes no more answers: its card stays, without buttons. */
 export function isResolvedMenu(message: Message): boolean {
   return !!message.question && (message.question.resolved === true || message.buttons.length === 0);

@@ -285,12 +285,12 @@ extension Message {
     var kit: KitMessage {
         KitMessage(
             id: id, topic: topic, from: from.rawValue, ts: ts, kind: kind.rawValue, text: text, format: format.rawValue,
-            bold: flat(bold), footer: footer.map { KitStyled(text: $0.text, bold: flat($0.bold)) },
+            bold: flat(bold),
             buttons: buttons.map { $0.map { KitChoice(text: $0.text, data: $0.data, role: $0.role?.rawValue) } },
             replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs.map(\.kit), clientId: clientId, edited: edited,
             delivery: delivery?.rawValue, receipt: receipt?.rawValue, error: error, reason: reason, refusal: refusal?.rawValue,
             history: history == true, transcript: transcript, interrupted: interrupted == true, responses: responses,
-            thinking: thinking?.map(UInt32.init), plan: plan.flatMap(encoded), progress: progress.flatMap(encoded),
+            thinking: thinking?.map(UInt32.init), progress: progress.flatMap(encoded),
             progressUpdate: progressUpdate.flatMap(encoded), progressItem: progressItem.flatMap(encoded), question: question.flatMap(encoded),
             answered: answered.flatMap(encoded), approval: approval.flatMap(encoded), links: links, same: same, alert: alert?.rawValue, page: page,
             timer: timer.map { KitTimer(id: $0.id, endsMs: $0.endsMs, state: $0.state.rawValue) }, anchor: anchor,
@@ -457,7 +457,6 @@ struct Pack {
         let text = str()
         let format = MessageFormat(rawValue: str()) ?? .plain
         let bold = pairs(list { $0.u32() })
-        let footer = opt { p in Styled(text: p.str(), bold: pairs(p.list { $0.u32() })) }
         let buttons = list { p in
             p.list { p in Choice(text: p.str(), data: p.str(), role: p.ostr().flatMap(WireButtonRole.init(rawValue:))) }
         }
@@ -467,7 +466,7 @@ struct Pack {
         let edited = opt { $0.i64() }
         let delivery = ostr().flatMap(Delivery.init(rawValue:))
         var message = Message(
-            id: id, topic: topic, from: from, ts: ts, kind: kind, text: text, format: format, bold: bold, footer: footer,
+            id: id, topic: topic, from: from, ts: ts, kind: kind, text: text, format: format, bold: bold,
             buttons: buttons, replyPrompt: replyPrompt, replyTo: replyTo, blobs: blobs, clientId: clientId, edited: edited,
             delivery: delivery)
         message.receipt = ostr().flatMap(WireReceipt.init(rawValue:))
@@ -479,7 +478,6 @@ struct Pack {
         message.interrupted = bool() ? true : nil
         message.responses = opt { p in p.list { $0.str() } }
         message.thinking = opt { p in p.list { Int($0.u32()) } }
-        message.plan = decoded(ostr())
         message.progress = decoded(ostr())
         message.progressUpdate = decoded(ostr())
         message.progressItem = decoded(ostr())

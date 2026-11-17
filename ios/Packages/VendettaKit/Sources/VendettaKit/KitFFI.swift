@@ -3394,7 +3394,6 @@ public struct KitMessage {
     public var text: String
     public var format: String
     public var bold: [UInt32]
-    public var footer: KitStyled?
     public var buttons: [[KitChoice]]
     public var replyPrompt: Bool
     public var replyTo: String?
@@ -3411,7 +3410,6 @@ public struct KitMessage {
     public var interrupted: Bool
     public var responses: [String]?
     public var thinking: [UInt32]?
-    public var plan: String?
     public var progress: String?
     public var progressUpdate: String?
     public var progressItem: String?
@@ -3436,7 +3434,7 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3445,7 +3443,6 @@ public struct KitMessage {
         self.text = text
         self.format = format
         self.bold = bold
-        self.footer = footer
         self.buttons = buttons
         self.replyPrompt = replyPrompt
         self.replyTo = replyTo
@@ -3462,7 +3459,6 @@ public struct KitMessage {
         self.interrupted = interrupted
         self.responses = responses
         self.thinking = thinking
-        self.plan = plan
         self.progress = progress
         self.progressUpdate = progressUpdate
         self.progressItem = progressItem
@@ -3518,9 +3514,6 @@ extension KitMessage: Equatable, Hashable {
         if lhs.bold != rhs.bold {
             return false
         }
-        if lhs.footer != rhs.footer {
-            return false
-        }
         if lhs.buttons != rhs.buttons {
             return false
         }
@@ -3567,9 +3560,6 @@ extension KitMessage: Equatable, Hashable {
             return false
         }
         if lhs.thinking != rhs.thinking {
-            return false
-        }
-        if lhs.plan != rhs.plan {
             return false
         }
         if lhs.progress != rhs.progress {
@@ -3647,7 +3637,6 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(text)
         hasher.combine(format)
         hasher.combine(bold)
-        hasher.combine(footer)
         hasher.combine(buttons)
         hasher.combine(replyPrompt)
         hasher.combine(replyTo)
@@ -3664,7 +3653,6 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(interrupted)
         hasher.combine(responses)
         hasher.combine(thinking)
-        hasher.combine(plan)
         hasher.combine(progress)
         hasher.combine(progressUpdate)
         hasher.combine(progressItem)
@@ -3706,7 +3694,6 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 format: FfiConverterString.read(from: &buf), 
                 bold: FfiConverterSequenceUInt32.read(from: &buf), 
-                footer: FfiConverterOptionTypeKitStyled.read(from: &buf), 
                 buttons: FfiConverterSequenceSequenceTypeKitChoice.read(from: &buf), 
                 replyPrompt: FfiConverterBool.read(from: &buf), 
                 replyTo: FfiConverterOptionString.read(from: &buf), 
@@ -3723,7 +3710,6 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 interrupted: FfiConverterBool.read(from: &buf), 
                 responses: FfiConverterOptionSequenceString.read(from: &buf), 
                 thinking: FfiConverterOptionSequenceUInt32.read(from: &buf), 
-                plan: FfiConverterOptionString.read(from: &buf), 
                 progress: FfiConverterOptionString.read(from: &buf), 
                 progressUpdate: FfiConverterOptionString.read(from: &buf), 
                 progressItem: FfiConverterOptionString.read(from: &buf), 
@@ -3757,7 +3743,6 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterString.write(value.format, into: &buf)
         FfiConverterSequenceUInt32.write(value.bold, into: &buf)
-        FfiConverterOptionTypeKitStyled.write(value.footer, into: &buf)
         FfiConverterSequenceSequenceTypeKitChoice.write(value.buttons, into: &buf)
         FfiConverterBool.write(value.replyPrompt, into: &buf)
         FfiConverterOptionString.write(value.replyTo, into: &buf)
@@ -3774,7 +3759,6 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterBool.write(value.interrupted, into: &buf)
         FfiConverterOptionSequenceString.write(value.responses, into: &buf)
         FfiConverterOptionSequenceUInt32.write(value.thinking, into: &buf)
-        FfiConverterOptionString.write(value.plan, into: &buf)
         FfiConverterOptionString.write(value.progress, into: &buf)
         FfiConverterOptionString.write(value.progressUpdate, into: &buf)
         FfiConverterOptionString.write(value.progressItem, into: &buf)
@@ -5415,79 +5399,6 @@ public func FfiConverterTypeKitSimpleChats_lift(_ buf: RustBuffer) throws -> Kit
 #endif
 public func FfiConverterTypeKitSimpleChats_lower(_ value: KitSimpleChats) -> RustBuffer {
     return FfiConverterTypeKitSimpleChats.lower(value)
-}
-
-
-/**
- * Literal text with bold UTF-16 ranges, as start and end pairs flattened.
- */
-public struct KitStyled {
-    public var text: String
-    public var bold: [UInt32]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(text: String, bold: [UInt32]) {
-        self.text = text
-        self.bold = bold
-    }
-}
-
-#if compiler(>=6)
-extension KitStyled: Sendable {}
-#endif
-
-
-extension KitStyled: Equatable, Hashable {
-    public static func ==(lhs: KitStyled, rhs: KitStyled) -> Bool {
-        if lhs.text != rhs.text {
-            return false
-        }
-        if lhs.bold != rhs.bold {
-            return false
-        }
-        return true
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(text)
-        hasher.combine(bold)
-    }
-}
-
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeKitStyled: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitStyled {
-        return
-            try KitStyled(
-                text: FfiConverterString.read(from: &buf), 
-                bold: FfiConverterSequenceUInt32.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: KitStyled, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.text, into: &buf)
-        FfiConverterSequenceUInt32.write(value.bold, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitStyled_lift(_ buf: RustBuffer) throws -> KitStyled {
-    return try FfiConverterTypeKitStyled.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeKitStyled_lower(_ value: KitStyled) -> RustBuffer {
-    return FfiConverterTypeKitStyled.lower(value)
 }
 
 
@@ -7140,30 +7051,6 @@ fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitRange.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionTypeKitStyled: FfiConverterRustBuffer {
-    typealias SwiftType = KitStyled?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeKitStyled.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeKitStyled.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

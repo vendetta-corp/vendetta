@@ -47,18 +47,10 @@ final class ParsingTests: XCTestCase {
     func testTheInterruptedMarkGoesUnderTheLastShownMessageAtOrBeforeIt() throws {
         let prompt = try XCTUnwrap(Message(json: wire(["id": "1", "topic": "t", "from": "owner", "ts": 1, "text": "Run it"])))
         let reply = try XCTUnwrap(Message(json: wire(["id": "2", "topic": "t", "from": "agent", "ts": 2, "text": "Running"])))
-        let status = try XCTUnwrap(Message(json: wire([
-            "id": "3", "topic": "t", "from": "agent", "ts": 3, "text": "", "format": "progress",
-            "footer": ["text": "Working", "bold": []],
-        ])))
         var markedReply = reply
         markedReply.interrupted = true
         XCTAssertEqual(drawn([prompt, markedReply]).interrupted, ["2"])
-        // The working line's status, never shown, puts its mark under the last shown before it.
-        var markedStatus = status
-        markedStatus.interrupted = true
-        XCTAssertEqual(drawn([prompt, reply, markedStatus]).interrupted, ["2"])
-        XCTAssertEqual(drawn([prompt, reply, status]).interrupted, [])
+        XCTAssertEqual(drawn([prompt, reply]).interrupted, [])
     }
 
     func testImagesSentInARowShareOneAlbum() {
@@ -79,15 +71,13 @@ final class ParsingTests: XCTestCase {
 
     func testProgressResponsesBecomeSeparateMessages() {
         var progress = Message(
-            id: "9", topic: "t", from: .agent, ts: 0, text: "", format: .progress, footer: Styled(text: "Todo", bold: []))
+            id: "9", topic: "t", from: .agent, ts: 0, text: "", format: .progress)
         progress.responses = ["First look", "Then a fix\n\nwith detail"]
         let turn = drawn([progress])
         XCTAssertEqual(turn.shown.map(\.id), ["9~0", "9~1"])
         XCTAssertEqual(turn.shown.map(\.text), ["First look", "Then a fix\n\nwith detail"])
         XCTAssertEqual(turn.shown[0].format, .markdown)
-        XCTAssertNil(turn.shown[0].footer)
         XCTAssertEqual(turn.status?.id, "9")
-        XCTAssertEqual(turn.status?.footer?.text, "Todo")
         XCTAssertEqual(progress.preview, "Then a fix")
         var plain = progress
         plain.responses = nil

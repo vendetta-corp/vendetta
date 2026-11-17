@@ -9,16 +9,11 @@ function wire(fields: Partial<Wire.Message> & Pick<Wire.Message, "id" | "from" |
 describe("interrupt marks", () => {
   const prompt = wire({ id: "1", from: "owner", ts: 1, text: "Run it", history: true });
   const reply = wire({ id: "2", from: "agent", ts: 2, text: "Running" });
-  const status = wire({ id: "3", from: "agent", ts: 3, format: "progress", plan: { title: "Todo", done: 0, total: 1, phases: [] } });
+  const status = wire({ id: "3", from: "agent", ts: 3, format: "progress" });
 
   it("marks an interrupted message where it shows", () => {
     const marked = { ...reply, interrupted: true };
     expect([...engineRows([prompt, marked]).interrupted]).toEqual(["2"]);
-  });
-
-  it("puts the mark of a message not shown, the working line's status, under the last one shown before it", () => {
-    const marked = { ...status, interrupted: true };
-    expect([...engineRows([prompt, reply, marked]).interrupted]).toEqual(["2"]);
   });
 
   it("marks nothing when nothing was interrupted", () => {
