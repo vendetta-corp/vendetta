@@ -111,7 +111,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         .zip(result.path.as_deref())
         .and_then(|(provider, path)| crate::agents::providers::local_root(provider, path));
     let mut messages = messages;
-    if crate::machines::inside::inside() {
+    if crate::people::machines::inside::inside() {
         // In a machine, its own images go out as bytes: the host
         // never opens a path of the machine's.
         let cwd = control
@@ -125,7 +125,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             if let Some(map) = value.as_object_mut() {
                 map.remove("image_refs");
             }
-            match crate::machines::inside::load_references(
+            match crate::people::machines::inside::load_references(
                 &message.image_refs,
                 &message.images,
                 &cwd,
@@ -154,7 +154,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
 
 fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     ensure!(
-        crate::machines::inside::inside(),
+        crate::people::machines::inside::inside(),
         "{name} is for a machine agent"
     );
     let id = arguments["id"]
@@ -167,11 +167,11 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
         let path = arguments["path"]
             .as_str()
             .context("Name the image's path")?;
-        let image = crate::machines::inside::file_image(path)?;
+        let image = crate::people::machines::inside::file_image(path)?;
         Ok(json!({"id": id, "image": image}))
     } else {
         let page = arguments["page"].as_str().context("Name the page")?;
-        Ok(json!({"id": id, "page": page, "data": crate::machines::inside::page(page)?}))
+        Ok(json!({"id": id, "page": page, "data": crate::people::machines::inside::page(page)?}))
     }
 }
 
@@ -528,7 +528,7 @@ fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         .context("Unknown agent handle; call list_agents first")?;
     let cwd =
         std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
-    let place = crate::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
+    let place = crate::people::machines::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
     Ok(json!({"top": place["top"], "branch": place["branch"]}))
 }
 

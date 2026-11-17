@@ -239,8 +239,8 @@ pub(crate) fn check(
         master.is_none_or(|master| master != project),
         "This is the Master's project ({project}); the Master runs alone there, so it declares no agents or schedules"
     );
-    crate::person::refuse_host("a project file's team")?;
-    crate::machines::refuse_clone(folder_text)?;
+    crate::people::person::refuse_host("a project file's team")?;
+    crate::people::machines::refuse_clone(folder_text)?;
     ensure!(
         raw.agents.len() <= MAX_AGENTS,
         "At most {MAX_AGENTS} agents"

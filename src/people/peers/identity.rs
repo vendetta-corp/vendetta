@@ -43,7 +43,7 @@ impl Directory {
 
     /// The socket this worker serves `caller` on.
     pub fn serving(&self, caller: &str) -> PathBuf {
-        crate::person::link_socket(&self.links, &self.me.name, caller)
+        crate::people::person::link_socket(&self.links, &self.me.name, caller)
     }
 
     /// The folder of this worker's link sockets.
@@ -95,22 +95,22 @@ pub fn people_path(state: &Path) -> PathBuf {
 /// This worker's directory: a person's from their `[person]` and the
 /// admin's last directory, else the admin's from the registry.
 pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> {
-    if let Some(settings) = crate::person::current() {
+    if let Some(settings) = crate::people::person::current() {
         return Ok(person_directory(state, settings));
     }
     let name = own_name();
-    let links = crate::person::links_root(&crate::person::admin_runtime()?);
-    let registry = crate::instances::registry::Store::peek(state)?;
+    let links = crate::people::person::links_root(&crate::people::person::admin_runtime()?);
+    let registry = crate::people::instances::registry::Store::peek(state)?;
     let people = registry
         .instances
         .iter()
         .filter(|instance| {
-            instance.state == crate::instances::registry::State::Ready
+            instance.state == crate::people::instances::registry::State::Ready
                 && vendetta_protocol::valid_person_name(&instance.name)
                 && instance.name != name
         })
         .map(|instance| Person {
-            socket: crate::person::link_socket(&links, &instance.name, &name),
+            socket: crate::people::person::link_socket(&links, &instance.name, &name),
             name: instance.name.clone(),
             display_name: instance
                 .display_name
@@ -134,13 +134,13 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
     })
 }
 
-fn person_directory(state: &Path, settings: &crate::person::Settings) -> Directory {
+fn person_directory(state: &Path, settings: &crate::people::person::Settings) -> Directory {
     let me = &settings.name;
     let mut people = vec![Person {
         name: settings.admin.clone(),
         display_name: settings.admin.clone(),
         admin: true,
-        socket: crate::person::link_socket(&settings.links, &settings.admin, me),
+        socket: crate::people::person::link_socket(&settings.links, &settings.admin, me),
     }];
     let mut me_display = me.clone();
     if let Ok(raw) = std::fs::read(people_path(state))
@@ -149,7 +149,7 @@ fn person_directory(state: &Path, settings: &crate::person::Settings) -> Directo
         merge_sent(&mut people, &mut me_display, me, sent);
     }
     for person in &mut people {
-        person.socket = crate::person::link_socket(&settings.links, &person.name, me);
+        person.socket = crate::people::person::link_socket(&settings.links, &person.name, me);
     }
     Directory {
         me: Person {
@@ -193,7 +193,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
 
 /// Saves the directory the admin's link sent, for the next start.
 pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
-    crate::instances::setup::write_replacing(
+    crate::people::instances::setup::write_replacing(
         &people_path(state),
         &serde_json::to_string(sent)?,
         0o600,

@@ -97,8 +97,8 @@ pub fn machine_dir(machine_directory: &Path) -> PathBuf {
 
 /// A person's machine's target folder, in the admin's state directory.
 pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
-    crate::person::machine_target(
-        &crate::person::root(&vendetta_protocol::state_directory(), person),
+    crate::people::person::machine_target(
+        &crate::people::person::root(&vendetta_protocol::state_directory(), person),
         machine,
     )
 }
@@ -107,20 +107,20 @@ pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
 /// folder; a person's in their folder, when they take the admin's Claude or
 /// git login (one with both their own has none).
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
-    let Some(person) = crate::person::current() else {
+    let Some(person) = crate::people::person::current() else {
         return Some(machine_dir(machine_directory));
     };
-    let modes = crate::instances::setup::shared(&vendetta_protocol::state_directory())?;
-    use crate::instances::registry::Mode;
+    let modes = crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
+    use crate::people::instances::registry::Mode;
     (modes.claude == Mode::Proxy || modes.git == Mode::Proxy)
         .then(|| person.machine_target(machine))
 }
 
 /// Whether a person's machines run their own Claude login.
 pub fn own_claude() -> bool {
-    crate::person::current().is_some()
-        && crate::instances::setup::shared(&vendetta_protocol::state_directory())
-            .is_none_or(|modes| modes.claude == crate::instances::registry::Mode::Own)
+    crate::people::person::current().is_some()
+        && crate::people::instances::setup::shared(&vendetta_protocol::state_directory())
+            .is_none_or(|modes| modes.claude == crate::people::instances::registry::Mode::Own)
 }
 
 /// Before a machine runs or starts: its target folder exists (Docker would
@@ -272,19 +272,19 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::person::is_person() {
+    if crate::people::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
-    let settings = match crate::machines::link::links() {
+    let settings = match crate::people::machines::link::links() {
         Some(links) => links.settings()?,
-        None => crate::machines::settings(None)?,
+        None => crate::people::machines::settings(None)?,
     };
     let machines = settings
         .projects
         .keys()
         .filter_map(|name| {
-            crate::machines::Machine::new(&settings, name, &state)
+            crate::people::machines::Machine::new(&settings, name, &state)
                 .ok()
                 .map(|machine| (name.clone(), machine.directory))
         })
@@ -310,13 +310,13 @@ pub fn current_targets() -> Result<Vec<Target>> {
 /// The people the proxy serves: this registry's ready ones that use the
 /// admin's Claude or git login, or have something shared.
 fn served_people(state: &Path) -> Result<Vec<Served>> {
-    Ok(crate::instances::registry::Store::peek(state)?
+    Ok(crate::people::instances::registry::Store::peek(state)?
         .instances
         .into_iter()
-        .filter(|instance| instance.state == crate::instances::registry::State::Ready)
+        .filter(|instance| instance.state == crate::people::instances::registry::State::Ready)
         .map(|instance| Served {
-            claude: instance.claude == crate::instances::registry::Claude::Proxy,
-            git: instance.git == crate::instances::registry::Git::Proxy,
+            claude: instance.claude == crate::people::instances::registry::Claude::Proxy,
+            git: instance.git == crate::people::instances::registry::Git::Proxy,
             shared: crate::shared_tools::picked_for(&instance.name),
             name: instance.name,
         })

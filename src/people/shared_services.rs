@@ -35,16 +35,17 @@ const LINK_SLACK: Duration = Duration::from_secs(30);
 
 /// Whether the admin serves `person` its services: someone in its registry
 /// who takes them, as the socket their link came on names them.
-fn serves(person: &crate::peers::identity::Person) -> Result<()> {
+fn serves(person: &crate::people::peers::identity::Person) -> Result<()> {
     ensure!(
         !person.admin,
         "service_refused: the admin uses their own services"
     );
-    let registry = crate::instances::registry::Store::peek(&vendetta_protocol::state_directory())?;
+    let registry =
+        crate::people::instances::registry::Store::peek(&vendetta_protocol::state_directory())?;
     let taken = registry.instances.iter().any(|instance| {
         instance.name == person.name
-            && instance.state == crate::instances::registry::State::Ready
-            && instance.services == crate::instances::registry::Mode::Proxy
+            && instance.state == crate::people::instances::registry::State::Ready
+            && instance.services == crate::people::instances::registry::Mode::Proxy
     });
     ensure!(
         taken,
@@ -126,7 +127,7 @@ struct PersonCall {
 
 /// The admin's link methods for people's services; `None` for any other.
 pub fn serve(
-    person: &crate::peers::identity::Person,
+    person: &crate::people::peers::identity::Person,
     method: &str,
     params: Value,
     stop: &AtomicBool,
@@ -140,7 +141,7 @@ pub fn serve(
 }
 
 fn call_for(
-    person: &crate::peers::identity::Person,
+    person: &crate::people::peers::identity::Person,
     params: Value,
     stop: &AtomicBool,
 ) -> Result<Value> {
@@ -176,19 +177,22 @@ fn call_for(
 /// Whether this worker takes the admin's services: `shared.json` in its
 /// state folder, which `instance share` writes.
 pub fn takes(state: &Path) -> bool {
-    crate::instances::setup::shared(state)
-        .is_some_and(|modes| modes.services == crate::instances::registry::Mode::Proxy)
+    crate::people::instances::setup::shared(state)
+        .is_some_and(|modes| modes.services == crate::people::instances::registry::Mode::Proxy)
 }
 
 /// The admin's link, if it is linked now: a person's calls never wait for it.
-fn admin_link() -> Option<(Arc<crate::peers::Peers>, Arc<crate::peers::link::Link>)> {
-    let peers = crate::peers::peers()?;
+fn admin_link() -> Option<(
+    Arc<crate::people::peers::Peers>,
+    Arc<crate::people::peers::link::Link>,
+)> {
+    let peers = crate::people::peers::peers()?;
     let link = peers
         .links
         .all()
         .into_iter()
         .find(|link| link.person.lock().unwrap().admin)
-        .filter(|link| link.state() == crate::peers::link::State::Linked)?;
+        .filter(|link| link.state() == crate::people::peers::link::State::Linked)?;
     Some((peers, link))
 }
 

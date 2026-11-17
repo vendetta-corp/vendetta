@@ -475,22 +475,22 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Ok(server) => {
             server.offer_actions(crate::hosts::shortcut::actions(config_path.as_deref())?);
             // Project machines: linked here, listed and reached through this socket.
-            if std::env::var_os(crate::machines::INSIDE_ENV).is_none() {
-                crate::machines::link::start(config_path.clone(), server.publisher());
+            if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
+                crate::people::machines::link::start(config_path.clone(), server.publisher());
                 // People on this computer: links to their workers, and theirs to this one.
-                crate::peers::start(server.peer_context(config.tmux_socket()));
+                crate::people::peers::start(server.peer_context(config.tmux_socket()));
                 // Jobs the apps start: instances and container projects.
-                crate::admin::start(server.publisher());
+                crate::people::admin::start(server.publisher());
                 // What the admin shares: each person's counts and own names.
-                if crate::admin::is_admin() {
+                if crate::people::admin::is_admin() {
                     crate::shared_reload::start_admin(server.publisher());
                 }
             }
             // This user's sessions kept in step with what the admin shares.
             crate::shared_reload::start(server.publisher());
             // What the admin gives this person, on their Connections.
-            crate::connections::start(server.publisher());
-            crate::capabilities::serve();
+            crate::people::connections::start(server.publisher());
+            crate::people::capabilities::serve();
             Some(server)
         }
         Err(error) if plugins_enabled => {

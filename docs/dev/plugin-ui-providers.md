@@ -30,7 +30,7 @@ type, Cancel (`cancel`, default "Cancel"), and each choice, which runs its own `
 The providers are on these slots. GitHub (`plugins/github`) contributes `github`
 (`connections`, page `github`) and, while connected, `github-source` (`new_project`, "Copy
 from GitHub"). On a person's worker, the worker publishes what the admin gives them as
-plugin `vendetta` (`src/connections.rs`): a `connections` contribution and page per thing
+plugin `vendetta` (`src/people/connections.rs`): a `connections` contribution and page per thing
 given, built again every 2 s and published only when changed. The Claude proxy contributes
 `shared-tools` (`people`) and builds `share-NAME`: a `header` with the picker's state,
 search, and Reload (`ask`); a `section` per kind with a `toggle_row` per skill or server

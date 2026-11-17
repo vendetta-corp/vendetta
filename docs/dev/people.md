@@ -1,32 +1,32 @@
 # People, sharing, machines, and providers
 
-Rules for people under the admin's account (`src/person.rs`, `src/instances/`), sharing (`src/peers/`), what the admin gives people (`src/capabilities.rs`, `src/shared_services.rs`), container machines (`src/machines/`), and providers (`src/connections.rs`, `plugins/github`).
+Rules for people under the admin's account (`src/people/person.rs`, `src/people/instances/`), sharing (`src/people/peers/`), what the admin gives people (`src/people/capabilities.rs`, `src/people/shared_services.rs`), container machines (`src/people/machines/`), and providers (`src/people/connections.rs`, `plugins/github`).
 
 ## Files
 
-- `src/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
+- `src/people/connections.rs`: providers (docs/protocol.md, "Providers"): what plugins declare (`set_providers`: a `git_host`, `inherit`), the git plumbing for `git_host` providers, what the admin gives a person published as the worker's own `connections` UI, people's summaries for the admin (read from their `connections` pages), and `vendetta providers` over `ui_call`. What the apps show of a provider is plugin UI (docs/dev/plugin-ui.md); they name none.
 - `plugins/github`: the `vendetta-github` plugin, the first provider: each person's own GitHub by device flow (`api.rs`), the token in their state (`github/account.json`, 0600), its Connections page, their repositories as a `new_project` source, and their GitHub's git (`host`, github.com by default) from their token on their own sockets through `crates/git-proxy` (its `git` and `listen` modules), as the Claude proxy serves the admin's git login.
-- `src/peers/`: people and shares on this computer: `notes.rs` (notes between the people of a shared chat), `identity.rs`
+- `src/people/peers/`: people and shares on this computer: `notes.rs` (notes between the people of a shared chat), `identity.rs`
   (who is who: the admin's registry, a person's `[person]`), `shares.rs`
   (`shares.json`), `serve.rs` (a socket per caller, `links/SERVER/CALLER.sock`, answering
   only what is shared, by role), `link.rs` (links to other people's workers and their snapshots), `route.rs`
   (shared entries merged into listings, calls forwarded, `people` and share methods),
   and `cli.rs` (`vendetta share`).
-- `src/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
+- `src/people/remote.rs`: what `peers/route.rs` and `machines/route.rs` share: handles, wrapping
   answers (keys wrapped, unwrappable ones dropped, paths removed), bounded call times, and
   merging listings and the overview. Who may call what stays in each route.
-- `src/shared_services.rs`: services for people: the admin's worker serves the service methods
+- `src/people/shared_services.rs`: services for people: the admin's worker serves the service methods
   its plugins declare for people (`people`) over the instance link to people who take them,
   bounding each person's calls by the declaration and calling on their behalf
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
-  `src/capabilities.rs`: what the admin has to share now, from the Claude proxy's report and
+  `src/people/capabilities.rs`: what the admin has to share now, from the Claude proxy's report and
   the speech service's offer.
-- `src/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
+- `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `vendetta
   person NAME …`, which the `vendetta-person-{schedule,notify}@NAME` units run.
-- `src/instances/`: `vendetta instance`, people: checked steps with no root (`system.rs` runs
+- `src/people/instances/`: `vendetta instance`, people: checked steps with no root (`system.rs` runs
   `systemctl --user` and `vendetta person`), `instances.json`, and `setup.rs`, their
   folder and config as the admin writes them, with the settings the admin's plugins declare
   for people (`provider_inherits`). `docs/instances.md` is its guide.
@@ -86,7 +86,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
   or its machine. They are the one kind of message Vendetta keeps: the sharer's worker
-  holds each chat's (`src/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
+  holds each chat's (`src/people/peers/notes.rs`, `person-notes/`, 0600, the newest 200, never
   logged) and removes them with the chat; only supervised plugins and a link's person,
   as its socket names them, read or write them. A mention of oneself does nothing.
 

@@ -22,8 +22,8 @@ pub(crate) struct Person<'a> {
     pub(crate) port: u16,
     pub(crate) public_url: &'a str,
     /// The admin's `[machines]`, for the image, runtime, and Claude proxy mode.
-    pub(crate) machines: &'a crate::machines::Settings,
-    pub(crate) limits: &'a crate::person::Limits,
+    pub(crate) machines: &'a crate::people::machines::Settings,
+    pub(crate) limits: &'a crate::people::person::Limits,
     /// Settings their copies of the admin's plugins take, by plugin, as
     /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
     pub(crate) inherited: &'a toml::Table,
@@ -41,7 +41,7 @@ impl Person<'_> {
 
     /// The tables Vendetta owns in their config.
     fn tables(&self) -> Result<toml::Table> {
-        let settings = crate::person::Settings {
+        let settings = crate::people::person::Settings {
             name: self.name.into(),
             admin: self.admin.into(),
             root: self.root.into(),
@@ -49,7 +49,7 @@ impl Person<'_> {
         };
         let mut machines = toml::Table::new();
         machines.insert("runtime".into(), "podman".into());
-        if self.machines.runtime == crate::machines::Kind::Podman
+        if self.machines.runtime == crate::people::machines::Kind::Podman
             && let Some(path) = &self.machines.runtime_path
         {
             machines.insert("runtime_path".into(), path.display().to_string().into());
@@ -151,16 +151,16 @@ pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<Stri
 pub(crate) fn write_person(person: &Person) -> Result<bool> {
     for folder in [
         person.root.to_path_buf(),
-        crate::person::state_home(person.root),
-        crate::person::state_directory(person.root),
-        crate::person::config_home(person.root),
-        crate::person::config_home(person.root).join("vendetta"),
+        crate::people::person::state_home(person.root),
+        crate::people::person::state_directory(person.root),
+        crate::people::person::config_home(person.root),
+        crate::people::person::config_home(person.root).join("vendetta"),
         person.root.join("home"),
         person.checkouts(),
     ] {
         private_folder(&folder)?;
     }
-    let path = crate::person::config_file(person.root);
+    let path = crate::people::person::config_file(person.root);
     let current = match fs::read_to_string(&path) {
         Ok(raw) => Some(raw),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -179,7 +179,7 @@ pub(crate) fn write_person(person: &Person) -> Result<bool> {
 
 /// Whether their config is what `write_person` would write.
 pub(crate) fn person_current(person: &Person) -> bool {
-    let path = crate::person::config_file(person.root);
+    let path = crate::people::person::config_file(person.root);
     let Ok(current) = fs::read_to_string(&path) else {
         return false;
     };
@@ -205,7 +205,7 @@ pub(crate) fn shared(state: &Path) -> Option<super::registry::Modes> {
 
 /// Writes what they take from the admin where their worker reads it.
 pub(crate) fn share(root: &Path, modes: super::registry::Modes) -> Result<()> {
-    let state = crate::person::state_directory(root);
+    let state = crate::people::person::state_directory(root);
     private_folder(&state)?;
     write_replacing(&state.join(SHARED), &serde_json::to_string(&modes)?, 0o600)
 }
@@ -230,8 +230,8 @@ mod tests {
 
     fn person<'a>(
         root: &'a Path,
-        machines: &'a crate::machines::Settings,
-        limits: &'a crate::person::Limits,
+        machines: &'a crate::people::machines::Settings,
+        limits: &'a crate::people::person::Limits,
         inherited: &'a toml::Table,
     ) -> Person<'a> {
         Person {
@@ -254,12 +254,12 @@ mod tests {
     fn the_config_is_the_admins_and_keeps_the_rest() {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("people/ana");
-        let machines = crate::machines::Settings {
+        let machines = crate::people::machines::Settings {
             image: "vendetta-machine".into(),
             instructions: "Pull before you start.\nPush when done.".into(),
             ..Default::default()
         };
-        let limits = crate::person::Limits::default();
+        let limits = crate::people::person::Limits::default();
         let inherited: toml::Table = toml::from_str(
             "[github]\nclient_id = \"Iv1.abc\"\n[host-tmux]\nsocket = \"/elsewhere\"\n",
         )
@@ -268,7 +268,7 @@ mod tests {
         assert!(write_person(&ana).unwrap());
         assert!(!write_person(&ana).unwrap(), "nothing changes twice");
         assert!(person_current(&ana));
-        let path = crate::person::config_file(&root);
+        let path = crate::people::person::config_file(&root);
         let text = fs::read_to_string(&path).unwrap();
         let config: crate::config::Config = toml::from_str(&text).unwrap();
         let settings = config.person.unwrap();
@@ -339,7 +339,7 @@ mod tests {
         };
         share(folder.path(), modes).unwrap();
         assert_eq!(
-            shared(&crate::person::state_directory(folder.path())),
+            shared(&crate::people::person::state_directory(folder.path())),
             Some(modes)
         );
     }

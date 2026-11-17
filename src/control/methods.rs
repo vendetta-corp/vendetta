@@ -62,7 +62,7 @@ impl std::error::Error for Stale {}
 pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
     if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
         let state = vendetta_protocol::state_directory();
-        let recorded = crate::machines::projects::read(&state)?.contains_key(machine);
+        let recorded = crate::people::machines::projects::read(&state)?.contains_key(machine);
         return Ok((!recorded, !recorded));
     }
     let Some((boot, _, pid, start)) = process_identity(key) else {
@@ -212,7 +212,7 @@ pub struct Control {
     /// How what Vendetta sends in its own name names its session.
     naming: Option<crate::claude_bridge::Naming>,
     /// This connection's handles for machine agents and entries.
-    machine_handles: crate::machines::route::Handles,
+    machine_handles: crate::people::machines::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
     /// at depth 0, reaches machines; the host's calls for it stay local.
     depth: u32,
@@ -225,7 +225,7 @@ pub struct Control {
     /// across a share: every prompt it sends is theirs.
     person: Option<crate::agents::prompts::Origin>,
     /// This connection's handles for what other people share.
-    peer_handles: crate::peers::route::Handles,
+    peer_handles: crate::people::peers::route::Handles,
     /// Never reach other people: a link's own control, which answers them.
     without_peers: bool,
 }
@@ -489,21 +489,24 @@ impl Control {
         self.peer.is_some() && !self.is_owner() && self.launcher().is_some()
     }
 
-    pub(crate) fn machine_handles(&self) -> &crate::machines::route::Handles {
+    pub(crate) fn machine_handles(&self) -> &crate::people::machines::route::Handles {
         &self.machine_handles
     }
 
-    pub(crate) fn machine_handle(&mut self, target: crate::machines::route::Target) -> String {
+    pub(crate) fn machine_handle(
+        &mut self,
+        target: crate::people::machines::route::Target,
+    ) -> String {
         let namespace = self.namespace.clone();
         self.machine_handles.handle(&namespace, target)
     }
 
-    pub(crate) fn peer_handle(&mut self, target: crate::peers::route::Target) -> String {
+    pub(crate) fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
         let namespace = self.namespace.clone();
         self.peer_handles.handle(&namespace, target)
     }
 
-    pub(crate) fn peer_handles(&self) -> &crate::peers::route::Handles {
+    pub(crate) fn peer_handles(&self) -> &crate::people::peers::route::Handles {
         &self.peer_handles
     }
 
@@ -1182,7 +1185,7 @@ impl Control {
                 self.send_image(&id, images, prompt)
             }
         } else {
-            crate::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
+            crate::people::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
                 self.call(
                     "send_message",
                     json!({"id": id, "text": prompt, "require_idle": false}),
@@ -2759,8 +2762,8 @@ impl Control {
         }
         // In a machine, a provider with no native images gets them as files
         // written here, as a local agent gets them: the host has no path in it.
-        if crate::machines::inside::inside() && !agent.provider.has_native_images() {
-            let prompt = crate::machines::inside::photo_prompt(images, text)?;
+        if crate::people::machines::inside::inside() && !agent.provider.has_native_images() {
+            let prompt = crate::people::machines::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
         }
         let start = &self
@@ -3081,7 +3084,7 @@ impl Control {
     pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
         let result = if self.depth == 1 && !self.local_only && !self.without_peers {
-            match crate::peers::route::route(self, name, &arguments) {
+            match crate::people::peers::route::route(self, name, &arguments) {
                 Ok(Some(result)) => Ok(result),
                 Ok(None) => self.call_local(name, arguments),
                 Err(error) => Err(error),
@@ -3099,12 +3102,12 @@ impl Control {
     /// what the peers route builds on.
     pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
         if !self.local_only {
-            match crate::admin::route(self, name, &arguments) {
+            match crate::people::admin::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
-            match crate::machines::route::route(self, name, &arguments) {
+            match crate::people::machines::route::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),

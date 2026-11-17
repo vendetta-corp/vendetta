@@ -39,7 +39,7 @@ const FOLLOW: Duration = Duration::from_secs(24 * 3600);
 /// This worker's shared folder, if its Claude loads one: only a machine's
 /// mount. The admin's Claude has its own; a person's run only in machines.
 pub fn local_dir() -> Option<PathBuf> {
-    std::env::var_os(crate::machines::INSIDE_ENV)
+    std::env::var_os(crate::people::machines::INSIDE_ENV)
         .is_some()
         .then(|| Path::new(crate::claude_proxy::MOUNT).join("shared"))
 }
@@ -47,7 +47,7 @@ pub fn local_dir() -> Option<PathBuf> {
 /// A person's shared folder as the admin's proxy keeps it in each of their
 /// machines' targets: the same picks in each, so any one shows them.
 fn person_shared() -> Option<PathBuf> {
-    let person = crate::person::current()?;
+    let person = crate::people::person::current()?;
     let mut folders: Vec<PathBuf> = std::fs::read_dir(person.root.join("targets/machines"))
         .ok()?
         .flatten()
@@ -458,8 +458,8 @@ pub fn request(from: Option<&str>) -> Result<Value> {
                 "state": if session.idle { "reloading" } else { "pending" }}));
         }
     }
-    if std::env::var_os(crate::machines::INSIDE_ENV).is_none()
-        && let Some(links) = crate::machines::link::links()
+    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none()
+        && let Some(links) = crate::people::machines::link::links()
     {
         reloader().lock().unwrap().follow_until = Some(Instant::now() + FOLLOW);
         for link in links.all() {
@@ -470,7 +470,7 @@ pub fn request(from: Option<&str>) -> Result<Value> {
                 Duration::from_secs(20),
             ) {
                 Ok(mut said) => {
-                    crate::machines::route::wrap(&name, &mut said);
+                    crate::people::machines::route::wrap(&name, &mut said);
                     sessions.extend(said["sessions"].as_array().cloned().unwrap_or_default());
                 }
                 Err(error) => eprintln!("Reloading {name}'s sessions: {error:#}"),
@@ -533,7 +533,7 @@ pub fn pending(process_key: &str) -> bool {
 /// On a person's host: each machine's notes, wrapped as the host names its
 /// agents, while a request is recent.
 fn follow_machines() -> bool {
-    if std::env::var_os(crate::machines::INSIDE_ENV).is_some() {
+    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some() {
         return false;
     }
     let follow = reloader()
@@ -541,7 +541,7 @@ fn follow_machines() -> bool {
         .unwrap()
         .follow_until
         .is_some_and(|until| Instant::now() < until);
-    let Some(links) = crate::machines::link::links().filter(|_| follow) else {
+    let Some(links) = crate::people::machines::link::links().filter(|_| follow) else {
         return false;
     };
     let mut changed = false;
@@ -561,7 +561,7 @@ fn follow_machines() -> bool {
         ) else {
             continue;
         };
-        crate::machines::route::wrap(&name, &mut said);
+        crate::people::machines::route::wrap(&name, &mut said);
         let mut state = reloader().lock().unwrap();
         state.machine_counts.insert(
             name.clone(),
@@ -594,7 +594,7 @@ fn follow_machines() -> bool {
 pub fn clashes(names: &Value) -> Value {
     // A person's own Claude lives only in their machines; the host's Claude
     // folders are the admin's, whose names are never a person's own.
-    if crate::person::is_person() {
+    if crate::people::person::is_person() {
         return json!({"skills": [], "mcp": []});
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -649,7 +649,7 @@ pub fn clashes(names: &Value) -> Value {
 /// asked of all at once within a few seconds; a machine that does not answer
 /// in time is left out this time.
 pub fn machine_clashes(names: &Value) -> Value {
-    let Some(links) = crate::machines::link::links() else {
+    let Some(links) = crate::people::machines::link::links() else {
         return json!({});
     };
     let answers: Vec<(String, Option<Value>)> = std::thread::scope(|scope| {
@@ -790,12 +790,12 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                     Ok(pruned) => (people, targets) = (pruned, pruned),
                     Err(error) => eprintln!("Shared tools: unpicking deleted items: {error:#}"),
                 }
-                if let Some(peers) = crate::peers::peers() {
+                if let Some(peers) = crate::people::peers::peers() {
                     for person in peers.directory().people {
                         let Some(link) = peers.links.get(&person.name) else {
                             continue;
                         };
-                        if link.state() != crate::peers::link::State::Linked {
+                        if link.state() != crate::people::peers::link::State::Linked {
                             continue;
                         }
                         let picked = crate::shared_tools::requested_for(&person.name);
@@ -824,7 +824,7 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                         );
                     }
                 }
-                if let Some(links) = crate::machines::link::links() {
+                if let Some(links) = crate::people::machines::link::links() {
                     let (mut stale, mut pending) = (0, 0);
                     let picked = crate::shared_tools::requested_for(crate::shared_tools::MACHINES);
                     for link in links.all() {

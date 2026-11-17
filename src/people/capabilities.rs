@@ -5,7 +5,7 @@
 //! service a plugin shares with people. Elsewhere than the worker, the worker
 //! is asked (`capabilities`).
 
-use crate::instances::registry::Capability;
+use crate::people::instances::registry::Capability;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +41,7 @@ fn from(proxy: &Value, shared: &Value) -> Offered {
     Offered {
         claude: running,
         git: running && proxy["source"]["git"] == true,
-        services: crate::shared_services::gives(shared),
+        services: crate::people::shared_services::gives(shared),
     }
 }
 

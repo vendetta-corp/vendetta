@@ -282,7 +282,7 @@ fn start_failed(shared: &Shared, message: &Value) {
 /// The admin's name as this person's directory has it; inside a machine, or
 /// unknown, "the admin".
 fn admin_name() -> String {
-    crate::peers::identity::directory(&vendetta_protocol::state_directory(), None)
+    crate::people::peers::identity::directory(&vendetta_protocol::state_directory(), None)
         .ok()
         .and_then(|directory| {
             directory

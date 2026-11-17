@@ -14,7 +14,7 @@ use super::{
     shares::{self, Share},
 };
 use crate::control::methods::Control;
-use crate::remote::{Bounds, Wrapping, text};
+use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -30,12 +30,12 @@ pub struct Target {
     pub history: bool,
 }
 
-impl crate::remote::Target for Target {
+impl crate::people::remote::Target for Target {
     const PREFIX: &'static str = "peer";
 }
 
 /// Each connection's handles for other people's agents and entries.
-pub type Handles = crate::remote::Handles<Target>;
+pub type Handles = crate::people::remote::Handles<Target>;
 
 /// How a person's worker's answers are made safe to hand on.
 const WRAPPING: Wrapping = Wrapping {
@@ -66,7 +66,7 @@ fn timeout(method: &str, args: &Value) -> Duration {
 
 /// Whether any key in `fields` of `args` names another person's agent.
 fn names_peer(args: &Value, fields: &[&str]) -> bool {
-    crate::remote::keys_in(args, fields)
+    crate::people::remote::keys_in(args, fields)
         .into_iter()
         .any(|key| peer_identity(key).is_some())
 }
@@ -271,7 +271,7 @@ fn forward(
         client.call_timeout(method, forwarded.clone(), timeout(method, &forwarded))
     })?;
     wrap(&target.person, &mut result);
-    crate::remote::restore_id(&mut result, host_id);
+    crate::people::remote::restore_id(&mut result, host_id);
     if matches!(
         method,
         "send_message" | "send_image" | "resume_agent" | "interrupt_agent"
@@ -417,7 +417,7 @@ fn listing(
     if let Some(key) = args["conversation_key"].as_str() {
         added.retain(|entry| entry["conversation_key"] == key);
     }
-    crate::remote::extend(&mut listing, list, added);
+    crate::people::remote::extend(&mut listing, list, added);
     Ok(listing)
 }
 
@@ -451,7 +451,7 @@ pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value>
 
 fn overview(control: &mut Control, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
-    for section in crate::remote::SECTIONS {
+    for section in crate::people::remote::SECTIONS {
         if let Some(entries) = board[section].as_array_mut() {
             annotate_given(entries);
         }
@@ -469,7 +469,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
         let Some(theirs) = snapshot.overview else {
             continue;
         };
-        for section in crate::remote::SECTIONS {
+        for section in crate::people::remote::SECTIONS {
             for entry in theirs[section].as_array().cloned().unwrap_or_default() {
                 let history = section == "ended";
                 if let Some(entry) =
@@ -481,7 +481,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
             }
         }
     }
-    crate::remote::sort_overview(&mut board);
+    crate::people::remote::sort_overview(&mut board);
     Ok(board)
 }
 
@@ -624,7 +624,7 @@ fn share(args: &Value) -> Result<Value> {
         "share_none: {project} is the Master's project, which is not shared"
     );
     ensure!(
-        crate::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
+        crate::people::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
         "not_container: {project} is not a container project"
     );
     let share = shares::update(|store| {

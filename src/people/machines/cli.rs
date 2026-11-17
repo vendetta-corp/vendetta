@@ -17,8 +17,8 @@ use std::{
     time::Duration,
 };
 
-const DOCKERFILE: &str = include_str!("../../integrations/machine/Dockerfile");
-const ENTRYPOINT: &str = include_str!("../../integrations/machine/entrypoint.sh");
+const DOCKERFILE: &str = include_str!("../../../integrations/machine/Dockerfile");
+const ENTRYPOINT: &str = include_str!("../../../integrations/machine/entrypoint.sh");
 
 #[derive(clap::Subcommand)]
 pub enum Command {
@@ -195,7 +195,7 @@ pub const SOURCES: Option<&str> = option_env!("VENDETTA_IMAGE_SOURCES");
 /// Where this worker's machines' image is recorded: the admin's own in
 /// `machines/image.json`; a person's, the admin's `people/image.json`.
 pub fn built_file(state: &Path) -> PathBuf {
-    match crate::person::current() {
+    match crate::people::person::current() {
         Some(person) => person
             .root
             .parent()
@@ -241,7 +241,7 @@ impl Machines {
         Ok(Self {
             runtime: Runtime::new(&settings)?,
             instance: super::instance(&state),
-            built: crate::person::people_root(&state).join("image.json"),
+            built: crate::people::person::people_root(&state).join("image.json"),
             settings,
             state,
         })
@@ -610,7 +610,7 @@ pub fn image_current(context: &Machines) -> Result<bool> {
     let Some(built) = context.built()? else {
         return Ok(false);
     };
-    let ours = crate::person::is_person() || built_is_current(context, &built)?;
+    let ours = crate::people::person::is_person() || built_is_current(context, &built)?;
     Ok(ours && context.runtime.image_id(&built.tag)?.is_some())
 }
 
@@ -632,7 +632,7 @@ fn refresh(context: &Machines) -> Result<()> {
         return Ok(());
     }
     // A person's machines move onto the admin's image; only the admin gets it.
-    if !crate::person::is_person() && !image_current(context)? {
+    if !crate::people::person::is_person() && !image_current(context)? {
         let pinned = context
             .built()?
             .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
@@ -694,7 +694,7 @@ pub fn obtain(context: &Machines, claude: Option<&str>) -> Result<()> {
 /// Pulls CI's `:latest` and uses it only when it was built from this
 /// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Machines) -> Result<()> {
-    if crate::person::is_person() {
+    if crate::people::person::is_person() {
         bail!("image_unavailable: the admin gets people's machine image: vendetta instance update");
     }
     let local = "vendetta machine image build --local";
@@ -762,7 +762,7 @@ fn build_context(directory: &Path) -> Result<String> {
 }
 
 pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
-    if crate::person::is_person() {
+    if crate::people::person::is_person() {
         bail!(
             "image_unavailable: the admin builds people's machine image: vendetta instance update"
         );
@@ -1070,7 +1070,7 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
     };
     // Its parent, the machine's own folder, is private before anything is made in it.
     private_directory(&machine.directory)?;
-    let admin = !crate::person::is_person();
+    let admin = !crate::people::person::is_person();
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
     if admin {
         // Best effort: without a worker, the proxy finds the target itself.
@@ -1584,8 +1584,8 @@ mod tests {
 
     #[test]
     fn ci_builds_the_image_when_its_sources_change() {
-        let script = include_str!("../../integrations/machine/sources.sh");
-        let workflow = include_str!("../../.forgejo/workflows/machine-image.yml");
+        let script = include_str!("../../../integrations/machine/sources.sh");
+        let workflow = include_str!("../../../.forgejo/workflows/machine-image.yml");
         let list = script
             .split("for path in ")
             .nth(1)

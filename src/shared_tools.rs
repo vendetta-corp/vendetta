@@ -119,7 +119,7 @@ fn change(state: &Path, edit: impl FnOnce(&mut Picks)) -> Result<Picks> {
         .context("Another change to the shared items is being saved; try again")?;
     let mut picks = load(state)?;
     edit(&mut picks);
-    crate::instances::setup::write_replacing(
+    crate::people::instances::setup::write_replacing(
         &path(state),
         &format!("{}\n", serde_json::to_string_pretty(&picks)?),
         0o600,
@@ -631,7 +631,7 @@ pub fn share_call(args: &Value) -> Result<Value> {
     } else {
         let name = args["name"].as_str().context("name is required")?;
         ensure!(
-            name == MACHINES || crate::instances::valid_name(name),
+            name == MACHINES || crate::people::instances::valid_name(name),
             "name is a person or {MACHINES}"
         );
         set(name, item, on)?;

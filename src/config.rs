@@ -40,13 +40,13 @@ pub struct Config {
     pub(crate) harnesses: crate::agents::harnesses::Settings,
     pub(crate) launch: crate::agents::terminal::Settings,
     /// Projects whose agents run in containers.
-    pub machines: crate::machines::Settings,
+    pub machines: crate::people::machines::Settings,
     /// The people on this computer: the admin's own display name.
     pub instances: Instances,
     /// This worker's person, when it is a person's: written by the admin.
-    pub person: Option<crate::person::Settings>,
+    pub person: Option<crate::people::person::Settings>,
     /// What each person's machines may use (the admin's).
-    pub people: crate::person::Limits,
+    pub people: crate::people::person::Limits,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -84,10 +84,10 @@ impl Default for Config {
             teams: crate::agents::relay::Settings::default(),
             harnesses: crate::agents::harnesses::Settings::default(),
             launch: crate::agents::terminal::Settings::default(),
-            machines: crate::machines::Settings::default(),
+            machines: crate::people::machines::Settings::default(),
             instances: Instances::default(),
             person: None,
-            people: crate::person::Limits::default(),
+            people: crate::people::person::Limits::default(),
         }
     }
 }
@@ -153,7 +153,7 @@ impl Config {
         crate::agents::terminal::validate(&config.launch)?;
         crate::agents::auto_delete::validate(&config.auto_delete)?;
         crate::agents::relay::validate(&config.teams)?;
-        crate::machines::validate(&config.machines, &config.master.project)?;
+        crate::people::machines::validate(&config.machines, &config.master.project)?;
         Ok(config)
     }
 }

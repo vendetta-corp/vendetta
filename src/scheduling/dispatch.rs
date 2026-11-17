@@ -492,12 +492,12 @@ fn dispatch_declared(
 
 /// The machine a schedule's project runs in, if it is a machine project.
 fn machine_project(schedule: &Schedule) -> Option<String> {
-    let settings = crate::machines::settings(
+    let settings = crate::people::machines::settings(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
     )
     .ok()?;
     let state = vendetta_protocol::state_directory();
-    crate::machines::configured(&settings, &state)
+    crate::people::machines::configured(&settings, &state)
         .into_iter()
         .find(|machine| {
             machine.name == schedule.tmux_session

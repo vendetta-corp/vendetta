@@ -112,7 +112,7 @@ impl System {
 
     /// Whether the admin's user manager outlives their logins.
     pub(crate) fn lingering(&self) -> bool {
-        let user = crate::peers::identity::own_name();
+        let user = crate::people::peers::identity::own_name();
         PathBuf::from("/var/lib/systemd/linger")
             .join(&user)
             .exists()

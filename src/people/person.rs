@@ -91,7 +91,8 @@ impl Default for Limits {
 impl Limits {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            crate::machines::memory_bytes(&self.memory).is_some_and(|bytes| bytes >= 128 << 20),
+            crate::people::machines::memory_bytes(&self.memory)
+                .is_some_and(|bytes| bytes >= 128 << 20),
             "[people] memory must be at least 128m, as 512m or 2g"
         );
         ensure!(
@@ -201,7 +202,7 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
         "A person's Vendetta cannot start another person's"
     );
     let admin_state = vendetta_protocol::state_directory();
-    let registry = crate::instances::registry::Store::peek(&admin_state)?;
+    let registry = crate::people::instances::registry::Store::peek(&admin_state)?;
     let entry = registry
         .get(name)
         .with_context(|| format!("{name} is not a person Vendetta added"))?;
@@ -215,7 +216,7 @@ pub fn run(name: &str, command: &[String]) -> Result<()> {
         ["notify", "run", ..] | ["schedule", "run", ..]
     );
     ensure!(
-        !starts || entry.state != crate::instances::registry::State::Removing,
+        !starts || entry.state != crate::people::instances::registry::State::Removing,
         "{name} is being removed"
     );
     let root = root(&admin_state, name);

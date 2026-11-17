@@ -62,8 +62,8 @@ pub(crate) fn launch(
     choice: &crate::agents::harnesses::Choice,
     extra: &[&str],
 ) -> Result<Option<String>> {
-    crate::person::refuse_host("a launch")?;
-    crate::machines::refuse_clone(cwd)?;
+    crate::people::person::refuse_host("a launch")?;
+    crate::people::machines::refuse_clone(cwd)?;
     let terminal = &settings().terminal;
     ensure!(
         !terminal.is_empty(),

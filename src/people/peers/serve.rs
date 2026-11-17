@@ -592,7 +592,7 @@ impl Session {
                     self.person.admin,
                     "admin_only: only the admin sees a person's providers"
                 );
-                Ok(json!({"providers": crate::connections::summaries()}))
+                Ok(json!({"providers": crate::people::connections::summaries()}))
             }
             "claude_target" => self.claude_target(params),
             // Notes between the people of a shared chat, written as the
@@ -649,7 +649,7 @@ impl Session {
                 );
                 let (person, watched) = (&self.person, &self.watched);
                 crate::control::server::while_connected(watched, &AtomicBool::new(false), |stop| {
-                    crate::shared_services::serve(person, method, params, stop)
+                    crate::people::shared_services::serve(person, method, params, stop)
                 })
                 .expect("a method for people's services")
             }
@@ -658,7 +658,7 @@ impl Session {
                     self.person.admin,
                     "admin_only: only the admin pairs another person's devices"
                 );
-                crate::admin::pair_here()
+                crate::people::admin::pair_here()
             }
             "jobs"
             | "container_projects"
@@ -747,7 +747,7 @@ impl Session {
             .into_iter()
             .filter_map(|prompt| serde_json::to_value(prompt).ok())
             .collect();
-        listed.extend(crate::machines::route::machine_prompts());
+        listed.extend(crate::people::machines::route::machine_prompts());
         let prompts: Vec<Value> = listed
             .into_iter()
             .filter(|prompt| {
@@ -1083,7 +1083,7 @@ fn write_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::peers::shares::Share;
+    use crate::people::peers::shares::Share;
 
     fn conversation(machine: &str, session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);

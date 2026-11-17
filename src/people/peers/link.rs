@@ -536,7 +536,7 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
                 .unwrap_or_default()
                 .iter()
                 .take(16)
-                .filter_map(crate::connections::checked_summary)
+                .filter_map(crate::people::connections::checked_summary)
                 .collect()
         } else {
             Vec::new()

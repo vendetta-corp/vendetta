@@ -6,6 +6,7 @@
 
 pub mod cli;
 pub mod container;
+pub mod host_calls;
 pub mod inside;
 pub mod link;
 pub mod projects;
@@ -218,7 +219,7 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
         );
         // A person's Master runs in its own machine; the admin's on the host.
         ensure!(
-            name != master_project || crate::person::is_person(),
+            name != master_project || crate::people::person::is_person(),
             "{name}: the Master's project cannot be a machine"
         );
         ensure!(
@@ -301,7 +302,8 @@ impl Machine {
     pub fn write_instructions(&self, text: &str) -> Result<()> {
         let dir = self.instructions_dir();
         let file = dir.join("CLAUDE.md");
-        let master = crate::person::is_person() && self.name == crate::instances::setup::MASTER;
+        let master = crate::people::person::is_person()
+            && self.name == crate::people::instances::setup::MASTER;
         let text = if master { "" } else { text.trim() };
         if text.is_empty() {
             if file.exists() {
@@ -331,7 +333,7 @@ impl Machine {
 /// `~` is this person's home: a person's own folder under the admin's.
 pub fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
-        Ok(rest) => match crate::person::current() {
+        Ok(rest) => match crate::people::person::current() {
             Some(person) => person.root.join("home").join(rest),
             None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
         },

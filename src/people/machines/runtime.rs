@@ -147,8 +147,8 @@ impl Runtime {
         }
         // A person's worker runs with their own XDG_CONFIG_HOME; Podman is the
         // admin's, with the admin's configuration and storage.
-        if crate::person::is_person()
-            && let Some(admin) = std::env::var_os(crate::person::ADMIN_CONFIG_HOME)
+        if crate::people::person::is_person()
+            && let Some(admin) = std::env::var_os(crate::people::person::ADMIN_CONFIG_HOME)
         {
             if admin.is_empty() {
                 command.env_remove("XDG_CONFIG_HOME");
@@ -381,7 +381,7 @@ impl Runtime {
             format!(
                 "--volume={}:{}:ro",
                 machine.directory.join("providers").display(),
-                crate::connections::MOUNT
+                crate::people::connections::MOUNT
             ),
         ]);
         // Claude's own traffic goes through the admin's proxy on this socket;
@@ -414,7 +414,7 @@ impl Runtime {
         if let Some(pids) = machine.pids {
             arguments.push(format!("--pids-limit={pids}"));
         }
-        if let Some(person) = crate::person::current() {
+        if let Some(person) = crate::people::person::current() {
             arguments.push(format!("--label={LABEL_PERSON}={}", person.name));
         }
         if self.kind == Kind::Podman {

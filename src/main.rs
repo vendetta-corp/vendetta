@@ -1,32 +1,23 @@
 //! The `vendetta` binary: the CLI, and the worker and scheduler it starts. The
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
-mod admin;
 mod agents;
-mod capabilities;
 mod chooser;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
 mod config;
-mod connections;
 mod control;
 mod hosts;
-mod instances;
 mod listing;
-mod machines;
 mod mcp_bridge;
-mod peers;
+mod people;
 mod projects;
 mod worker;
 use vendetta_media as media;
-mod host_calls;
-mod person;
 mod plugins;
-mod remote;
 mod scheduling;
 mod shared_reload;
-mod shared_services;
 mod shared_tools;
 
 #[cfg(test)]
@@ -143,7 +134,7 @@ enum Action {
     /// Add, update, and remove people: a Vendetta each under your account, their agents in containers.
     Instance {
         #[command(subcommand)]
-        command: instances::Command,
+        command: people::instances::Command,
     },
     /// A one-time pairing code for a new app device, from the plugin that
     /// pairs them; what `vendetta instance pair` runs as the person.
@@ -163,17 +154,17 @@ enum Action {
     /// Project machines: containers that run a project's agents on a private clone.
     Machine {
         #[command(subcommand)]
-        command: machines::cli::Command,
+        command: people::machines::cli::Command,
     },
     /// Share container projects and chats with other people on this computer.
     Share {
         #[command(subcommand)]
-        command: peers::cli::Command,
+        command: people::peers::cli::Command,
     },
     /// What you can connect or are given (GitHub and the like): list, connect, disconnect.
     Providers {
         #[command(subcommand)]
-        command: Option<connections::Command>,
+        command: Option<people::connections::Command>,
     },
     /// The Claude proxy: the admin's Claude login for machines and instances.
     ClaudeProxy {
@@ -362,7 +353,7 @@ fn main() -> Result<()> {
         return claude_bridge::run();
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
-        return machines::report::run();
+        return people::machines::report::run();
     }
     if let Some(Action::Alert {
         text,
@@ -400,19 +391,21 @@ fn main() -> Result<()> {
         return worker::live::command(command);
     }
     if let Some(Action::Person { name, command }) = &cli.command {
-        return person::run(name, command);
+        return people::person::run(name, command);
     }
     if let Some(Action::Instance { command }) = cli.command {
-        return instances::command(cli.config, command);
+        return people::instances::command(cli.config, command);
     }
     if let Some(Action::Machine { command }) = cli.command {
-        return machines::cli::command(cli.config, command);
+        return people::machines::cli::command(cli.config, command);
     }
     if let Some(Action::Share { command }) = cli.command {
-        return peers::cli::command(command);
+        return people::peers::cli::command(command);
     }
     if let Some(Action::Providers { command }) = cli.command {
-        return connections::command(command.unwrap_or(connections::Command::List { json: false }));
+        return people::connections::command(
+            command.unwrap_or(people::connections::Command::List { json: false }),
+        );
     }
     if let Some(Action::ClaudeProxy {
         command: ClaudeProxyCommand::Status { json },

@@ -248,9 +248,9 @@ pub fn git_hosts() -> Vec<(String, Vec<String>)> {
 /// This user's machines, by name, with their folders.
 pub fn machines() -> Vec<(String, PathBuf)> {
     let state = vendetta_protocol::state_directory();
-    let settings = match crate::machines::link::links() {
+    let settings = match crate::people::machines::link::links() {
         Some(links) => links.settings(),
-        None => crate::machines::settings(None),
+        None => crate::people::machines::settings(None),
     };
     let Ok(settings) = settings else {
         return Vec::new();
@@ -259,7 +259,7 @@ pub fn machines() -> Vec<(String, PathBuf)> {
         .projects
         .keys()
         .filter_map(|name| {
-            crate::machines::Machine::new(&settings, name, &state)
+            crate::people::machines::Machine::new(&settings, name, &state)
                 .ok()
                 .map(|machine| (name.clone(), machine.directory))
         })
@@ -318,7 +318,7 @@ pub fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Res
 /// provider serves a git host; git skips an include whose file is missing.
 pub fn include_in_git(state: &Path) -> Result<()> {
     // A person has no git on the host: the global config is the admin's.
-    if crate::person::is_person() {
+    if crate::people::person::is_person() {
         return Ok(());
     }
     let include = state.join("providers").join(GITCONFIG);
@@ -374,7 +374,7 @@ pub fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
 
 /// The admin's name as this person sees it.
 fn admin_name() -> String {
-    crate::peers::peers()
+    crate::people::peers::peers()
         .and_then(|peers| {
             peers
                 .directory()
@@ -390,12 +390,13 @@ fn admin_name() -> String {
 /// cannot change, by id: none on the admin's own worker.
 fn given() -> Vec<(String, Value)> {
     let state = vendetta_protocol::state_directory();
-    let Some(modes) = crate::instances::setup::shared(&state) else {
+    let Some(modes) = crate::people::instances::setup::shared(&state) else {
         return Vec::new();
     };
     let admin = admin_name();
-    let given =
-        |mode: crate::instances::registry::Mode| mode == crate::instances::registry::Mode::Proxy;
+    let given = |mode: crate::people::instances::registry::Mode| {
+        mode == crate::people::instances::registry::Mode::Proxy
+    };
     let state_of = |on: bool, available: Option<bool>| -> Value {
         match (on, available) {
             (false, _) => json!({"status": "off", "detail": "Your own"}),
@@ -406,7 +407,7 @@ fn given() -> Vec<(String, Value)> {
         }
     };
     let services_available = given(modes.services)
-        .then(crate::shared_services::admin_shares_any)
+        .then(crate::people::shared_services::admin_shares_any)
         .flatten();
     let git_hosts = git_proxy_hosts();
     let node = |name: &str, description: &str, symbol: &str, state: Value| {
@@ -491,7 +492,7 @@ pub fn open(page: &str) -> bool {
     let Some(person) = page.strip_prefix(PEOPLE_PAGE) else {
         return false;
     };
-    if !crate::admin::is_admin() || person.is_empty() {
+    if !crate::people::admin::is_admin() || person.is_empty() {
         return false;
     }
     let mut opened = opened().lock().unwrap();
@@ -513,14 +514,14 @@ pub fn open(page: &str) -> bool {
 fn person_page(person: &str) -> Value {
     let mut nodes = Map::new();
     let mut children = Vec::new();
-    let given = crate::instances::given(person).ok().flatten();
+    let given = crate::people::instances::given(person).ok().flatten();
     if let Some((_, providers)) = &given {
         // An update for them under way: every switch waits for it.
-        let busy = crate::admin::jobs::list().iter().any(|job| {
+        let busy = crate::people::admin::jobs::list().iter().any(|job| {
             job.target == person
                 && job.instance.is_none()
-                && matches!(job.state, crate::admin::jobs::State::Running)
-                && matches!(job.kind, crate::admin::jobs::Kind::InstanceUpdate)
+                && matches!(job.state, crate::people::admin::jobs::State::Running)
+                && matches!(job.kind, crate::people::admin::jobs::Kind::InstanceUpdate)
         });
         children.push("takes".to_owned());
         nodes.insert(
@@ -551,7 +552,7 @@ fn person_page(person: &str) -> Value {
         }
     }
     // Their own connections, as their worker last said: status only.
-    let theirs = crate::peers::peers()
+    let theirs = crate::people::peers::peers()
         .and_then(|peers| {
             peers
                 .links
@@ -589,7 +590,7 @@ fn person_page(person: &str) -> Value {
 
 /// The People contribution and each page a device opened: the admin's only.
 fn people_ui() -> (Vec<Value>, Vec<(String, Value)>) {
-    if !crate::admin::is_admin() {
+    if !crate::people::admin::is_admin() {
         return (Vec::new(), Vec::new());
     }
     let contribution = json!({"id": "given", "slot": "people", "label": "Takes from you",
@@ -632,7 +633,7 @@ pub fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Re
         "share" => {
             let capability = args["capability"].as_str().context("Which capability")?;
             let on = args["on"].as_bool().context("on is true or false")?;
-            crate::admin::share_capability(person, capability, on)?;
+            crate::people::admin::share_capability(person, capability, on)?;
             Ok(json!({}))
         }
         other => bail!("ui_unknown: no action {other}"),
@@ -661,7 +662,7 @@ pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
 /// The hosts the admin's git proxy serves this person, from the gitconfig it
 /// keeps in their machines' folders.
 fn git_proxy_hosts() -> Vec<String> {
-    let Some(person) = crate::person::current() else {
+    let Some(person) = crate::people::person::current() else {
         return Vec::new();
     };
     let machines = person.root.join("targets/machines");
