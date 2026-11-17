@@ -1,11 +1,12 @@
 {
   "slug": "approval",
-  "kind": "still",
+  "kind": "clip",
   "surface": "iphone",
-  "src": "/media/approval-dark.png",
-  "srcLight": "/media/approval-light.png",
+  "src": "/media/approval.mp4",
+  "poster": "/media/approval.jpg",
   "width": 1206,
   "height": 2622,
-  "alt": "An approval card on iPhone: the agent wants to run the sessions migration on staging; the command and the reason are shown above Allow once and Deny",
+  "seconds": 9.3,
+  "alt": "On iPhone, an approval card shows the migration command an agent wants to run on staging; after Allow once the card reads Allowed and the agent reports the result. Shown as a sequence of states.",
   "frame": "phone"
 }

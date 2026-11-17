@@ -1,0 +1,12 @@
+{
+  "slug": "listen",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/listen.mp4",
+  "poster": "/media/listen.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 8.5,
+  "alt": "On iPhone, a reply is held, Listen is chosen from its menu, and the player bar reads it aloud. Shown as a sequence of states.",
+  "frame": "phone"
+}

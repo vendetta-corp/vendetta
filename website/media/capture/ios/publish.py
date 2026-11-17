@@ -49,6 +49,9 @@ CLIPS = {
     "marks-video": "On iPhone, a video opens in the marks editor: a box is drawn around the misspelt logo with a note, then an In and Out segment is marked with a second note. Shown as a sequence of states.",
     "share-project": "On iPhone, the trail-maps project's menu opens the Share sheet; Rui is chosen and shared with, and appears under Shared with beside Tom. Shown as a sequence of states.",
     "simple-advanced": "On iPhone, the chat list in Simple mode, then Settings where Advanced is switched on, then the same list with counts, history, and the full dock. Shown as a sequence of states.",
+    "voice-note": "On iPhone, the microphone is held and a voice note is recorded; it appears in the chat with its waveform and length, then its transcript, and the agent replies. Shown as a sequence of states.",
+    "cue-sheet": "On iPhone, the marks editor lists a video's three narration lines with their times; one line's menu opens with Change, Remove, Add After, Add at Play Head, and Note. Shown as a sequence of states.",
+    "new-agent": "On iPhone, the new agent composer with a first message typed and chips for type, provider, model, and effort; the provider menu opens with Claude, Codex, OMP, and OpenCode. Shown as a sequence of states.",
     "screen-iphone": "On iPhone, the chat list while an agent is working; it turns to a question, and the list shows the question and the count of agents that need you. Shown as a sequence of states.",
 }
 
@@ -69,7 +72,8 @@ def still(slug):
         raise SystemExit(f"{slug}: no capture at {dark}")
     shutil.copyfile(dark, os.path.join(MEDIA, f"{slug}-dark.png"))
     width, height = size(dark)
-    manifest = {"slug": slug, "kind": "still", "surface": "iphone", "src": f"/media/{slug}-dark.png"}
+    # A slug that is also a clip keeps its still as <slug>-still; the files keep the plain name.
+    manifest = {"slug": slug + "-still" if slug in CLIPS else slug, "kind": "still", "surface": "iphone", "src": f"/media/{slug}-dark.png"}
     if os.path.exists(light):
         shutil.copyfile(light, os.path.join(MEDIA, f"{slug}-light.png"))
         manifest["srcLight"] = f"/media/{slug}-light.png"
@@ -96,7 +100,7 @@ def main():
     os.makedirs(MANIFEST, exist_ok=True)
     for slug in names:
         manifest = clip(slug) if slug in CLIPS and "--still" not in sys.argv else still(slug)
-        with open(os.path.join(MANIFEST, slug + ".json"), "w") as f:
+        with open(os.path.join(MANIFEST, manifest["slug"] + ".json"), "w") as f:
             json.dump(manifest, f, indent=2, ensure_ascii=False)
             f.write("\n")
         print("published", slug)
