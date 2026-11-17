@@ -48,9 +48,6 @@ owner photo from the real plugin to readers that pause, through a throttling rel
 connections, and in a burst of 20 at once, and checks every byte arrives.
 Job changes in messaging also run `python3 tests/app_jobs.py`, which has the real plugin carry a
 stand-in worker's just-started `instance_add` to a device, listed and through its events.
-Changes to how chats sync or questions show also run `python3 tests/app_question.py`, which has
-the real plugin, against a stand-in worker listing 240 agents, bring an agents-event-only question
-to the device well before the rotation would, and show the card for each photo refused because of it.
 Messaging changes for project machines also run `python3 tests/app_machine.py`, which runs
 the real plugin against a stand-in worker listing a machine agent. With Docker, also run
 `python3 tests/app_machine_live.py`, which pairs a device with an owned worker linking an owned
