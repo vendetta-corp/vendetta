@@ -548,9 +548,6 @@ span.row__delete {
 .row.is-exited .row__title {
   color: var(--q-muted);
 }
-.row--launch .row__link {
-  cursor: default;
-}
 /*
  * Team tags after a name: plain labels, never chips, as they are not buttons:
  * Manager in its team's colour, and a member's manager in secondary text. A role is meaning, kept quiet: no colour, and the name gives

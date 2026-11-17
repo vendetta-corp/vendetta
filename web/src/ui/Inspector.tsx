@@ -4,6 +4,7 @@ import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Use
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { machineDown, stateLabel } from "../kit/models";
+import { StartStatus } from "./Start";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
 import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
@@ -138,7 +139,13 @@ export function Inspector({ topic }: { topic?: string }) {
       <RuledTable className="inspector__facts">
         <RuledRow label="State">
           <span className="state-text">
-            <StateGlyph state={info.state} size={8} /> {stateLabel[info.state]}
+            {info.start ? (
+              <StartStatus start={info.start} />
+            ) : (
+              <>
+                <StateGlyph state={info.state} size={8} /> {stateLabel[info.state]}
+              </>
+            )}
             <DeletesIn deletesMs={info.deletesMs} />
           </span>
         </RuledRow>
@@ -167,7 +174,7 @@ export function Inspector({ topic }: { topic?: string }) {
             Voice
           </Button>
         )}
-        {info.state !== "exited" && (
+        {info.state !== "exited" && !info.start && (
           <Button
             size="sm"
             icon={<StopCircle size={15} />}

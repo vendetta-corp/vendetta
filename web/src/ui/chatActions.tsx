@@ -224,7 +224,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "start":
         return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
       case "stop":
-        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
+        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping || !!topic.start, onSelect: () => onConfirm(stopConfirmation(topic)) };
       case "delete":
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, disabled: deleting, onSelect: () => onConfirm(deleteConfirmation([chatTarget(topic.id)])) };
     }
@@ -236,7 +236,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     leading: unreadCount > 0 ? [{ label: "Read", icon: <MailOpen size={18} />, onSelect: () => store.markRead(topic.id) }] : [],
     trailing: [
       ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
-      ...(topic.state !== "exited" && !topic.shared && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
+      ...(topic.state !== "exited" && !topic.shared && !topic.start && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
       ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],

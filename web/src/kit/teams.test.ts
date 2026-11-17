@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { RULE, chatMenu } from "./chatMenu";
-import { type Launch, arrange, claimLaunches, withLaunches } from "./support";
+import { arrange } from "./support";
 import { MEMBER_TAG_LENGTH, above, between, clip, foldTeams, inTeams, isManager, managerChoices, memberTags, teamSize, toggleFold } from "./teams";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
@@ -286,18 +286,6 @@ describe("selecting agents for teams", () => {
     expect(chatMenu({ manager: true })).toContain("stopManaging");
     expect(chatMenu({ master: true, member: true, manager: true })).not.toContain("stopManaging");
     expect(chatMenu({ master: true, member: true })).not.toContain("removeFromManager");
-  });
-});
-
-describe("a manager's launch", () => {
-  it("waits for its chat until its own deadline, not two minutes", () => {
-    const state = world();
-    const known = Object.keys(state.topics);
-    const launch: Launch = { id: "m", project: "dot", since: 1000, known, manager: true, until: 1000 + 300_000 };
-    expect(claimLaunches([launch], state, 1000 + 200_000).pending).toEqual([launch]);
-    expect(claimLaunches([launch], state, 1000 + 300_000).pending).toEqual([]);
-    const placed = withLaunches(chat.tree(state), [launch]);
-    expect(placed.sections[0]).toMatchObject({ title: "dot", rows: [], topics: [], launches: [launch] });
   });
 });
 

@@ -47,7 +47,8 @@ function turn(topic: string, prompt: string) {
 
 export function drainQueue(topic: string) {
   const q = queues[topic];
-  if (!q) return;
+  // A starting agent's queue waits for its first turn.
+  if (!q || topics[topic]?.start) return;
   if (q.sending) q.sending = undefined;
   const item = q.items.shift();
   if (item) {
@@ -132,6 +133,8 @@ export function handleSend(ws: any, frame: J) {
   // The worker refuses a prompt for a machine that takes no input, before anything reaches it.
   // A conversation that exited in a stopped machine resumes, which starts the machine, as the worker does.
   const resumesMachine = !!topic && topics[topic]?.state === "exited" && machines[topic]?.state === "stopped";
+  // While a new agent starts, a send is refused: the app queues instead.
+  if (topic && topics[topic]?.start) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "The agent is still starting; queue the message instead.", reason: "starting" }));
   const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;

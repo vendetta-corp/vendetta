@@ -4,7 +4,6 @@
 // engine's report of what each call changed.
 import * as kit from "./rust";
 import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
-import type { Launch } from "./support";
 import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -712,8 +711,6 @@ export interface TreeSection {
   rows: TreeRow[];
   /** The same chats in the same order, without their depth. */
   topics: Topic[];
-  /** Agents started from this app whose chats have not appeared yet. */
-  launches?: Launch[];
   /** The project's group: its sharer and machine. */
   group?: ProjectGroup;
   /** A container project listed with no agents yet: how its machine is. */
@@ -834,7 +831,8 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,
-        starting: [...starting],
+        // A failed start stays listed, with Retry in its chat, though its agent exited.
+        starting: [...starting, ...topics.filter((t) => t.start && !starting.has(t.id)).map((t) => t.id)],
         project: options.project ?? null,
       }),
     ),

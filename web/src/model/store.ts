@@ -8,12 +8,10 @@ import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fro
 import { type SchedulerStatus } from "../kit/schedules";
 import {
   type HistoryEntry,
-  type Launch,
   type Pins,
   type ProjectSession,
   type Resuming,
   conversationHash,
-  launchesSeeing,
   parseHistory,
 } from "../kit/support";
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
@@ -321,8 +319,10 @@ export class AppStore {
   awaitingHistory = new Set<string>();
   /** Conversations resumed here, by key: they read as starting until the server shows them live. */
   resuming: ReadonlyMap<string, Resuming> = new Map();
-  /** Agents started here whose chats have not appeared yet. */
-  launches: Launch[] = [];
+  /** New agents' chats Create replied with, until they arrive: the chat shows them starting meanwhile. */
+  opening: ReadonlySet<string> = new Set();
+  /** Chats whose failed start is being retried, until Vendetta answers. */
+  startRetries: ReadonlySet<string> = new Set();
   /** Chats being made ephemeral or no longer, until Vendetta answers. */
   ephemeraling: ReadonlySet<string> = new Set();
   /** The agents chosen on the chat list while selecting, in the order chosen; none while not selecting. */
@@ -536,8 +536,6 @@ export class AppStore {
       this.route = parseRoute(location.hash);
       // A reference's reply is shown only by the chat it opened.
       if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
-      // A started agent's chat no longer opens once the owner opens another.
-      this.launches = launchesSeeing(this.launches, this.openChat);
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
       this.changed();
@@ -832,7 +830,8 @@ export class AppStore {
     this.launchOptions = undefined;
     this.dropCommands();
     this.resuming = new Map();
-    this.launches = [];
+    this.opening = new Set();
+    this.startRetries = new Set();
     this.renaming = new Set();
     this.stopping = new Set();
     this.interrupting = new Set();
