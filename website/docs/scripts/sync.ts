@@ -208,17 +208,20 @@ function lastChange(file: string): string | undefined {
   }
 }
 
-/** Title and body; a second heading that repeats the title goes too, with its anchor noted. */
+/** Title and body; a second heading that repeats the title goes too. `dropped` gets the anchor the title had. */
 function split(markdown: string, file: string, dropped: Map<string, string>): { title: string; body: string } {
   const heading = /^# +(.+?)\s*$/m.exec(markdown);
   if (!heading) throw new Error(`${file}: no "# " heading to take the title from`);
   let body = markdown.slice(0, heading.index) + markdown.slice(heading.index + heading[0].length);
   const title = heading[1]!;
   const repeat = new RegExp(`^\\s*## +${escapeRegExp(title)}\\s*\\n`);
-  if (repeat.test(body)) {
-    body = body.replace(repeat, "");
-    dropped.set(file, anchor(title));
-  }
+  if (repeat.test(body)) body = body.replace(repeat, "");
+  // A link to the title's anchor now means the top of the page, unless a heading still has it.
+  const id = anchor(title);
+  const kept = outsideCode(body, (text) => text)
+    .split("\n")
+    .some((line) => /^#{2,6} /.test(line) && anchor(line.replace(/^#+ +/, "")) === id);
+  if (!kept) dropped.set(file, id);
   return { title: title.replace(/`/g, ""), body: body.replace(/^\s+/, "") };
 }
 

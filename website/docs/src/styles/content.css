@@ -100,11 +100,14 @@
 /* Inline code and keycaps */
 .sl-markdown-content :not(pre) > code {
   border-radius: var(--radius-tag);
-  padding: 1px 5px;
+  padding: 1px 4px;
   background: var(--color-paper-2);
   color: var(--color-ink);
   font: 400 0.875em/1.5 var(--font-mono);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+.sl-markdown-content code.vt-nowrap {
+  white-space: nowrap;
 }
 .sl-markdown-content a > code {
   color: inherit;
@@ -147,6 +150,15 @@
   --astro-code-token-parameter: var(--color-ink);
   --astro-code-token-punctuation: var(--color-ink-2);
   --astro-code-token-link: var(--color-ink);
+}
+/* A command is ink; only its comments are muted. */
+.vt-code:has(pre:is([data-language="sh"], [data-language="bash"], [data-language="shell"], [data-language="zsh"], [data-language="fish"])) {
+  --astro-code-token-constant: var(--color-ink);
+  --astro-code-token-string: var(--color-ink);
+  --astro-code-token-string-expression: var(--color-ink);
+  --astro-code-token-keyword: var(--color-ink);
+  --astro-code-token-function: var(--color-ink);
+  --astro-code-token-punctuation: var(--color-ink);
 }
 .vt-code pre {
   margin: 0;
@@ -312,6 +324,8 @@
 .sl-markdown-content p:has(> img + img) > img {
   flex: 0 1 240px;
   min-width: 180px;
+  margin-top: 0;
+  align-self: flex-start;
 }
 .sl-markdown-content img[src*="/ios-"],
 .sl-markdown-content img[src*="/hud"] {
@@ -470,4 +484,14 @@
   * {
     transition-duration: 0s !important;
   }
+}
+
+/* Pieces that sit beside or inside others take no paragraph gap. */
+.sl-markdown-content kbd,
+.sl-markdown-content .vt-code > *,
+.sl-markdown-content .vt-frame > * {
+  margin-top: 0 !important;
+}
+.sl-markdown-content p[id] {
+  scroll-margin-top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height) + 16px);
 }

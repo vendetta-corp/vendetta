@@ -31,10 +31,13 @@ type Manifest = {
   frame?: "phone" | "browser" | "terminal" | "none";
 };
 
-/** Slugs pages asked for that have no manifest, printed once the build ends. */
-export const missingMedia = new Set<string>();
+/** Left in the page where a slug has no manifest; the build lists them when it ends. */
+export const MISSING_MEDIA = "missing media: ";
 
-const manifests = fileURLToPath(new URL("../../../media/manifest/", import.meta.url));
+// MEDIA_MANIFESTS names another folder of manifests, for previews.
+const manifests = process.env.MEDIA_MANIFESTS
+  ? `${process.env.MEDIA_MANIFESTS.replace(/\/$/, "")}/`
+  : fileURLToPath(new URL("../../../media/manifest/", import.meta.url));
 const SHELLS = new Set(["sh", "bash", "shell", "zsh", "fish"]);
 
 const esc = (text: string) =>
@@ -102,13 +105,10 @@ function readManifest(slug: string): Manifest | undefined {
 
 const mediaUrl = (path: string) => (/^https?:/.test(path) ? path : `${MEDIA_BASE}${path}`);
 
-/** A clip, film, or still by media slug. Nothing when the slug has no manifest. */
-function media(slug: string, caption: string | undefined): Node | undefined {
+/** A clip, film, or still by media slug. Only a comment when the slug has no manifest. */
+function media(slug: string, caption: string | undefined): Node {
   const manifest = readManifest(slug);
-  if (!manifest) {
-    missingMedia.add(slug);
-    return undefined;
-  }
+  if (!manifest) return html(`<!-- ${MISSING_MEDIA}${slug.replace(/[^a-z0-9-]/g, "")} -->`);
   const size =
     manifest.width && manifest.height ? ` width="${manifest.width}" height="${manifest.height}"` : "";
   const alt = esc(manifest.alt ?? "");
@@ -205,7 +205,8 @@ const termId = (text: string) =>
     .replace(/ /g, "-");
 
 export function remarkVendetta() {
-  return (tree: Node) => {
+  return (tree: Node, file: { path?: string }) => {
+    const glossary = /start\/glossary\.mdx?$/.test(file?.path ?? "");
     visit(tree as never, (raw: unknown, index: number | undefined, parentRaw: unknown) => {
       const node = raw as Node;
       const parent = parentRaw as Node | undefined;
@@ -214,6 +215,18 @@ export function remarkVendetta() {
       if (node.type === "code") {
         parent.children[index] = codeFigure(node);
         return [SKIP, index + 1];
+      }
+
+      // In the glossary, a paragraph that opens with a bold term is that term's anchor (:term links to it).
+      if (glossary && node.type === "paragraph" && node.children?.[0]?.type === "strong" && !node.data) {
+        const id = termId(toString(node.children[0] as never).replace(/\.$/, ""));
+        if (id) node.data = { hProperties: { id } };
+      }
+
+      // Short inline code stays on one line; long code may wrap.
+      if (node.type === "inlineCode" && (node.value ?? "").length <= 32) {
+        node.data = { hProperties: { class: "vt-nowrap" } };
+        return;
       }
 
       // A table scrolls sideways inside its own box on a phone.
@@ -236,13 +249,8 @@ export function remarkVendetta() {
         const label = toString(node as never).trim();
         const slug = node.attributes?.slug ?? label;
         const caption = node.attributes?.caption ?? (node.attributes?.slug ? label : "");
-        const figure = media(slug ?? "", caption || undefined);
-        if (figure) {
-          parent.children[index] = figure;
-          return [SKIP, index + 1];
-        }
-        parent.children.splice(index, 1);
-        return [SKIP, index];
+        parent.children[index] = media(slug ?? "", caption || undefined);
+        return [SKIP, index + 1];
       }
 
       if (node.type === "textDirective" && node.name === "kbd") {

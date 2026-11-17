@@ -30,7 +30,7 @@ suggested ones:
 |---|---|
 | Alt+S | Chooser |
 | Alt+D | Chooser on its history |
-| Alt+W | [Overview](/using/overview/#overview) |
+| Alt+W | [Overview](/using/overview/) |
 | Alt+Shift+A | Open the Master |
 | Alt+Shift+D | Previous agent |
 | Alt+A | This project's Agents |
