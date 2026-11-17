@@ -94,11 +94,13 @@ fits the page, it goes back.
 | Audience switch | Let each visitor see themselves | Four tabs; each swaps the film and one line, and links to its page |
 | The waiting agent | Name the problem with a scene | Overview board, one agent in the "needs you" lane |
 | Questions as buttons | The core capability | Clip: question card, tap, agent continues |
-| Your agents stay where they are | "Doesn't get in the way", proven | Split: the agent's own terminal beside its chat, same text |
+| One conversation | Move between terminal, phone, and browser | Three frames in a row showing the same turn: terminal, phone, browser |
+| Your agents stay where they are | "Doesn't get in the way", proven | The agent's own terminal, untouched |
 | Every screen | Breadth of surfaces | One row: chooser, web, iPhone, Telegram, HUD, lock screen, each a still that plays on hover |
 | What else it does | Capabilities | Uneven grid of eight clips, linking to /features |
 | Agents that lead agents | Master and managers | The team tree from the overview |
-| People | Second person, sharing | Two phones, one shared chat |
+| Plugins | It can be extended, and most of it already is | A short plugin file beside the page it adds in the app |
+| Sharing and people | Share a project, each from your own phone | Two phones, one shared chat, each message signed |
 | Yours | Self-hosted, what leaves the machine | The architecture diagram, redrawn in the site's type |
 | Works with | Provider table | Table from the README |
 | Hosted later | Waitlist | One field |

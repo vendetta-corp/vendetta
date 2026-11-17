@@ -72,6 +72,7 @@ Running it
 
 Building on it
   Architecture                              new: worker, hosts, plugins, clients, one diagram
+  Plugins that ship                         plugins.md (the first half), under Running it too
   Write a plugin                            plugins.md (the second half)
   Plugin UI                                 dev/plugin-ui*.md, as a reader's guide
   Plugin protocol                           protocol.md

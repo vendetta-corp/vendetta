@@ -62,12 +62,25 @@ Use these, in this order. Each is checkable in the repo.
 1. **Any provider, one place.** Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider.
 2. **It doesn't replace anything.** Agents run in their own terminals with their own
    logins. Vendetta finds them from the process list.
-3. **Every screen you own.** Terminal chooser, web, iPhone, Telegram, Discord, a desktop
+3. **One conversation on every screen.** The agent keeps running on the computer, so
+   the terminal, the browser, and the phone show the same conversation. A prompt typed
+   in one appears in the others, and you pick up on whichever is nearest. Never written
+   as "seamless": the copy shows the same turn on three screens instead.
+4. **Every screen you own.** Terminal chooser, web, iPhone, Telegram, Discord, a desktop
    HUD, the lock screen.
-4. **Agents that lead agents.** A Master, managers with teams, declared in a file.
-5. **People.** A second person gets their own Vendetta on your computer, in containers,
-   and you can share a project with them.
-6. **Yours.** Self-hosted, AGPL, nothing on the network until you publish it.
+5. **Agents that lead agents.** A Master, managers with teams, declared in a file.
+6. **Plugins.** Most of Vendetta is plugins: messaging, the HUD, dictation, tmux and
+   Kitty, webhooks, the overview board. Each is a separate program on the worker's
+   socket, and yours can be written in any language, add pages and buttons to the apps,
+   and serve commands agents call.
+7. **Sharing.** Share a whole project with someone and you both prompt, answer, and
+   start agents in it, each from your own phone, with every message signed. Stopping
+   and deleting stay with the sharer, who can end the share at any time. This is what
+   the friends and family use cases stand on, so it leads the People section.
+8. **People.** A second person gets their own Vendetta on your computer, in containers,
+   with their own chats and Master. Neither sees the other's chats unless a project is
+   shared.
+9. **Yours.** Self-hosted, AGPL, nothing on the network until you publish it.
 
 ## Alternatives a visitor compares with
 
