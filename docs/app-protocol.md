@@ -49,7 +49,8 @@ together; clients stop recording there and send; `web_push_key`, while
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
 own row stands for it; absent without a Master), `groups`, `topics`, recent
-`messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
+`messages`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
+absent when none has one); `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
@@ -137,8 +138,9 @@ Events (`type`):
   of a project this person shares, lists who has it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
-- `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
-  plan?, footer?, links?, refs?, edited}`: a running turn's change at its end (see below).
+- `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
+  edited}`: a running turn's change at its end (see below).
+- `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
 - `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
@@ -146,7 +148,8 @@ Events (`type`):
 
 A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
 `ts` (ms), `kind` (`text`, `image`, `video`, `audio`, `speech`, `voice`, `document`, `album`),
-`text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
+`text`, and `format` (`plain`, `markdown`, `question`, `progress`, `progress_card`,
+`progress_update`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
@@ -155,7 +158,8 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
+`progress_item` (see [Progress](#progress)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -202,22 +206,21 @@ Clients derive what agent text reads aloud when they read it, with the shared ki
 The server prepares what clients show:
 
 - A running turn (`progress`) carries each separate agent response in
-  `responses`, shown as its own message, then the agent's todo list as `plan`
-  `{title,done,total,phases:[{name,items:[{text,status}]}]}` or a `footer`
-  `{text,bold}`. `thinking` lists the indices of `responses` that are the
+  `responses`, shown as its own message, and nothing else: the agent's todo
+  list is its [Progress](#progress). `thinking` lists the indices of `responses` that are the
   agent's readable thinking, plain text that clients style apart or hide by a
   device setting. The app always receives thinking; Telegram and Discord follow
   their `progress.reasoning`. A turn whose progress outgrows a
   message's 8,000 UTF-16 units continues in a new `progress` message below; the
-  full one keeps every response it showed and gives its plan to the new one.
+  full one keeps every response it showed. A Progress card or update posted
+  during the turn ends its message the same way.
   Final replies are `markdown`; nothing else is.
 - `rev` is a message's revision: 0 (absent) when sent, greater with each change,
   and greater across server restarts. A change that keeps a running turn's
   responses up to some index comes as a `progress` event instead of an `edit`: on
   a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
   append the event's (one key per response), take its `thinking` (all indices),
-  its `links` and `refs` (all, absent meaning none), and its `plan` and `footer`
-  (absent meaning none) unless `plan_unchanged`, then set `rev` and `edited`. An
+  its `links` and `refs` (all, absent meaning none), then set `rev` and `edited`. An
   event whose `rev` the held copy already has (not above it) changes nothing. A
   client holding the message at another revision, or not at all, changes nothing,
   sends `get_message {topic?, id}`, and holds later `progress` events for that
@@ -256,11 +259,83 @@ with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
 
+## Progress
+
+An agent's todo list, from its harness's todo tool or `vendetta agent plan`, is its
+Progress. The server compares each list the agent shows with the last one its chat
+showed for that conversation and process: items match by text (trimmed, inner
+whitespace collapsed, case folded), each new item taking the first unmatched old one,
+whatever its phase or place.
+
+| Comparison | When | Strip | Chat |
+|---|---|---|---|
+| Created | No list before (none yet, cleared, or a new conversation or process), one now | The new plan | The card |
+| Replaced | Fewer than half of the larger list's items match | The new plan, new `id` | The card |
+| Changed | An item added, removed, or of another status | Updated | An update |
+| Same | Reordered, regrouped, renamed phases, links changed | Updated | Nothing |
+| Cleared | A list before, none now | Gone | Nothing |
+
+A list already there when the plugin starts shows on the strip without a card.
+
+`Progress` `{id, rev, summary, phases:[{name, items}]}`: `id` is new when a plan is
+created or replaced; `rev` grows with each change the strip shows, across restarts.
+An item is `{id, text, status, link?, change?}`: `id` (`1`, `2`, … within its plan,
+never reused) stays while the item continues; `status` `pending`, `active`, `done`,
+`blocked`, or `abandoned`; `link` who does it, a reference as `refs` lists one
+(`{link, topic?, anchor?}`); `change` the change holding its work,
+`vendetta://page/diff/change-ID`. `summary` `{done, total, active, pending, blocked,
+abandoned, now?, next?, last_done?}`: `total` counts every item but abandoned ones,
+`now` is the first item in progress, `next` the first pending one after `now` (else the
+first pending one), `last_done` the last done one, in list order.
+
+- **The strip.** `snapshot.progress` and `agent_progress` carry `{topic, progress?}`,
+  `progress` absent when the plan was cleared or its conversation changed. A client
+  keeps the newest per chat: one whose `progress.id` is the held one's and whose
+  `rev` is not above it changes nothing. Clients show the strip above the composer
+  while the chat has a `progress`, whatever the agent's state: collapsed `done`/`total`,
+  `now` (else `next`, else `last_done`), and `blocked` when not 0; opened, every item
+  with its status, `link`, `change`, and a reply button. The strip shows no tool call.
+- **The card.** An agent message, `kind: "text"`, `format: "progress_card"`, with
+  `progress`: the plan as it was when created or replaced, never changed after. `text`
+  is the plain list: `Progress 0/7`, then one `mark text` line per item. Each item has
+  the strip's reply button, but for one no longer in the current plan (`progress.id`
+  changed, or its `id` gone).
+- **An update.** `format: "progress_update"` with `progress_update` `{plan, changes:
+  [{kind, item}], done, total}`: `kind` `added`, `removed`, `pending`, `started`,
+  `done`, `blocked`, or `abandoned`; `item` as it is now, as it was for `removed`; in
+  list order, status changes and additions, then removals. `text` is the plain line:
+  `Progress 3/7 · ✓ Fix login · ▶ Review · + Docs · − Old step`. While the update is
+  the chat's newest message, the next change edits it (`edit`, a new `rev`), its
+  `changes` counted from the list before it; once anything else posts, the next change
+  posts a new one.
+- Cards and updates notify no one and count as read. Marks: `○` pending, `▶` started,
+  `✓` done, `⚠` blocked, `⊘` abandoned, `+` added, `−` removed. Clients render them
+  and derive nothing.
+- **Replying to an item.** `send` takes `progress_item: {plan, item}`, the plan's `id`
+  and the item's; with `reply_to` the send fails. The server resolves it against the
+  chat's current plan, failing a stale one with `send_failed` "That Progress item is no
+  longer in the plan". The owner's message carries `progress_item` `{plan, item, text}`,
+  the item's text then, which clients show as the replied-to quote. The agent's prompt
+  quotes the item as a JSON string, with its status then and, when the plan has several
+  phases, its phase:
+
+  ```text
+  Replied-to item of your Progress, now done, under "Release" (quoted context):
+  "Fix login"
+
+  Current message:
+  Did you also cover the expired-token case?
+  ```
+
+The overview's `todo` `{done, total}` counts as `summary` does.
+`fixtures/app/progress-plan.json` holds the frames the server sends for one chat,
+with each step's strip and an item reply's prompt.
+
 ## Requests
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -1043,7 +1118,7 @@ what follows the `/`, `hint` the argument hint or `null`. The agent's own come
 first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
-from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/todo`,
+from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
 `/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
 fetch it again after reconnecting.
