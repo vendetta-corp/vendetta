@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     agents::transcripts::{MAX_MESSAGE_ID_BYTES, Message},
-    titles::Titles,
+    chooser::titles::Titles,
 };
 use serde_json::Value;
 use std::{

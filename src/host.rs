@@ -9,7 +9,7 @@
 use crate::{
     agents::discovery::Agent,
     agents::master_start::{Guard, Receipt},
-    history::Entry,
+    chooser::history::Entry,
 };
 use anyhow::Result;
 use std::{

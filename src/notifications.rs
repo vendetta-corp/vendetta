@@ -2,9 +2,9 @@
 
 use crate::{
     agents::relay::{self, Relay},
+    chooser::history::{self, Activity, Entry},
     config::Config,
     control::server::{Server, Supervision},
-    history::{self, Activity, Entry},
     plugins::Supervisor,
 };
 use anyhow::{Context, Result, bail, ensure};

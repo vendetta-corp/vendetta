@@ -13,7 +13,7 @@ pub(crate) mod sessions;
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
 
 use crate::agents::transcripts::Message;
-use crate::history::Recorded as _;
+use crate::chooser::history::Recorded as _;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
@@ -137,7 +137,7 @@ fn header_identity(
 }
 
 /// Arguments that resume this exact archived conversation.
-pub(crate) fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
+pub(crate) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
     let provider = Provider::parse(&entry.provider).filter(|provider| {
@@ -176,7 +176,7 @@ pub(crate) fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str
 }
 
 /// Resume from the saved transcript file: it must still be an absolute regular file.
-fn resume_session_file(entry: &crate::history::Entry) -> Result<Vec<&str>> {
+fn resume_session_file(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     ensure!(
         Path::new(&entry.session_file).is_absolute()
             && !entry.session_file.chars().any(char::is_control)

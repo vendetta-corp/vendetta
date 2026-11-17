@@ -8,7 +8,7 @@ use std::{
 };
 use vendetta_protocol::Provider;
 
-pub(crate) fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
+pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
     let provider = Provider::parse(&entry.provider);
     if provider == Some(Provider::Claude) {
         return super::claude::recover_metadata(entry);
@@ -239,8 +239,8 @@ pub(crate) mod tests {
         assert!(find_session_metadata(&roots, Provider::Claude, CLAUDE_ID).is_err());
     }
 
-    pub(crate) fn exited_entry(cwd: &Path) -> crate::history::Entry {
-        crate::history::Entry {
+    pub(crate) fn exited_entry(cwd: &Path) -> crate::chooser::history::Entry {
+        crate::chooser::history::Entry {
             server: "fixture".into(),
             boot: vendetta_ui_common::process::boot_id().into(),
             managed: false,

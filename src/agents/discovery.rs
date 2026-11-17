@@ -200,7 +200,7 @@ impl Transcript {
 #[derive(Default)]
 pub struct Monitor {
     transcripts: HashMap<PathBuf, Transcript>,
-    titles: HashMap<PathBuf, crate::titles::Titles>,
+    titles: HashMap<PathBuf, crate::chooser::titles::Titles>,
     /// The process table of the last discovery.
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
 }
@@ -314,15 +314,15 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
             continue;
         };
         let pane = &mut panes[index];
-        let terminal = crate::titles::terminal(&pane.title);
+        let terminal = crate::chooser::titles::terminal(&pane.title);
         found.agent.title = match found.agent.provider {
-            Provider::Codex => crate::titles::choose(
+            Provider::Codex => crate::chooser::titles::choose(
                 terminal,
                 found.conversation_title.as_deref(),
                 pane.project(),
                 &pane.cwd,
             ),
-            Provider::Omp => crate::titles::omp(terminal),
+            Provider::Omp => crate::chooser::titles::omp(terminal),
             Provider::Claude => vendetta_protocol::claude_title(terminal),
             _ => terminal.trim().to_owned(),
         };
@@ -486,7 +486,7 @@ impl Monitor {
                 signal.question_pending = hook.state == State::Input
                     && hook
                         .question_pending
-                        .unwrap_or(hook.activity == Some(crate::history::Activity::Input));
+                        .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
                 source = match provider {

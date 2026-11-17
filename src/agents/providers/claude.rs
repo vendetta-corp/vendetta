@@ -168,7 +168,7 @@ pub(super) fn session_header(reader: &mut impl BufRead, id: &str) -> Option<(Str
     None
 }
 
-pub(super) fn validate_resume(entry: &crate::history::Entry) -> Result<()> {
+pub(super) fn validate_resume(entry: &crate::chooser::history::Entry) -> Result<()> {
     ensure!(
         is_session_id(&entry.session_id),
         "Invalid Claude session UUID"
@@ -187,7 +187,7 @@ pub(super) fn validate_resume(entry: &crate::history::Entry) -> Result<()> {
 }
 
 /// Recover the working directory and transcript path from the exact root record.
-pub(crate) fn recover_metadata(entry: &mut crate::history::Entry) -> Result<()> {
+pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
     let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
     let path =
         crate::agents::providers::resolve_session_file(Provider::Claude, &entry.session_id, hint)?

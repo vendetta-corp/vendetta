@@ -1004,7 +1004,7 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
         active: true,
         pid: std::process::id(),
         command: "claude".into(),
-        title: crate::titles::host_name().into(),
+        title: crate::chooser::titles::host_name().into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {

@@ -3,7 +3,7 @@
 //! hosts show panes; the plugin serving `focus_window` moves desktop focus.
 
 use super::*;
-use crate::choosers::Record;
+use crate::chooser::choosers::Record;
 use crate::host::{Hosts, Viewport};
 use vendetta_protocol::rpc::desktop::{
     AgentLocation, FocusAgent, FocusWindow, Location, OpenProject, PreviousAgent, ShownViewport,
@@ -41,7 +41,7 @@ fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Resu
             .to_owned(),
     };
     let (_, panes) = control.snapshot()?;
-    let location = crate::navigation::master_target(&panes, &project)?;
+    let location = crate::chooser::navigation::master_target(&panes, &project)?;
     Ok(serde_json::to_value(Location {
         location: Some(location),
     })?)
@@ -51,7 +51,7 @@ fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Resu
 fn agent_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: AgentLocation = serde_json::from_value(arguments)?;
     let (_, panes) = control.snapshot()?;
-    let location = crate::navigation::agent_target(&panes, &args.pane)?;
+    let location = crate::chooser::navigation::agent_target(&panes, &args.pane)?;
     Ok(serde_json::to_value(Location {
         location: Some(location),
     })?)
@@ -76,7 +76,7 @@ fn previous_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
         .and_then(|viewport| vendetta_host::server_kind(&viewport.id));
     let recent = hosts.recent_panes(kind).join(" ");
     let (_, panes) = control.snapshot()?;
-    let location = crate::navigation::previous_agent(&panes, &recent, &current);
+    let location = crate::chooser::navigation::previous_agent(&panes, &recent, &current);
     Ok(serde_json::to_value(Location { location })?)
 }
 
@@ -85,7 +85,7 @@ fn previous_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
 fn open_project(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: OpenProject = serde_json::from_value(arguments)?;
-    let location = crate::navigation::open_project(control.hosts(), &args.entry)?;
+    let location = crate::chooser::navigation::open_project(control.hosts(), &args.entry)?;
     Ok(serde_json::to_value(Location {
         location: Some(location),
     })?)
@@ -177,7 +177,7 @@ fn window_viewports(control: &mut Control, name: &str, arguments: Value) -> Resu
     let records = if inside.is_empty() {
         Vec::new()
     } else {
-        crate::choosers::live()
+        crate::chooser::choosers::live()
     };
     let panes = if records.is_empty() {
         Vec::new()

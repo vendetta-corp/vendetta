@@ -2,7 +2,7 @@
 
 use crate::agents::discovery::{State, ancestor, process_start, processes};
 use crate::agents::providers::detect::{process_provider, python_entrypoint};
-use crate::history::Activity;
+use crate::chooser::history::Activity;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -340,7 +340,7 @@ pub fn record(provider: Provider) -> Result<()> {
     use std::io::Write;
     file.write_all(&serde_json::to_vec(&record)?)?;
     fs::rename(&temporary, destination)?;
-    crate::history::record_hook(&record)?;
+    crate::chooser::history::record_hook(&record)?;
     Ok(())
 }
 
