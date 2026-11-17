@@ -298,6 +298,86 @@ fn a_quiet_turn_ends_without_an_alert_or_holding_back_the_next() {
 }
 
 #[test]
+fn a_turn_that_ends_while_its_state_is_unknown_is_told() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    transitions.observe(&listing(&[("a", "running", false, "")]), start);
+    // Its helper restarts, as a deploy replaces it, while the turn ends.
+    transitions.observe(&listing(&[("a", "unknown", false, "")]), start);
+    assert_eq!(transitions.running(), ["a"]);
+    transitions.observe(&listing(&[("a", "idle", false, "")]), start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("a".to_owned(), Activity::Completed as u8)]
+    );
+    // Unknown and back to the same state is nothing.
+    transitions.observe(&listing(&[("a", "unknown", false, "")]), start + HOLD);
+    transitions.observe(&listing(&[("a", "idle", false, "")]), start + HOLD);
+    assert!(transitions.due(start + HOLD * 3).is_empty());
+}
+
+#[test]
+fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
+    let start = Instant::now();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let boot = vendetta_ui_common::process::boot_id();
+    let me = std::process::id();
+    let alive = vendetta_protocol::process_key(
+        boot,
+        "claude",
+        me,
+        &crate::agents::discovery::process_start(me),
+    );
+    let kept = || Running {
+        saved_ms: now_ms - 2_000,
+        processes: vec!["a".into(), alive.clone()],
+    };
+    let mut transitions = Transitions::resumed(Some(kept()), now_ms);
+    // Its first listing misses an agent whose process still runs, as before
+    // its terminal host is back.
+    transitions.observe(
+        &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
+        start,
+    );
+    transitions.observe(
+        &listing(&[
+            ("a", "idle", false, ""),
+            ("b", "idle", false, ""),
+            (&alive, "unknown", false, ""),
+        ]),
+        start,
+    );
+    transitions.observe(
+        &listing(&[
+            ("a", "idle", false, ""),
+            ("b", "idle", false, ""),
+            (&alive, "idle", false, ""),
+        ]),
+        start,
+    );
+    let mut told = kinds(transitions.due(start + HOLD));
+    told.sort();
+    let mut expected = vec![
+        ("a".to_owned(), Activity::Completed as u8),
+        (alive.clone(), Activity::Completed as u8),
+    ];
+    expected.sort();
+    assert_eq!(told, expected, "b was no turn the last worker saw");
+    // A list kept long ago, or none, leaves the first listing a baseline.
+    for kept in [
+        Some(Running {
+            saved_ms: now_ms - RUNNING_FRESH_MS - 1,
+            ..kept()
+        }),
+        None,
+    ] {
+        let mut transitions = Transitions::resumed(kept, now_ms);
+        transitions.observe(&listing(&[("a", "idle", false, "")]), start);
+        assert!(transitions.due(start + HOLD).is_empty());
+    }
+}
+
+#[test]
 fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
     let start = Instant::now();
     let mut transitions = Transitions::default();

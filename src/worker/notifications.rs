@@ -516,7 +516,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     let mut reported: Option<String> = None;
     let mut restart = None;
     let mut scanner = Scanner::new(state.started_ms);
-    let mut transitions = Transitions::default();
+    let mut transitions = Transitions::resumed(
+        paths.load::<Running>(RUNNING_FILE).ok().flatten(),
+        chrono::Utc::now().timestamp_millis(),
+    );
+    let mut kept_running: Option<(Vec<String>, Instant)> = None;
     let mut machine_budget = MachineBudget::default();
     let mut awaiting = Awaiting::default();
     let listings = control.as_ref().map(Server::watch_agents);
@@ -632,6 +636,22 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         )?;
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
+        }
+        if transitions.states.is_some() {
+            let running = transitions.running();
+            if kept_running
+                .as_ref()
+                .is_none_or(|(kept, at)| *kept != running || at.elapsed() >= RUNNING_REFRESH)
+            {
+                let kept = Running {
+                    saved_ms: chrono::Utc::now().timestamp_millis(),
+                    processes: running.clone(),
+                };
+                if let Err(error) = paths.save(RUNNING_FILE, &kept) {
+                    eprintln!("Running turns not kept: {error:#}");
+                }
+                kept_running = Some((running, Instant::now()));
+            }
         }
         let due = transitions.due(Instant::now());
         for alert in due.iter().chain(&transitions.exits()) {
@@ -963,6 +983,22 @@ impl Scanner {
     }
 }
 
+/// The processes whose turn the last listing saw running, kept so a worker that
+/// restarts, as a deploy does, tells of a turn that ended while it was down.
+const RUNNING_FILE: &str = "running.json";
+/// How often the kept list is rewritten while unchanged, proving it current.
+const RUNNING_REFRESH: Duration = Duration::from_secs(60);
+/// How old a kept list a starting worker still takes.
+const RUNNING_FRESH_MS: i64 = 5 * 60_000;
+/// The most running processes kept, within the state file's bound.
+const RUNNING_KEPT: usize = 32;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Running {
+    saved_ms: i64,
+    processes: Vec<String>,
+}
+
 /// Alerts from observed agent state, for providers whose turns record no hook
 /// activity (Claude Code, Codex). A hook alert for the same conversation wins.
 #[derive(Default)]
@@ -1057,6 +1093,38 @@ impl Awaiting {
 }
 
 impl Transitions {
+    /// A starting worker's: the turns its predecessor saw running, when it kept
+    /// them recently, are its first listing's previous state; otherwise that
+    /// listing is a baseline.
+    fn resumed(kept: Option<Running>, now_ms: i64) -> Self {
+        let states = kept
+            .filter(|kept| (0..RUNNING_FRESH_MS).contains(&now_ms.saturating_sub(kept.saved_ms)))
+            .map(|kept| {
+                kept.processes
+                    .into_iter()
+                    .map(|process| (process, ("running".to_owned(), false)))
+                    .collect()
+            });
+        Self {
+            states,
+            ..Self::default()
+        }
+    }
+
+    /// The processes whose turn runs now, to keep across a restart.
+    fn running(&self) -> Vec<String> {
+        let mut running: Vec<String> = self
+            .states
+            .iter()
+            .flatten()
+            .filter(|(_, (state, _))| state == "running")
+            .map(|(process, _)| process.clone())
+            .collect();
+        running.sort();
+        running.truncate(RUNNING_KEPT);
+        running
+    }
+
     fn observe(&mut self, listing: &[serde_json::Value], now: Instant) {
         let mut states = HashMap::new();
         let mut listed = HashMap::new();
@@ -1076,7 +1144,13 @@ impl Transitions {
             let state = agent["state"].as_str().unwrap_or("").to_owned();
             let question = agent["question_pending"].as_bool().unwrap_or(false);
             let previous = self.states.as_ref().and_then(|states| states.get(process));
-            if let Some((was, asked)) = previous {
+            // Unknown, as while a helper or the worker restarts, is no change:
+            // the last known state holds, so a turn that ends meanwhile is told.
+            if state == "unknown"
+                && let Some(previous) = previous
+            {
+                states.insert(process.to_owned(), previous.clone());
+            } else if let Some((was, asked)) = previous {
                 let detail = agent["detail"].as_str().unwrap_or("");
                 let activity = match state.as_str() {
                     "approval" if was != "approval" => Some(Activity::Approval),
@@ -1109,7 +1183,9 @@ impl Transitions {
                     ));
                 }
             }
-            states.insert(process.to_owned(), (state, question));
+            states
+                .entry(process.to_owned())
+                .or_insert((state, question));
             listed.insert(
                 process.to_owned(),
                 Observed {
@@ -1135,7 +1211,14 @@ impl Transitions {
                 self.exited.push(agent);
             }
         }
-        // The first listing is a baseline: a restart never replays old turns.
+        // A process a listing missed while it still runs keeps its state.
+        for (process, previous) in self.states.take().into_iter().flatten() {
+            if !states.contains_key(&process) && !process_gone(&process) {
+                states.insert(process, previous);
+            }
+        }
+        // The first listing is a baseline, but for the turns kept running: a
+        // restart never replays old turns.
         self.states = Some(states);
     }
 
