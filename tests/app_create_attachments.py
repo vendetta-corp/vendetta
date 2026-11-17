@@ -96,7 +96,7 @@ def main():
                                  {'kind': 'voice', 'mime': 'audio/wav', 'data': attachment['data']}]},
                              {**base, 'attachments': [attachment] * 11}):
                     refused = create(args)
-                    assert refused['type'] == 'error', refused
+                    assert refused['type'] == 'error' or refused.get('ok') is False, refused
                 time.sleep(1)
                 assert rpc.call('list_agents')['agents'] == [], 'a refused create started an agent'
                 print('PASS refused attachments start nothing: a bad photo, a manager, a voice note with text, eleven')
@@ -107,19 +107,18 @@ def main():
                 created = create({**base, 'ephemeral': True, 'prompt': CAPTION,
                                   'attachments': [attachment, document]}, timeout=120)
                 assert created['type'] == 'agents_result' and created['ok'], created
-                value = created['value']
-                assert value['prompted'] is True and value['ephemeral'] is True, value
-                assert 'prompt_error' not in value, value
-                assert value['conversation_key'].startswith('vendetta:conversation:'), value
-                pid = int(wait_for(lambda: (path := temp / f'pid-{value["pane"]}').exists() and path.read_text(),
+                chat = created['value']['topic']
+                assert set(created['value']) == {'topic'}, created
+                pid = int(wait_for(lambda: next((p.read_text() for p in temp.glob('pid-*')), None),
                                    'The fixture agent did not start'))
+                pane = next(temp.glob('pid-*')).name.removeprefix('pid-')
                 listed = rpc.call('list_agents')['agents']
                 assert [agent['pid'] for agent in listed] == [pid], listed
                 assert listed[0]['ephemeral'] is True, listed[0]
-                print('PASS create starts the agent, ephemeral, and replies once its first message went')
+                print('PASS create replies with its chat at once and starts the agent, ephemeral')
 
                 # Codex takes no native images: the photo is a private file the prompt names.
-                typed = temp / f'input-{value["pane"]}'
+                typed = temp / f'input-{pane}'
                 text = wait_for(lambda: typed.exists() and CAPTION in (got := typed.read_bytes().decode(
                     errors='replace')) and 'private local image file' in got and got,
                     lambda: 'The agent did not get the caption and photo:\n'
@@ -133,16 +132,7 @@ def main():
                 assert '"notes.txt"' in text, text
                 print('PASS the agent gets the caption, the photo, and the document as private files, byte for byte, once')
 
-                # Its chat, once there, shows the owner's message with both, as a sent one looks.
-                # The plugin records the agent's topic before its chat's thread: wait for the thread.
-                def chat_thread():
-                    for path in Path(env['XDG_STATE_HOME']).rglob('messaging-app-*.json'):
-                        for binding in json.loads(path.read_text()).get('topics', []):
-                            thread = (binding.get('destination') or {}).get('thread')
-                            if binding.get('conversation_key') == value['conversation_key'] and thread:
-                                return thread
-                    return None
-                chat = wait_for(chat_thread, 'The new agent got no chat', timeout=60)
+                # Its chat shows the owner's message with both, as a sent one looks, taken.
                 shown = next((f['message'] for f in seen if f['type'] == 'message'
                               and f['message'].get('topic') == chat and f['message']['from'] == 'owner'), None) \
                     or client.until(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
