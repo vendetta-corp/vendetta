@@ -83,6 +83,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.
 
+- A container project's `vendetta.toml` (owner, 2026-11-17) works as a host project's: the
+  host reads it only through its machine's worker (`read_project_file`), never from the
+  clone, and trust, approval, and every start stay the host's; a machine's worker never
+  trusts or runs one. Declared machine agents get the host's guards on routed calls, and the
+  machine's own (`set_declared`) against its agents. A person's container projects declare
+  nothing yet, and a share never trusts, approves, starts, or resumes one.
+
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,
   or its machine. They are the one kind of message Vendetta keeps: the sharer's worker
