@@ -429,7 +429,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const allMenuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
-    ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting || !!info?.start, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
+    ...(topic && can("interrupt") && !info?.start ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
     ...(topic && shareableChat(info) ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
     ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding("") },
@@ -481,12 +481,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             : [
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
-          ...(simple && info?.state !== "running" && info?.state !== "starting" ? [] : [{
+          // A starting agent cannot be stopped: Delete ends its start.
+          ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start ? [] : [{
             label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
-            // A starting agent cannot be stopped: Delete ends its start.
-            disabled: info?.state === "exited" || busy === "Stopping" || !!info?.start,
+            disabled: info?.state === "exited" || busy === "Stopping",
             onSelect: () =>
               info?.declared ? setConfirm(stopConfirmation(info)) : setConfirm({
                 title: "Stop this agent?",
@@ -620,7 +620,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           {received && <LeaveButton id={received.id} by={received.by} project={received.project} compact />}
           {/* Simple mode: the title and ⋯, which holds search and sharing. */}
           {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
-          {!simple && voiceOn && can("send") && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
+          {!simple && voiceOn && can("send") && !info?.start && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           {!simple && <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
           {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
           {topic && inspectorRoom && (

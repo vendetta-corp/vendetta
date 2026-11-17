@@ -224,7 +224,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       case "start":
         return { label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => topic.declared && void store.startDeclared(topic.declared.folder, topic.declared.id, title) };
       case "stop":
-        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping || !!topic.start, onSelect: () => onConfirm(stopConfirmation(topic)) };
+        return { label: topic.declared ? "Pause agent" : "Stop agent", icon: <StopCircle size={15} />, danger: true, disabled: stopping, onSelect: () => onConfirm(stopConfirmation(topic)) };
       case "delete":
         return { label: "Delete agent and chat", icon: <Trash2 size={15} />, danger: true, disabled: deleting, onSelect: () => onConfirm(deleteConfirmation([chatTarget(topic.id)])) };
     }
@@ -238,12 +238,12 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
       ...(!topic.master && !topic.shared ? [{ label: "Delete", icon: <Trash2 size={18} />, tone: "danger" as const, onSelect: () => !deleting && onConfirm(deleteConfirmation([chatTarget(topic.id)])) }] : []),
       ...(topic.state !== "exited" && !topic.shared && !topic.start && (!simple || working) ? [{ label: topic.declared ? "Pause" : "Stop", icon: <StopCircle size={18} />, onSelect: () => !stopping && onConfirm(stopConfirmation(topic)) }] : []),
       ...(simple ? [] : [{ label: pinned ? "Unpin" : "Pin", icon: pinned ? <PinOff size={18} /> : <Pin size={18} />, onSelect: () => store.pinChat(topic.id, !pinned) }]),
-      ...(voiceOn && allows(topic.shared, "send") ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
+      ...(voiceOn && allows(topic.shared, "send") && !topic.start ? [{ label: "Voice Note", icon: <Mic size={18} />, onSelect: () => setRecording(true) }] : []),
     ],
   };
   const pluginItems = useChatMenuItems(topic.id, topic.state !== "exited");
   const leads = useApp((s) => (s.simple ? "" : memberTags(s.state, topic.id, under).map((t) => `${t.id}\t${t.name}`).join("\n")));
-  const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working }).map((action) => (action === RULE ? separator : item(action)));
+  const actions = chatMenu({ window: !!open, interrupt, unread: unreadCount > 0 || (topic.manager && store.hasUnread({ chats: [topic.id] })), master: topic.master, live: topic.state !== "exited", member: managerList.length > 0, manager: topic.manager, voice: voiceOn, declared: !!topic.declared, startable: startable(topic.declared), shared: topic.shared, simple, working, starting: !!topic.start }).map((action) => (action === RULE ? separator : item(action)));
   const items = withPluginItems(withManagerItems(actions, leads), pluginItems);
   return {
     swipes,
@@ -253,7 +253,7 @@ export function useChatActions(topic: Topic, title: string, onConfirm: (c: Confi
     /** Opens the menu at a point on screen. */
     openAt: menu.openAt,
     voice: (className: string) =>
-      voiceOn && (
+      voiceOn && !topic.start && (
       <button type="button" className={cx(className, "icon-button")} onClick={() => setRecording(true)} aria-label={`Voice note to ${title}`} title="Send a voice note">
         <Mic size={16} />
       </button>

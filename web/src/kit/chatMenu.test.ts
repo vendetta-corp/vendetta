@@ -88,3 +88,14 @@ describe("Simple mode's menus", () => {
     expect(chatMenu({})).toContain("stop");
   });
 });
+
+describe("a starting chat's menu", () => {
+  it("leaves out Interrupt, a voice note, and Stop, as iOS does, and keeps Delete", () => {
+    const actions = chatMenu({ window: true, interrupt: true, voice: true, starting: true });
+    for (const hidden of ["interrupt", "voice", "stop"]) expect(actions).not.toContain(hidden);
+    expect(actions).toContain("delete");
+    expect(actions[0]).not.toBe(RULE);
+    expect(actions.at(-1)).not.toBe(RULE);
+    expect(actions.some((a, i) => a === RULE && actions[i + 1] === RULE)).toBe(false);
+  });
+});
