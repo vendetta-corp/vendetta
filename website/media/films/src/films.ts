@@ -122,7 +122,8 @@ const tour: Shot[] = [
   ph(PHONE, askedPhone - 1, 6, "Its question arrives as buttons", CARD),
   ph("approval-web", 1.5, 3.6, "Approve a command from anywhere", [0, 0.385, 1, 0.25]),
   ph("approval-web", 5.1, 2.4, "Approve a command from anywhere", [0, 0.2, 1, 0.25]),
-  ph("voice-note-web", 2.6, 4.5, "Send a voice note", [0, 0.62, 1, 0.27], 1.8),
+  ph("voice-note-web", 2.6, 1.6, "Send a voice note", [0, 0.73, 1, 0.26], 1.8),
+  ph("voice-note-web", 5.48, 2.9, "Send a voice note", [0, 0.62, 1, 0.27], 1.8),
   ph("listen-web", 3.5, 4, "Hear the reply read aloud", [0, 0.66, 1, 0.25], 1.3),
   ph("marks-video-web", 2.0, 5, "Box the frame that's wrong", [0, 0.2, 1, 0.27], 1.3),
   clip("team-tree", 2.5, 3.5, "A manager agent leads a team", 0.1),
@@ -137,11 +138,14 @@ const tour: Shot[] = [
 ];
 
 const video: Shot[] = [
-  ph("voice-note-web", 0.5, 8, "Ask for the cut in a voice note", [0, 0.62, 1, 0.27], 1.25),
+  ph("voice-note-web", 0.5, 3.5, "Ask for the cut in a voice note", [0, 0.73, 1, 0.26], 1.25),
+  ph("voice-note-web", 4.875, 4.5, "Ask for the cut in a voice note", [0, 0.62, 1, 0.27], 1.25),
   ph("working-line-web", 2.0, 6, "See which step it is on", [0, 0.56, 1, 0.27]),
   ph("marks-video-web", 1.5, 7, "Box a frame and say what is wrong", [0, 0.2, 1, 0.27]),
   ph("marks-video-web", 8.8, 6, "Mark a stretch to cut", [0, 0.46, 1, 0.26]),
-  ph("cue-sheet-web", 4.5, 8, "Rewrite a line of the narration", [0, 0.52, 1, 0.27], 1.2),
+  ph("cue-sheet-web", 4.5, 2, "Rewrite a line of the narration", [0, 0.7, 1, 0.27], 1.2),
+  ph("cue-sheet-web", 6.9, 3.2, "Rewrite a line of the narration", [0, 0.52, 1, 0.27], 1.2),
+  ph("cue-sheet-web", 10.74, 2.8, "Rewrite a line of the narration", [0, 0.7, 1, 0.27], 1.2),
   clip("marks-audio", 3.0, 8, "Mark the loud moment on its waveform", 0.3, 1.4),
 ];
 
