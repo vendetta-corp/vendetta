@@ -3,8 +3,24 @@
 use super::*;
 
 /// The app router's bound topics: each conversation's provider and key by
-/// chat ID.
+/// chat ID. Read again only when a state file changed.
 pub(super) fn bindings(shared: &Shared) -> std::collections::HashMap<String, Value> {
+    let stamp = state_stamp(shared);
+    let mut cached = shared
+        .bindings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((read, chats)) = cached.as_ref()
+        && *read == stamp
+    {
+        return chats.clone();
+    }
+    let chats = read_bindings(shared);
+    *cached = Some((stamp, chats.clone()));
+    chats
+}
+
+fn read_bindings(shared: &Shared) -> std::collections::HashMap<String, Value> {
     const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
     let mut chats = std::collections::HashMap::new();
     let entries = std::fs::read_dir(&shared.directory)

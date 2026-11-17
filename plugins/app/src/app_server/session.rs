@@ -25,6 +25,8 @@ pub(super) fn session(
     } = handshake;
     let cursor = *cursor;
     socket.get_ref().set_read_timeout(Some(SLICE))?;
+    let waker = shared.hub.lock().wakers.register(connection)?;
+    let _registered = Registered(shared, connection);
     let (first, missed, copies, mut cursor) = {
         let state = shared.hub.lock();
         match state.events_after(epoch, cursor) {
@@ -36,12 +38,17 @@ pub(super) fn session(
                     features: shared.features(),
                 };
                 let copies = state.copies(&events, true);
-                (wire::frame("welcome", &welcome), events, copies, state.seq)
+                (
+                    wire::frame("welcome", &welcome).to_string(),
+                    events,
+                    copies,
+                    state.seq,
+                )
             }
             None => {
-                let snapshot = state.snapshot(device, shared.features(), known);
+                let snapshot = state.snapshot_text(device, shared.features(), known);
                 (
-                    wire::frame("snapshot", &snapshot),
+                    snapshot,
                     Vec::new(),
                     std::collections::HashMap::new(),
                     state.seq,
@@ -49,7 +56,7 @@ pub(super) fn session(
             }
         }
     };
-    send(socket, &first)?;
+    send_text(socket, first)?;
     send_events(socket, &missed, cursor, &copies)?;
     send(socket, &ui::frame(shared))?;
     let lanes = shared.hub.lock().lanes_frame();
@@ -63,36 +70,41 @@ pub(super) fn session(
     // Each pass waits on bounded reads, writes, and synchronous handling; a
     // longer call runs on its own thread.
     let heartbeat = vendetta_protocol::Heartbeat::new("App connection", CONNECTION_WATCH);
+    // The handshake may have left frames read and not yet taken.
+    let mut readable = true;
     while !shared.stop.load(Ordering::Acquire) {
         heartbeat.beat();
-        match read_incoming(socket) {
-            Ok(Incoming::Json(value)) => {
-                last_frame = Instant::now();
-                let reply = handle(shared, connection, device, &value);
-                if let Some(reply) = reply {
-                    send(socket, &reply)?;
+        // Every frame that has arrived, until a read finds none.
+        while readable {
+            match read_incoming(socket) {
+                Ok(Incoming::Json(value)) => {
+                    last_frame = Instant::now();
+                    let reply = handle(shared, connection, device, &value);
+                    if let Some(reply) = reply {
+                        send(socket, &reply)?;
+                    }
                 }
-            }
-            // A pong to the ping below is the peer answering: it is not idle,
-            // though it may have nothing to say, as a background tab or a
-            // client waiting on the server.
-            Ok(Incoming::Alive) => last_frame = Instant::now(),
-            Ok(Incoming::Nothing) => {}
-            Err(error) => {
-                if error.to_string() == "closed" {
-                    return Ok(());
+                // A pong to the ping below is the peer answering: it is not idle,
+                // though it may have nothing to say, as a background tab or a
+                // client waiting on the server.
+                Ok(Incoming::Alive) => last_frame = Instant::now(),
+                Ok(Incoming::Nothing) => readable = false,
+                Err(error) => {
+                    if error.to_string() == "closed" {
+                        return Ok(());
+                    }
+                    // Malformed JSON is reported; transport errors end the session.
+                    if error.downcast_ref::<serde_json::Error>().is_some()
+                        || error.to_string() == "Invalid app message"
+                    {
+                        send(
+                            socket,
+                            &json!({"type":"error","code":"invalid","message":"Invalid message"}),
+                        )?;
+                        continue;
+                    }
+                    return Err(error);
                 }
-                // Malformed JSON is reported; transport errors end the session.
-                if error.downcast_ref::<serde_json::Error>().is_some()
-                    || error.to_string() == "Invalid app message"
-                {
-                    send(
-                        socket,
-                        &json!({"type":"error","code":"invalid","message":"Invalid message"}),
-                    )?;
-                    continue;
-                }
-                return Err(error);
             }
         }
         if last_frame.elapsed() > shared.idle {
@@ -143,24 +155,67 @@ pub(super) fn session(
                 }
                 None => {
                     cursor = state.seq;
-                    let snapshot = state.snapshot(device, shared.features(), known);
+                    let snapshot = state.snapshot_text(device, shared.features(), known);
                     (
                         Vec::new(),
                         std::collections::HashMap::new(),
                         direct,
-                        Some(wire::frame("snapshot", &snapshot)),
+                        Some(snapshot),
                     )
                 }
             }
         };
         if let Some(snapshot) = resync {
-            send(socket, &snapshot)?;
+            send_text(socket, snapshot)?;
         }
         send_events(socket, &events, cursor, &copies)?;
         for payload in direct {
             send(socket, &payload)?;
         }
         socket.flush()?;
+        let (input, output) = wait(socket.get_ref(), &waker, WAIT)?;
+        readable = input;
+        if output {
+            crate::app::drain_waker(&waker);
+        }
     }
     Ok(())
+}
+
+/// Takes a session's waker away when it ends.
+struct Registered<'a>(&'a Shared, u64);
+
+impl Drop for Registered<'_> {
+    fn drop(&mut self) {
+        self.0.hub.lock().wakers.remove(self.1);
+    }
+}
+
+/// Waits until the device sent something or the hub has output, at most
+/// `limit`: whether the socket and the waker are ready.
+fn wait(socket: &TcpStream, waker: &std::os::fd::OwnedFd, limit: Duration) -> Result<(bool, bool)> {
+    use std::os::fd::AsRawFd;
+    let mut fds = [
+        libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: waker.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    let millis = i32::try_from(limit.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: two initialized pollfds that live across the call.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
+    if ready < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            return Ok((false, false));
+        }
+        return Err(error.into());
+    }
+    Ok((fds[0].revents != 0, fds[1].revents != 0))
 }
