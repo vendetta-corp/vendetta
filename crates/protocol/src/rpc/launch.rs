@@ -92,6 +92,10 @@ pub struct CreateAgent {
     /// [`DeliverFirst`].
     #[serde(default, skip_serializing_if = "off")]
     pub defer_prompt: bool,
+    /// Check everything a launch would, start nothing, and answer
+    /// `{checked: true}`.
+    #[serde(default, skip_serializing_if = "off")]
+    pub check_only: bool,
 }
 
 impl Request for CreateAgent {
