@@ -87,7 +87,7 @@ pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
     config.project_for(socket)
 }
 
-pub(crate) use vendetta_protocol::MasterStart as Settings;
+pub(super) use vendetta_protocol::MasterStart as Settings;
 
 /// What `start_master` launches: the configured `[master]` project and
 /// `[master.start]`, checked again now that the directory may have changed.
@@ -152,7 +152,7 @@ pub(crate) struct Receipt {
 }
 
 impl Receipt {
-    pub(crate) fn exited(&self) -> bool {
+    pub(super) fn exited(&self) -> bool {
         let Some((_, _, _, Some(boot))) = crate::chooser::history::server_parts(&self.server)
         else {
             return false;
@@ -217,13 +217,13 @@ impl Guard {
         Ok(guard)
     }
 
-    pub(crate) fn pending(&self) -> Result<bool> {
+    pub(super) fn pending(&self) -> Result<bool> {
         Ok(self.dir.join("intent.json").try_exists()?)
     }
 
     /// Must run under the lock, after final live-agent/session discovery and
     /// immediately before invoking tmux. Even a partial write consumes intent.
-    pub(crate) fn claim(&self, project: &str) -> Result<()> {
+    pub(super) fn claim(&self, project: &str) -> Result<()> {
         ensure!(
             !self.dir.join("receipt.json").try_exists()?,
             "Unsettled Master launch receipt; manual recovery required"
@@ -247,7 +247,7 @@ impl Guard {
         result.context("Cannot durably record Master intent; startup was not invoked")
     }
 
-    pub(crate) fn record(&self, receipt: &Receipt) -> Result<()> {
+    pub(super) fn record(&self, receipt: &Receipt) -> Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)

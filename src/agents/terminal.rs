@@ -11,11 +11,11 @@ use vendetta_protocol::Provider;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Settings {
+pub(crate) struct Settings {
     /// The terminal argv; the agent command is appended and `{cwd}` is replaced.
-    pub terminal: Vec<String>,
+    pub(super) terminal: Vec<String>,
     /// The host a launch goes to when nothing says where: `tmux`, `kitty`, ...
-    pub host: String,
+    pub(super) host: String,
 }
 
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();

@@ -40,17 +40,17 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// `[auto_delete]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub enabled: bool,
+pub(crate) struct Settings {
+    pub(super) enabled: bool,
     /// How long a conversation stays after it stopped, as `72h`, `3d`, or `1d12h`.
-    pub after: String,
+    pub(super) after: String,
     /// Regexes over project names; empty means every project.
-    pub projects: Vec<String>,
+    pub(crate) projects: Vec<String>,
     /// Regexes over project names; a match is never auto-deleted.
-    pub skip_projects: Vec<String>,
+    pub(super) skip_projects: Vec<String>,
     /// How long an ephemeral conversation stays idle before it goes, enabled
     /// or not.
-    pub ephemeral_after: String,
+    pub(super) ephemeral_after: String,
 }
 
 impl Default for Settings {
@@ -67,17 +67,17 @@ impl Default for Settings {
 
 /// The checked settings.
 #[derive(Debug)]
-pub(crate) struct Policy {
-    pub after: String,
-    pub after_ms: i64,
-    pub ephemeral_after: String,
-    pub ephemeral_ms: i64,
+pub(super) struct Policy {
+    pub(super) after: String,
+    pub(super) after_ms: i64,
+    pub(super) ephemeral_after: String,
+    pub(super) ephemeral_ms: i64,
     projects: Vec<Regex>,
     skip: Vec<Regex>,
 }
 
 impl Settings {
-    pub(crate) fn policy(&self) -> Result<Policy> {
+    pub(super) fn policy(&self) -> Result<Policy> {
         let after_ms = duration_ms(&self.after).context("auto_delete.after")?;
         ensure!(
             (MIN_AFTER_MS..=MAX_AFTER_MS).contains(&after_ms),
@@ -121,7 +121,7 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
 
 /// A duration of days, hours, and minutes, largest first, each at most
 /// once: `72h`, `3d`, `90m`, `1d12h`.
-pub(crate) fn duration_ms(text: &str) -> Result<i64> {
+pub(super) fn duration_ms(text: &str) -> Result<i64> {
     let invalid = || format!("Invalid duration {text:?}; use a form like 72h, 3d, 90m, or 1d12h");
     let mut total = 0i64;
     let mut number = String::new();
@@ -179,7 +179,7 @@ pub(crate) fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
 
 /// How long an ephemeral conversation stays idle before it goes, as the
 /// configuration sets it now; the default when it cannot be read.
-pub(crate) fn ephemeral_after_ms() -> i64 {
+pub(super) fn ephemeral_after_ms() -> i64 {
     configured().map_or_else(
         |_| {
             Settings::default()
@@ -193,7 +193,7 @@ pub(crate) fn ephemeral_after_ms() -> i64 {
 /// Whether auto-delete is on, and the policy the configuration sets, on or
 /// off; an error when the configuration cannot be read. Reread when the file
 /// changes.
-pub(crate) fn configured() -> Result<(bool, Arc<Policy>), String> {
+pub(super) fn configured() -> Result<(bool, Arc<Policy>), String> {
     type Cache = Option<(Option<PathBuf>, Stamp, Result<(bool, Arc<Policy>), String>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let (path, stamp) = stamp()?;
@@ -218,7 +218,7 @@ pub(crate) fn configured() -> Result<(bool, Arc<Policy>), String> {
 
 /// Why auto-delete leaves a stopped conversation alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Reason {
+pub(super) enum Reason {
     /// The owner keeps it.
     Kept,
     /// Its project's `vendetta.toml` declares it.
@@ -248,7 +248,7 @@ pub(crate) enum Reason {
 }
 
 impl Reason {
-    pub(crate) fn code(&self) -> &'static str {
+    pub(super) fn code(&self) -> &'static str {
         match self {
             Self::Kept => "kept",
             Self::Declared => "declared",
@@ -266,7 +266,7 @@ impl Reason {
         }
     }
 
-    pub(crate) fn detail(&self) -> String {
+    pub(super) fn detail(&self) -> String {
         match self {
             Self::Kept => "Kept".into(),
             Self::Declared => "Its project's vendetta.toml declares it".into(),
@@ -289,7 +289,7 @@ impl Reason {
 
 /// Whether a conversation runs, and if so whether it is idle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Activity {
+pub(super) enum Activity {
     Stopped,
     /// Live, with no turn running, no question or approval open, and no
     /// prompt waiting.
@@ -298,19 +298,19 @@ pub(crate) enum Activity {
 }
 
 /// What auto-delete judges one history entry or live agent by.
-pub(crate) struct Candidate<'a> {
-    pub conversation: &'a str,
-    pub process: &'a str,
-    pub provider: &'a str,
-    pub session_id: &'a str,
-    pub project: &'a str,
+pub(super) struct Candidate<'a> {
+    pub(super) conversation: &'a str,
+    pub(super) process: &'a str,
+    pub(super) provider: &'a str,
+    pub(super) session_id: &'a str,
+    pub(super) project: &'a str,
     /// Its last recorded activity: when it stopped, or last changed.
-    pub since_ms: i64,
-    pub activity: Activity,
+    pub(super) since_ms: i64,
+    pub(super) activity: Activity,
 }
 
 impl<'a> Candidate<'a> {
-    pub(crate) fn of(
+    pub(super) fn of(
         entry: &'a crate::chooser::history::Entry,
         conversation: &'a str,
         process: &'a str,
@@ -347,8 +347,8 @@ fn live_activity(entry: &Value, prompts: &HashMap<String, (i64, bool)>) -> (Acti
 }
 
 /// Everything a verdict needs, read once for a listing or a pass.
-pub(crate) struct Judge {
-    pub policy: Arc<Policy>,
+pub(super) struct Judge {
+    pub(super) policy: Arc<Policy>,
     /// Whether auto-delete deletes conversations that are not ephemeral.
     enabled: bool,
     kept: Result<Arc<crate::agents::kept::Kept>, String>,
@@ -368,7 +368,7 @@ pub(crate) struct Judge {
 impl Judge {
     /// The judge for the current configuration; an error when it cannot be
     /// read.
-    pub(crate) fn now(master: Option<&str>, live: HashSet<String>) -> Result<Self, String> {
+    pub(super) fn now(master: Option<&str>, live: HashSet<String>) -> Result<Self, String> {
         let (enabled, policy) = configured()?;
         Ok(Self::with(policy, enabled, master, live))
     }
@@ -419,12 +419,12 @@ impl Judge {
     }
 
     /// Whether a conversation is ephemeral.
-    pub(crate) fn is_ephemeral(&self, conversation: &str, process: &str) -> bool {
+    pub(super) fn is_ephemeral(&self, conversation: &str, process: &str) -> bool {
         crate::agents::kept::is_kept(&self.ephemeral, conversation, process)
     }
 
     /// When auto-delete deletes a conversation, or why it never will.
-    pub(crate) fn verdict(&self, candidate: &Candidate) -> Result<i64, Reason> {
+    pub(super) fn verdict(&self, candidate: &Candidate) -> Result<i64, Reason> {
         let kept = self
             .kept
             .as_ref()
@@ -652,7 +652,7 @@ pub(crate) fn plan(
 /// from fresh state right before it goes, live ephemeral ones first, each
 /// stopped once idle. With `ephemeral_only`, only ephemeral ones. Returns
 /// the conversation keys it deleted.
-pub(crate) fn pass(
+pub(super) fn pass(
     control: &mut crate::control::methods::Control,
     heartbeat: &vendetta_protocol::Heartbeat,
     limit: usize,

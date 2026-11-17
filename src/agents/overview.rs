@@ -144,7 +144,7 @@ fn managers(entry: &Value) -> Value {
 }
 
 /// A live agent as the overview shows it; a waiting `input` is a question.
-pub(crate) fn agent(entry: &Value) -> Value {
+pub(super) fn agent(entry: &Value) -> Value {
     let state = match entry["state"].as_str().unwrap_or_default() {
         "running" => "running",
         "idle" => "idle",

@@ -236,7 +236,7 @@ fn external(lower: &str) -> Vec<usize> {
 }
 
 /// Where agents write pages.
-pub(crate) fn folder() -> PathBuf {
+pub(super) fn folder() -> PathBuf {
     vendetta_protocol::state_directory().join("pages")
 }
 

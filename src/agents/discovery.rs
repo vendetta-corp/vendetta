@@ -12,10 +12,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use vendetta_protocol::State;
-pub use vendetta_ui_common::process::process_start;
+pub(crate) use vendetta_protocol::State;
+pub(crate) use vendetta_ui_common::process::process_start;
 
-pub use vendetta_protocol::agent::Agent;
+pub(crate) use vendetta_protocol::agent::Agent;
 
 /// How long after its process started an agent whose provider has said
 /// nothing yet counts as starting rather than unknown.
@@ -23,19 +23,19 @@ const STARTING_MS: i64 = 5 * 60 * 1000;
 
 /// Whether an agent is still starting: its provider has reported nothing
 /// since its process started, at most a few minutes ago.
-pub fn starting(updated_ms: i64, process_start: &str) -> bool {
+pub(crate) fn starting(updated_ms: i64, process_start: &str) -> bool {
     updated_ms == 0
         && vendetta_protocol::process::started_ms(process_start)
             .is_some_and(|started| chrono::Utc::now().timestamp_millis() - started < STARTING_MS)
 }
 
-pub struct RankedAgent<'a> {
-    pub pane: &'a Pane,
-    pub agent: &'a Agent,
+pub(crate) struct RankedAgent<'a> {
+    pub(crate) pane: &'a Pane,
+    pub(crate) agent: &'a Agent,
 }
 
 /// The HUD and history share one live list, including linked-pane selection.
-pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
+pub(crate) fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
     let mut items: Vec<_> = panes
         .iter()
         .filter(|pane| !pane.dead)
@@ -61,16 +61,16 @@ pub fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>> {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Signal {
-    pub state: State,
-    pub question_pending: bool,
-    pub detail: String,
-    pub updated_ms: i64,
+pub(super) struct Signal {
+    pub(super) state: State,
+    pub(super) question_pending: bool,
+    pub(super) detail: String,
+    pub(super) updated_ms: i64,
     pending_input: Option<String>,
 }
 
 impl Signal {
-    pub fn event(&mut self, value: &Value) {
+    pub(super) fn event(&mut self, value: &Value) {
         let p = &value["payload"];
         let kind = p["type"].as_str().unwrap_or_default();
         let mut next = None;
@@ -198,7 +198,7 @@ impl Transcript {
 }
 
 #[derive(Default)]
-pub struct Monitor {
+pub(crate) struct Monitor {
     transcripts: HashMap<PathBuf, Transcript>,
     titles: HashMap<PathBuf, crate::chooser::titles::Titles>,
     /// The process table of the last discovery.
@@ -224,11 +224,15 @@ fn elsewhere(environment: &[u8], state: &Path) -> bool {
     vendetta_protocol::state_directory_of(environment).is_some_and(|theirs| theirs != state)
 }
 
-pub fn processes() -> HashMap<u32, (u32, String)> {
+pub(crate) fn processes() -> HashMap<u32, (u32, String)> {
     vendetta_protocol::process::table()
 }
 
-pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &str) -> Option<u32> {
+pub(super) fn ancestor(
+    mut pid: u32,
+    processes: &HashMap<u32, (u32, String)>,
+    name: &str,
+) -> Option<u32> {
     for _ in 0..128 {
         let (parent, command) = processes.get(&pid)?;
         if command == name {
@@ -244,8 +248,8 @@ pub fn ancestor(mut pid: u32, processes: &HashMap<u32, (u32, String)>, name: &st
 
 /// An agent process found in `/proc`, before any host places it.
 #[derive(Clone, Debug)]
-pub struct Discovered {
-    pub agent: Agent,
+pub(crate) struct Discovered {
+    pub(crate) agent: Agent,
     /// The process and its ancestors, nearest first.
     ancestry: Vec<u32>,
     terminal: bool,
@@ -259,7 +263,7 @@ pub struct Discovered {
 #[cfg(test)]
 impl Discovered {
     /// An agent in a terminal of its own, outside every tmux server.
-    pub fn outside_tmux(agent: Agent) -> Self {
+    pub(crate) fn outside_tmux(agent: Agent) -> Self {
         Self {
             ancestry: vec![agent.pid],
             agent,
@@ -287,7 +291,7 @@ fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
     chain
 }
 
-pub use vendetta_protocol::agent::project;
+pub(crate) use vendetta_protocol::agent::project;
 
 /// An agent started by another agent's tool, such as `claude -p` from a Bash
 /// call, belongs to that agent's turn: it is never an agent of its own.
@@ -303,7 +307,7 @@ fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
 /// terminal. Agents outside every pane come back if they have a terminal of
 /// their own; one inside another tmux server belongs to that server, and one
 /// that reports to another state directory to that directory's worker.
-pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
+pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered> {
     let by_pid: HashMap<_, _> = panes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut unplaced = Vec::new();
     for mut found in discovered {
@@ -334,7 +338,7 @@ pub fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Discovered>
 impl Monitor {
     /// Place discovered agents in `panes` and return those no pane holds,
     /// each titled with the name the owner gave its conversation, if any.
-    pub fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
+    pub(crate) fn refresh(&mut self, panes: &mut [Pane]) -> Vec<Discovered> {
         let discovered = self.discover();
         let mut unplaced = place(discovered, panes);
         for pane in panes.iter_mut() {
@@ -368,7 +372,7 @@ impl Monitor {
     }
 
     /// Every agent process of this user, wherever it runs.
-    pub fn discover(&mut self) -> Vec<Discovered> {
+    pub(super) fn discover(&mut self) -> Vec<Discovered> {
         without_nested(self.all_agents())
     }
 
@@ -545,7 +549,7 @@ impl Monitor {
     }
 
     /// The process table the last discovery read.
-    pub fn processes(&self) -> std::sync::Arc<HashMap<u32, (u32, String)>> {
+    pub(crate) fn processes(&self) -> std::sync::Arc<HashMap<u32, (u32, String)>> {
         self.processes.clone()
     }
 }

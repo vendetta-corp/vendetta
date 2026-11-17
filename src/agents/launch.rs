@@ -173,7 +173,7 @@ fn process_launch_name(server: &str, pid: u32, start: &str) -> String {
 
 /// The conversation Vendetta resumed in this exact pane root process, as
 /// its launch recorded it. Reads only: no journal means none.
-pub(crate) fn resumed_session(
+pub(super) fn resumed_session(
     server: &str,
     provider: Provider,
     pid: u32,
@@ -207,12 +207,12 @@ fn resumed_session_in(
 /// or a schedule.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Origin {
-    pub agent: Option<String>,
-    pub schedule: Option<String>,
+    pub(crate) agent: Option<String>,
+    pub(crate) schedule: Option<String>,
 }
 
 impl Origin {
-    pub(crate) fn is_known(&self) -> bool {
+    pub(super) fn is_known(&self) -> bool {
         self.agent.is_some() || self.schedule.is_some()
     }
 }
@@ -824,7 +824,7 @@ fn master_command_with_resume<H: Host + ?Sized>(
     Ok(receipt)
 }
 
-pub(crate) fn ensure_master_absent<H: Host + ?Sized>(host: &H, project: &str) -> Result<()> {
+pub(super) fn ensure_master_absent<H: Host + ?Sized>(host: &H, project: &str) -> Result<()> {
     let mut panes = host.panes()?;
     crate::agents::discovery::Monitor::default().refresh(&mut panes);
     let processes = crate::agents::discovery::processes();

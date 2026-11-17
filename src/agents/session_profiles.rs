@@ -10,13 +10,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
+pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-pub use vendetta_protocol::{Profile, SessionProvider as Provider};
+pub(crate) use vendetta_protocol::{Profile, SessionProvider as Provider};
 
-pub(crate) fn arguments(profile: &Profile) -> Result<Vec<String>> {
+pub(super) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     profile.validate()?;
     let mut args = Vec::new();
     if profile.provider == Provider::Claude {
@@ -270,7 +270,7 @@ fn directory() -> PathBuf {
     crate::agents::hooks::directory().join("session-profiles")
 }
 
-pub(crate) fn prepare(profile: &Profile) -> Result<String> {
+pub(super) fn prepare(profile: &Profile) -> Result<String> {
     Store::open(&directory())?.prepare(profile)
 }
 
@@ -304,7 +304,7 @@ pub(crate) fn bind(
     Store::open(&directory())?.bind(provider, session, token, expected)
 }
 
-pub(crate) fn restore(entry: &crate::chooser::history::Entry) -> Result<Option<(String, Profile)>> {
+pub(super) fn restore(entry: &crate::chooser::history::Entry) -> Result<Option<(String, Profile)>> {
     lookup(
         &entry.provider,
         &entry.session_id,
@@ -312,7 +312,7 @@ pub(crate) fn restore(entry: &crate::chooser::history::Entry) -> Result<Option<(
     )
 }
 
-pub(crate) fn lookup(
+pub(super) fn lookup(
     provider: &str,
     session: &str,
     marker: Option<&str>,

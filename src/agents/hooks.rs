@@ -36,7 +36,7 @@ const GEMINI_EVENTS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Provider {
+pub(crate) enum Provider {
     Codex,
     Gemini,
     Aider,
@@ -53,29 +53,29 @@ impl Provider {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct HookState {
-    pub provider: String,
-    pub pid: u32,
-    pub process_start: String,
-    pub session_id: String,
-    pub state: State,
+pub(crate) struct HookState {
+    pub(crate) provider: String,
+    pub(crate) pid: u32,
+    pub(crate) process_start: String,
+    pub(crate) session_id: String,
+    pub(crate) state: State,
     #[serde(default)]
-    pub activity: Option<Activity>,
+    pub(crate) activity: Option<Activity>,
     #[serde(default)]
-    pub question_pending: Option<bool>,
-    pub detail: String,
+    pub(crate) question_pending: Option<bool>,
+    pub(crate) detail: String,
     /// When the observed state last changed.
-    pub updated_ms: i64,
+    pub(crate) updated_ms: i64,
     /// Native marker liveness; never an activity time.
     #[serde(default)]
-    pub heartbeat_ms: i64,
+    pub(crate) heartbeat_ms: i64,
 }
 
-pub fn directory() -> PathBuf {
+pub(crate) fn directory() -> PathBuf {
     vendetta_protocol::state_directory()
 }
 
-pub fn load() -> HashMap<u32, Vec<HookState>> {
+pub(super) fn load() -> HashMap<u32, Vec<HookState>> {
     load_from(&directory())
 }
 
@@ -286,7 +286,7 @@ fn valid_session_id(provider: Provider, session_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-pub fn record(provider: Provider) -> Result<()> {
+pub(crate) fn record(provider: Provider) -> Result<()> {
     let mut raw = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024 + 1)
@@ -389,7 +389,7 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
     Ok(changed)
 }
 
-pub fn install_omp() -> Result<()> {
+pub(crate) fn install_omp() -> Result<()> {
     let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
         .join(".omp/agent/extensions");
     install_extension_file(
@@ -405,7 +405,7 @@ pub fn install_omp() -> Result<()> {
     Ok(())
 }
 
-pub fn install_opencode() -> Result<()> {
+pub(crate) fn install_opencode() -> Result<()> {
     let dir = if let Some(path) = std::env::var_os("OPENCODE_CONFIG_DIR") {
         PathBuf::from(path)
     } else if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
@@ -454,7 +454,7 @@ pub(crate) fn install_extension_file(path: &std::path::Path, source: &str) -> Re
     Ok(true)
 }
 
-pub fn install(provider: Provider) -> Result<()> {
+pub(crate) fn install(provider: Provider) -> Result<()> {
     let (variable, default_dir, filename) = match provider {
         Provider::Codex => (Some("CODEX_HOME"), ".codex", "hooks.json"),
         Provider::Gemini => (None, ".gemini", "settings.json"),
