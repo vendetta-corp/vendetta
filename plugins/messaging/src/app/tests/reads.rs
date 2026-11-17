@@ -1,0 +1,134 @@
+//! Read markers, unread counts, and cleared notices.
+use super::*;
+
+#[test]
+fn read_markers_sync_and_drive_unread_counts() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let first = app
+        .send_tracked(&destination, &rendered(json!({"text":"one"})))
+        .unwrap();
+    app.send(&destination, &rendered(json!({"text":"two"})))
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 2);
+    hub.lock()
+        .mark_reads(&[(destination.thread.clone(), first.parse().unwrap())])
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 1);
+}
+
+#[test]
+fn many_chats_are_marked_read_at_once() {
+    let (_directory, hub, mut app) = hub();
+    let one = topic(&mut app);
+    let first = app
+        .send_tracked(&one, &rendered(json!({"text":"one"})))
+        .unwrap();
+    let two = app.create("✓ omp / Second", None).unwrap();
+    let second = app
+        .send_tracked(&two, &rendered(json!({"text":"two"})))
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 2);
+    hub.lock()
+        .mark_reads(&[
+            (one.thread.clone(), first.parse().unwrap()),
+            (two.thread.clone(), second.parse().unwrap()),
+            (Some("gone".into()), 9),
+        ])
+        .unwrap();
+    assert_eq!(hub.lock().unread(), 0);
+}
+
+#[test]
+fn the_badge_counts_unread_as_the_apps_do_and_reads_and_answers_clear_notices() {
+    let (_directory, hub, mut app) = hub();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+    hub.lock().push = vec![sender];
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let reply = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Done.","format":"markdown"})),
+        )
+        .unwrap();
+    let notice = receiver.try_recv().unwrap();
+    // Titled as the app titles the chat, its project beneath, naming its message.
+    assert_eq!(
+        (
+            notice.title.as_str(),
+            notice.subtitle.as_deref(),
+            notice.message.as_deref()
+        ),
+        ("tests", Some("vendetta"), Some(reply.as_str()))
+    );
+    assert_eq!(notice.badge, 1);
+    let question = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"pick","format":"question",
+                "reply_markup":{"inline_keyboard":[[{"text":"1","callback_data":"q:a:0:pick-0:0"}]]}})),
+        )
+        .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 2);
+    // The root chat, history copies, and a timer yet to ring count for nothing.
+    {
+        let mut state = hub.lock();
+        let mut root = wire::Message::new(
+            "9".into(),
+            None,
+            Sender::Agent,
+            1,
+            Kind::Text,
+            "root".into(),
+        );
+        root.alert = None;
+        state.push_quiet(root);
+        let mut copy = wire::Message::new(
+            "10".into(),
+            topic.clone(),
+            Sender::Agent,
+            1,
+            Kind::Text,
+            "old".into(),
+        );
+        copy.history = true;
+        state.push_quiet(copy);
+        assert_eq!(state.unread(), 2);
+    }
+    // Answered: that question's notice goes from every device, the badge stays.
+    app.clear_keyboard(&destination, &question).unwrap();
+    let clear = receiver.try_recv().unwrap();
+    assert!(clear.is_clear());
+    assert_eq!(
+        clear.clear,
+        [crate::apns::Cleared {
+            topic: topic.clone(),
+            upto: None,
+            message: Some(question.clone())
+        }]
+    );
+    assert_eq!(clear.badge, 2);
+    // Read anywhere: that chat's notices go and the badge follows.
+    let upto: u64 = question.parse().unwrap();
+    hub.lock().mark_reads(&[(topic.clone(), upto)]).unwrap();
+    let clear = receiver.try_recv().unwrap();
+    assert_eq!(
+        clear.clear,
+        [crate::apns::Cleared {
+            topic: topic.clone(),
+            upto: Some(question.clone()),
+            message: None
+        }]
+    );
+    assert_eq!(clear.badge, 0);
+    // A muted chat neither notifies nor counts.
+    hub.lock().muted.insert(topic.clone().unwrap());
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"Quiet.","format":"markdown"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(hub.lock().unread(), 0);
+}
