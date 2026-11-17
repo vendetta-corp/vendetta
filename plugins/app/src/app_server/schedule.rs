@@ -28,7 +28,13 @@ pub(super) fn schedule_call(action: &str, args: &Value) -> Result<(&'static str,
 /// Whether a plugin serves the `tasks` service now.
 pub(super) fn tasks_served(control: &std::path::Path) -> bool {
     vendetta_protocol::Client::connect(control, "messaging")
-        .and_then(|client| client.call_timeout("services", json!({}), CALL_TIMEOUT))
+        .is_ok_and(|client| tasks_served_by(&client))
+}
+
+/// [`tasks_served`] on a connection already open.
+pub(super) fn tasks_served_by(client: &vendetta_protocol::Client) -> bool {
+    client
+        .call_timeout("services", json!({}), CALL_TIMEOUT)
         .is_ok_and(|listed| {
             listed["services"].as_array().is_some_and(|services| {
                 services

@@ -220,6 +220,8 @@ pub(crate) struct State {
     pub lanes: Option<live::Lanes>,
     /// A notice went out since the Live Activity thread last looked.
     pub notice_sent: bool,
+    /// Each open connection's session, woken when output is queued.
+    pub wakers: Arc<Wakers>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -324,6 +326,7 @@ impl Hub {
                 live: Vec::new(),
                 lanes: None,
                 notice_sent: false,
+                wakers: Arc::default(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
@@ -420,6 +423,8 @@ mod state;
 mod submit;
 mod topics;
 mod transport;
+mod wakers;
+pub(crate) use wakers::{Wakers, drain as drain_waker};
 
 #[cfg(test)]
 mod tests;

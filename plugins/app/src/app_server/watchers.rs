@@ -301,10 +301,13 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                 thread::sleep(Duration::from_secs(1));
                 if checked.elapsed() >= crate::VOICE_RECHECK {
                     checked = Instant::now();
-                    shared
-                        .tasks
-                        .store(tasks_served(&shared.control), Ordering::Relaxed);
-                    let offered = crate::narration::offered(&shared.control);
+                    // On the plugin's shared connection, not a new one each time.
+                    let client = client(&shared).ok();
+                    shared.tasks.store(
+                        client.as_deref().is_some_and(tasks_served_by),
+                        Ordering::Relaxed,
+                    );
+                    let offered = client.as_deref().and_then(crate::narration::offered_by);
                     let mut narrator = shared.narrator.lock().unwrap();
                     match (offered, narrator.is_some()) {
                         (Some(piece_chars), false) => {

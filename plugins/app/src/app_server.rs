@@ -33,9 +33,12 @@ pub(crate) const PATH: &str = "/v1";
 const MAX_CONNECTIONS: usize = 8;
 const MAX_MESSAGE_BYTES: usize = 48 * 1024 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(10);
-/// How long a connection waits on its socket before it sends what the hub
-/// queued for it: replies and events wait for this at most.
-const SLICE: Duration = Duration::from_millis(10);
+/// How long a read waits once the socket was ready: a frame that has begun
+/// to arrive is taken when the rest comes, on a later read.
+const SLICE: Duration = Duration::from_millis(1);
+/// The longest a session waits on its socket and waker before it checks its
+/// ping, idleness, and device again; output wakes it at once.
+const WAIT: Duration = Duration::from_millis(250);
 #[cfg(not(test))]
 const PING: Duration = Duration::from_secs(20);
 #[cfg(test)]
@@ -122,6 +125,9 @@ struct Shared {
     master_project: String,
     /// Plugin UI: contributions, and the pages devices have open.
     ui: Mutex<ui::Ui>,
+    /// The router's bound chats as [`bindings`] last read them, with the
+    /// [`state_stamp`] of the files they came from.
+    bindings: Mutex<Option<(u64, std::collections::HashMap<String, Value>)>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -244,6 +250,7 @@ pub(crate) fn start(
         admin: AtomicBool::new(false),
         master_project: options.master_project.clone(),
         ui: Mutex::new(ui::Ui::default()),
+        bindings: Mutex::new(None),
         stop,
     });
     // Unit tests' stand-in workers record every call; the watcher's would be among them.

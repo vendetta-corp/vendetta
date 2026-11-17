@@ -425,8 +425,14 @@ fn speech(
 /// plugin runs.
 pub(crate) fn offered(control: &std::path::Path) -> Option<usize> {
     let client = vendetta_protocol::Client::connect(control, "messaging").ok()?;
-    let offer = speech(&client, "offer", serde_json::json!({}), OFFER_TIME).ok();
+    let offered = offered_by(&client);
     client.close();
+    offered
+}
+
+/// [`offered`] on a connection already open.
+pub(crate) fn offered_by(client: &vendetta_protocol::Client) -> Option<usize> {
+    let offer = speech(client, "offer", serde_json::json!({}), OFFER_TIME).ok();
     let offer = offer.filter(|offer| offer["narration"] == true)?;
     offer["piece_chars"]
         .as_u64()

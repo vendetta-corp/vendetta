@@ -191,6 +191,7 @@ impl State {
             connection,
             payload,
         });
+        self.wakers.wake();
         true
     }
 
@@ -233,6 +234,7 @@ impl State {
         let text = Arc::new(event.to_string());
         self.event_bytes += text.len();
         self.events.push_back((self.seq, Event::Plain(text)));
+        self.wakers.wake();
         if let Some(index) = self.events.len().checked_sub(PLAIN_EVENTS + 1) {
             self.events[index].1.pack();
         }
@@ -283,7 +285,9 @@ impl State {
     }
 
     /// The full state for a device, without transcript history whose content
-    /// it already `known`s by content key: it keeps its own copy.
+    /// it already `known`s by content key: it keeps its own copy. Devices get
+    /// it as [`Self::snapshot_text`].
+    #[cfg(test)]
     pub(crate) fn snapshot(
         &self,
         device: &str,
@@ -323,12 +327,76 @@ impl State {
         }
     }
 
+    /// [`Self::snapshot`] as its frame's JSON text, written from the
+    /// messages in place: no copy of them, and no JSON tree, under the lock.
+    pub(crate) fn snapshot_text(
+        &self,
+        device: &str,
+        features: wire::Features,
+        known: &HashSet<String>,
+    ) -> String {
+        #[derive(Serialize)]
+        struct Frame<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            epoch: &'a str,
+            seq: wire::Seq,
+            device: &'a str,
+            features: wire::Features,
+            groups: Vec<wire::Group>,
+            topics: Vec<wire::Topic>,
+            messages: Vec<&'a wire::Message>,
+            root_read: String,
+            queues: Vec<wire::Queue>,
+        }
+        let frame = Frame {
+            kind: "snapshot",
+            epoch: &self.epoch,
+            seq: self.seq,
+            device,
+            features,
+            groups: self.wire_groups(),
+            topics: self
+                .persisted
+                .topics
+                .values()
+                .filter(|topic| !topic.deleted && !self.hidden(topic))
+                .map(|topic| self.wire_topic(topic))
+                .collect(),
+            messages: self
+                .messages
+                .values()
+                .flat_map(|messages| {
+                    messages
+                        .iter()
+                        .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
+                        .filter(|message| {
+                            !(message.history
+                                && !message.same.is_empty()
+                                && message.same.iter().all(|key| known.contains(key)))
+                        })
+                })
+                .collect(),
+            root_read: self.persisted.root_read.to_string(),
+            queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+        };
+        serde_json::to_string(&frame).expect("wire types serialize")
+    }
+
+    /// The snapshot frame as tests read it, checked to be what devices get.
     #[cfg(test)]
     pub(crate) fn snapshot_json(&self) -> Value {
-        wire::frame(
+        let frame = wire::frame(
             "snapshot",
             &self.snapshot("device", wire::Features::default(), &HashSet::new()),
-        )
+        );
+        let text = self.snapshot_text("device", wire::Features::default(), &HashSet::new());
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            frame,
+            "the snapshot text differs from its frame"
+        );
+        frame
     }
 
     #[cfg(test)]

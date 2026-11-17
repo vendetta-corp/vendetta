@@ -842,6 +842,7 @@ impl Transport for App {
             connection,
             payload: json!({"type": "toast", "callback": id, "text": text}),
         });
+        state.wakers.wake();
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
