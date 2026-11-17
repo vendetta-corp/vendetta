@@ -14,7 +14,9 @@
     "astro": "^7.4.12"
   },
   "devDependencies": {
+    "@types/node": "^26.6.6",
     "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2",
     "wrangler": "^4.164.0"
   }
 }
