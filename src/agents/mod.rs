@@ -1,0 +1,24 @@
+//! Agents (docs/dev/agents.md): discovery, providers, launches, status and native interaction, transcripts, prompts, teams and mutes, keeping and deletion, and the `vendetta agent` CLI.
+
+pub(crate) mod agent_cli;
+pub(crate) mod auto_delete;
+pub(crate) mod deletion;
+pub(crate) mod discovery;
+pub(crate) mod harnesses;
+pub(crate) mod hooks;
+pub(crate) mod interactive;
+pub(crate) mod kept;
+pub(crate) mod launch;
+pub(crate) mod lifecycle;
+pub(crate) mod master_start;
+pub(crate) mod mutes;
+pub(crate) mod names;
+pub(crate) mod overview;
+pub(crate) mod pages;
+pub(crate) mod prompts;
+pub(crate) mod providers;
+pub(crate) mod relay;
+pub(crate) mod session_profiles;
+pub(crate) mod teams;
+pub(crate) mod terminal;
+pub(crate) mod transcripts;

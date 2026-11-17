@@ -184,7 +184,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
         Some(name) => {
             Provider::parse(name).with_context(|| format!("{what}: unknown provider {name:?}"))?
         }
-        None => crate::harnesses::default_provider(),
+        None => crate::agents::harnesses::default_provider(),
     };
     ensure!(
         provider.has_transcripts(),
@@ -261,11 +261,11 @@ pub(crate) fn check(
         if let Some(brief) = &agent.brief {
             check_text(&format!("{what}.brief"), brief, MAX_BRIEF)?;
         }
-        let choice = crate::harnesses::Choice {
+        let choice = crate::agents::harnesses::Choice {
             model: agent.model.clone(),
             effort: agent.effort.clone(),
         };
-        crate::harnesses::arguments(provider, &choice).with_context(|| what.clone())?;
+        crate::agents::harnesses::arguments(provider, &choice).with_context(|| what.clone())?;
         let (manager, managed_by) = match &agent.manager {
             None | Some(RawManager::Is(false)) => (false, None),
             Some(RawManager::Is(true)) => (true, None),
@@ -347,9 +347,9 @@ pub(crate) fn check(
                 );
                 let provider = match schedule.provider.as_deref() {
                     Some(name) => Provider::parse(name)
-                        .filter(|p| crate::providers::LAUNCHABLE.contains(p))
+                        .filter(|p| crate::agents::providers::LAUNCHABLE.contains(p))
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
-                    None => crate::harnesses::default_provider(),
+                    None => crate::agents::harnesses::default_provider(),
                 };
                 (
                     provider,
@@ -833,7 +833,7 @@ impl Declared {
             .spec
             .project
             .clone()
-            .unwrap_or_else(|| crate::codex::project(&self.folder));
+            .unwrap_or_else(|| crate::agents::discovery::project(&self.folder));
         Some((
             Agent {
                 id: self.id.clone(),

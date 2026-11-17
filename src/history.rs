@@ -1,8 +1,8 @@
 //! Bounded lifecycle journals, deduplication, server identity, and observed fallback.
 
 use crate::{
-    codex::{Discovered, ranked_agents},
-    hooks::HookState,
+    agents::discovery::{Discovered, ranked_agents},
+    agents::hooks::HookState,
     host::Pane,
 };
 use anyhow::{Result, ensure};
@@ -50,7 +50,7 @@ impl Recorded for Entry {
         let Some(provider) = Provider::parse(&self.provider).filter(|p| p.has_transcripts()) else {
             return true;
         };
-        if !crate::providers::safe_session_id(&self.session_id) {
+        if !crate::agents::providers::safe_session_id(&self.session_id) {
             return true;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
@@ -71,7 +71,11 @@ impl Recorded for Entry {
             self.session_file = key.2.to_string_lossy().into_owned();
             return true;
         }
-        let path = match crate::providers::resolve_session_file(provider, &self.session_id, hint) {
+        let path = match crate::agents::providers::resolve_session_file(
+            provider,
+            &self.session_id,
+            hint,
+        ) {
             Ok(Some(path)) => path,
             Ok(None) => return provider != Provider::Claude,
             Err(_) => return true,
@@ -79,7 +83,11 @@ impl Recorded for Entry {
         let mut cwd = None;
         if provider == Provider::Claude {
             let Some((_, found)) = fs::File::open(&path).ok().and_then(|mut file| {
-                crate::providers::session_metadata_file(&mut file, provider, &self.session_id)
+                crate::agents::providers::session_metadata_file(
+                    &mut file,
+                    provider,
+                    &self.session_id,
+                )
             }) else {
                 return true;
             };
@@ -214,7 +222,7 @@ impl Recovered {
 }
 
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
-    let current = crate::codex::process_start(pid);
+    let current = crate::agents::discovery::process_start(pid);
     if current.is_empty() {
         !vendetta_protocol::process::alive(pid)
     } else {
@@ -225,7 +233,7 @@ pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
 use vendetta_ui_common::process::boot_id;
 
 pub fn directory() -> PathBuf {
-    crate::hooks::directory().join("history")
+    crate::agents::hooks::directory().join("history")
 }
 
 pub(crate) use vendetta_host::{server_namespace, server_parts};
@@ -262,7 +270,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     let mut entry = Entry {
         boot: boot_id().to_owned(),
         project: if server.is_empty() {
-            crate::codex::project(&cwd)
+            crate::agents::discovery::project(&cwd)
         } else {
             String::new()
         },
@@ -276,7 +284,9 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
         session_id: signal.session_id.clone(),
         session_profile_id: Provider::parse(&signal.provider)
             .is_some_and(Provider::has_session_profiles)
-            .then(|| crate::session_profiles::process_marker(signal.pid, &signal.process_start))
+            .then(|| {
+                crate::agents::session_profiles::process_marker(signal.pid, &signal.process_start)
+            })
             .flatten(),
         cwd,
         session_file: String::new(),
@@ -301,7 +311,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()
     {
-        crate::session_profiles::bind(&entry.provider, &entry.session_id, token, None)?;
+        crate::agents::session_profiles::bind(&entry.provider, &entry.session_id, token, None)?;
     }
     Ok(())
 }
@@ -550,7 +560,7 @@ fn reclaim(path: &Path) {
     let Some(pid) = identity.next().and_then(|pid| pid.parse::<u32>().ok()) else {
         return;
     };
-    let current = crate::codex::process_start(pid);
+    let current = crate::agents::discovery::process_start(pid);
     let dead = if current.is_empty() {
         !vendetta_protocol::process::alive(pid)
     } else {
@@ -607,7 +617,7 @@ pub(crate) fn recorded(key: &str) -> Vec<Entry> {
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
     load_newest(dir, now, usize::MAX)
         .into_iter()
-        .filter(|entry| crate::lifecycle::conversation(entry) == key)
+        .filter(|entry| crate::agents::lifecycle::conversation(entry) == key)
         .collect()
 }
 
@@ -795,15 +805,15 @@ fn conversation_from(
     now: i64,
 ) -> Vec<Entry> {
     let mut entries = refresh_journals(dir, panes, unplaced, usize::MAX, usize::MAX, now);
-    entries.retain(|entry| crate::lifecycle::conversation(entry) == key);
+    entries.retain(|entry| crate::agents::lifecycle::conversation(entry) == key);
     entries
 }
 
 fn named(mut entries: Vec<Entry>) -> Vec<Entry> {
-    let names = crate::names::current();
+    let names = crate::agents::names::current();
     if !names.is_empty() {
         for entry in &mut entries {
-            if let Some(name) = names.get(&crate::lifecycle::conversation(entry)) {
+            if let Some(name) = names.get(&crate::agents::lifecycle::conversation(entry)) {
                 entry.title.clone_from(name);
             }
         }
@@ -988,17 +998,17 @@ fn refresh_journals(
     // Permanent explicit-deletion receipts outlive bounded observation journals.
     // Do not hide a newly running replacement from local process discovery.
     if let Some(parent) = dir.parent()
-        && let Ok(requests) = crate::lifecycle::list(&parent.join("notifications"))
+        && let Ok(requests) = crate::agents::lifecycle::list(&parent.join("notifications"))
     {
         live.retain(|entry| {
             !entry.exited
                 || !requests.iter().any(|request| {
                     matches!(
                         request.state,
-                        crate::lifecycle::State::Ready
-                            | crate::lifecycle::State::Uncertain
-                            | crate::lifecycle::State::Deleted
-                    ) && request.conversation_key == crate::lifecycle::conversation(entry)
+                        crate::agents::lifecycle::State::Ready
+                            | crate::agents::lifecycle::State::Uncertain
+                            | crate::agents::lifecycle::State::Deleted
+                    ) && request.conversation_key == crate::agents::lifecycle::conversation(entry)
                 })
         });
     }
@@ -1011,15 +1021,15 @@ fn refresh_journals(
 pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry> {
     // A process whose start time cannot be read has exited since the scan:
     // it is no live agent, and an identity without its start names nothing.
-    let entry = |pane: Option<&Pane>, agent: &crate::codex::Agent| {
-        let process_start = crate::codex::process_start(agent.pid);
+    let entry = |pane: Option<&Pane>, agent: &crate::agents::discovery::Agent| {
+        let process_start = crate::agents::discovery::process_start(agent.pid);
         if process_start.is_empty() {
             return None;
         }
         let session_profile_id = agent
             .provider
             .has_session_profiles()
-            .then(|| crate::session_profiles::process_marker(agent.pid, &process_start))
+            .then(|| crate::agents::session_profiles::process_marker(agent.pid, &process_start))
             .flatten();
         Some(Entry {
             boot: boot_id().to_owned(),
@@ -1053,7 +1063,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
                 agent.title.clone()
             },
             project: pane.map_or_else(
-                || crate::codex::project(&agent.cwd),
+                || crate::agents::discovery::project(&agent.cwd),
                 |pane| pane.project().to_owned(),
             ),
             tab: pane

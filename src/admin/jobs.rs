@@ -171,7 +171,7 @@ pub fn fail(id: &str, error: String) {
 /// The worker's own program, as it runs, and its configuration.
 pub fn vendetta(arguments: &[&str]) -> Vec<OsString> {
     let mut argv: Vec<OsString> = vec!["/proc/self/exe".into()];
-    if let Some(config) = crate::master_start::config_path() {
+    if let Some(config) = crate::agents::master_start::config_path() {
         argv.push("--config".into());
         argv.push(config.into());
     }

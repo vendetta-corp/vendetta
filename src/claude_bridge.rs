@@ -1,7 +1,8 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
 use crate::{
-    codex::State, hooks::HookState, interactive::TodoSnapshot, prompts::Delivery,
-    providers::commands::Reported, transcripts::ToolCall,
+    agents::discovery::State, agents::hooks::HookState, agents::interactive::TodoSnapshot,
+    agents::prompts::Delivery, agents::providers::commands::Reported,
+    agents::transcripts::ToolCall,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -193,7 +194,8 @@ impl Call {
             })
     }
     fn shown(self) -> ToolCall {
-        let (name, detail) = crate::providers::tool_call(&self.tool, &Value::Object(self.input));
+        let (name, detail) =
+            crate::agents::providers::tool_call(&self.tool, &Value::Object(self.input));
         ToolCall {
             name,
             detail,
@@ -306,7 +308,7 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let path = crate::providers::resolve_session_file(
+        let path = crate::agents::providers::resolve_session_file(
             vendetta_protocol::Provider::Claude,
             session_id,
             None,
@@ -364,7 +366,7 @@ fn parent(pid: u32) -> Result<u32> {
 }
 fn root_valid(pid: u32, start: &str) -> Result<()> {
     ensure!(
-        pid > 1 && !start.is_empty() && crate::codex::process_start(pid) == start,
+        pid > 1 && !start.is_empty() && crate::agents::discovery::process_start(pid) == start,
         "Stale Claude root"
     );
     ensure!(
@@ -374,7 +376,7 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
     let (_, name) = vendetta_protocol::process::info(pid).context("Missing Claude root")?;
     let args = vendetta_protocol::process::command_line(pid).context("Missing Claude arguments")?;
     ensure!(
-        crate::providers::detect::process_provider(&name, &args)
+        crate::agents::providers::detect::process_provider(&name, &args)
             == Some(vendetta_protocol::Provider::Claude),
         "Not a Claude root"
     );
@@ -389,7 +391,7 @@ fn named(args: &[u8]) -> bool {
 /// Exact direct child only; descendants and other installed Vendetta copies are not trusted.
 pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
     root_valid(root, start)?;
-    let helper_start = crate::codex::process_start(helper);
+    let helper_start = crate::agents::discovery::process_start(helper);
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
     ensure!(
         helper != root && parent(helper)? == root,
@@ -412,7 +414,7 @@ pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
         "Helper executable mismatch"
     );
     ensure!(
-        crate::codex::process_start(helper) == helper_start,
+        crate::agents::discovery::process_start(helper) == helper_start,
         "Helper lifetime changed"
     );
     Ok(())
@@ -465,7 +467,7 @@ fn earlier_records(dir: &Path, root: u32, start: &str, own: &Path) -> Vec<(PathB
             if !meta.is_file() || meta.uid() != uid() {
                 return None;
             }
-            let gone = crate::codex::process_start(helper) != helper_start;
+            let gone = crate::agents::discovery::process_start(helper) != helper_start;
             Some((path, gone))
         })
         .collect()
@@ -536,12 +538,13 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
         let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
         let helper: u32 = helper.parse()?;
         ensure!(
-            !helper_start.is_empty() && crate::codex::process_start(helper) == helper_start,
+            !helper_start.is_empty()
+                && crate::agents::discovery::process_start(helper) == helper_start,
             "Stale helper lifetime"
         );
         verify_helper(helper, hook.pid, &hook.process_start)?;
         ensure!(
-            crate::codex::process_start(helper) == helper_start,
+            crate::agents::discovery::process_start(helper) == helper_start,
             "Helper lifetime changed"
         );
         let meta = fs::symlink_metadata(path)?;
@@ -705,7 +708,7 @@ fn reclaim_owned_socket(
             same_private_socket(socket, &owner),
             "Socket identity mismatch"
         );
-        match crate::interactive::connect(path, Instant::now() + IO_TIME) {
+        match crate::agents::interactive::connect(path, Instant::now() + IO_TIME) {
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => (),
             _ => bail!("Stale socket still accepts connections or has unknown state"),
         }
@@ -1573,7 +1576,7 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
 
 pub(crate) fn run() -> Result<()> {
     let root = parent(std::process::id())?;
-    let start = crate::codex::process_start(root);
+    let start = crate::agents::discovery::process_start(root);
     verify_helper(std::process::id(), root, &start)?;
     // Duplicate the inherited descriptor without closing or buffering the caller's stdin.
     let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) }.try_clone_to_owned()?;
@@ -1591,11 +1594,11 @@ pub(crate) fn run() -> Result<()> {
         bootstrap.v == 1 && valid_session(&bootstrap.session_id) && valid_cwd(&bootstrap.cwd),
         "Invalid bridge bootstrap"
     );
-    let directory = crate::interactive::directory()?;
+    let directory = crate::agents::interactive::directory()?;
     private_dir(&directory)?;
-    let hooks = crate::hooks::directory();
+    let hooks = crate::agents::hooks::directory();
     private_dir(&hooks)?;
-    let helper_start = crate::codex::process_start(std::process::id());
+    let helper_start = crate::agents::discovery::process_start(std::process::id());
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
     let control = Socket::bind(
         directory.join(format!(

@@ -34,11 +34,11 @@ pub struct Config {
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub schedules: Schedules,
     /// Deleting stopped conversations from Vendetta after a while.
-    pub auto_delete: crate::auto_delete::Settings,
+    pub auto_delete: crate::agents::auto_delete::Settings,
     /// Following up the team updates the worker sends managers.
-    pub teams: crate::relay::Settings,
-    pub(crate) harnesses: crate::harnesses::Settings,
-    pub(crate) launch: crate::terminal::Settings,
+    pub teams: crate::agents::relay::Settings,
+    pub(crate) harnesses: crate::agents::harnesses::Settings,
+    pub(crate) launch: crate::agents::terminal::Settings,
     /// Projects whose agents run in containers.
     pub machines: crate::machines::Settings,
     /// The people on this computer: the admin's own display name.
@@ -80,10 +80,10 @@ impl Default for Config {
             master: vendetta_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             schedules: Schedules::default(),
-            auto_delete: crate::auto_delete::Settings::default(),
-            teams: crate::relay::Settings::default(),
-            harnesses: crate::harnesses::Settings::default(),
-            launch: crate::terminal::Settings::default(),
+            auto_delete: crate::agents::auto_delete::Settings::default(),
+            teams: crate::agents::relay::Settings::default(),
+            harnesses: crate::agents::harnesses::Settings::default(),
+            launch: crate::agents::terminal::Settings::default(),
             machines: crate::machines::Settings::default(),
             instances: Instances::default(),
             person: None,
@@ -150,9 +150,9 @@ impl Config {
         }
         config.people.validate()?;
         crate::plugins::validate(&config)?;
-        crate::terminal::validate(&config.launch)?;
-        crate::auto_delete::validate(&config.auto_delete)?;
-        crate::relay::validate(&config.teams)?;
+        crate::agents::terminal::validate(&config.launch)?;
+        crate::agents::auto_delete::validate(&config.auto_delete)?;
+        crate::agents::relay::validate(&config.teams)?;
         crate::machines::validate(&config.machines, &config.master.project)?;
         Ok(config)
     }
@@ -160,7 +160,7 @@ impl Config {
 
 /// The configuration the worker and its commands run with now.
 pub(crate) fn load_current() -> Result<Config> {
-    Config::load(crate::master_start::config_path().map(ToOwned::to_owned))
+    Config::load(crate::agents::master_start::config_path().map(ToOwned::to_owned))
 }
 
 #[cfg(test)]
@@ -215,7 +215,7 @@ mod tests {
     fn harness_default_provider_is_claude_and_configurable() {
         let config: Config = toml::from_str("").unwrap();
         assert_eq!(config.harnesses.default, "claude");
-        for provider in crate::providers::LAUNCHABLE {
+        for provider in crate::agents::providers::LAUNCHABLE {
             let config: Config =
                 toml::from_str(&format!("[harnesses]\ndefault = \"{provider}\"")).unwrap();
             assert_eq!(config.harnesses.default, provider);

@@ -1,10 +1,10 @@
 //! Exact agent control: the worker's agent, history, schedule, team, and overview methods.
 
 use crate::{
-    codex::{self, Agent, Discovered, Monitor, State},
+    agents::discovery::{self, Agent, Discovered, Monitor, State},
+    agents::transcripts,
     history,
     host::{Host, Input, LaunchDestination, Pane, TerminalRef},
-    transcripts,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -95,7 +95,7 @@ pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
         && old_provider == provider
         && valid_boot(old_boot)
         && boot == vendetta_ui_common::process::boot_id()
-        && codex::process_start(pid) == start
+        && discovery::process_start(pid) == start
         && (old_boot != boot || history::process_exited(old_pid, old_start))
 }
 
@@ -203,10 +203,10 @@ pub struct Control {
     /// The worker's manager relay, whose team updates keep a turn quiet.
     relay: bool,
     /// Where accepted prompts are tracked until read or dropped.
-    prompts: Option<std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>>,
+    prompts: Option<std::sync::Arc<std::sync::Mutex<crate::agents::prompts::Prompts>>>,
     /// What Vendetta sends in its own name (a brief, a team change or
     /// update), while it sends it.
-    sending_as: Option<crate::prompts::Origin>,
+    sending_as: Option<crate::agents::prompts::Origin>,
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// How what Vendetta sends in its own name names its session.
@@ -223,7 +223,7 @@ pub struct Control {
     machine_link: bool,
     /// The person another worker's link speaks for, while it sends a prompt
     /// across a share: every prompt it sends is theirs.
-    person: Option<crate::prompts::Origin>,
+    person: Option<crate::agents::prompts::Origin>,
     /// This connection's handles for what other people share.
     peer_handles: crate::peers::route::Handles,
     /// Never reach other people: a link's own control, which answers them.
@@ -255,8 +255,8 @@ fn quit_command(text: &str) -> bool {
     )
 }
 
-fn claimed_origin(origin: &crate::prompts::Origin) -> Result<()> {
-    use crate::prompts::OriginKind;
+fn claimed_origin(origin: &crate::agents::prompts::Origin) -> Result<()> {
+    use crate::agents::prompts::OriginKind;
     ensure!(
         matches!(origin.kind, OriginKind::Schedule | OriginKind::Dictation)
             && origin.conversation_key.is_none()
@@ -276,7 +276,7 @@ const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Each conversation as a manager's brief lists it, from `list_agents` and
 /// `list_history` results; `unknown` when neither has it.
-fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::teams::Listed> {
+fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::agents::teams::Listed> {
     let known: Vec<&Value> = live["agents"]
         .as_array()
         .into_iter()
@@ -294,7 +294,7 @@ fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::teams::Li
                     .unwrap_or_default()
                     .to_owned()
             };
-            crate::teams::Listed {
+            crate::agents::teams::Listed {
                 key: key.clone(),
                 title: text("title"),
                 project: text("project"),
@@ -336,9 +336,9 @@ fn conversation_of(key: &str, entries: &Value) -> Option<Result<String>> {
 /// An agent's or a history entry's place in a team, by its conversation,
 /// and whether it is muted or kept.
 fn place(
-    teams: &crate::teams::Teams,
-    mutes: &crate::mutes::Mutes,
-    kept: &crate::kept::Kept,
+    teams: &crate::agents::teams::Teams,
+    mutes: &crate::agents::mutes::Mutes,
+    kept: &crate::agents::kept::Kept,
     value: &mut Value,
 ) {
     let key = value["conversation_key"]
@@ -346,11 +346,11 @@ fn place(
         .unwrap_or_default()
         .to_owned();
     let process = value["process_key"].as_str().unwrap_or_default().to_owned();
-    let muted = crate::mutes::muted(mutes, &key, &process);
+    let muted = crate::agents::mutes::muted(mutes, &key, &process);
     value["manager"] = json!(teams.is_manager(&key));
     value["managers"] = json!(teams.managers_of(&key));
     value["muted"] = json!(muted);
-    value["kept"] = json!(crate::kept::is_kept(kept, &key, &process));
+    value["kept"] = json!(crate::agents::kept::is_kept(kept, &key, &process));
 }
 
 /// The longest display name `create_agent` passes to Claude's `--name`.
@@ -407,7 +407,7 @@ impl Control {
             owner: None,
             peer: None,
             relay: false,
-            prompts: crate::prompts::installed(),
+            prompts: crate::agents::prompts::installed(),
             sending_as: None,
             creating_for: None,
             naming: None,
@@ -453,7 +453,7 @@ impl Control {
     pub(crate) fn origin_for_machine(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
-                let origin: crate::prompts::Origin = serde_json::from_value(claim)?;
+                let origin: crate::agents::prompts::Origin = serde_json::from_value(claim)?;
                 claimed_origin(&origin)?;
                 Some(origin)
             }
@@ -471,7 +471,7 @@ impl Control {
 
     /// Who the prompts this control sends from now on come from: a person
     /// across a share, as the link's uid names them; `None` again after.
-    pub(crate) fn speak_for(&mut self, person: Option<crate::prompts::Origin>) {
+    pub(crate) fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
         self.person = person;
     }
 
@@ -542,8 +542,11 @@ impl Control {
             .map(drop)
     }
 
-    pub(crate) fn carry_out_deletion(&self, plan: &crate::deletion::Deletion) -> Result<()> {
-        crate::deletion::carry_out(plan, &self.host, self.caller())
+    pub(crate) fn carry_out_deletion(
+        &self,
+        plan: &crate::agents::deletion::Deletion,
+    ) -> Result<()> {
+        crate::agents::deletion::carry_out(plan, &self.host, self.caller())
     }
 
     /// Let plugin processes supervised by this worker use the plugin-only
@@ -578,7 +581,7 @@ impl Control {
         if !self.relay
             && let Ok((_, _, conversation, _)) = self.message_target(id)
         {
-            crate::relay::end_quiet(&conversation);
+            crate::agents::relay::end_quiet(&conversation);
         }
     }
 
@@ -591,16 +594,16 @@ impl Control {
     /// Track what becomes of the prompts `send_message` accepts.
     pub(crate) fn prompts(
         mut self,
-        prompts: std::sync::Arc<std::sync::Mutex<crate::prompts::Prompts>>,
+        prompts: std::sync::Arc<std::sync::Mutex<crate::agents::prompts::Prompts>>,
     ) -> Self {
         self.prompts = Some(prompts);
         self
     }
 
     /// The agent an accepted prompt went to.
-    fn prompt_target(&self, id: &str) -> Option<crate::prompts::Target> {
+    fn prompt_target(&self, id: &str) -> Option<crate::agents::prompts::Target> {
         let identity = self.agents.get(id)?;
-        Some(crate::prompts::Target {
+        Some(crate::agents::prompts::Target {
             boot: identity.boot.clone(),
             provider: identity.provider,
             pid: identity.pid,
@@ -622,21 +625,24 @@ impl Control {
     fn track_prompt(
         &self,
         receipt: &mut Value,
-        sent: Option<(crate::prompts::Target, crate::prompts::Origin)>,
+        sent: Option<(
+            crate::agents::prompts::Target,
+            crate::agents::prompts::Origin,
+        )>,
         text: &str,
-        delivery: crate::prompts::Delivery,
-        watch: Option<crate::prompts::Watch>,
+        delivery: crate::agents::prompts::Delivery,
+        watch: Option<crate::agents::prompts::Watch>,
     ) {
         let Some((target, origin)) = sent else {
             return;
         };
         let Some(prompts) = &self.prompts else {
-            if origin.kind != crate::prompts::OriginKind::Owner {
-                crate::prompts::record_elsewhere(&target.conversation_key, text, &origin);
+            if origin.kind != crate::agents::prompts::OriginKind::Owner {
+                crate::agents::prompts::record_elsewhere(&target.conversation_key, text, &origin);
             }
             return;
         };
-        let followed = delivery != crate::prompts::Delivery::Waiting || watch.is_some();
+        let followed = delivery != crate::agents::prompts::Delivery::Waiting || watch.is_some();
         let id = prompts.lock().unwrap().track(
             target,
             followed.then_some(delivery),
@@ -654,8 +660,11 @@ impl Control {
     /// Who is sending a prompt: Vendetta in its own name, else an agent
     /// asking for itself, else the schedule or dictation the caller says it
     /// is, else the owner.
-    fn prompt_origin(&mut self, claimed: Option<crate::prompts::Origin>) -> crate::prompts::Origin {
-        use crate::prompts::{Origin, OriginKind};
+    fn prompt_origin(
+        &mut self,
+        claimed: Option<crate::agents::prompts::Origin>,
+    ) -> crate::agents::prompts::Origin {
+        use crate::agents::prompts::{Origin, OriginKind};
         if let Some(origin) = &self.person {
             return origin.clone();
         }
@@ -752,7 +761,7 @@ impl Control {
 
     /// The project that holds the Master on this tmux server, if one does.
     fn master_project(&self) -> Option<&'static str> {
-        crate::master_start::project(self.host.socket())
+        crate::agents::master_start::project(self.host.socket())
             .ok()
             .flatten()
     }
@@ -768,12 +777,14 @@ impl Control {
             .iter()
             .filter(|pane| pane.project() == project)
             .flat_map(|pane| &pane.agents)
-            .any(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key);
+            .any(|agent| {
+                crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+            });
         Ok(live
             || history::refresh(&panes, &self.unplaced, 2000)
                 .iter()
                 .any(|entry| {
-                    entry.project == project && crate::lifecycle::conversation(entry) == key
+                    entry.project == project && crate::agents::lifecycle::conversation(entry) == key
                 })
             || history::recorded(key)
                 .iter()
@@ -782,7 +793,7 @@ impl Control {
 
     /// Each conversation as a manager's brief lists it, from the live agents
     /// and the history; refuses one Vendetta does not know.
-    fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::teams::Listed>> {
+    fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::agents::teams::Listed>> {
         let live = self.call("list_agents", json!({}))?;
         let history = self.call("list_history", json!({"limit": 2000}))?;
         let listed = known(keys, &live, &history);
@@ -794,7 +805,7 @@ impl Control {
 
     /// Each conversation as a manager's brief lists it; `unknown` when
     /// neither the live agents nor the history has it, or they cannot be read.
-    fn known(&mut self, keys: &[String]) -> Vec<crate::teams::Listed> {
+    fn known(&mut self, keys: &[String]) -> Vec<crate::agents::teams::Listed> {
         let live = self.call("list_agents", json!({})).unwrap_or_default();
         let history = self
             .call("list_history", json!({"limit": 2000}))
@@ -804,8 +815,8 @@ impl Control {
 
     /// The managers whose teams `key` is in, as a brief names them, and
     /// whether `key` is muted: then its replies reach them, not the owner.
-    fn above(&mut self, key: &str) -> Option<(Vec<crate::teams::Listed>, bool)> {
-        let managers: Vec<String> = crate::teams::current()
+    fn above(&mut self, key: &str) -> Option<(Vec<crate::agents::teams::Listed>, bool)> {
+        let managers: Vec<String> = crate::agents::teams::current()
             .managers_of(key)
             .into_iter()
             .map(str::to_owned)
@@ -813,7 +824,7 @@ impl Control {
         if managers.is_empty() {
             return None;
         }
-        let muted = crate::mutes::current().contains(key);
+        let muted = crate::agents::mutes::current().contains(key);
         Some((self.known(&managers), muted))
     }
 
@@ -866,8 +877,8 @@ impl Control {
     /// Sends `text` to the listed agent `id` as the worker, named `name`,
     /// through `send_message`'s guards: a project file agent's brief.
     pub(crate) fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
-        self.sending_as = Some(crate::prompts::Origin::of(
-            crate::prompts::OriginKind::Worker,
+        self.sending_as = Some(crate::agents::prompts::Origin::of(
+            crate::agents::prompts::OriginKind::Worker,
             Some(name.to_owned()),
         ));
         let sent = self.call(
@@ -887,8 +898,8 @@ impl Control {
         label: &str,
         require_idle: bool,
     ) -> Result<Value> {
-        self.sending_as = Some(crate::prompts::Origin::of(
-            crate::prompts::OriginKind::Plugin,
+        self.sending_as = Some(crate::agents::prompts::Origin::of(
+            crate::agents::prompts::OriginKind::Plugin,
             Some(label.to_owned()),
         ));
         let sent = self.call(
@@ -924,8 +935,8 @@ impl Control {
                     crate::claude_bridge::Naming::From(request.to_owned())
                 }),
         );
-        self.sending_as = Some(crate::prompts::Origin::of(
-            crate::prompts::OriginKind::Worker,
+        self.sending_as = Some(crate::agents::prompts::Origin::of(
+            crate::agents::prompts::OriginKind::Worker,
             Some(name.to_owned()),
         ));
         let result = (|| -> Result<Option<String>> {
@@ -942,7 +953,7 @@ impl Control {
             // Marked before sending, so the turn it starts cannot outrun it.
             if update && agent["state"] != "running" {
                 quiet = true;
-                crate::relay::begin_quiet(manager, chrono::Utc::now().timestamp_millis());
+                crate::agents::relay::begin_quiet(manager, chrono::Utc::now().timestamp_millis());
             }
             let sent = self.call(
                 "send_message",
@@ -959,7 +970,7 @@ impl Control {
         self.naming = None;
         let refused = result.unwrap_or_else(|error| Some(format!("{error:#}")));
         if quiet && refused.is_some() {
-            crate::relay::end_quiet(manager);
+            crate::agents::relay::end_quiet(manager);
         }
         refused
     }
@@ -971,11 +982,11 @@ impl Control {
         use crate::claude_bridge::Naming;
         let conversation = self.message_target(id).ok()?.2;
         let waited = self.naming.is_none();
-        if waited && !crate::teams::current().is_unnamed(&conversation) {
+        if waited && !crate::agents::teams::current().is_unnamed(&conversation) {
             return None;
         }
         let naming = match self.naming.clone() {
-            _ if crate::names::owner().contains_key(&conversation) => Naming::None,
+            _ if crate::agents::names::owner().contains_key(&conversation) => Naming::None,
             Some(naming) => naming,
             None => Naming::From(text.to_owned()),
         };
@@ -993,7 +1004,7 @@ impl Control {
             return;
         };
         if named.waited {
-            let _ = crate::teams::update(|teams| {
+            let _ = crate::agents::teams::update(|teams| {
                 teams.set_unnamed(&named.conversation, false);
                 Ok(())
             });
@@ -1002,21 +1013,24 @@ impl Control {
             && let crate::claude_bridge::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
-            let _ = crate::names::request(&named.conversation, &crate::names::from_request(text));
+            let _ = crate::agents::names::request(
+                &named.conversation,
+                &crate::agents::names::from_request(text),
+            );
         }
     }
 
     /// Notes final replies of a muted member one of its managers read, so
     /// the relay does not tell that manager of them again.
     fn read_by_manager(&mut self, member: &str, anchors: impl Iterator<Item = String>) {
-        if self.is_owner() || !crate::mutes::current().contains(member) {
+        if self.is_owner() || !crate::agents::mutes::current().contains(member) {
             return;
         }
         let Some(caller) = self.launcher() else {
             return;
         };
-        if crate::teams::current().manages(&caller, member) {
-            crate::relay::read(&caller, member, anchors);
+        if crate::agents::teams::current().manages(&caller, member) {
+            crate::agents::relay::read(&caller, member, anchors);
         }
     }
 
@@ -1057,7 +1071,7 @@ impl Control {
                 let conversation = agent["conversation_key"].as_str().unwrap_or_default();
                 if !conversation.is_empty() && conversation != key {
                     let pair = [(key.clone(), conversation.to_owned())];
-                    if crate::teams::update(|teams| Ok(teams.rename(&pair))).is_ok() {
+                    if crate::agents::teams::update(|teams| Ok(teams.rename(&pair))).is_ok() {
                         key = conversation.to_owned();
                     }
                 }
@@ -1110,7 +1124,7 @@ impl Control {
         }
         let above = self.above(&key);
         let brief = self.listed(members).map(|listed| {
-            crate::teams::brief(
+            crate::agents::teams::brief(
                 project,
                 &listed,
                 task,
@@ -1125,7 +1139,7 @@ impl Control {
         if told.is_ok() {
             // With no request, the owner's first prompt names it.
             let unnamed = task.is_none_or(|task| task.trim().is_empty());
-            let _ = crate::teams::update(|teams| {
+            let _ = crate::agents::teams::update(|teams| {
                 teams.mark_briefed(&key);
                 teams.set_unnamed(&key, unnamed);
                 Ok(())
@@ -1190,7 +1204,7 @@ impl Control {
 
     /// A manager's team as `vendetta agent team` shows it.
     fn team(&mut self, manager: &str) -> Result<Value> {
-        let teams = crate::teams::current();
+        let teams = crate::agents::teams::current();
         // A process key its team moved on from, once the provider named the
         // conversation, still names the same manager.
         let current = (!teams.is_manager(manager))
@@ -1219,9 +1233,9 @@ impl Control {
                     json!({"conversation_key": key, "state": "unknown",
                         "manager": teams.is_manager(key),
                         "managers": teams.managers_of(key),
-                        "muted": crate::mutes::current().contains(key),
-                        "kept": crate::kept::current().contains(key),
-                        "ephemeral": crate::kept::EPHEMERAL.current().contains(key)})
+                        "muted": crate::agents::mutes::current().contains(key),
+                        "kept": crate::agents::kept::current().contains(key),
+                        "ephemeral": crate::agents::kept::EPHEMERAL.current().contains(key)})
                 })
         };
         Ok(json!({
@@ -1243,7 +1257,7 @@ impl Control {
         everyone.extend(members.iter().cloned());
         self.check_team_call(&everyone)?;
         let listed = self.listed(&everyone)?;
-        let change = crate::teams::update(|teams| teams.assign(manager, members))?;
+        let change = crate::agents::teams::update(|teams| teams.assign(manager, members))?;
         self.joined(manager, listed, &change, caller)
     }
 
@@ -1253,12 +1267,12 @@ impl Control {
     fn joined(
         &mut self,
         manager: &str,
-        mut listed: Vec<crate::teams::Listed>,
-        change: &crate::teams::Change,
+        mut listed: Vec<crate::agents::teams::Listed>,
+        change: &crate::agents::teams::Change,
         caller: Option<&str>,
     ) -> Result<Value> {
         let lead = listed.remove(0);
-        let joined: Vec<crate::teams::Listed> = listed
+        let joined: Vec<crate::agents::teams::Listed> = listed
             .into_iter()
             .filter(|member| change.joined.contains(&member.key))
             .collect();
@@ -1269,21 +1283,21 @@ impl Control {
         });
         // A briefed manager that joined is told who leads it now.
         let keys: Vec<String> = joined.iter().map(|member| member.key.clone()).collect();
-        let teams = crate::teams::current();
+        let teams = crate::agents::teams::current();
         self.tell_members(&mut result, &keys, caller, |key, muted| {
-            crate::teams::joined(&lead, muted, teams.managers_of(key).len() > 1)
+            crate::agents::teams::joined(&lead, muted, teams.managers_of(key).len() > 1)
         });
         if caller == Some(manager) || joined.is_empty() {
             return Ok(result);
         }
         // A manager that never took its brief gets it now, with its whole team.
         let text = if change.briefed {
-            crate::teams::notice(&joined, &[])?
+            crate::agents::teams::notice(&joined, &[])?
         } else {
-            let team = crate::teams::current().members(manager).to_vec();
+            let team = crate::agents::teams::current().members(manager).to_vec();
             let project = self.known(&[manager.to_owned()]).remove(0).project;
             let above = self.above(manager);
-            crate::teams::brief(
+            crate::agents::teams::brief(
                 &project,
                 &self.known(&team),
                 None,
@@ -1301,7 +1315,7 @@ impl Control {
             None => {
                 result["notified"] = json!(true);
                 if !change.briefed {
-                    let _ = crate::teams::update(|teams| {
+                    let _ = crate::agents::teams::update(|teams| {
                         teams.mark_briefed(manager);
                         Ok(())
                     });
@@ -1323,8 +1337,8 @@ impl Control {
         caller: Option<&str>,
         text: impl Fn(&str, bool) -> String,
     ) {
-        let teams = crate::teams::current();
-        let mutes = crate::mutes::current();
+        let teams = crate::agents::teams::current();
+        let mutes = crate::agents::mutes::current();
         let mut told = Vec::new();
         let mut errors = Vec::new();
         for key in keys {
@@ -1370,7 +1384,7 @@ impl Control {
             (None, Some(caller)) if !owner => Some(caller),
             (manager, _) => manager,
         };
-        let change = crate::teams::update(|teams| {
+        let change = crate::agents::teams::update(|teams| {
             if !owner && let Some(manager) = manager {
                 for key in keys {
                     ensure!(
@@ -1401,12 +1415,12 @@ impl Control {
     fn left(
         &mut self,
         result: &mut Value,
-        change: &crate::teams::Change,
+        change: &crate::agents::teams::Change,
         caller: Option<&str>,
     ) -> Result<()> {
         // A briefed manager that left a team is told where it reports now.
-        let teams = crate::teams::current();
-        let mut formers: HashMap<String, crate::teams::Listed> = HashMap::new();
+        let teams = crate::agents::teams::current();
+        let mut formers: HashMap<String, crate::agents::teams::Listed> = HashMap::new();
         for (key, former) in &change.left {
             if !teams.managers.get(key).is_some_and(|team| team.briefed) {
                 continue;
@@ -1419,7 +1433,7 @@ impl Control {
             let others = !teams.managers_of(key).is_empty();
             let mut told = json!({});
             self.tell_members(&mut told, std::slice::from_ref(key), caller, |_, muted| {
-                crate::teams::left(&former, muted, others)
+                crate::agents::teams::left(&former, muted, others)
             });
             for field in ["members_notified", "member_notice_error"] {
                 match (&mut result[field], told[field].take()) {
@@ -1455,7 +1469,7 @@ impl Control {
                 .map(|(key, _)| key.clone())
                 .collect();
             let left = self.known(&left);
-            match self.tell_manager(manager, &crate::teams::notice(&[], &left)?) {
+            match self.tell_manager(manager, &crate::agents::teams::notice(&[], &left)?) {
                 None => told = true,
                 Some(reason) => errors.push(reason),
             }
@@ -1485,7 +1499,7 @@ impl Control {
         let mut listed = self.listed(&everyone)?;
         let member = listed.remove(0);
         let agent = vec![agent.to_owned()];
-        let (added, removed, changes) = crate::teams::update(|teams| {
+        let (added, removed, changes) = crate::agents::teams::update(|teams| {
             let had: Vec<String> = teams
                 .managers_of(&agent[0])
                 .into_iter()
@@ -1501,7 +1515,7 @@ impl Control {
                 .filter(|manager| !had.contains(manager))
                 .cloned()
                 .collect();
-            let mut left = crate::teams::Change::default();
+            let mut left = crate::agents::teams::Change::default();
             for manager in &removed {
                 left.left.extend(teams.release(&agent, Some(manager)).left);
             }
@@ -1514,7 +1528,7 @@ impl Control {
         let (left, joined) = changes;
         let mut result = json!({
             "agent": agent[0],
-            "managers": crate::teams::current().managers_of(&agent[0]),
+            "managers": crate::agents::teams::current().managers_of(&agent[0]),
             "added": added,
             "removed": removed,
             "notified": true,
@@ -1578,7 +1592,7 @@ impl Control {
         if !self.is_owner()
             && let Some(caller) = self.launcher()
         {
-            let teams = crate::teams::current();
+            let teams = crate::agents::teams::current();
             for key in &conversations {
                 ensure!(
                     teams.manages(&caller, key),
@@ -1586,7 +1600,9 @@ impl Control {
                 );
             }
         }
-        crate::mutes::update(|mutes| crate::mutes::set(mutes, &conversations, muted))?;
+        crate::agents::mutes::update(|mutes| {
+            crate::agents::mutes::set(mutes, &conversations, muted)
+        })?;
         Ok(serde_json::to_value(
             vendetta_protocol::rpc::teams::Muted {
                 agents: conversations,
@@ -1617,7 +1633,7 @@ impl Control {
             .or_else(|| conversation_of(key, &history["entries"]))
             .transpose()?
             .with_context(|| format!("Unknown agent {key}"))?;
-        let teams = crate::teams::current();
+        let teams = crate::agents::teams::current();
         if let Some(caller) = &caller {
             if !teams.manages(caller, &conversation) {
                 return Ok(rejected("A manager deletes only members of its own team"));
@@ -1642,7 +1658,7 @@ impl Control {
                 "It manages a team that still has members; delete or release them first"
             }));
         }
-        let kept = crate::kept::checked().map_err(anyhow::Error::msg)?;
+        let kept = crate::agents::kept::checked().map_err(anyhow::Error::msg)?;
         let mut processes = live["agents"]
             .as_array()
             .into_iter()
@@ -1650,7 +1666,7 @@ impl Control {
             .flatten()
             .filter(|entry| entry["conversation_key"] == conversation.as_str())
             .filter_map(|entry| entry["process_key"].as_str());
-        if crate::kept::is_kept(&kept, &conversation, "")
+        if crate::agents::kept::is_kept(&kept, &conversation, "")
             || processes.any(|process| kept.contains(process))
         {
             return Ok(rejected(if caller.is_some() {
@@ -1704,10 +1720,10 @@ impl Control {
         let entry = loop {
             let (entries, _, _) = self.auto_delete_view()?;
             let live = entries.iter().any(|entry| {
-                !entry.exited && crate::lifecycle::conversation(entry) == conversation
+                !entry.exited && crate::agents::lifecycle::conversation(entry) == conversation
             });
             let exited = entries.into_iter().find(|entry| {
-                entry.exited && crate::lifecycle::conversation(entry) == conversation
+                entry.exited && crate::agents::lifecycle::conversation(entry) == conversation
             });
             match exited {
                 Some(entry) if !live => break entry,
@@ -1719,9 +1735,9 @@ impl Control {
                 _ => std::thread::sleep(Duration::from_millis(250)),
             }
         };
-        let plan = crate::deletion::exited(&self.host.server_key()?, entry)?;
+        let plan = crate::agents::deletion::exited(&self.host.server_key()?, entry)?;
         let topics = plan.entries[0].1.len();
-        crate::deletion::carry_out(&plan, &self.host, self.caller())?;
+        crate::agents::deletion::carry_out(&plan, &self.host, self.caller())?;
         Ok(Ok(topics))
     }
 
@@ -1733,8 +1749,8 @@ impl Control {
     /// being ephemeral.
     fn keep(&mut self, keys: &[String], kept: bool) -> Result<Value> {
         let conversations = self.mark_owned(
-            &crate::kept::KEPT,
-            &crate::kept::EPHEMERAL,
+            &crate::agents::kept::KEPT,
+            &crate::agents::kept::EPHEMERAL,
             keys,
             kept,
             "keeps conversations",
@@ -1750,8 +1766,8 @@ impl Control {
     /// as `keep`, and making one ephemeral stops keeping it. Refuses the Master.
     fn ephemeral(&mut self, keys: &[String], ephemeral: bool) -> Result<Value> {
         let conversations = self.mark_owned(
-            &crate::kept::EPHEMERAL,
-            &crate::kept::KEPT,
+            &crate::agents::kept::EPHEMERAL,
+            &crate::agents::kept::KEPT,
             keys,
             ephemeral,
             "makes conversations ephemeral",
@@ -1770,8 +1786,8 @@ impl Control {
     /// their conversation keys.
     fn mark_owned(
         &mut self,
-        store: &crate::kept::Store,
-        other: &crate::kept::Store,
+        store: &crate::agents::kept::Store,
+        other: &crate::agents::kept::Store,
         keys: &[String],
         on: bool,
         what: &str,
@@ -1831,16 +1847,16 @@ impl Control {
             .filter_map(|value| value["process_key"].as_str().map(str::to_owned))
             .collect();
         store.update(|keys| {
-            crate::kept::set(keys, &conversations, on)?;
+            crate::agents::kept::set(keys, &conversations, on)?;
             if !on {
-                crate::kept::set(keys, &processes, false)?;
+                crate::agents::kept::set(keys, &processes, false)?;
             }
             Ok(())
         })?;
         if on {
             other.update(|keys| {
-                crate::kept::set(keys, &conversations, false)?;
-                crate::kept::set(keys, &processes, false)
+                crate::agents::kept::set(keys, &conversations, false)?;
+                crate::agents::kept::set(keys, &processes, false)
             })?;
         }
         Ok(conversations)
@@ -1887,10 +1903,10 @@ impl Control {
             pane: pane.map(|pane| pane.id.clone()).unwrap_or_default(),
             pane_pid: pane.map_or(0, |pane| pane.pid),
             pane_start: pane
-                .map(|pane| codex::process_start(pane.pid))
+                .map(|pane| discovery::process_start(pane.pid))
                 .unwrap_or_default(),
             pid: agent.pid,
-            start: codex::process_start(agent.pid),
+            start: discovery::process_start(agent.pid),
             provider: agent.provider,
             session_id: agent.session_id.clone(),
             executable: vendetta_protocol::process::executable(agent.pid).unwrap_or_default(),
@@ -1925,16 +1941,17 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let launch_token = crate::session_profiles::process_marker(agent.pid, &identity.start);
+        let launch_token =
+            crate::agents::session_profiles::process_marker(agent.pid, &identity.start);
         let mut described = json!({"id":id,"provider":agent.provider,"title":agent.title,
             "state":agent.state,"pid":agent.pid,"session_id":agent.session_id,
             "conversation_key":conversation_key,"process_key":process_key,
-            "project":codex::project(&agent.cwd),"cwd":agent.cwd,"pane":"","window":"",
+            "project":discovery::project(&agent.cwd),"cwd":agent.cwd,"pane":"","window":"",
             "updated_ms":agent.updated_ms,"detail":agent.detail,"tmux_session_id":"",
             "tmux_session_name":"","managed":false,"launch_token":launch_token,
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":"","starting":codex::starting(agent.updated_ms, &identity.start),
+            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start),
             "reload_pending":crate::shared_reload::pending(&process_key)});
         if let Some(pane) = pane {
             for (key, value) in [
@@ -2007,13 +2024,14 @@ impl Control {
             .iter()
             .flat_map(|pane| &pane.agents)
             .chain(self.unplaced.iter().map(|found| &found.agent));
-        if live.any(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key)
-        {
+        if live.any(|agent| {
+            crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+        }) {
             return Ok(true);
         }
         Ok(history::refresh(&panes, &self.unplaced, 2000)
             .iter()
-            .any(|entry| crate::lifecycle::conversation(entry) == key)
+            .any(|entry| crate::agents::lifecycle::conversation(entry) == key)
             || !history::recorded(key).is_empty())
     }
 
@@ -2035,7 +2053,7 @@ impl Control {
                     vendetta_ui_common::process::boot_id(),
                     agent.provider.as_str(),
                     agent.pid,
-                    &codex::process_start(agent.pid),
+                    &discovery::process_start(agent.pid),
                     &agent.session_id,
                 )
             },
@@ -2052,8 +2070,8 @@ impl Control {
         &mut self,
         key: &str,
         recorded: Option<history::Entry>,
-    ) -> Result<crate::providers::commands::Commands> {
-        use crate::providers::commands;
+    ) -> Result<crate::agents::providers::commands::Commands> {
+        use crate::agents::providers::commands;
         let (_, panes) = self.snapshot()?;
         let placed = panes
             .iter()
@@ -2062,12 +2080,12 @@ impl Control {
         let live = placed
             .chain(self.unplaced.iter().map(|found| (&found.agent, None)))
             .find(|(agent, _)| {
-                crate::names::key(agent.provider, agent.pid, &agent.session_id) == key
+                crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
             });
         if let Some((agent, pane)) = live {
-            let start = codex::process_start(agent.pid);
+            let start = discovery::process_start(agent.pid);
             // A bridge that cannot answer leaves the vendored list.
-            let reported = crate::interactive::read_commands(agent, &start)
+            let reported = crate::agents::interactive::read_commands(agent, &start)
                 .ok()
                 .flatten();
             let cwd = if agent.cwd.is_empty() {
@@ -2086,7 +2104,7 @@ impl Control {
             Some(entry) => entry,
             None => history::refresh(&panes, &self.unplaced, 2000)
                 .into_iter()
-                .find(|entry| crate::lifecycle::conversation(entry) == key)
+                .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
                 .context("Unknown conversation")?,
         };
         let provider = Provider::parse(&entry.provider).context("Unknown provider")?;
@@ -2103,14 +2121,14 @@ impl Control {
     /// reading there is: Claude Code's cache on disk, which it refreshes only now
     /// and then, and each of the account's live sessions' Mod, which reads them
     /// from every response. Best effort.
-    fn live_usage(&mut self, id: &str, info: &mut crate::providers::info::Info) {
+    fn live_usage(&mut self, id: &str, info: &mut crate::agents::providers::info::Info) {
         let Ok((_, agent)) = self.resolve(id) else {
             return;
         };
         let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
             return;
         };
-        let Ok(Some((own, config))) = crate::interactive::read_usage(&agent, &start) else {
+        let Ok(Some((own, config))) = crate::agents::interactive::read_usage(&agent, &start) else {
             return;
         };
         if let (Some(session), Some(cost)) = (info.session.as_mut(), own.cost_usd) {
@@ -2121,18 +2139,18 @@ impl Control {
         // account's cache by; the helper names its configuration.
         if let Some((plan, cached)) = config
             .as_deref()
-            .and_then(crate::providers::claude::cached_account)
+            .and_then(crate::agents::providers::claude::cached_account)
         {
             info.plan = info.plan.take().or(plan);
-            crate::providers::claude::merge_limits(&mut info.limits, cached);
+            crate::agents::providers::claude::merge_limits(&mut info.limits, cached);
         }
         if let Some(config) = config {
             readings.extend(self.account_readings(&config, Some(agent.pid)));
         }
         for reading in &readings {
-            crate::providers::claude::merge_limits(
+            crate::agents::providers::claude::merge_limits(
                 &mut info.limits,
-                crate::providers::claude::live_limits(reading),
+                crate::agents::providers::claude::live_limits(reading),
             );
         }
     }
@@ -2162,7 +2180,8 @@ impl Control {
             .filter(|(_, other)| other.provider.has_mod() && Some(other.pid) != except);
         for (pane, other) in others {
             let start = Self::identity(pane, other).start;
-            if let Ok(Some((usage, Some(theirs)))) = crate::interactive::read_usage(other, &start)
+            if let Ok(Some((usage, Some(theirs)))) =
+                crate::agents::interactive::read_usage(other, &start)
                 && same(&theirs)
             {
                 readings.push(usage);
@@ -2243,10 +2262,10 @@ impl Control {
             .get(id)
             .context("Unknown agent handle; call list_agents first")?;
         let same = !identity.start.is_empty()
-            && codex::process_start(identity.pid) == identity.start
+            && discovery::process_start(identity.pid) == identity.start
             && (identity.pane.is_empty()
                 || (!identity.pane_start.is_empty()
-                    && codex::process_start(identity.pane_pid) == identity.pane_start))
+                    && discovery::process_start(identity.pane_pid) == identity.pane_start))
             && vendetta_protocol::process::executable(identity.pid).unwrap_or_default()
                 == identity.executable;
         if !same {
@@ -2339,7 +2358,12 @@ impl Control {
             Some(found) => found,
             None => {
                 let (pane, agent, panes) = self.resolve_scan(id)?;
-                (pane, agent, panes, std::sync::Arc::new(codex::processes()))
+                (
+                    pane,
+                    agent,
+                    panes,
+                    std::sync::Arc::new(discovery::processes()),
+                )
             }
         };
         ensure!(
@@ -2413,7 +2437,7 @@ impl Control {
             .get(id)
             .ok_or(InputBlockReason::Unavailable)?
             .start;
-        let inspection = crate::interactive::inspect(&agent, start)
+        let inspection = crate::agents::interactive::inspect(&agent, start)
             .map_err(|_| InputBlockReason::NativeInspection)?;
         if inspection
             .as_ref()
@@ -2464,7 +2488,7 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        let inspection = crate::interactive::inspect(&agent, start)?;
+        let inspection = crate::agents::interactive::inspect(&agent, start)?;
         ensure!(
             !inspection.is_some_and(|inspection| inspection.question.is_some()),
             InputBlockReason::QuestionPending
@@ -2524,7 +2548,7 @@ impl Control {
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
-            crate::master_start::project(self.host.socket())? != Some(pane.project()),
+            crate::agents::master_start::project(self.host.socket())? != Some(pane.project()),
             "protected master"
         );
         ensure!(agent.provider.has_transcripts(), "unsupported provider");
@@ -2554,7 +2578,7 @@ impl Control {
                     && other.session_id == agent.session_id),
             "conversation has multiple live processes"
         );
-        let inspection = crate::interactive::inspect(&agent, &identity.start)?;
+        let inspection = crate::agents::interactive::inspect(&agent, &identity.start)?;
         ensure!(
             !inspection
                 .as_ref()
@@ -2579,7 +2603,7 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let file = crate::providers::resolve_session_file(
+        let file = crate::agents::providers::resolve_session_file(
             agent.provider,
             &agent.session_id,
             hint.as_deref(),
@@ -2684,7 +2708,7 @@ impl Control {
             return Ok(rejected());
         };
         let start = &self.agents.get(id).context("missing identity")?.start;
-        match crate::interactive::inspect(&inspected, start) {
+        match crate::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
                     || (inspected.provider.has_mod() && inspection.can_submit != Some(true)) =>
@@ -2744,12 +2768,12 @@ impl Control {
             .get(id)
             .context("Agent identity unavailable")?
             .start;
-        match crate::interactive::send_image(&agent, start, images, text) {
+        match crate::agents::interactive::send_image(&agent, start, images, text) {
             Ok(()) => {
                 self.prompted(id);
                 Ok(json!({"id":id,"submitted":true,"completed":false}))
             }
-            Err(error) if crate::interactive::rejected(&error) => {
+            Err(error) if crate::agents::interactive::rejected(&error) => {
                 Ok(json!({"id":id,"submitted":false,"rejected":true}))
             }
             Err(error) => Err(error),
@@ -2825,7 +2849,7 @@ impl Control {
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {
         let panes = self.host.panes()?;
         let mut listed = self.call("list_agents", json!({}))?;
-        let processes = codex::processes();
+        let processes = discovery::processes();
         ensure!(
             processes.contains_key(&std::process::id()),
             "Scheduling process discovery is unavailable"
@@ -2865,7 +2889,9 @@ impl Control {
                     None if !vendetta_protocol::process::alive(pid) => continue,
                     None => bail!("A pane process is unreadable during scheduling discovery"),
                 };
-                if let Some(provider) = crate::providers::detect::process_provider(name, &command) {
+                if let Some(provider) =
+                    crate::agents::providers::detect::process_provider(name, &command)
+                {
                     ensure!(
                         agents.iter().any(|agent| {
                             agent["pid"].as_u64() == Some(u64::from(pid))
@@ -2949,9 +2975,9 @@ impl Control {
         let listing = self.call("list_agents", json!({})).ok()?;
         crate::alerts::caller(
             caller,
-            &codex::processes(),
+            &discovery::processes(),
             listing["agents"].as_array()?,
-            codex::process_start,
+            discovery::process_start,
         )
     }
 
@@ -2969,12 +2995,12 @@ impl Control {
             candidates.next().is_none() && pane.agents.len() == 1,
             "Master project has ambiguous live agents"
         );
-        let processes = codex::processes();
+        let processes = discovery::processes();
         ensure!(
             processes.contains_key(&std::process::id()),
             "Master process discovery unavailable"
         );
-        crate::launch::ensure_master_panes_absent(
+        crate::agents::launch::ensure_master_panes_absent(
             project,
             panes
                 .iter()
@@ -3005,7 +3031,7 @@ impl Control {
             !master.session_id.is_empty(),
             "Master lacks durable conversation identity"
         );
-        let processes = codex::processes();
+        let processes = discovery::processes();
         let mut pid = self.caller();
         for _ in 0..128 {
             if pid == master.pid {
@@ -3030,7 +3056,10 @@ impl Control {
         Ok(Some((id, pane.context("Master has no terminal")?)))
     }
 
-    fn master_receipt(&mut self, location: &TerminalRef) -> Result<crate::master_start::Receipt> {
+    fn master_receipt(
+        &mut self,
+        location: &TerminalRef,
+    ) -> Result<crate::agents::master_start::Receipt> {
         self.host.master_receipt(location)
     }
 
@@ -3124,9 +3153,9 @@ impl Control {
             return;
         }
         if self.is_owner() {
-            crate::relay::acted(None, &members);
+            crate::agents::relay::acted(None, &members);
         } else if let Some(caller) = self.launcher() {
-            crate::relay::acted(Some(&caller), &members);
+            crate::agents::relay::acted(Some(&caller), &members);
         }
     }
 }
@@ -3154,9 +3183,9 @@ fn conversation_target<'a>(
     live_hint: impl Fn(&Agent) -> Option<PathBuf>,
     recorded: impl FnOnce() -> Vec<history::Entry>,
 ) -> Option<(String, String, Option<PathBuf>)> {
-    if let Some(agent) =
-        live.find(|agent| crate::names::key(agent.provider, agent.pid, &agent.session_id) == key)
-    {
+    if let Some(agent) = live.find(|agent| {
+        crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+    }) {
         return Some((
             agent.provider.to_string(),
             agent.session_id.clone(),
@@ -3165,7 +3194,7 @@ fn conversation_target<'a>(
     }
     recorded()
         .into_iter()
-        .find(|entry| crate::lifecycle::conversation(entry) == key)
+        .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
         .map(|entry| {
             let hint = (!entry.session_file.is_empty()).then(|| entry.session_file.into());
             (entry.provider, entry.session_id, hint)

@@ -530,8 +530,8 @@ fn share_json(share: &Share) -> Value {
 
 /// A person's `via`: what of theirs sent a prompt, said by their worker,
 /// shown and never trusted. Anything malformed is left out.
-fn via(value: Option<Value>) -> Option<crate::prompts::Via> {
-    let via: crate::prompts::Via = serde_json::from_value(value?).ok()?;
+fn via(value: Option<Value>) -> Option<crate::agents::prompts::Via> {
+    let via: crate::agents::prompts::Via = serde_json::from_value(value?).ok()?;
     let name_ok = via
         .name
         .as_ref()
@@ -876,8 +876,8 @@ impl Session {
                 prompt_allowed(text),
                 "sharer_only: across a share, only /compact, /context, /cost, and /usage are sent; other slash commands are the sharer's"
             );
-            let origin = crate::prompts::Origin {
-                kind: crate::prompts::OriginKind::Person,
+            let origin = crate::agents::prompts::Origin {
+                kind: crate::agents::prompts::OriginKind::Person,
                 conversation_key: None,
                 name: Some(self.person.display_name.clone()),
                 via,

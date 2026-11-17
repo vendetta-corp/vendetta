@@ -61,10 +61,10 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 /// What creating an agent offers: providers, models, and efforts.
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    let mut options = crate::harnesses::options();
-    options["master_start"] = json!(crate::master_start::startable());
-    options["terminal"] = json!(crate::terminal::configured());
-    options["host"] = json!(crate::terminal::default_host());
+    let mut options = crate::agents::harnesses::options();
+    options["master_start"] = json!(crate::agents::master_start::startable());
+    options["terminal"] = json!(crate::agents::terminal::configured());
+    options["host"] = json!(crate::agents::terminal::default_host());
     Ok(options)
 }
 
@@ -178,9 +178,9 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         agents.push(described);
     }
     place_in_teams(&mut agents);
-    crate::auto_delete::mark(&mut agents, control.master_project());
+    crate::agents::auto_delete::mark(&mut agents, control.master_project());
     crate::project_file::mark(&mut agents);
-    crate::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
+    crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
     Ok(json!({"agents":agents}))
 }
 
@@ -239,10 +239,10 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         crate::project_file::declared(&conversation).is_none(),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
-    let name = crate::names::set(&conversation, &args.name)?;
+    let name = crate::agents::names::set(&conversation, &args.name)?;
     // The owner named it: no prompt of theirs names it after this.
-    if crate::teams::current().is_unnamed(&conversation) {
-        let _ = crate::teams::update(|teams| {
+    if crate::agents::teams::current().is_unnamed(&conversation) {
+        let _ = crate::agents::teams::update(|teams| {
             teams.set_unnamed(&conversation, false);
             Ok(())
         });
@@ -260,7 +260,8 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
         }
         _ => bail!("Give either id or conversation_key"),
     };
-    let (mut info, path) = crate::providers::info::read(&provider, &session_id, hint.as_deref())?;
+    let (mut info, path) =
+        crate::agents::providers::info::read(&provider, &session_id, hint.as_deref())?;
     // A Claude account's limits are as current as its live sessions'
     // newest reading, however the conversation is named.
     if Provider::parse(&provider).is_some_and(Provider::has_mod) {
@@ -273,12 +274,12 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
             None => {
                 if let Some(config) = path
                     .as_deref()
-                    .and_then(crate::providers::claude::config_root)
+                    .and_then(crate::agents::providers::claude::config_root)
                 {
                     for reading in control.account_readings(&config, None) {
-                        crate::providers::claude::merge_limits(
+                        crate::agents::providers::claude::merge_limits(
                             &mut info.limits,
-                            crate::providers::claude::live_limits(&reading),
+                            crate::agents::providers::claude::live_limits(&reading),
                         );
                     }
                 }
@@ -337,19 +338,19 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
         .agents
         .get(&args.id)
         .context("Unknown exact agent handle")?;
-    let token = crate::session_profiles::process_marker(agent.pid, &identity.start)
+    let token = crate::agents::session_profiles::process_marker(agent.pid, &identity.start)
         .context("Agent was not launched with a capability profile")?;
-    crate::session_profiles::verify_launch(
+    crate::agents::session_profiles::verify_launch(
         &identity.server,
         &token,
         &args.expected_server_key,
         &args.expected_launch_token,
     )?;
     ensure!(
-        codex::process_start(agent.pid) == identity.start,
+        discovery::process_start(agent.pid) == identity.start,
         "Agent process changed during profile binding"
     );
-    crate::session_profiles::bind(
+    crate::agents::session_profiles::bind(
         agent.provider.as_str(),
         &agent.session_id,
         &token,
@@ -440,7 +441,7 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
 /// process key in a team or muted follows its process to the conversation its
 /// provider since named, and one whose process ended unnamed leaves.
 fn place_in_teams(agents: &mut [Value]) {
-    let teams = crate::teams::current();
+    let teams = crate::agents::teams::current();
     let named: Vec<(String, String)> = agents
         .iter()
         .filter_map(|agent| {
@@ -460,29 +461,29 @@ fn place_in_teams(agents: &mut [Value]) {
         .any(|(process, _)| stored().any(|key| key == process));
     let ended = |key: &str| {
         vendetta_protocol::process_identity(key).is_some_and(|(boot, _, pid, start)| {
-            boot != vendetta_ui_common::process::boot_id() || codex::process_start(pid) != start
+            boot != vendetta_ui_common::process::boot_id() || discovery::process_start(pid) != start
         })
     };
     let teams = if renamed || stored().any(|key| ended(key)) {
-        let _ = crate::teams::update(|teams| {
+        let _ = crate::agents::teams::update(|teams| {
             teams.rename(&named);
             teams.forget(ended);
             Ok(())
         });
-        crate::teams::current()
+        crate::agents::teams::current()
     } else {
         teams
     };
-    let mutes = crate::mutes::current();
+    let mutes = crate::agents::mutes::current();
     let mutes = if named.iter().any(|(process, _)| mutes.contains(process))
         || mutes.iter().any(|key| ended(key))
     {
-        let _ = crate::mutes::update(|mutes| {
-            crate::mutes::rename(mutes, &named);
-            crate::mutes::forget(mutes, ended);
+        let _ = crate::agents::mutes::update(|mutes| {
+            crate::agents::mutes::rename(mutes, &named);
+            crate::agents::mutes::forget(mutes, ended);
             Ok(())
         });
-        crate::mutes::current()
+        crate::agents::mutes::current()
     } else {
         mutes
     };
@@ -490,20 +491,20 @@ fn place_in_teams(agents: &mut [Value]) {
     // it still keeps that exited conversation.
     if named
         .iter()
-        .any(|(process, _)| crate::kept::current().contains(process))
+        .any(|(process, _)| crate::agents::kept::current().contains(process))
     {
-        let _ = crate::kept::update(|kept| Ok(crate::kept::rename(kept, &named)));
+        let _ = crate::agents::kept::update(|kept| Ok(crate::agents::kept::rename(kept, &named)));
     }
     if named
         .iter()
-        .any(|(process, _)| crate::kept::EPHEMERAL.current().contains(process))
+        .any(|(process, _)| crate::agents::kept::EPHEMERAL.current().contains(process))
     {
-        let _ =
-            crate::kept::EPHEMERAL.update(|ephemeral| Ok(crate::kept::rename(ephemeral, &named)));
+        let _ = crate::agents::kept::EPHEMERAL
+            .update(|ephemeral| Ok(crate::agents::kept::rename(ephemeral, &named)));
     }
-    let kept = crate::kept::current();
+    let kept = crate::agents::kept::current();
     if !named.is_empty() {
-        let _ = crate::names::rename(&named);
+        let _ = crate::agents::names::rename(&named);
     }
     for agent in agents {
         place(&teams, &mutes, &kept, agent);
@@ -515,7 +516,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let limit = args.limit.unwrap_or(256);
     ensure!((1..=2000).contains(&limit), "limit must be 1 to 2000");
     let (_, panes) = control.snapshot()?;
-    let names = crate::names::owner();
+    let names = crate::agents::names::owner();
     let mut entries = Vec::new();
     let master = control.master_project();
     let listed = match &args.conversation_key {
@@ -547,7 +548,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         value["id"] = json!(id);
         value["exited"] = json!(entry.exited);
         value["starting"] =
-            json!(!entry.exited && codex::starting(entry.updated_ms, &entry.process_start));
+            json!(!entry.exited && discovery::starting(entry.updated_ms, &entry.process_start));
         value["resumed"] = json!(control.resumed.contains(&id));
         let conversation = conversation_key(
             &entry.boot,
@@ -568,13 +569,13 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         control.archives.insert(id, entry);
         entries.push(value);
     }
-    let teams = crate::teams::current();
-    let mutes = crate::mutes::current();
-    let kept = crate::kept::current();
+    let teams = crate::agents::teams::current();
+    let mutes = crate::agents::mutes::current();
+    let kept = crate::agents::kept::current();
     for value in &mut entries {
         place(&teams, &mutes, &kept, value);
     }
-    crate::auto_delete::mark(&mut entries, master);
+    crate::agents::auto_delete::mark(&mut entries, master);
     crate::project_file::mark(&mut entries);
     Ok(json!({"entries":entries}))
 }

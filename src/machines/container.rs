@@ -780,7 +780,7 @@ pub fn conversations(machine: &super::Machine, running: bool) -> Vec<crate::hist
             let mut entry: crate::history::Entry = serde_json::from_value(value).ok()?;
             entry.server = format!("{}{}", super::route::ENTRY_SERVER, machine.name);
             entry.exited = !live;
-            seen.insert(crate::lifecycle::conversation(&entry))
+            seen.insert(crate::agents::lifecycle::conversation(&entry))
                 .then_some(entry)
         })
         .collect()
@@ -874,10 +874,11 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
 pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
     let state = vendetta_protocol::state_directory();
     let shares = crate::peers::shares::current();
-    let settings = super::settings(crate::master_start::config_path().map(ToOwned::to_owned))
-        .unwrap_or_default();
+    let settings =
+        super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
+            .unwrap_or_default();
     // The one kept for a Master that is off is the admin's, listed for them only.
-    let kept = crate::master_start::kept_project().filter(|_| !with_kept);
+    let kept = crate::agents::master_start::kept_project().filter(|_| !with_kept);
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
         .filter(|(name, _)| kept.as_ref() != Some(name))
@@ -974,7 +975,7 @@ mod tests {
                 .iter()
                 .all(|e| crate::machines::route::entry_machine(e) == Some("groceries"))
         );
-        assert!(crate::lifecycle::conversation(&running[0]).contains("groceries"));
+        assert!(crate::agents::lifecycle::conversation(&running[0]).contains("groceries"));
         // A machine that is not running runs none of them.
         assert!(conversations(&machine, false).iter().all(|e| e.exited));
         let _ = std::fs::remove_dir_all(&state);

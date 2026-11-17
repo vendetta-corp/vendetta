@@ -12,8 +12,8 @@ pub(super) const METHODS: &[Method] = &[
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    let (project, settings) = crate::master_start::settings()?;
-    let guard = crate::master_start::Guard::acquire(control.host.socket(), &project)?;
+    let (project, settings) = crate::agents::master_start::settings()?;
+    let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Ok(Control::master_result(&project, &pane, false));
     }
@@ -53,8 +53,8 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
 }
 
 fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: crate::master_start::Confirmation = serde_json::from_value(arguments)?;
-    let guard = crate::master_start::Guard::acquire(control.host.socket(), &args.project)?;
+    let args: crate::agents::master_start::Confirmation = serde_json::from_value(arguments)?;
+    let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &args.project)?;
     let (id, pane) = control
         .master_candidate(&args.project)?
         .context("Master disappeared before startup confirmation")?;
@@ -82,12 +82,12 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     crate::machines::refuse_clone(&args.cwd)?;
     let provider = args.provider.take().unwrap_or_else(|| {
         args.session_profile.as_ref().map_or_else(
-            || crate::harnesses::default_provider().to_string(),
+            || crate::agents::harnesses::default_provider().to_string(),
             |profile| profile.provider.as_str().to_owned(),
         )
     });
     let Some(provider) =
-        Provider::parse(&provider).filter(|p| crate::providers::LAUNCHABLE.contains(p))
+        Provider::parse(&provider).filter(|p| crate::agents::providers::LAUNCHABLE.contains(p))
     else {
         bail!("Unsupported provider");
     };
@@ -117,7 +117,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         control.listed(&args.members)?;
         // Refuses the members a team cannot take before anything
         // starts: a manager's new manager joins its team.
-        let mut trial = crate::teams::current().as_ref().clone();
+        let mut trial = crate::agents::teams::current().as_ref().clone();
         if let Some(launcher) = control.creator().filter(|key| trial.is_manager(key)) {
             trial.assign(&launcher, &["\0new manager".to_owned()])?;
         }
@@ -179,8 +179,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "The Master is never ephemeral"
     );
     for (name, choice) in &args.team {
-        let team_provider = crate::harnesses::launchable(Some(name))?;
-        crate::harnesses::arguments(team_provider, choice)?;
+        let team_provider = crate::agents::harnesses::launchable(Some(name))?;
+        crate::agents::harnesses::arguments(team_provider, choice)?;
     }
     let cwd = Path::new(&args.cwd);
     ensure!(
@@ -188,16 +188,16 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "cwd must be an existing absolute directory"
     );
     let launcher = control.creator();
-    let chosen = crate::harnesses::Choice {
+    let chosen = crate::agents::harnesses::Choice {
         model: args.model.take(),
         effort: args.effort.take(),
     };
     // An agent its manager starts runs as the owner configured for
     // teams, but for what its profile names.
     let choice = match &launcher {
-        Some(launcher) if crate::teams::current().is_manager(launcher) => {
-            let teams = crate::teams::current();
-            let mut choice = crate::harnesses::team_choice(
+        Some(launcher) if crate::agents::teams::current().is_manager(launcher) => {
+            let teams = crate::agents::teams::current();
+            let mut choice = crate::agents::harnesses::team_choice(
                 provider,
                 chosen.clone(),
                 teams.choice(launcher, provider.as_str()),
@@ -213,14 +213,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         _ => chosen,
     };
-    crate::harnesses::arguments(provider, &choice)?;
+    crate::agents::harnesses::arguments(provider, &choice)?;
     if args.placement == Placement::Terminal {
         // Outside tmux, the project is the directory's git root.
         ensure!(
             args.project.is_empty(),
             "Terminal placement takes its project from cwd; omit project"
         );
-        let launch_token = crate::terminal::launch(
+        let launch_token = crate::agents::terminal::launch(
             provider,
             &args.cwd,
             args.session_profile.as_ref(),
@@ -229,7 +229,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         )?;
         return Ok(json!({
             "placement":"terminal",
-            "project":codex::project(&args.cwd),
+            "project":discovery::project(&args.cwd),
             "cwd":args.cwd,
             "provider":provider,
             "launch_token":launch_token,
@@ -251,11 +251,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     // What launched it is not worth failing a launch.
     if let Some(launcher) = &launcher {
-        let origin = crate::launch::Origin {
+        let origin = crate::agents::launch::Origin {
             agent: Some(launcher.clone()),
             schedule: None,
         };
-        let _ = crate::launch::record_origin(&*control.host, &receipt, &origin);
+        let _ = crate::agents::launch::record_origin(&*control.host, &receipt, &origin);
     }
     // The agent is the pane's process until discovery says otherwise.
     let started = control
@@ -281,8 +281,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         // A manager's new manager joins its team, muted, as members do.
         let above = launcher
             .as_ref()
-            .filter(|launcher| crate::teams::current().is_manager(launcher));
-        crate::teams::update(|teams| {
+            .filter(|launcher| crate::agents::teams::current().is_manager(launcher));
+        crate::agents::teams::update(|teams| {
                 teams.assign(key, &args.members)?;
                 for (name, choice) in &args.team {
                     teams.set_choice(key, name, choice.clone())?;
@@ -301,8 +301,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 },
             )?;
         if above.is_some() {
-            muted = crate::mutes::update(|mutes| {
-                crate::mutes::set(mutes, std::slice::from_ref(key), true)
+            muted = crate::agents::mutes::update(|mutes| {
+                crate::agents::mutes::set(mutes, std::slice::from_ref(key), true)
             })
             .is_ok();
         }
@@ -317,20 +317,24 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut prompted = None;
     if !args.manager
         && let (Some(launcher), Ok(key)) = (&launcher, &started)
-        && crate::teams::current().is_manager(launcher)
+        && crate::agents::teams::current().is_manager(launcher)
     {
         // An agent its manager starts joins the team, muted: the
         // manager relays what matters. Not worth failing the launch.
         let key = std::slice::from_ref(key);
-        if crate::teams::update(|teams| teams.assign(launcher, key)).is_ok() {
-            muted = crate::mutes::update(|mutes| crate::mutes::set(mutes, key, true)).is_ok();
+        if crate::agents::teams::update(|teams| teams.assign(launcher, key)).is_ok() {
+            muted =
+                crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, key, true))
+                    .is_ok();
         }
     }
     // Ephemeral from its start, before anything it is sent.
     let ephemeral = args.ephemeral
         && match &started {
-            Ok(key) => crate::kept::EPHEMERAL
-                .update(|ephemeral| crate::kept::set(ephemeral, std::slice::from_ref(key), true))
+            Ok(key) => crate::agents::kept::EPHEMERAL
+                .update(|ephemeral| {
+                    crate::agents::kept::set(ephemeral, std::slice::from_ref(key), true)
+                })
                 .is_ok(),
             Err(_) => false,
         };
@@ -405,7 +409,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // Every journal of the conversation's seven days, not only the
     // newest a listing reads, as its handle may have come from a
     // `conversation_key` listing.
-    let key = crate::lifecycle::conversation(&entry);
+    let key = crate::agents::lifecycle::conversation(&entry);
     let current = history::refresh_conversation(&panes, &control.unplaced, &key)
         .into_iter()
         .find(|current| {

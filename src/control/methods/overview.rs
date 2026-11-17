@@ -35,18 +35,18 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         &std::sync::atomic::AtomicBool::new(false),
     ) {
         Err(error) if error.to_string().starts_with("service_unknown") => {
-            crate::overview::no_tasks(None)
+            crate::agents::overview::no_tasks(None)
         }
         result => result
             .map_err(|error| error.to_string())
             .and_then(|snapshot| vendetta_ui_common::tasks::TaskList::parse(&snapshot))
             .map_or_else(
-                |error| crate::overview::no_tasks(Some(error)),
+                |error| crate::agents::overview::no_tasks(Some(error)),
                 |list| list.today(now),
             ),
     };
     let mut overview =
-        crate::overview::build(&agents, &history, &master, schedules.as_ref(), tasks, now);
+        crate::agents::overview::build(&agents, &history, &master, schedules.as_ref(), tasks, now);
     let lists = overview
         .as_object_mut()
         .into_iter()
@@ -79,7 +79,7 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
                 continue;
             };
             let server = servers.get(process_key).copied().unwrap_or_default();
-            if let Some(schedule) = crate::launch::origin(server, pid, start).schedule {
+            if let Some(schedule) = crate::agents::launch::origin(server, pid, start).schedule {
                 agent["schedule"] = json!(schedule);
             }
         }
@@ -96,7 +96,7 @@ fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result
         .map(|config| config.master.project)
         .unwrap_or_default();
     let mut live: Vec<String> = Vec::new();
-    for project in std::iter::once(master).chain(crate::overview::live_projects(&agents)) {
+    for project in std::iter::once(master).chain(crate::agents::overview::live_projects(&agents)) {
         if !project.is_empty() && !live.contains(&project) {
             live.push(project);
         }

@@ -2,49 +2,33 @@
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod admin;
-mod agent_cli;
+mod agents;
 mod alerts;
-mod auto_delete;
 mod capabilities;
 mod choosers;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
-mod codex;
 mod config;
 mod config_reload;
 mod connections;
 mod control;
-mod deletion;
 mod desktop;
 mod file_wake;
-mod harnesses;
 mod history;
-mod hooks;
 mod host;
 mod instances;
-mod interactive;
-mod kept;
-mod launch;
-mod lifecycle;
 mod listing;
 mod live;
 mod machines;
-mod master_start;
 mod mcp_bridge;
-mod mutes;
-mod names;
 mod navigation;
 mod peers;
 mod tailnet;
-mod teams;
-mod transcripts;
 use vendetta_media as media;
 mod host_calls;
 mod notifications;
 mod open;
-mod overview;
-mod pages;
 mod person;
 mod plugin_calls;
 mod plugin_commands;
@@ -53,19 +37,14 @@ mod plugins;
 mod project_colors;
 mod project_file;
 mod project_reconcile;
-mod prompts;
-mod providers;
-mod relay;
 mod remote;
 mod scheduling;
 mod screen;
 mod services;
-mod session_profiles;
 mod shared_reload;
 mod shared_services;
 mod shared_tools;
 mod shortcut;
-mod terminal;
 mod titles;
 
 #[cfg(test)]
@@ -117,15 +96,15 @@ enum ClaudeProxyCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
-    #[command(about = agent_cli::ABOUT, long_about = agent_cli::LONG_ABOUT)]
+    #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
-        command: agent_cli::Command,
+        command: agents::agent_cli::Command,
     },
     /// Services plugins serve: list them, or call one's method through the worker.
     Service {
         #[command(subcommand)]
-        command: agent_cli::ServiceCommand,
+        command: agents::agent_cli::ServiceCommand,
     },
     /// Start the configured Master through the shared guarded managed launcher.
     MasterStart,
@@ -177,7 +156,7 @@ enum Action {
     /// Tools for the pages agents write for the Vendetta app.
     Page {
         #[command(subcommand)]
-        command: pages::Command,
+        command: agents::pages::Command,
     },
     /// Add, update, and remove people: a Vendetta each under your account, their agents in containers.
     Instance {
@@ -286,7 +265,7 @@ enum Action {
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
         #[arg(long, value_enum, default_value = "codex")]
-        provider: hooks::Provider,
+        provider: agents::hooks::Provider,
     },
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
     InstallHooks,
@@ -469,42 +448,42 @@ fn main() -> Result<()> {
         return project_file::command(command);
     }
     if let Some(Action::Agent { command }) = cli.command {
-        return agent_cli::command(command);
+        return agents::agent_cli::command(command);
     }
     if let Some(Action::Service { command }) = cli.command {
-        return agent_cli::service(command);
+        return agents::agent_cli::service(command);
     }
     if let Some(Action::Hook { provider }) = &cli.command {
-        let _ = hooks::record(*provider);
+        let _ = agents::hooks::record(*provider);
         return Ok(());
     }
     if matches!(cli.command, Some(Action::InstallHooks)) {
-        return hooks::install(hooks::Provider::Codex);
+        return agents::hooks::install(agents::hooks::Provider::Codex);
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
-        return hooks::install_omp();
+        return agents::hooks::install_omp();
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude_install::install();
     }
     if matches!(cli.command, Some(Action::InstallGemini)) {
-        return hooks::install(hooks::Provider::Gemini);
+        return agents::hooks::install(agents::hooks::Provider::Gemini);
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
-        return hooks::install_opencode();
+        return agents::hooks::install_opencode();
     }
     if let Some(Action::Config { command }) = cli.command {
         return config_reload::command(cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
-    master_start::configure(
+    agents::master_start::configure(
         &config.master,
         config.host_tmux().socket.as_deref(),
         cli.config.clone(),
     )?;
-    harnesses::configure(&config.harnesses);
-    terminal::configure(&config.launch);
-    relay::configure(&config.teams);
+    agents::harnesses::configure(&config.harnesses);
+    agents::terminal::configure(&config.launch);
+    agents::relay::configure(&config.teams);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
         let argv = plugins::pairing(&config, cli.config.as_deref(), json)?;
@@ -512,7 +491,7 @@ fn main() -> Result<()> {
         return Err(error).with_context(|| format!("Run {}", argv[0]));
     }
     if let Some(Action::Page { command }) = cli.command {
-        return pages::command(command);
+        return agents::pages::command(command);
     }
     if let Some(Action::Schedule { command }) = cli.command {
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
@@ -530,7 +509,7 @@ fn main() -> Result<()> {
     let hosts = host::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
-            let mut monitor = codex::Monitor::default();
+            let mut monitor = agents::discovery::Monitor::default();
             let mut panes = host::Host::panes(hosts.as_ref())?;
             monitor.refresh(&mut panes);
             println!("{}", serde_json::to_string_pretty(&panes)?);
@@ -549,7 +528,7 @@ fn main() -> Result<()> {
         Some(Action::Open { link }) => open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                master_start::project(host::Host::socket(hosts.as_ref()))?
+                agents::master_start::project(host::Host::socket(hosts.as_ref()))?
                     == Some(config.master.project.as_str()),
                 "Master startup requires the configured master socket"
             );

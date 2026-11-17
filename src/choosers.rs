@@ -4,7 +4,7 @@
 //! connection. Desktop panels hide by them (`window_viewports`), and the
 //! Master key in a viewport where one shows is the chooser's to act on.
 use crate::{
-    codex::process_start,
+    agents::discovery::process_start,
     host::{Hosts, Viewport},
 };
 use anyhow::{Context, Result, ensure};

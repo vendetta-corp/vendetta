@@ -1,5 +1,5 @@
 use super::*;
-use crate::codex::State;
+use crate::agents::discovery::State;
 
 fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
     Entry {
@@ -206,8 +206,12 @@ fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
     child.wait().unwrap();
     let gone = vendetta_protocol::process_key(boot, "claude", dead, "1");
     let me = std::process::id();
-    let alive =
-        vendetta_protocol::process_key(boot, "claude", me, &crate::codex::process_start(me));
+    let alive = vendetta_protocol::process_key(
+        boot,
+        "claude",
+        me,
+        &crate::agents::discovery::process_start(me),
+    );
     let mut transitions = Transitions::default();
     let now = Instant::now();
     transitions.observe(

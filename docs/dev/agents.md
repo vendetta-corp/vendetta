@@ -1,25 +1,25 @@
 # Agents, launches, and teams
 
-Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/providers/`, `src/launch.rs`, `src/control/methods.rs`, `src/agent_cli.rs`, `src/interactive.rs`, `src/hooks.rs`, `integrations/`), teams and mutes, auto-delete, schedules, and webhooks.
+Rules for discovering, launching, and controlling agents (`src/agents/discovery.rs`, `src/agents/providers/`, `src/agents/launch.rs`, `src/control/methods.rs`, `src/agents/agent_cli.rs`, `src/agents/interactive.rs`, `src/agents/hooks.rs`, `integrations/`), teams and mutes, auto-delete, schedules, and webhooks.
 
 ## Files
 
-- `src/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
-- `src/codex.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
-- `src/terminal.rs`: `[launch] terminal` launches outside tmux.
-- `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider`. What a provider can do (exact transcripts, the Claude Mod, native interaction, reports, images, resets) is a capability method on `Provider` in `crates/protocol/src/provider.rs`; code outside `src/providers/` asks it rather than naming providers.
-- `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/control/methods.rs` and `src/transcripts.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
-- `src/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
-- `src/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
+- `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
+- `src/agents/discovery.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
+- `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
+- `src/agents/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider`. What a provider can do (exact transcripts, the Claude Mod, native interaction, reports, images, resets) is a capability method on `Provider` in `crates/protocol/src/provider.rs`; code outside `src/agents/providers/` asks it rather than naming providers.
+- `src/agents/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
+- `src/control/methods.rs` and `src/agents/transcripts.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
+- `src/agents/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
+- `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
-- `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
+- `src/agents/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/control/methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
-  `src/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/relay.rs` tells a manager of its muted
-  members' events. `src/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
-- `src/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
-  (`auto_delete_plan`), and the worker's watched pass, through `src/deletion.rs`'s confirmed-deletion path.
-- `src/interactive.rs` and `integrations/.vendetta/interactive.ts`: exact-process native question/image IPC.
+  `src/agents/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/agents/relay.rs` tells a manager of its muted
+  members' events. `src/agents/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
+- `src/agents/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
+  (`auto_delete_plan`), and the worker's watched pass, through `src/agents/deletion.rs`'s confirmed-deletion path.
+- `src/agents/interactive.rs` and `integrations/.vendetta/interactive.ts`: exact-process native question/image IPC.
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
 ## Behavior to preserve
@@ -80,7 +80,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   its managers runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
   refused. The dry run deletes nothing.
-- An ephemeral conversation (`src/kept.rs`'s `EPHEMERAL`, `ephemeral.json`) goes once
+- An ephemeral conversation (`src/agents/kept.rs`'s `EPHEMERAL`, `ephemeral.json`) goes once
   idle for `[auto_delete] ephemeral_after`, auto-delete enabled or not and whatever its
   project filters say: a live one only when idle (state `idle`, no question, not
   starting, no prompt waiting or sent within that time), stopped with one SIGTERM through

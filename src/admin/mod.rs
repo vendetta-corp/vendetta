@@ -261,7 +261,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             let name = machine_name(args)?;
             let delete_folder = args["delete_folder"].as_bool().unwrap_or(false);
             let removal = crate::machines::container::removal(
-                crate::master_start::config_path().map(ToOwned::to_owned),
+                crate::agents::master_start::config_path().map(ToOwned::to_owned),
                 name,
                 delete_folder,
             )?;
@@ -281,7 +281,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             // Said before any job, in the apps' words: they confirm and send `stop`.
             ensure!(
                 stop || !crate::machines::container::running(
-                    crate::master_start::config_path().map(ToOwned::to_owned),
+                    crate::agents::master_start::config_path().map(ToOwned::to_owned),
                     &name
                 )?,
                 "machine_busy: {name} is running. Recreating it stops it first, which ends its agents."
@@ -549,7 +549,7 @@ fn project_create(args: &Value) -> Result<Value> {
 /// A recorded project whose machine was never made: its machine actions
 /// are refused, in the apps' words, before anything runs.
 fn unfinished(name: &str) -> Result<()> {
-    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
     let recorded =
         crate::machines::projects::read(&vendetta_protocol::state_directory())?.contains_key(name);
     ensure!(
@@ -562,7 +562,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
     for name in crate::machines::container::cut_off(config) {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
@@ -601,7 +601,7 @@ fn create_job(
 ) -> Result<Value> {
     // Checked now, so the app hears `not_git` before any job.
     let plan = crate::machines::container::resolve(
-        crate::master_start::config_path().map(ToOwned::to_owned),
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
         source.clone(),
         make_git,
         memory.clone(),
@@ -656,7 +656,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
     let (name, delete_folder) = crate::machines::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
-    let config = crate::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
     let current = crate::machines::container::removal(config.clone(), &name, delete_folder)?;
     ensure!(
         current.plan == plan,
@@ -666,7 +666,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
     let server = control.server_key()?;
     let deletions = crate::machines::container::conversations(&machine, false)
         .into_iter()
-        .map(|entry| crate::deletion::exited(&server, entry))
+        .map(|entry| crate::agents::deletion::exited(&server, entry))
         .collect::<Result<Vec<_>>>()?;
     let hosts = control.hosts().clone();
     let mut argv = vec![
@@ -697,7 +697,8 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
                 publish(Event::Agents);
             }
             for deletion in &deletions {
-                if let Err(error) = crate::deletion::carry_out(deletion, &hosts, std::process::id())
+                if let Err(error) =
+                    crate::agents::deletion::carry_out(deletion, &hosts, std::process::id())
                 {
                     eprintln!(
                         "Removing {}: a conversation stays: {error:#}",
@@ -722,7 +723,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
 
 /// A pairing code of this person's app, for the admin to hand over.
 pub fn pair_here() -> Result<Value> {
-    let file = crate::master_start::config_path();
+    let file = crate::agents::master_start::config_path();
     let config = crate::config::Config::load(file.map(Into::into))?;
     let argv: Vec<OsString> = crate::plugins::pairing(&config, file, true)?
         .into_iter()

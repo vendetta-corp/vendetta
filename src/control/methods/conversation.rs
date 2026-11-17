@@ -109,7 +109,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
         .collect();
     let local_root = Provider::parse(&provider)
         .zip(result.path.as_deref())
-        .and_then(|(provider, path)| crate::providers::local_root(provider, path));
+        .and_then(|(provider, path)| crate::agents::providers::local_root(provider, path));
     let mut messages = messages;
     if crate::machines::inside::inside() {
         // In a machine, its own images go out as bytes: the host
@@ -197,7 +197,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         && let Ok((_, agent)) = control.resolve(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
-        let subagents = crate::interactive::read_tools(&agent, &identity.start);
+        let subagents = crate::agents::interactive::read_tools(&agent, &identity.start);
         tools = transcripts::with_subagent_tools(tools, subagents.unwrap_or_default());
     }
     Ok(json!({
@@ -220,7 +220,7 @@ fn read_agent_todos(control: &mut Control, _name: &str, arguments: Value) -> Res
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
-    let (supported, todos) = crate::interactive::read_todos(&agent, start)?;
+    let (supported, todos) = crate::agents::interactive::read_todos(&agent, start)?;
     control.still(&args.id)?;
     Ok(json!({"id":args.id,"supported":supported,"todos":todos}))
 }
@@ -233,7 +233,7 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
-    let inspection = crate::interactive::inspect(&agent, start)?;
+    let inspection = crate::agents::interactive::inspect(&agent, start)?;
     control.still(&args.id)?;
     Ok(json!({
         "id":args.id,
@@ -255,7 +255,7 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
         .start
         .clone();
     let approval = if agent.state == State::Approval {
-        crate::interactive::read_approval(&agent, &start)?
+        crate::agents::interactive::read_approval(&agent, &start)?
     } else {
         None
     };
@@ -281,9 +281,9 @@ fn answer_agent_approval(control: &mut Control, name: &str, arguments: Value) ->
         .context("Agent identity unavailable")?
         .start
         .clone();
-    match crate::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
+    match crate::agents::interactive::approve(&agent, &start, &args.approval_id, args.allow) {
         Ok(()) => Ok(json!({"id": args.id, "answered": true, "allow": args.allow})),
-        Err(error) if crate::interactive::rejected(&error) => Ok(refused),
+        Err(error) if crate::agents::interactive::rejected(&error) => Ok(refused),
         Err(error) => Err(error),
     }
 }
@@ -299,9 +299,15 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
         .get(&args.id)
         .context("Agent identity unavailable")?
         .start;
-    match crate::interactive::answer(&agent, start, &args.question_id, &args.answers, args.cancel) {
+    match crate::agents::interactive::answer(
+        &agent,
+        start,
+        &args.question_id,
+        &args.answers,
+        args.cancel,
+    ) {
         Ok(()) => Ok(json!({"id":args.id,"submitted":true})),
-        Err(error) if crate::interactive::rejected(&error) => {
+        Err(error) if crate::agents::interactive::rejected(&error) => {
             Ok(json!({"id":args.id,"submitted":false,"rejected":true}))
         }
         Err(error) => Err(error),
@@ -361,7 +367,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let watch = tracked
         .as_ref()
         .filter(|_| control.prompts.is_some())
-        .and_then(|target| crate::prompts::Watch::transcript(target, &args.text));
+        .and_then(|target| crate::agents::prompts::Watch::transcript(target, &args.text));
     // Only a prompt someone records needs its sender found.
     let tracked = match tracked {
         Some(target) if control.prompts.is_some() || args.origin.is_some() => {
@@ -375,7 +381,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        return match crate::interactive::send_text(
+        return match crate::agents::interactive::send_text(
             &agent,
             start,
             &args.text,
@@ -392,21 +398,21 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                         tracked,
                         &args.text,
                         delivery,
-                        Some(crate::prompts::Watch::Claude { command }),
+                        Some(crate::agents::prompts::Watch::Claude { command }),
                     ),
                     None => control.track_prompt(
                         &mut receipt,
                         tracked,
                         &args.text,
-                        crate::prompts::Delivery::Waiting,
+                        crate::agents::prompts::Delivery::Waiting,
                         watch,
                     ),
                 }
                 Ok(receipt)
             }
-            Err(error) if crate::interactive::rejected(&error) => {
+            Err(error) if crate::agents::interactive::rejected(&error) => {
                 // Escape in its terminal: Claude itself dropped the prompt.
-                let stopped = crate::interactive::inspect(&agent, start)
+                let stopped = crate::agents::interactive::inspect(&agent, start)
                     .ok()
                     .flatten()
                     .is_some_and(|inspection| inspection.stopped);
@@ -427,7 +433,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         &mut receipt,
         tracked,
         &args.text,
-        crate::prompts::Delivery::Waiting,
+        crate::agents::prompts::Delivery::Waiting,
         watch,
     );
     Ok(receipt)
@@ -457,9 +463,9 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
             .get(&args.id)
             .context("Agent identity unavailable")?
             .start;
-        match crate::interactive::interrupt(&agent, start) {
+        match crate::agents::interactive::interrupt(&agent, start) {
             Ok(()) => {}
-            Err(error) if crate::interactive::rejected(&error) => {
+            Err(error) if crate::agents::interactive::rejected(&error) => {
                 return reject(InputBlockReason::Unavailable);
             }
             Err(error) => return Err(error),
@@ -546,7 +552,7 @@ fn notify_reply(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let caller = control
         .launcher()
         .context("Only an agent flags its own reply; the caller is not one")?;
-    Ok(if crate::relay::flag(&caller) {
+    Ok(if crate::agents::relay::flag(&caller) {
         json!({"conversation_key": caller, "flagged": true})
     } else {
         json!({"conversation_key": caller, "flagged": false, "rejected": true,

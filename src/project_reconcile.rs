@@ -211,7 +211,7 @@ impl Reconciler {
     }
 
     fn master(&self) -> Option<String> {
-        crate::master_start::project(&self.socket)
+        crate::agents::master_start::project(&self.socket)
             .ok()
             .flatten()
             .map(str::to_owned)
@@ -403,7 +403,7 @@ impl Reconciler {
                         seen.project = seen
                             .known_as
                             .clone()
-                            .unwrap_or_else(|| crate::codex::project(&root));
+                            .unwrap_or_else(|| crate::agents::discovery::project(&root));
                     }
                     seen.error = Some(format!("{error:#}"));
                 }
@@ -748,14 +748,14 @@ impl Reconciler {
         &mut self,
         spec: &project_file::Agent,
         project: &str,
-        choice: &crate::harnesses::Choice,
+        choice: &crate::agents::harnesses::Choice,
         manager: Option<&str>,
         heartbeat: &vendetta_protocol::Heartbeat,
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
-        crate::providers::provider_executable(spec.provider, Path::new(&spec.cwd))
+        crate::agents::providers::provider_executable(spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
@@ -852,12 +852,12 @@ impl Reconciler {
         declared: &Declared,
         spec: &project_file::Agent,
         project: &str,
-        choice: &crate::harnesses::Choice,
+        choice: &crate::agents::harnesses::Choice,
         session: &str,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
-        let receipt = crate::launch::declared(
+        let receipt = crate::agents::launch::declared(
             &**host,
             spec.provider,
             &declared.cwd,
@@ -890,8 +890,8 @@ impl Reconciler {
     /// Members in their declared managers' teams, and names as the file gives them.
     fn teams_and_names(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
         let store = project_file::store()?;
-        let teams = crate::teams::current();
-        let names = crate::names::current();
+        let teams = crate::agents::teams::current();
+        let names = crate::agents::names::current();
         for declared in store.agents.iter().filter(|agent| agent.active()) {
             let Some(key) = declared.key().map(str::to_owned) else {
                 continue;
@@ -905,7 +905,7 @@ impl Reconciler {
                 && names.get(&key) != Some(name)
                 && self.runs.get(&run_key).and_then(|run| run.named.as_ref())
                     != Some(&(key.clone(), name.clone()))
-                && crate::names::set(&key, name).is_ok()
+                && crate::agents::names::set(&key, name).is_ok()
             {
                 self.runs.entry(run_key.clone()).or_default().named =
                     Some((key.clone(), name.clone()));
@@ -1262,17 +1262,17 @@ fn choice_for(
     spec: &project_file::Agent,
     store: &project_file::Store,
     folder: &str,
-) -> crate::harnesses::Choice {
-    let chosen = crate::harnesses::Choice {
+) -> crate::agents::harnesses::Choice {
+    let chosen = crate::agents::harnesses::Choice {
         model: spec.model.clone(),
         effort: spec.effort.clone(),
     };
     if spec.managed_by.is_none() {
         return chosen;
     }
-    let teams = crate::teams::current();
+    let teams = crate::agents::teams::current();
     let manager_key = manager_key(spec, store, folder);
-    crate::harnesses::team_choice(
+    crate::agents::harnesses::team_choice(
         spec.provider,
         chosen,
         manager_key
@@ -1424,7 +1424,7 @@ fn process_alive(key: Option<&str>) -> bool {
     key.and_then(vendetta_protocol::process_identity)
         .is_some_and(|(boot, _, pid, start)| {
             boot == vendetta_ui_common::process::boot_id()
-                && crate::codex::process_start(pid) == start
+                && crate::agents::discovery::process_start(pid) == start
         })
 }
 
