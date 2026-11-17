@@ -24,6 +24,7 @@ mod machines;
 mod mcp_bridge;
 mod navigation;
 mod peers;
+mod projects;
 mod tailnet;
 use vendetta_media as media;
 mod host_calls;
@@ -34,9 +35,6 @@ mod plugin_calls;
 mod plugin_commands;
 mod plugin_ui;
 mod plugins;
-mod project_colors;
-mod project_file;
-mod project_reconcile;
 mod remote;
 mod scheduling;
 mod screen;
@@ -146,7 +144,7 @@ enum Action {
     /// Project files (vendetta.toml): trust a folder, see and start its agents.
     Project {
         #[command(subcommand)]
-        command: project_file::Command,
+        command: projects::file::Command,
     },
     /// Manage native cron and one-time schedules and their Vendetta worker.
     Schedule {
@@ -445,7 +443,7 @@ fn main() -> Result<()> {
         return mcp_bridge::run(socket);
     }
     if let Some(Action::Project { command }) = cli.command {
-        return project_file::command(command);
+        return projects::file::command(command);
     }
     if let Some(Action::Agent { command }) = cli.command {
         return agents::agent_cli::command(command);

@@ -179,7 +179,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     }
     place_in_teams(&mut agents);
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
-    crate::project_file::mark(&mut agents);
+    crate::projects::file::mark(&mut agents);
     crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
     Ok(json!({"agents":agents}))
 }
@@ -236,7 +236,7 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "The Master is always called {MASTER}"
     );
     ensure!(
-        crate::project_file::declared(&conversation).is_none(),
+        crate::projects::file::declared(&conversation).is_none(),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
     let name = crate::agents::names::set(&conversation, &args.name)?;
@@ -361,7 +361,7 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
 
 fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    Ok(crate::project_file::listing())
+    Ok(crate::projects::file::listing())
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
@@ -380,7 +380,7 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
             .hash
             .as_deref()
             .context("approve_project_item takes the hash of the file you were shown")?;
-        return crate::project_file::approve(
+        return crate::projects::file::approve(
             &args.folder,
             kind,
             id,
@@ -390,13 +390,13 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     }
     ensure!(args.kind.is_none(), "Only approve_project_item takes kind");
     match (name, args.trusted, args.id) {
-        ("trust_project", Some(trusted), None) => crate::project_file::set_trust(
+        ("trust_project", Some(trusted), None) => crate::projects::file::set_trust(
             &args.folder,
             trusted,
             args.hash.as_deref(),
             control.master_project(),
         ),
-        ("start_declared", None, Some(id)) => crate::project_file::start(&args.folder, &id),
+        ("start_declared", None, Some(id)) => crate::projects::file::start(&args.folder, &id),
         _ => bail!("trust_project takes {{folder, trusted}}; start_declared {{folder, id}}"),
     }
 }
@@ -576,6 +576,6 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         place(&teams, &mutes, &kept, value);
     }
     crate::agents::auto_delete::mark(&mut entries, master);
-    crate::project_file::mark(&mut entries);
+    crate::projects::file::mark(&mut entries);
     Ok(json!({"entries":entries}))
 }

@@ -168,7 +168,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
         .to_string_lossy()
         .into_owned();
     Schedule {
-        id: crate::project_file::schedule_id("/srv/shop", id),
+        id: crate::projects::file::schedule_id("/srv/shop", id),
         cron: cron.map(str::to_owned),
         at: at.map(str::to_owned),
         timezone: None,
@@ -237,7 +237,7 @@ fn file_schedules_follow_their_file_and_keep_the_owners_pause() {
     assert!(!state.records[0].schedule.enabled);
     // Another folder's are left alone; none removes them all.
     // Another folder's retired schedule stays retired.
-    let other = crate::project_file::schedule_id("/srv/other", "old");
+    let other = crate::projects::file::schedule_id("/srv/other", "old");
     state.retired.push(other.clone());
     sync_file_in(
         &mut state,

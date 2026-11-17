@@ -562,16 +562,16 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
                 && schedule.session_id.is_none()
                 && schedule
                     .id
-                    .starts_with(crate::project_file::SCHEDULE_PREFIX)
+                    .starts_with(crate::projects::file::SCHEDULE_PREFIX)
                 && (source.agent.is_none() || !schedule.reuse),
             "Invalid project file schedule"
         ),
         None => ensure!(
             !schedule
                 .id
-                .starts_with(crate::project_file::SCHEDULE_PREFIX),
+                .starts_with(crate::projects::file::SCHEDULE_PREFIX),
             "Schedule IDs starting with {} belong to project files",
-            crate::project_file::SCHEDULE_PREFIX
+            crate::projects::file::SCHEDULE_PREFIX
         ),
     }
     match (&schedule.cron, &schedule.at) {
@@ -703,9 +703,9 @@ fn request_at(
             .any(|record| record.schedule.id == *id && record.schedule.source.is_some());
         ensure!(
             !(matches!(&command, Command::Add { .. })
-                && id.starts_with(crate::project_file::SCHEDULE_PREFIX)),
+                && id.starts_with(crate::projects::file::SCHEDULE_PREFIX)),
             "Schedule IDs starting with {} belong to project files",
-            crate::project_file::SCHEDULE_PREFIX
+            crate::projects::file::SCHEDULE_PREFIX
         );
         ensure!(
             !file || !matches!(&command, Command::Update { .. } | Command::Remove { .. }),
@@ -1114,7 +1114,7 @@ fn sync_file_in(
     let mut changed = state.records.len() != before;
     // A schedule the file no longer has may come back as new; other
     // folders' retired schedules stay retired.
-    let ours_prefix = crate::project_file::schedule_id(folder, "");
+    let ours_prefix = crate::projects::file::schedule_id(folder, "");
     state
         .retired
         .retain(|id| !id.starts_with(&ours_prefix) || wanted.contains(id.as_str()));
