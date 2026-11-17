@@ -451,6 +451,33 @@ fn inspection_tells_a_stop_from_the_terminal() {
     assert_eq!(stopped(&host), json!(false), "stale");
 }
 #[test]
+fn a_mod_from_another_release_keeps_its_session_linked() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    // The Mod before limits were dated one by one, still running mid-turn
+    // after an upgrade replaced its helper.
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"running","can_submit":true,"question":null,"todos":null,"todos_supported":true,"tools":[],"usage":{"limits":[{"kind":"five_hour","used_percent":12.5,"resets_at":null}],"limits_at_ms":1793556969290,"cost_usd":4.25},"stopped":false}"#).unwrap();
+    let snapshot = host.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.state, State::Running);
+    let usage = snapshot.usage.as_ref().unwrap();
+    assert_eq!(usage.limits[0].at_ms, None);
+    assert_eq!(usage.cost_usd, Some(4.25));
+    let record: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    assert_eq!(record.detail, "claude-native-running");
+    // A later Mod: fields this build does not know, and parts it cannot read,
+    // which are left out while the state holds.
+    host.control("/state", br#"{"v":1,"seq":3,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":{"lists":[]},"todos_supported":true,"tools":"later","usage":{"windows":{}},"stopped":false,"focus":"terminal"}"#).unwrap();
+    let snapshot = host.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.state, State::Idle);
+    assert!(snapshot.usage.is_none() && snapshot.todos.is_none() && snapshot.shown.is_empty());
+    assert!(host.ready());
+    // What it does read is checked as ever, and the session itself must be read.
+    assert!(host.control("/state", br#"{"v":1,"seq":4,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"usage":{"limits":[],"cost_usd":-1.0}}"#).is_err());
+    assert!(host.control("/state", br#"{"v":1,"seq":5,"session_id":"session","cwd":"/tmp","state":"resting","can_submit":true}"#).is_err());
+    assert_eq!(host.seq, 3);
+}
+#[test]
 fn malformed_state_is_atomic() {
     let mut host = host();
     assert!(host.control("/state", br#"{"v":1,"seq":2,"session_id":"replacement","cwd":"relative","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).is_err());

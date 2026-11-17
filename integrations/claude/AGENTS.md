@@ -37,6 +37,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   A reloaded Mod takes up the idle main loop the one before it settled in the same
   Claude process, kept in the session, unless a turn or any activity came since;
   never at startup or a resume.
+  An upgrade replaces the helper at once while Claude keeps a running Mod until
+  its turn ends: the helper reads a Mod from the release before or after it,
+  ignoring fields it does not know and leaving out a part it cannot read, so a
+  running session stays linked through a deploy.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,

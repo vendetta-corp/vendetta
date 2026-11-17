@@ -43,15 +43,47 @@ struct Identity {
     process_start: String,
     session_id: String,
 }
+// What the Mod sends. A Mod outlives the helper that started with it: Claude
+// reloads a changed Mod only between turns, and an upgrade replaces the helper
+// at once, so this build reads a Mod from the release before or after it. A
+// field this build does not know is ignored, and a part of a snapshot it cannot
+// read is left out; what it reads is checked as ever.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Bootstrap {
     v: u8,
     session_id: String,
     cwd: String,
 }
+/// A snapshot as it arrives: the session's state, and parts read one by one.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+struct WireSnapshot {
+    v: u8,
+    seq: u64,
+    session_id: String,
+    cwd: String,
+    state: State,
+    can_submit: bool,
+    #[serde(default)]
+    question: Option<Value>,
+    #[serde(default)]
+    todos: Option<Value>,
+    #[serde(default)]
+    todos_supported: bool,
+    #[serde(default)]
+    tools: Option<Value>,
+    #[serde(default)]
+    usage: Option<Value>,
+    #[serde(default)]
+    stopped: bool,
+    #[serde(default)]
+    approval: Option<Value>,
+}
+/// A part of a snapshot in this build's shape, or left out.
+fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
+    value
+        .filter(|value| !value.is_null())
+        .and_then(|value| serde_json::from_value(value).ok())
+}
 struct Snapshot {
     v: u8,
     seq: u64,
@@ -65,23 +97,40 @@ struct Snapshot {
     /// Its subagents' calls in flight, as the Mod sends them.
     tools: Vec<Call>,
     /// The same calls as shown; their input is dropped on arrival.
-    #[serde(skip)]
     shown: Vec<ToolCall>,
     /// What Claude's status line reads, once the Mod has a reading.
     usage: Option<Usage>,
     /// Escape in the terminal stopped the session, and nobody has typed
     /// there since: Claude drops the Mod's prompts.
-    #[serde(default)]
     stopped: bool,
     /// The main loop's permission dialog open now, which the owner can answer
     /// from Vendetta.
-    #[serde(default)]
     approval: Option<Approval>,
+}
+impl Snapshot {
+    fn read(bytes: &[u8]) -> Result<Self> {
+        let wire: WireSnapshot = serde_json::from_slice(bytes)?;
+        Ok(Self {
+            v: wire.v,
+            seq: wire.seq,
+            session_id: wire.session_id,
+            cwd: wire.cwd,
+            state: wire.state,
+            can_submit: wire.can_submit,
+            question: part(wire.question),
+            todos: part(wire.todos),
+            todos_supported: wire.todos_supported,
+            tools: part(wire.tools).unwrap_or_default(),
+            shown: Vec::new(),
+            usage: part(wire.usage),
+            stopped: wire.stopped,
+            approval: part(wire.approval),
+        })
+    }
 }
 /// A permission dialog as the Mod describes it: which call asks, the first
 /// line of each string field of its input, and why Claude asks.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Approval {
     pub(crate) id: String,
     pub(super) tool: String,
@@ -141,13 +190,11 @@ impl Approval {
 /// The account's rate-limit windows as Claude's responses reported them, each
 /// as of when its value last changed, and what the session has cost so far.
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Usage {
     pub(crate) limits: Vec<RateLimit>,
     pub(crate) cost_usd: Option<f64>,
 }
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct RateLimit {
     /// `five_hour`, `seven_day`, or a gateway's `spend_limit`.
     pub(crate) kind: String,
@@ -178,7 +225,6 @@ impl Usage {
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Call {
     tool: String,
     input: serde_json::Map<String, Value>,
@@ -205,14 +251,12 @@ impl Call {
 }
 /// The session's slash commands as the Mod reads them from `$.command.list()`.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct CommandList {
     v: u8,
     session_id: String,
     commands: Vec<Reported>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Poll {
     v: u8,
     session_id: String,
@@ -225,7 +269,6 @@ enum Settlement {
     Uncertain,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Settle {
     v: u8,
     id: String,
@@ -237,7 +280,6 @@ struct Settle {
 }
 /// What became of a prompt after its settlement, as the Mod saw it.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fate {
     v: u8,
     session_id: String,
@@ -1154,7 +1196,7 @@ impl Host {
         }
         match path {
             "/state" => {
-                let mut snapshot: Snapshot = serde_json::from_slice(bytes)?;
+                let mut snapshot = Snapshot::read(bytes)?;
                 ensure!(
                     snapshot.v == 1
                         && snapshot.seq > self.seq
