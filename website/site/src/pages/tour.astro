@@ -1,0 +1,118 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import { hasMedia } from "../lib/media";
+import { groups } from "../data/features";
+const page = Astro.url.pathname;
+const film = hasMedia("tour", page);
+const shown = groups
+  .map((group) => ({ ...group, clips: group.features.filter((feature) => feature.slug && hasMedia(feature.slug, page)) }))
+  .filter((group) => group.clips.length > 0);
+---
+<Base
+  title="Tour: ninety seconds of Vendetta"
+  description="The Vendetta film, then every capability as a short clip: the chooser, questions as buttons, voice, marks, teams, sharing, and schedules."
+>
+  <section class="page-head">
+    <div class="wrap">
+      <h1 class="rise">Ninety seconds of Vendetta</h1>
+      <p class="lead rise" style="--i:1">The film, then every clip by capability.</p>
+    </div>
+    {film && <div class="wrap wide block rise" style="--i:2"><Media slug="tour" eager /></div>}
+  </section>
+
+  {!film && shown.length === 0 && (
+    <section class="section">
+      <div class="wrap">
+        <div class="split bare">
+          <div class="split-head"><h2>The film isn't published yet</h2></div>
+          <div class="split-body">
+            <p>Until it is, the features page says what each part of Vendetta does, and the use case pages follow five people through a day with it.</p>
+            <p class="actions"><a class="btn" href="/features">All features</a><a class="link" href="/use-cases">Use cases</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+  )}
+
+  {shown.length > 0 && (
+    <section class="section">
+      <div class="wrap">
+        <h2 class="sr">Clips</h2>
+        <div class="tabs filter" hidden data-filter>
+          <button type="button" aria-pressed="true" data-group="">All</button>
+          {shown.map((group) => <button type="button" aria-pressed="false" data-group={group.id}>{group.title}</button>)}
+        </div>
+        <ul class="clips">
+          {shown.flatMap((group) => group.clips.map((clip) => (
+            <li data-group={group.id}>
+              <Media slug={clip.slug!} />
+              <h3>{clip.title}</h3>
+              <p>{group.title}</p>
+            </li>
+          )))}
+        </ul>
+        <p class="block"><a class="link" href="/features">What each one does</a></p>
+      </div>
+    </section>
+  )}
+</Base>
+
+<script>
+  // Filters the clips by group. Without script every clip shows.
+  const filter = document.querySelector<HTMLElement>("[data-filter]");
+  if (filter) {
+    filter.hidden = false;
+    const buttons = filter.querySelectorAll<HTMLButtonElement>("button");
+    const clips = document.querySelectorAll<HTMLElement>(".clips li");
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
+        for (const clip of clips) clip.hidden = !!button.dataset.group && clip.dataset.group !== button.dataset.group;
+      });
+    }
+  }
+</script>
+
+<style>
+  .filter {
+    border-top: 1px solid var(--color-rule);
+    margin-bottom: 40px;
+  }
+  .clips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px var(--s-gap);
+    align-items: start;
+  }
+  .clips :global(.media-phone) {
+    height: 340px;
+    overflow: hidden;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .clips :global(.phone) {
+    width: min(100%, 250px);
+    margin-left: 0;
+  }
+  .clips h3 {
+    font-size: 1.0625rem;
+    margin-top: 14px;
+  }
+  .clips p {
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .split-body .actions {
+    margin-top: 28px;
+  }
+  @media (max-width: 900px) {
+    .clips {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 560px) {
+    .clips {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

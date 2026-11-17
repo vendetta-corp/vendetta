@@ -1,0 +1,28 @@
+---
+import Text from "../layouts/Text.astro";
+import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
+---
+<Text
+  title="Licence: Vendetta is AGPL-3.0"
+  description="Vendetta is open source under the GNU Affero General Public License, version 3. A commercial licence is available."
+  h1="Licence"
+  lead="Vendetta is open source under the GNU Affero General Public License, version 3."
+>
+  <h2>What that means for you</h2>
+  <ul>
+    <li>You can run it, read it, change it, and share it, for any purpose, at no cost.</li>
+    <li>If you share a changed version, you share its source under the same licence.</li>
+    <li>If you run a changed version as a network service for other people, you publish its source under the same licence.</li>
+  </ul>
+  <p>Running Vendetta for yourself, your friends, or your family asks nothing more of you.</p>
+  <p><a class="link" href={`${GITHUB_URL}/blob/main/LICENSE`}>The full licence text</a></p>
+
+  <h2>Commercial licence</h2>
+  <p>A commercial licence gives a company the same code without the AGPL's source-sharing condition.
+    {CONTACT_EMAIL ? <Fragment>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</Fragment> : "Contact address coming."}
+    <a class="link" href="/pricing">Pricing</a>
+  </p>
+
+  <h2>Your agents and their providers</h2>
+  <p>Vendetta brings no agent of its own. Claude Code, Codex, and the others keep their own licences and terms, and you keep your own accounts with them.</p>
+</Text>

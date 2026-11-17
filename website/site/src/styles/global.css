@@ -760,6 +760,12 @@ main {
   background: var(--color-paper-3);
   color: var(--color-ink);
 }
+@media (max-width: 560px) {
+  .code:not(.has-file) pre {
+    padding-top: 44px;
+    padding-right: 16px;
+  }
+}
 html:not(.js) .code-copy {
   display: none;
 }
