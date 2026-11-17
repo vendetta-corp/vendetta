@@ -622,7 +622,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
     command.extend(resume);
     validate_launch(cwd, &command)?;
     // From here the host was asked to launch: an error is no proof nothing ran.
-    let uncertain = |error| crate::schedule_dispatch::uncertain(error, serde_json::Value::Null);
+    let uncertain = |error| crate::scheduling::dispatch::uncertain(error, serde_json::Value::Null);
     let receipt = remember_launch(
         host,
         provider.as_str(),

@@ -2,6 +2,9 @@
 //! are never retried. Failed/uncertain dispatches require reconciliation and
 //! `enable --acknowledge-uncertain`; neither restart nor enable replays a claim.
 //! History retains the latest 1000 occurrences across configuration removal.
+
+pub(crate) mod dispatch;
+
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Local, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -484,8 +487,8 @@ fn seed(history: &[History], schedule: &Schedule) -> Option<Conversation> {
         .take(SEED_CANDIDATES)
         .find_map(|started| {
             let hint = started.session_file.as_deref().map(Path::new);
-            let found =
-                crate::schedule_dispatch::reusable(schedule, &started.session_id, hint).ok()??;
+            let found = crate::scheduling::dispatch::reusable(schedule, &started.session_id, hint)
+                .ok()??;
             Some(Conversation::found(
                 &schedule.provider,
                 &started.session_id,
@@ -959,7 +962,7 @@ fn request_at(
                     let now_ms = Utc::now().timestamp_millis();
                     if let Some((_, session)) = from {
                         let hint = crate::history::session_file_of(&schedule.provider, session);
-                        let found = crate::schedule_dispatch::reusable(
+                        let found = crate::scheduling::dispatch::reusable(
                             &schedule,
                             session,
                             hint.as_deref().map(Path::new),
@@ -1514,7 +1517,7 @@ fn execute(
         now,
         expected,
         evaluate_cron,
-        |schedule| crate::schedule_dispatch::dispatch(&crate::host::at(socket), schedule),
+        |schedule| crate::scheduling::dispatch::dispatch(&crate::host::at(socket), schedule),
     )?;
     Ok(outcomes)
 }
@@ -1661,7 +1664,8 @@ fn execute_with(
                 (status, Some(receipt), None)
             }
             Err(error) => {
-                let uncertain = error.downcast_ref::<crate::schedule_dispatch::DispatchUncertain>();
+                let uncertain =
+                    error.downcast_ref::<crate::scheduling::dispatch::DispatchUncertain>();
                 (
                     if uncertain.is_some() {
                         "uncertain"
