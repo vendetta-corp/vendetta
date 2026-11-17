@@ -267,11 +267,11 @@ export function ReplyQuote({ message, onClick }: { message: Message; onClick?: (
   );
 }
 
-/** A running turn's live commentary and reasoning; the agent's Progress shows above the composer and as its own messages. */
+/** A running turn's live commentary and reasoning, its Activity; the agent's Progress shows above the composer and as its own messages. */
 function ProgressContent({ message, active, collapsed, onToggle, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; onLink?: LinkHandler }) {
   return (
     <div className="progress">
-      <span className={cx("progress__label", active && "is-active")}>{active ? "Working" : "Progress"}</span>
+      <span className={cx("progress__label", active && "is-active")}>{active ? "Working" : "Activity"}</span>
       {message.text && <Markdown text={message.text} dimQuotes limit={PROGRESS_EXCERPT} tail collapsed={collapsed} onToggle={onToggle} onLink={onLink} />}
     </div>
   );
@@ -653,7 +653,7 @@ export const MessageRow = memo(function MessageRow({
         {!note && (lastInRun || (owner && (message.receipt === "dropped" || message.delivery === "failed" || message.delivery === "rejected"))) && (
           <div className="message__meta">
             {message.history && <History size={12} aria-label="From the transcript" />}
-            {message.edited !== undefined && message.format !== "progress" && !message.timer && <span>edited</span>}
+            {message.edited !== undefined && !["progress", "progress_card", "progress_update"].includes(message.format) && !message.timer && <span>edited</span>}
             <time className="num" dateTime={new Date(message.ts).toISOString()}>
               {formatTime(new Date(message.ts))}
             </time>

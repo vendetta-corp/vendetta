@@ -1,11 +1,11 @@
 // Lines around the chat: connection, approval, find, working state and Progress,
 // the queue, and the listening player.
-import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, TriangleAlert, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
 import { type ToolCall, elapsedText, toolText } from "../kit/models";
-import type { Progress } from "../kit/wire";
+import type { Progress, ProgressItem } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
@@ -118,6 +118,31 @@ function Elapsed({ since }: { since: number }) {
   return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
 }
 
+/** Fewer characters than this fit beside the counts: the strip shows the item's mark alone. */
+const FOCUS_MIN_TEXT = 40;
+
+/** The strip's item: its mark and its text, which takes the room left and ends in an ellipsis; only its mark when a few characters would not fit. */
+function FocusItem({ item }: { item: ProgressItem }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [markOnly, setMarkOnly] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // The span takes all the room left, so its own width says how much the text has, shown or not.
+    const measure = () => setMarkOnly(el.clientWidth - 18 < FOCUS_MIN_TEXT);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <span ref={ref} className={cx("working__focus", markOnly && "is-mark-only")} title={item.text}>
+      <ProgressMark status={item.status} />
+      <span className="working__step">{item.text}</span>
+    </span>
+  );
+}
+
 /**
  * The line above the composer: while the agent works, Working and how long,
  * then its Progress (done/total and the item in progress, else the next, else
@@ -151,13 +176,16 @@ export function WorkingBar({ working, progress, topic, accessory, since, label =
               <span className="working__count num" role="img" aria-label={`${progress.summary.done} of ${progress.summary.total} done`}>
                 {progress.summary.done}/{progress.summary.total}
               </span>
-              {blocked > 0 && <span className="working__blocked">{blocked} blocked</span>}
-              {focus && (
-                <span className="working__focus">
-                  <ProgressMark status={focus.status} />
-                  <span className="working__step">{focus.text}</span>
+              {blocked > 0 && (
+                <span className="working__blocked" title={`${blocked} blocked`}>
+                  <span className="working__blocked-full">{blocked} blocked</span>
+                  <span className="working__blocked-short" aria-hidden>
+                    <TriangleAlert size={12} aria-hidden />
+                    <span className="num">{blocked}</span>
+                  </span>
                 </span>
               )}
+              {focus && <FocusItem item={focus} />}
             </>
           )}
           {opens && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}

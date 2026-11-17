@@ -77,7 +77,7 @@ test("a blocked item counts in the strip", async ({ page }) => {
   plan.summary.pending -= 1;
   plan.phases[0].items[2].status = "blocked";
   expect((await fetch(`${MOCK}/progress?topic=t4&set=${encodeURIComponent(JSON.stringify(plan))}`)).ok).toBe(true);
-  await expect(strip.locator(".working__blocked")).toHaveText("1 blocked");
+  await expect(strip.locator(".working__blocked-full")).toHaveText("1 blocked");
   await strip.getByRole("button", { name: "Show Progress" }).click();
   await expect(strip.locator(".progress-item").nth(2).getByRole("img", { name: "Blocked" })).toBeVisible();
 });
@@ -139,6 +139,10 @@ test("the chat shows the card once and a short update for each change, edited wh
   await expect(updates.nth(1).locator(".progress-count")).toHaveText("2/5");
   await expect(updates.nth(1).locator(".progress-change__text")).toHaveText(["Tests for expired tokens", "Migrate stored sessions", "Update the auth docs"]);
   await expect(updates.nth(1).locator(".progress-change.is-removed .progress-change__text")).toHaveCSS("text-decoration-line", "line-through");
+  // Edited in place, it says nothing of it.
+  const newest = chat.locator(".message").filter({ has: page.getByRole("group", { name: "Progress update" }) }).last();
+  await expect(newest.locator(".message__meta time")).toBeVisible();
+  await expect(newest.locator(".message__meta")).not.toContainText("edited");
   await shot(page, "card-and-updates");
   // A card item no longer in the plan takes no reply.
   await expect(card.getByRole("button", { name: "Reply to Update the auth docs" })).toHaveCount(0);
@@ -215,4 +219,48 @@ test("the strip fits a phone", async ({ page }) => {
   await page.getByRole("button", { name: "Hide Progress" }).click();
   await page.getByRole("main").getByRole("group", { name: "Progress", exact: true }).getByRole("button", { name: "Reply to Fix login token refresh" }).click();
   await shot(page, "phone-item-reply");
+});
+
+test("a narrow strip keeps its counts and time, shortens blocked to its mark, and shows the item's mark alone only when a few characters won't fit", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  const plan = await (await fetch(`${MOCK}/progress?topic=t1&plan=1`)).json();
+  plan.rev += 1;
+  plan.summary.blocked = 1;
+  plan.phases[0].items[2].status = "blocked";
+  expect((await fetch(`${MOCK}/progress?topic=t1&set=${encodeURIComponent(JSON.stringify(plan))}`)).ok).toBe(true);
+  const strip = page.getByRole("main", { name: "Web client parity" }).locator(".working");
+  await expect(strip.locator(".working__blocked-full")).toHaveText("1 blocked");
+  await expect(strip.locator(".working__step")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Short of room: ⚠1, and the item's text still takes what is left.
+  await expect(strip.locator(".working__blocked-full")).toBeHidden();
+  await expect(strip.locator(".working__blocked-short")).toHaveText("1");
+  await expect(strip.locator(".working__step")).toBeVisible();
+  await expect(strip.locator(".working__step")).toHaveCSS("text-overflow", "ellipsis");
+  for (const part of [".working__elapsed", ".working__count"]) {
+    const el = strip.locator(part);
+    await expect(el).toBeVisible();
+    expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  }
+  await shot(page, "phone-strip-narrow");
+  // Too narrow for a few characters: the mark alone; the counts and time stay whole.
+  await page.setViewportSize({ width: 250, height: 844 });
+  await expect(strip.locator(".working__focus")).toHaveClass(/is-mark-only/);
+  await expect(strip.locator(".working__step")).toBeHidden();
+  await expect(strip.locator(".working__focus .progress-mark")).toBeVisible();
+  await expect(strip.locator(".working__count")).toHaveText("1/5");
+  await expect(strip.locator(".working__elapsed")).toBeVisible();
+  // Room again, the text comes back.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect(strip.locator(".working__step")).toBeVisible();
+});
+
+test("a running turn's commentary is its Activity: Progress names only the plan", async ({ page }) => {
+  await open(page, "#/topic/t4");
+  await page.getByLabel("Message", { exact: true }).fill("Shorter please");
+  await page.keyboard.press("Enter");
+  const label = page.locator(".progress__label");
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer" })).toBeVisible({ timeout: 8000 });
+  for (const text of await label.allTextContents()) expect(["Working", "Activity"]).toContain(text);
+  await expect(label.filter({ hasText: "Progress" })).toHaveCount(0);
 });
