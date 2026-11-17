@@ -42,7 +42,7 @@ const SHUTDOWN: Duration = Duration::from_secs(20);
 
 /// The plugins that ship with Vendetta, found beside the core executable
 /// without a configured command.
-pub(crate) const MESSAGING: &str = "messaging";
+pub(crate) const APP: &str = "app";
 /// Transcription and narration, served to plugins as the `speech` service.
 pub(crate) const SPEECH: &str = "speech";
 
@@ -62,9 +62,9 @@ pub(crate) struct Manifest {
     /// It lends the admin's Claude login, skills, and MCP servers to machines
     /// (`proxy_targets`, `proxy_report`, `share_items_report`).
     pub proxies: bool,
-    /// It serves the apps: a person's Vendetta sets its `app` table's `listen`
-    /// and `public_url`, and its command with `app pair [--json]` prints a
-    /// one-time pairing code, worker or not.
+    /// It serves the apps: a person's Vendetta sets its table's `listen` and
+    /// `public_url`, and its command with `pair [--json]` prints a one-time
+    /// pairing code, worker or not.
     pub serves_apps: bool,
     /// It reads its `keys` table again itself when it changes: a change there
     /// alone does not restart it.
@@ -101,14 +101,36 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 17] = [
+const SHIPPED: [(&str, Manifest); 19] = [
     (
-        MESSAGING,
+        APP,
         Manifest {
             serves_apps: true,
             commands: &[(
-                "messaging",
-                "Pair and manage app devices (app pair, devices, revoke) and inspect messaging recovery",
+                "app",
+                "Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery",
+                &[],
+            )],
+            ..NONE
+        },
+    ),
+    (
+        "telegram",
+        Manifest {
+            commands: &[(
+                "telegram",
+                "Inspect or retire Telegram's uncertain operations (recovery)",
+                &[],
+            )],
+            ..NONE
+        },
+    ),
+    (
+        "discord",
+        Manifest {
+            commands: &[(
+                "discord",
+                "Inspect or retire Discord's uncertain operations (recovery)",
                 &[],
             )],
             ..NONE
@@ -344,7 +366,7 @@ pub(crate) fn pairing(config: &Config, file: Option<&Path>, json: bool) -> Resul
     if let Some(file) = file {
         argv.extend(["--config".to_owned(), file.display().to_string()]);
     }
-    argv.extend(["app", "pair"].map(String::from));
+    argv.push("pair".to_owned());
     if json {
         argv.push("--json".to_owned());
     }
@@ -844,27 +866,24 @@ mod tests {
     fn plugin_tables_are_opaque_except_command_and_enabled() {
         let config = load(
             "[plugins.host-tmux]\nsocket = '/tmp/vendetta-plugin-test.sock'\n\
-             [plugins.messaging]\ntelegram = { owner_id = 1 }\nanything = [1, 2]\n\
+             [plugins.app]\ntelegram = { owner_id = 1 }\nanything = [1, 2]\n\
              [plugins.other]\ncommand = ['other-plugin', '--flag']\nenabled = false\n",
         )
         .unwrap();
-        assert!(config.plugins["messaging"].enabled);
-        assert_eq!(config.plugins["messaging"].command, None);
+        assert!(config.plugins["app"].enabled);
+        assert_eq!(config.plugins["app"].command, None);
         assert!(!config.plugins["other"].enabled);
         assert_eq!(
             enabled_plugins(&config)
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["host-tmux", "messaging"]
+            ["app", "host-tmux"]
         );
         assert_eq!(
             config.tmux_socket(),
             PathBuf::from("/tmp/vendetta-plugin-test.sock")
         );
-        assert!(
-            config.plugins["messaging"].argv("messaging").unwrap()[0]
-                .ends_with("vendetta-messaging")
-        );
+        assert!(config.plugins["app"].argv("app").unwrap()[0].ends_with("vendetta-app"));
         assert_eq!(
             config.plugins["other"].argv("other").unwrap(),
             ["other-plugin", "--flag"]
@@ -904,8 +923,8 @@ mod tests {
 
     #[test]
     fn enabled_plugins_need_a_command_and_the_tmux_socket_must_be_absolute() {
-        load("[plugins.messaging]\n").unwrap();
-        assert!(load("[plugins.host-tmux]\nsocket = 'relative'\n[plugins.messaging]\n").is_err());
+        load("[plugins.app]\n").unwrap();
+        assert!(load("[plugins.host-tmux]\nsocket = 'relative'\n[plugins.app]\n").is_err());
         assert!(load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\n").is_err());
         assert!(
             load("[plugins.host-tmux]\nsocket = '/tmp/x.sock'\n[plugins.unknown]\ncommand = []\n")
@@ -922,11 +941,11 @@ mod tests {
     fn manifests_keep_host_plugins_out_of_a_persons_vendetta() {
         let person = "[person]\nname = 'ana'\nadmin = 'georgi'\nroot = '/tmp/people/ana'\nlinks = '/tmp/links'\n";
         // Shipped plugins carry Vendetta's manifest, and no table changes it.
-        let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.messaging]\n").unwrap();
+        let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.app]\n").unwrap();
         assert!(config.plugins["hud"].manifest("hud").host_only);
         assert!(config.plugins["ntfy"].manifest("ntfy").delivers_alerts);
-        let messaging = config.plugins["messaging"].manifest("messaging");
-        assert!(messaging.serves_apps && !messaging.host_only && !messaging.delivers_alerts);
+        let app = config.plugins["app"].manifest("app");
+        assert!(app.serves_apps && !app.host_only && !app.delivers_alerts);
         assert!(load("[plugins.hud]\nhost_only = true\n").is_err());
         assert!(load("[plugins.ntfy]\ndelivers_alerts = true\n").is_err());
         // Another plugin's is its table's.
@@ -938,7 +957,7 @@ mod tests {
         assert!(config.plugins["pager"].manifest("pager").delivers_alerts);
         assert!(config.plugins["panel"].manifest("panel").host_only);
         // A person runs neither a shipped host plugin nor another declared one.
-        load(&format!("{person}[plugins.messaging]\n[plugins.ntfy]\n")).unwrap();
+        load(&format!("{person}[plugins.app]\n[plugins.ntfy]\n")).unwrap();
         let Err(hud) = load(&format!("{person}[plugins.hud]\n")) else {
             panic!("a person ran the HUD");
         };
@@ -979,24 +998,24 @@ mod tests {
 
     #[test]
     fn pairing_runs_the_plugin_that_pairs() {
-        let shipped = load("[plugins.messaging]\n").unwrap();
+        let shipped = load("[plugins.app]\n").unwrap();
         let argv = pairing(&shipped, Some(Path::new("/c.toml")), true).unwrap();
-        assert!(argv[0].ends_with("/vendetta-messaging"), "{argv:?}");
-        assert_eq!(argv[1..], ["--config", "/c.toml", "app", "pair", "--json"]);
+        assert!(argv[0].ends_with("/vendetta-app"), "{argv:?}");
+        assert_eq!(argv[1..], ["--config", "/c.toml", "pair", "--json"]);
         let other = "[plugins.pairer]\ncommand = ['pairer', 'x']\nserves_apps = true\n";
-        let Err(both) = load(&format!("{other}[plugins.messaging]\n")) else {
+        let Err(both) = load(&format!("{other}[plugins.app]\n")) else {
             panic!("two plugins that pair were accepted");
         };
         assert!(format!("{both:#}").contains("both serves_apps"), "{both:#}");
-        let config = load(&format!("{other}[plugins.messaging]\nenabled = false\n")).unwrap();
+        let config = load(&format!("{other}[plugins.app]\nenabled = false\n")).unwrap();
         assert_eq!(
             pairing(&config, None, false).unwrap(),
-            ["pairer", "x", "app", "pair"]
+            ["pairer", "x", "pair"]
         );
         assert!(pairing(&load("").unwrap(), None, true).is_err());
-        assert!(load("[plugins.messaging]\nserves_apps = true\n").is_err());
+        assert!(load("[plugins.app]\nserves_apps = true\n").is_err());
         assert_eq!(apps_plugin(&config), "pairer");
-        assert_eq!(apps_plugin(&load("").unwrap()), MESSAGING);
+        assert_eq!(apps_plugin(&load("").unwrap()), APP);
     }
 
     fn supervised_config(directory: &Path, script: &str) -> Config {
@@ -1213,6 +1232,6 @@ mod tests {
 
     #[test]
     fn a_replaced_executable_keeps_its_directory() {
-        assert!(sibling("vendetta-messaging").unwrap().is_absolute());
+        assert!(sibling("vendetta-app").unwrap().is_absolute());
     }
 }
