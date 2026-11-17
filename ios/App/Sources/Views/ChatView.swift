@@ -276,6 +276,7 @@ struct ChatView: View {
                                     withAnimation(.quietMotion) { _ = unfolded.remove(row.id) }
                                 }
                                 .padding(.top, 8)
+                                .chatPlace(row.id, puller)
                                 .id(row.id)
                                 ForEach(Array(run.enumerated()), id: \.element.id) { offset, message in
                                     let last = offset == run.count - 1 || !Self.sameRun(message, run[offset + 1])
@@ -289,6 +290,7 @@ struct ChatView: View {
                                     withAnimation(.quietMotion) { _ = unfolded.insert(row.id) }
                                 }
                                 .padding(.top, 8)
+                                .chatPlace(row.id, puller)
                                 .id(row.id)
                             }
                         }
@@ -310,6 +312,7 @@ struct ChatView: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .coordinateSpace(name: PullTracker.space)
             }
             .chatAnchor()
             .background { Quiet.paper.ignoresSafeArea() }
@@ -332,7 +335,7 @@ struct ChatView: View {
             }
             .onChange(of: messages.last?.id) { previous, _ in
                 // Measured before the new message is laid out.
-                let wasAtBottom = atBottom || puller.following
+                let wasAtBottom = puller.following
                 if previous == nil || messages.last?.isHistory == true {
                     // History fills in at once, already at the end, rather than scrolling past.
                     if wasAtBottom { settle(proxy) }
@@ -341,9 +344,17 @@ struct ChatView: View {
                 }
                 if model.isViewing(topic) { model.markRead(topic) }
             }
+            .onChange(of: rows.last?.id) { previous, _ in
+                // Scrolled up, the window keeps its top row as rows arrive below:
+                // a new message, or a response of the running turn.
+                guard previous != nil, !puller.following else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { shown += 1 }
+            }
             .onChange(of: messages.last?.text) { _, _ in
                 // A growing last message (live progress) keeps the bottom in view.
-                if atBottom || puller.following { follow(proxy, animated: false) }
+                if puller.following { follow(proxy, animated: false) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
@@ -453,7 +464,7 @@ struct ChatView: View {
                 .animation(.quietMotion, value: model.voiceMode?.topic)
                 // The bars and message box growing must not cover the newest message.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
-                    if atBottom || puller.following { follow(proxy, animated: false) }
+                    if puller.following { follow(proxy, animated: false) }
                 }
             }
         }
@@ -690,6 +701,7 @@ struct ChatView: View {
                     .accessibilityIdentifier("reference-highlight")
             }
         }
+        .chatPlace(message.id, puller)
         .id(message.id)
     }
 }
@@ -1072,6 +1084,23 @@ final class PullTracker {
     /// How far the content's end sits above the bottom at rest, as in a chat
     /// too short to fill the screen; only a pull past it counts.
     @ObservationIgnored private var resting: CGFloat = 0
+    /// The rows' coordinate space: the chat's content.
+    static let space = "chat-content"
+    /// Where each row lies in the content, as SwiftUI last laid it out.
+    @ObservationIgnored private var rows: [String: CGRect] = [:]
+    /// Scrolled up, the row at the top of what shows and how far below the
+    /// offset it starts: whatever arrives, grows or leaves above, it stays
+    /// there on screen. A phone keeps the offset as content changes, so
+    /// without it rows changing above move what the reader reads.
+    @ObservationIgnored private(set) var anchor: (id: String, offset: CGFloat)?
+    /// Until then the content is laying out: an offset that moves meanwhile,
+    /// not by the reader, goes back to hold the anchor.
+    @ObservationIgnored private var layingOutUntil = Date.distantPast
+    /// Until then the app scrolls somewhere on purpose, as to a search match:
+    /// where it goes is the new place to hold.
+    @ObservationIgnored private var movingUntil = Date.distantPast
+    /// Setting the offset to hold the anchor reports an offset too.
+    @ObservationIgnored private var anchoring = false
 
     func attach(_ scroll: UIScrollView) {
         guard scroll !== scrollView else { return }
@@ -1104,6 +1133,52 @@ final class PullTracker {
     /// Scrolled to something above the end on purpose, as a search match.
     func release() {
         following = false
+        anchor = nil
+        movingUntil = .now.addingTimeInterval(0.6)
+    }
+
+    /// A row laid out at `frame` in the content: scrolled up, the anchor
+    /// row moving takes what shows with it.
+    func placed(_ id: String, _ frame: CGRect) {
+        rows[id] = frame
+        layingOutUntil = .now.addingTimeInterval(0.3)
+        guard let scroll = scrollView else { return }
+        if anchor?.id == id { hold(scroll) } else if anchor == nil { mark(scroll) }
+    }
+
+    /// A row no longer laid out; if it was the anchor, the next top row is.
+    func removed(_ id: String) {
+        rows[id] = nil
+        if anchor?.id == id {
+            anchor = nil
+            if let scroll = scrollView { mark(scroll) }
+        }
+    }
+
+    /// The row at the top of what shows becomes the anchor, while scrolled up.
+    private func mark(_ scroll: UIScrollView) {
+        guard !following else {
+            anchor = nil
+            return
+        }
+        let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
+        let first = rows.filter { $0.value.maxY > top && $0.value.height > 0 }.min { $0.value.minY < $1.value.minY }
+        anchor = first.map { ($0.key, $0.value.minY - scroll.contentOffset.y) }
+    }
+
+    /// Puts the anchor row back where it was on screen, within what the
+    /// content allows.
+    private func hold(_ scroll: UIScrollView) {
+        guard !following, !anchoring, !scroll.isDragging, !scroll.isDecelerating, let anchor,
+            let frame = rows[anchor.id]
+        else { return }
+        let top = -scroll.adjustedContentInset.top
+        let target = min(max(frame.minY - anchor.offset, top), max(Self.end(of: scroll), top))
+        // UIKit rounds offsets to whole pixels: a third of a point on a phone.
+        guard abs(scroll.contentOffset.y - target) >= 0.5 else { return }
+        anchoring = true
+        defer { anchoring = false }
+        scroll.contentOffset.y = target
     }
 
     /// Back to the newest message, following it from now on, held there
@@ -1158,6 +1233,7 @@ final class PullTracker {
     private func keepPlace(_ scroll: UIScrollView, added: CGFloat) {
         let end = Self.end(of: scroll)
         let moving = scroll.isDragging || scroll.isDecelerating
+        layingOutUntil = .now.addingTimeInterval(0.3)
         if Date.now < heldUntil {
             // A row the reader opened grows below what shows; one they
             // closed leaves nothing past the end.
@@ -1168,6 +1244,8 @@ final class PullTracker {
         } else if following && !moving {
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.5))
             keepEnd()
+        } else if anchor != nil && !moving {
+            hold(scroll)
         } else if growingAbove && added != 0 {
             scroll.contentOffset.y += added
         } else if !moving && end > -scroll.adjustedContentInset.top && scroll.contentOffset.y >= end + 1 {
@@ -1184,6 +1262,14 @@ final class PullTracker {
             - scroll.contentSize.height
         // Only the reader's own scrolling changes what they follow.
         if scroll.isDragging || scroll.isDecelerating { following = beyond > -Self.pinned }
+        if following {
+            anchor = nil
+        } else if !anchoring {
+            // The reader or the app moved it: hold where it went. Moved as the
+            // content lays out, it goes back.
+            let reader = scroll.isDragging || scroll.isDecelerating || Date.now < movingUntil
+            if !reader && anchor != nil && Date.now < layingOutUntil { hold(scroll) } else { mark(scroll) }
+        }
         if !scroll.isDragging && !scroll.isDecelerating { resting = max(0, beyond) }
         let pulled = max(0, beyond - resting)
         if !scroll.isDragging {
@@ -1223,6 +1309,13 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /// Tells the chat's tracker where this row lies in the content, so a
+    /// reader scrolled up keeps it in place as others change.
+    func chatPlace(_ id: String, _ tracker: PullTracker) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PullTracker.space)) } action: { tracker.placed(id, $0) }
+            .onDisappear { tracker.removed(id) }
+    }
+
     /// Opens a chat at its newest message and keeps a short one at the bottom,
     /// but never moves someone reading earlier messages as new ones arrive.
     @ViewBuilder func chatAnchor() -> some View {
