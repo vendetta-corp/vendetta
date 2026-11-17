@@ -10,11 +10,12 @@ mod control;
 mod hosts;
 mod listing;
 mod people;
-mod projects;
-mod worker;
-use vendetta_media as media;
 mod plugins;
+mod projects;
 mod scheduling;
+mod worker;
+
+use vendetta_media as media;
 
 #[cfg(test)]
 pub(crate) mod test_support {

@@ -1,4 +1,6 @@
-//! Agents (docs/dev/agents.md): discovery, providers, launches, status and native interaction, transcripts, prompts, teams and mutes, keeping and deletion, and the `vendetta agent` CLI.
+//! Agents (docs/dev/agents.md): discovery, providers, launches, status and native
+//! interaction, transcripts, prompts, teams and mutes, keeping and deletion, and
+//! the `vendetta agent` CLI.
 
 pub(crate) mod agent_cli;
 pub(crate) mod auto_delete;
