@@ -651,7 +651,8 @@ fn agent_entry(
 
 /// A person's Master is the agent in their Master's container project.
 fn master_title(machine: &str, entry: &mut Value) {
-    if crate::person::is_person() && crate::master_start::project_name().as_deref() == Some(machine)
+    if crate::person::is_person()
+        && crate::agents::master_start::project_name().as_deref() == Some(machine)
     {
         entry["title"] = json!(crate::control::methods::MASTER);
     }
@@ -954,7 +955,7 @@ fn refuse_in_machine(args: &Value) -> Result<()> {
 /// Nothing starts in the project kept for a Master that is off.
 fn refuse_kept(machine: &str) -> Result<()> {
     ensure!(
-        crate::master_start::kept_project().as_deref() != Some(machine),
+        crate::agents::master_start::kept_project().as_deref() != Some(machine),
         "{machine} is kept for your Master, which is off: nothing starts there"
     );
     Ok(())
@@ -970,7 +971,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     // A person's Master runs alone in its project, as the apps show no other there.
     ensure!(
         !(crate::person::is_person()
-            && crate::master_start::project_name().as_deref() == Some(name.as_str())
+            && crate::agents::master_start::project_name().as_deref() == Some(name.as_str())
             && !link.snapshot().agents.is_empty()),
         "{name} is the Master's project: the Master runs alone there. Start agents in another project."
     );
@@ -1107,7 +1108,7 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
     wrap(&target.machine, &mut inner);
     inner["plan"] = inner_plan;
     let entry = machine_entry(&target.machine, &inner["plan"]["entries"][0][0])?;
-    let host = crate::deletion::exited(&control.server_key()?, entry)?;
+    let host = crate::agents::deletion::exited(&control.server_key()?, entry)?;
     let topics: Vec<Value> = host.entries[0]
         .1
         .iter()
@@ -1149,7 +1150,7 @@ fn delete_history(
             "delete_history is only available to the owner and plugins supervised by this worker"
         );
     }
-    let host: crate::deletion::Deletion =
+    let host: crate::agents::deletion::Deletion =
         serde_json::from_value(args["plan"]["host"].clone()).context("Invalid deletion plan")?;
     ensure!(
         host.only_one_conversation(),
@@ -1162,7 +1163,7 @@ fn delete_history(
     );
     // The host's part must still be what the owner confirmed before the
     // machine deletes anything.
-    let fresh = crate::deletion::exited(&control.server_key()?, entry)?;
+    let fresh = crate::agents::deletion::exited(&control.server_key()?, entry)?;
     ensure!(
         serde_json::to_value(&fresh)? == serde_json::to_value(&host)?,
         "This conversation or its chats changed; review the deletion again"

@@ -70,7 +70,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
-paths = ["apps/tui/src/ui.rs", "src/navigation.rs", "apps/tui/src/keys.rs", "src/history.rs", "src/lifecycle.rs", "src/deletion.rs", "src/launch.rs", "apps/tui/src/chooser_layout.rs", "src/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "src/navigation.rs", "apps/tui/src/keys.rs", "src/history.rs", "src/agents/lifecycle.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
 before = ["release"]
 
 [[test]]
@@ -87,7 +87,7 @@ note = "Also with `--socket` on the live server after installing its documented 
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/overview.rs", "src/control/methods/overview.rs", "src/project_colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/agents/overview.rs", "src/control/methods/overview.rs", "src/project_colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
 before = ["release"]
 
 [[test]]
@@ -97,7 +97,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_master_focus.py"
-paths = ["src/navigation.rs", "src/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "src/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
+paths = ["src/navigation.rs", "src/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
 before = ["release"]
 
 [[test]]
@@ -114,44 +114,44 @@ note = "The worker's and messaging's costs under an owned load, after cargo buil
 
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
-paths = ["src/control/methods.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
+paths = ["src/control/methods.rs", "src/agents/interactive.rs", "src/agents/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/codex.rs", "src/providers/**", "src/control/methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "src/terminal.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/codex.rs", "src/providers/**", "src/control/methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "crates/tmux/**"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/codex.rs", "src/providers/**", "src/hooks.rs", "src/listing.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/agents/hooks.rs", "src/listing.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_native.py"
-paths = ["src/launch.rs", "crates/tmux/src/managed.rs", "src/session_profiles.rs"]
+paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/session_profiles.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_native_capacity.py"
-paths = ["src/launch.rs", "crates/tmux/src/managed.rs"]
+paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_managed_ui.py"
-paths = ["apps/tui/src/launch_ui.rs", "src/launch.rs", "crates/tmux/src/managed.rs"]
+paths = ["apps/tui/src/launch_ui.rs", "src/agents/launch.rs", "crates/tmux/src/managed.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/auto_delete.py"
-paths = ["src/auto_delete.rs", "src/kept.rs", "src/deletion.rs"]
+paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs"]
 before = ["release"]
 
 [[test]]
@@ -161,22 +161,22 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/ephemeral.py"
-paths = ["src/auto_delete.rs", "src/kept.rs", "src/deletion.rs", "src/prompts.rs", "src/lifecycle.rs", "plugins/messaging/src/service.rs", "tests/ephemeral.py"]
+paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "src/agents/prompts.rs", "src/agents/lifecycle.rs", "plugins/messaging/src/service.rs", "tests/ephemeral.py"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/teams.py"
-paths = ["src/teams.rs", "integrations/manager-prompt.md"]
+paths = ["src/agents/teams.rs", "integrations/manager-prompt.md"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_teams.py"
-paths = ["src/teams.rs", "apps/tui/src/ui.rs"]
+paths = ["src/agents/teams.rs", "apps/tui/src/ui.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/team_relay.py"
-paths = ["src/mutes.rs", "src/relay.rs", "src/teams.rs"]
+paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs"]
 before = ["release"]
 
 [[test]]
@@ -192,7 +192,7 @@ note = "`--screens` prints the views."
 
 [[test]]
 run = "python3 tests/agent_cli.py"
-paths = ["src/agent_cli.rs"]
+paths = ["src/agents/agent_cli.rs"]
 before = ["release"]
 needs = "omp"
 
@@ -204,7 +204,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule_control.py --binary target/release/vendetta"
-paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agent_cli.rs"]
+paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agents/agent_cli.rs"]
 before = ["release"]
 
 [[test]]
@@ -220,19 +220,19 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/claude_master.py"
-paths = ["src/master_start.rs", "integrations/claude-master"]
+paths = ["src/agents/master_start.rs", "integrations/claude-master"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/master_launcher.py"
-paths = ["src/master_start.rs", "integrations/omp-master", "integrations/omp-master-start"]
+paths = ["src/agents/master_start.rs", "integrations/omp-master", "integrations/omp-master-start"]
 before = ["release"]
 
 # Messaging and apps (plugins/messaging/AGENTS.md, docs/dev/apps.md)
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
-paths = ["plugins/messaging/**", "plugins/speech/**", "src/deletion.rs", "src/lifecycle.rs", "src/notifications.rs"]
+paths = ["plugins/messaging/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/notifications.rs"]
 before = ["release", "test-binary"]
 needs = "omp, magick"
 
@@ -244,7 +244,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "src/launch.rs", "src/master_start.rs", "plugins/messaging/src/router/tests/resuming.rs", "tests/tmux_message_resume.py"]
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "plugins/messaging/src/router/tests/resuming.rs", "tests/tmux_message_resume.py"]
 before = ["release", "test-binary"]
 needs = "omp"
 
@@ -255,7 +255,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/page_template.py"
-paths = ["integrations/skills/vendetta-pages/**", "src/pages.rs"]
+paths = ["integrations/skills/vendetta-pages/**", "src/agents/pages.rs"]
 before = ["release"]
 needs = "Chrome"
 
@@ -317,13 +317,13 @@ needs = "Docker"
 
 [[test]]
 run = "python3 tests/app_resume.py"
-paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "src/launch.rs"]
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "src/agents/launch.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_mute_references.py"
-paths = ["src/mutes.rs", "plugins/messaging/src/references.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "plugins/messaging/src/app_server/projections.rs"]
+paths = ["src/agents/mutes.rs", "plugins/messaging/src/references.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "plugins/messaging/src/app_server/projections.rs"]
 before = ["release"]
 needs = "omp"
 
@@ -402,7 +402,7 @@ note = "Each case is its own isim process under MemoryMax=8G."
 
 [[test]]
 run = "python3 tests/claude_trust.py"
-paths = ["src/launch.rs", "src/claude_install.rs"]
+paths = ["src/agents/launch.rs", "src/claude_install.rs"]
 before = ["release"]
 needs = "claude"
 
@@ -438,12 +438,12 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
-paths = ["src/claude_bridge.rs", "src/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
+paths = ["src/claude_bridge.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/claude_activity_time.py"
-paths = ["src/claude_bridge.rs", "src/hooks.rs", "integrations/claude/hooks/bridge.js", "tests/claude_activity_time.py"]
+paths = ["src/claude_bridge.rs", "src/agents/hooks.rs", "integrations/claude/hooks/bridge.js", "tests/claude_activity_time.py"]
 before = ["release"]
 needs = "claude"
 
@@ -701,5 +701,5 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_prompt.py"
-paths = ["src/control/server.rs", "src/control/methods.rs", "src/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py"]
+paths = ["src/control/server.rs", "src/control/methods.rs", "src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py"]
 before = ["release"]

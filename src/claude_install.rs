@@ -115,7 +115,7 @@ pub(crate) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
     let executable = executable
         .to_str()
         .context("Vendetta executable path must be UTF-8")?;
-    crate::hooks::install_extension_file(
+    crate::agents::hooks::install_extension_file(
         &destination.join("hooks/host.js"),
         &format!(
             "export const executable = {};\n",
@@ -123,10 +123,10 @@ pub(crate) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         ),
     )?;
     for (path, source) in FILES {
-        crate::hooks::install_extension_file(&destination.join(path), source)?;
+        crate::agents::hooks::install_extension_file(&destination.join(path), source)?;
     }
     if changed {
-        crate::hooks::install_extension_file(
+        crate::agents::hooks::install_extension_file(
             &settings_path,
             &format!(
                 "{}\n",

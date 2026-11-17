@@ -24,10 +24,10 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
         "two conversations"
     );
     assert!(conversation_of("absent", &entries).is_none());
-    let mut teams = crate::teams::Teams::default();
+    let mut teams = crate::agents::teams::Teams::default();
     teams.assign("c1", &["c2".to_owned()]).unwrap();
-    let mutes = crate::mutes::Mutes::from(["p2".to_owned()]);
-    let kept = crate::kept::Kept::from(["c1".to_owned()]);
+    let mutes = crate::agents::mutes::Mutes::from(["p2".to_owned()]);
+    let kept = crate::agents::kept::Kept::from(["c1".to_owned()]);
     let mut member = json!({"process_key": "p2", "conversation_key": "c2"});
     place(&teams, &mutes, &kept, &mut member);
     assert_eq!(member["muted"], true);
@@ -197,7 +197,7 @@ fn a_prompt_to_a_machine_carries_the_origin_the_host_decided() {
 
 #[test]
 fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
-    use crate::prompts::{Origin, OriginKind};
+    use crate::agents::prompts::{Origin, OriginKind};
     assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());
     assert!(claimed_origin(&Origin::of(OriginKind::Dictation, None)).is_ok());
     for kind in [
@@ -229,8 +229,8 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
     // No such agent: nothing is sent, and the plugin's name goes with the call.
     let _ = control.send_as_plugin("agent-1", "hi", "Changes", true);
     assert!(control.sending_as.is_none());
-    control.sending_as = Some(crate::prompts::Origin::of(
-        crate::prompts::OriginKind::Plugin,
+    control.sending_as = Some(crate::agents::prompts::Origin::of(
+        crate::agents::prompts::OriginKind::Plugin,
         Some("Changes".into()),
     ));
     assert_eq!(
@@ -242,7 +242,9 @@ fn a_plugin_prompts_under_its_label_and_the_origin_ends_with_the_send() {
 #[test]
 fn a_prompt_record_names_its_conversation_hash_and_origin() {
     let (_dir, control) = plugin_control(true);
-    let prompts = std::sync::Arc::new(std::sync::Mutex::new(crate::prompts::Prompts::default()));
+    let prompts = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::agents::prompts::Prompts::default(),
+    ));
     let mut control = control.prompts(prompts.clone());
     let hash = vendetta_protocol::reference::prompt_hash("Daily run");
     let origin = json!({"kind":"schedule","name":"daily"});
@@ -286,7 +288,7 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
     let dir = crate::test_support::tempdir().unwrap();
     let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut stranger = Control::new(host);
-    let empty = crate::deletion::Deletion {
+    let empty = crate::agents::deletion::Deletion {
         targets: Vec::new(),
         panes: Vec::new(),
         entries: Vec::new(),
@@ -311,7 +313,7 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
     // Nothing but one conversation: no terminals, and never none or several.
     let mut closing = empty.clone();
     closing.targets.push((
-        crate::deletion::Kind::Pane,
+        crate::agents::deletion::Kind::Pane,
         TerminalRef {
             server: "s".into(),
             target: "$1:@1.%1".into(),
@@ -408,7 +410,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
         vendetta_ui_common::process::boot_id(),
         "claude",
         std::process::id(),
-        &crate::codex::process_start(std::process::id()),
+        &crate::agents::discovery::process_start(std::process::id()),
     );
     assert_eq!(
         control
@@ -435,7 +437,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
 fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
     let boot = vendetta_ui_common::process::boot_id();
     let pid = std::process::id();
-    let start = codex::process_start(pid);
+    let start = discovery::process_start(pid);
     let current = process_key(boot, "omp", pid, &start);
     let replaced = process_key(boot, "omp", pid, "1");
     assert!(replaced_process_exited(&replaced, &current));
@@ -478,7 +480,7 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
         pane_pid: 0,
         pane_start: String::new(),
         pid,
-        start: codex::process_start(pid),
+        start: discovery::process_start(pid),
         provider: Provider::Omp,
         session_id: String::new(),
         executable: "/usr/bin/python3".into(),
@@ -495,14 +497,14 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
 #[test]
 fn agent_info_reads_an_exact_listed_conversation() {
     let (dir, mut control) = plugin_control(false);
-    let rollout = crate::providers::info::tests::codex_rollout(
+    let rollout = crate::agents::providers::info::tests::codex_rollout(
         dir.path(),
         &[json!({"type":"turn_context","payload":{"model":"gpt-6-astra","effort":"high"}})],
     );
-    let mut entry = crate::providers::sessions::tests::exited_entry(dir.path());
-    entry.session_id = crate::providers::info::tests::codex_id().into();
+    let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
+    entry.session_id = crate::agents::providers::info::tests::codex_id().into();
     entry.session_file = rollout.to_string_lossy().into_owned();
-    let key = crate::lifecycle::conversation(&entry);
+    let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let info = control
         .call("agent_info", json!({"id":"history-1"}))
@@ -533,9 +535,9 @@ fn agent_info_reads_an_exact_listed_conversation() {
 #[test]
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     let (dir, mut control) = plugin_control(false);
-    let mut entry = crate::providers::sessions::tests::exited_entry(dir.path());
-    entry.session_id = crate::providers::info::tests::codex_id().into();
-    let key = crate::lifecycle::conversation(&entry);
+    let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
+    entry.session_id = crate::agents::providers::info::tests::codex_id().into();
+    let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let listed = control
         .call("agent_commands", json!({"id":"history-1"}))
@@ -572,7 +574,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         provider: Provider::Claude,
         title: String::new(),
         pid: u32::MAX,
-        session_id: crate::providers::sessions::tests::CLAUDE_ID.into(),
+        session_id: crate::agents::providers::sessions::tests::CLAUDE_ID.into(),
         state: State::Idle,
         question_pending: false,
         detail: String::new(),
@@ -580,9 +582,9 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         source: String::new(),
         cwd: String::new(),
     };
-    let mut recorded = crate::providers::sessions::tests::exited_entry(dir.path());
+    let mut recorded = crate::agents::providers::sessions::tests::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
-    let live_key = crate::names::key(live.provider, live.pid, &live.session_id);
+    let live_key = crate::agents::names::key(live.provider, live.pid, &live.session_id);
     let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
     assert_eq!(
         conversation_target(&live_key, [&live].into_iter(), hint, || {
@@ -594,7 +596,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
             Some("/live/transcript.jsonl".into())
         ))
     );
-    let recorded_key = crate::lifecycle::conversation(&recorded);
+    let recorded_key = crate::agents::lifecycle::conversation(&recorded);
     assert_eq!(
         conversation_target(&recorded_key, [&live].into_iter(), hint, || vec![
             recorded.clone()

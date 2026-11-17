@@ -152,14 +152,14 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
     let Some(kind) = Provider::parse(&schedule.provider).filter(|p| p.has_transcripts()) else {
         return Ok(schedule.clone());
     };
-    let path = crate::providers::resolve_session_file(
+    let path = crate::agents::providers::resolve_session_file(
         kind,
         session_id,
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("Exact master transcript is not available; refusing an unresumable Master schedule")?;
     let mut file = std::fs::File::open(&path).context("Open exact master transcript")?;
-    let (_, cwd) = crate::providers::session_metadata_file(&mut file, kind, session_id)
+    let (_, cwd) = crate::agents::providers::session_metadata_file(&mut file, kind, session_id)
         .context("Master transcript header changed before resume")?;
     let mut resolved = schedule.clone();
     resolved.session_file = Some(
@@ -319,7 +319,7 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
             schedule.provider
         );
     };
-    let path = crate::providers::resolve_session_file(
+    let path = crate::agents::providers::resolve_session_file(
         provider,
         id,
         schedule.session_file.as_deref().map(Path::new),
@@ -327,7 +327,7 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
     if provider == Provider::Claude {
         let mut file = std::fs::File::open(&path).context("Open exact Claude transcript")?;
-        let (_, cwd) = crate::providers::session_metadata_file(&mut file, provider, id)
+        let (_, cwd) = crate::agents::providers::session_metadata_file(&mut file, provider, id)
             .context("Claude transcript changed before scheduled resume")?;
         ensure!(
             cwd == schedule.cwd,
@@ -356,7 +356,7 @@ fn gone(provider: Provider, session_id: &str, hint: Option<&Path>) -> Result<Opt
         return Ok(Some("deleted"));
     }
     Ok(
-        crate::providers::resolve_session_file(provider, session_id, hint)?
+        crate::agents::providers::resolve_session_file(provider, session_id, hint)?
             .is_none()
             .then_some("missing"),
     )
@@ -377,12 +377,13 @@ pub(crate) fn reusable(
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
-    let Some(file) = crate::providers::resolve_session_file(provider, session_id, hint)? else {
+    let Some(file) = crate::agents::providers::resolve_session_file(provider, session_id, hint)?
+    else {
         return Ok(None);
     };
     let mut opened = std::fs::File::open(&file).context("Open the conversation's transcript")?;
     Ok(
-        crate::providers::session_metadata_file(&mut opened, provider, session_id)
+        crate::agents::providers::session_metadata_file(&mut opened, provider, session_id)
             .filter(|(_, cwd)| Path::new(cwd) == Path::new(&schedule.cwd))
             .map(|_| file),
     )
@@ -488,9 +489,10 @@ fn dispatch_declared(
 
 /// The machine a schedule's project runs in, if it is a machine project.
 fn machine_project(schedule: &Schedule) -> Option<String> {
-    let settings =
-        crate::machines::settings(crate::master_start::config_path().map(ToOwned::to_owned))
-            .ok()?;
+    let settings = crate::machines::settings(
+        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+    )
+    .ok()?;
     let state = vendetta_protocol::state_directory();
     crate::machines::configured(&settings, &state)
         .into_iter()
@@ -602,7 +604,7 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
     };
     if let Some(id) = &schedule.session_id {
         ensure!(
-            crate::providers::safe_session_id(id),
+            crate::agents::providers::safe_session_id(id),
             "Existing mode requires a safe, nonempty exact session ID"
         );
     } else {
@@ -646,7 +648,7 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
         schedule.provider
     );
     ensure!(
-        crate::providers::LAUNCHABLE.contains(&provider),
+        crate::agents::providers::LAUNCHABLE.contains(&provider),
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );
@@ -703,11 +705,11 @@ fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Resul
     }
     .map_err(|error| uncertain(error, startup_receipt.clone()))?;
     // What started it is not worth failing the run.
-    let origin = crate::launch::Origin {
+    let origin = crate::agents::launch::Origin {
         agent: None,
         schedule: Some(schedule.id.clone()),
     };
-    let _ = crate::launch::record_origin(&**host, &launch, &origin);
+    let _ = crate::agents::launch::record_origin(&**host, &launch, &origin);
     startup_receipt["target"] = json!(launch.target);
     startup_receipt["server_key"] = json!(launch.server_key);
     startup_receipt["launch_token"] = json!(launch.launch_token);

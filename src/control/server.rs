@@ -90,7 +90,7 @@ impl Supervision {
 
     /// The name and manifest of a live supervised peer.
     fn supervised(&self, pid: u32) -> Option<Supervised> {
-        let start = crate::codex::process_start(pid);
+        let start = crate::agents::discovery::process_start(pid);
         if start.is_empty() {
             return None;
         }
@@ -163,7 +163,7 @@ struct Hub {
     /// What plugins that show agents' replies have shown, so alerts follow it.
     shown: Shown,
     /// What became of the prompts each connection's `send_message` accepted.
-    prompts: Arc<Mutex<crate::prompts::Prompts>>,
+    prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
     /// The newest scan of any connection, which other connections' reads reuse.
     scans: crate::control::methods::SharedScan,
 }
@@ -259,7 +259,7 @@ impl Server {
             .lock()
             .unwrap()
             .remember_in(vendetta_protocol::state_directory());
-        crate::prompts::install(prompts);
+        crate::agents::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
         crate::services::install(server.publisher());
         Ok(server)
@@ -1285,17 +1285,17 @@ fn service_caller(
 /// Whether `pid` acts for the owner: a process of this user with no agent
 /// among it and its ancestors, as an owner's shell or the chooser is.
 fn owner_peer(pid: u32) -> bool {
-    if crate::codex::process_start(pid).is_empty() {
+    if crate::agents::discovery::process_start(pid).is_empty() {
         return false;
     }
-    let processes = crate::codex::processes();
+    let processes = crate::agents::discovery::processes();
     let mut current = pid;
     for _ in 0..128 {
         let Some((parent, name)) = processes.get(&current) else {
             break;
         };
         let command_line = vendetta_protocol::process::command_line(current).unwrap_or_default();
-        if crate::providers::detect::process_provider(name, &command_line).is_some() {
+        if crate::agents::providers::detect::process_provider(name, &command_line).is_some() {
             return false;
         }
         if *parent <= 1 || *parent == current {
@@ -1574,9 +1574,9 @@ fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> R
         .unwrap_or_default();
     let conversation = crate::alerts::caller(
         peer,
-        &crate::codex::processes(),
+        &crate::agents::discovery::processes(),
         agents,
-        crate::codex::process_start,
+        crate::agents::discovery::process_start,
     );
     let mut hub = hub.lock().unwrap();
     let alert = hub
@@ -1781,10 +1781,10 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
             swept = Some(started);
             fire_alerts(hub);
             let prompts = hub.lock().unwrap().prompts.clone();
-            if crate::prompts::refresh(&prompts) {
+            if crate::agents::prompts::refresh(&prompts) {
                 hub.lock().unwrap().publish(&Event::Prompts);
             }
-            crate::prompts::save(&prompts);
+            crate::agents::prompts::save(&prompts);
         }
         if hub.lock().unwrap().active() {
             if control.is_none() {
@@ -1847,9 +1847,9 @@ fn live_caller(
     Ok(
         match crate::alerts::caller(
             peer,
-            &crate::codex::processes(),
+            &crate::agents::discovery::processes(),
             agents,
-            crate::codex::process_start,
+            crate::agents::discovery::process_start,
         ) {
             Some(key) => crate::live::Caller::Agent(key),
             None => crate::live::Caller::Root,
@@ -1932,7 +1932,7 @@ fn status_stamp(path: &Path) -> u64 {
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|s| s == "json"))
         .filter_map(|entry| {
-            let record: crate::hooks::HookState =
+            let record: crate::agents::hooks::HookState =
                 serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
             Some((
                 entry.file_name(),
@@ -1976,21 +1976,33 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     let mut events = Vec::new();
     let statuses = changed(
         &mut observed.statuses,
-        status_stamp(&crate::hooks::directory()),
+        status_stamp(&crate::agents::hooks::directory()),
     );
     // A new name retitles live agents and recorded conversations at once.
-    let names = changed(&mut observed.names, fingerprint(&crate::names::stamp()));
+    let names = changed(
+        &mut observed.names,
+        fingerprint(&crate::agents::names::stamp()),
+    );
     // A team change places live agents and recorded conversations at once.
-    let teams = changed(&mut observed.teams, fingerprint(&crate::teams::stamp()));
+    let teams = changed(
+        &mut observed.teams,
+        fingerprint(&crate::agents::teams::stamp()),
+    );
     if teams {
         events.push(Event::Teams);
     }
     // So does muting.
-    let mutes = changed(&mut observed.mutes, fingerprint(&crate::mutes::stamp()));
+    let mutes = changed(
+        &mut observed.mutes,
+        fingerprint(&crate::agents::mutes::stamp()),
+    );
     // And keeping, or making ephemeral.
     let kept = changed(
         &mut observed.kept,
-        fingerprint(&(crate::kept::stamp(), crate::kept::EPHEMERAL.stamp())),
+        fingerprint(&(
+            crate::agents::kept::stamp(),
+            crate::agents::kept::EPHEMERAL.stamp(),
+        )),
     );
     // And a project file's agents.
     let projects = changed(&mut observed.projects, crate::project_file::generation());
@@ -2000,11 +2012,11 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     // A changed `[auto_delete]` dates exited conversations anew.
     let config = changed(
         &mut observed.config,
-        fingerprint(&crate::auto_delete::stamp().ok()),
+        fingerprint(&crate::agents::auto_delete::stamp().ok()),
     );
     if statuses {
         thread::sleep(STATUS_SETTLE);
-        observed.statuses = Some(status_stamp(&crate::hooks::directory()));
+        observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));
     }
     if statuses
         || names
@@ -2033,7 +2045,7 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     {
         events.push(Event::History);
     }
-    let lifecycle = crate::lifecycle::directory().join("lifecycle");
+    let lifecycle = crate::agents::lifecycle::directory().join("lifecycle");
     if observed.deletion_changes.maybe(&lifecycle)
         && changed(&mut observed.deletions, directory_stamp(&lifecycle))
     {
@@ -2120,7 +2132,7 @@ fn transcript_path(
 ) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
     crate::history::session_file(server, provider.as_str(), pid, start, session_id).or_else(|| {
-        crate::providers::resolve_session_file(provider, session_id, None)
+        crate::agents::providers::resolve_session_file(provider, session_id, None)
             .ok()
             .flatten()
     })

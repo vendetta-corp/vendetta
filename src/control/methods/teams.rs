@@ -23,7 +23,7 @@ fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> 
     empty(&arguments)?;
     // Listing first names each new conversation in its team.
     control.call("list_agents", json!({}))?;
-    let teams = crate::teams::current();
+    let teams = crate::agents::teams::current();
     let mut managers = serde_json::Map::new();
     for team in teams.managers.values() {
         for member in &team.members {
@@ -67,13 +67,13 @@ fn set_team_choice(control: &mut Control, _name: &str, arguments: Value) -> Resu
         (Some(manager), None) => manager,
         (None, caller) => caller.context("Name a manager; the caller is not an agent")?,
     };
-    let provider = crate::harnesses::launchable(args.provider.as_deref())?;
-    let choice = crate::harnesses::Choice {
+    let provider = crate::agents::harnesses::launchable(args.provider.as_deref())?;
+    let choice = crate::agents::harnesses::Choice {
         model: args.model,
         effort: args.effort,
     };
-    crate::harnesses::arguments(provider, &choice)?;
-    let choices = crate::teams::update(|teams| {
+    crate::agents::harnesses::arguments(provider, &choice)?;
+    let choices = crate::agents::teams::update(|teams| {
         teams.set_choice(&manager, provider.as_str(), choice)?;
         Ok(teams.managers[&manager].choices.clone())
     })?;

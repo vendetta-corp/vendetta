@@ -233,9 +233,9 @@ fn via(control: &mut Control, args: &Value) -> Result<Value> {
         .get("origin")
         .filter(|origin| !origin.is_null())
         .cloned();
-    let origin: crate::prompts::Origin =
+    let origin: crate::agents::prompts::Origin =
         serde_json::from_value(control.origin_for_machine(claimed)?)?;
-    use crate::prompts::OriginKind;
+    use crate::agents::prompts::OriginKind;
     Ok(match origin.kind {
         OriginKind::Agent => json!({"kind": "agent", "name": origin.name}),
         OriginKind::Schedule => json!({"kind": "schedule"}),
@@ -351,8 +351,8 @@ fn peer_entry(
     if let Some(machine) = entry.get_mut("machine").and_then(Value::as_object_mut) {
         machine.insert("host_pane".into(), Value::Null);
     }
-    let mutes = crate::mutes::current();
-    let muted = crate::mutes::muted(
+    let mutes = crate::agents::mutes::current();
+    let muted = crate::agents::mutes::muted(
         &mutes,
         text(&entry, "conversation_key"),
         text(&entry, "process_key"),
@@ -521,7 +521,7 @@ fn mute(control: &mut Control, args: &Value) -> Result<Value> {
         keys.iter().all(|key| known(key)),
         "Unknown agent key; list_agents first"
     );
-    crate::mutes::update(|mutes| crate::mutes::set(mutes, &keys, muted))?;
+    crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &keys, muted))?;
     if let Some(peers) = super::peers() {
         (peers.context.publish)(&Event::Agents);
         (peers.context.publish)(&Event::History);
@@ -620,7 +620,7 @@ fn share(args: &Value) -> Result<Value> {
     let project = args.project.clone();
     // The Master is the person's own: its project goes to nobody else.
     ensure!(
-        crate::master_start::project_name().as_deref() != Some(project.as_str()),
+        crate::agents::master_start::project_name().as_deref() != Some(project.as_str()),
         "share_none: {project} is the Master's project, which is not shared"
     );
     ensure!(

@@ -194,7 +194,7 @@ fn conversation_started(
     let session = receipt["session_id"].as_str()?;
     (receipt["action"] == "new"
         && receipt["provider"] == provider
-        && crate::providers::safe_session_id(session))
+        && crate::agents::providers::safe_session_id(session))
     .then(|| Conversation {
         session_file: receipt["session_file"]
             .as_str()
@@ -273,7 +273,7 @@ struct Paths {
 
 impl Paths {
     fn new() -> Result<Self> {
-        Self::at(crate::hooks::directory().join("schedules"))
+        Self::at(crate::agents::hooks::directory().join("schedules"))
     }
 
     fn at(dir: PathBuf) -> Result<Self> {
@@ -464,7 +464,7 @@ pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
     }
     (rest.is_empty()
         && Provider::parse(parts[0]).is_some()
-        && crate::providers::safe_session_id(parts[1]))
+        && crate::agents::providers::safe_session_id(parts[1]))
     .then_some((parts[0], parts[1]))
 }
 
@@ -599,7 +599,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         schedule
             .session_id
             .as_deref()
-            .is_none_or(crate::providers::safe_session_id),
+            .is_none_or(crate::agents::providers::safe_session_id),
         "Session ID must be an exact nonempty provider conversation ID"
     );
     ensure!(
@@ -612,7 +612,8 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     );
     ensure!(
         schedule.session_id.is_some()
-            || provider.is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider)),
+            || provider
+                .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider)),
         "This provider supports scheduling only against an exact live conversation"
     );
     ensure!(
@@ -859,7 +860,7 @@ fn request_at(
                                 session_id.is_none(),
                                 "Provider is required for an existing conversation"
                             );
-                            crate::harnesses::default_provider().to_string()
+                            crate::agents::harnesses::default_provider().to_string()
                         }
                     };
                     let existing = state.records.iter().position(|r| r.schedule.id == id);
@@ -1827,7 +1828,7 @@ fn start(paths: &Paths, socket: &Path) -> Result<serde_json::Value> {
     }
     let id = nonce()?;
     let mut arguments: Vec<std::ffi::OsString> = vec!["--socket".into(), socket.into()];
-    if let Some(path) = crate::master_start::config_path() {
+    if let Some(path) = crate::agents::master_start::config_path() {
         arguments.extend(["--config".into(), path.into()]);
     }
     arguments.extend(["schedule", "run", "--startup-id", &id].map(Into::into));

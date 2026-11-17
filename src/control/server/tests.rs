@@ -173,7 +173,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
     )
     .unwrap();
     let pid = std::process::id();
-    let start = crate::codex::process_start(pid);
+    let start = crate::agents::discovery::process_start(pid);
     let connect = || Client::connect(server.path(), "messaging").unwrap();
     let denied = connect()
         .call("report_health", json!({"state":"running"}))
@@ -244,7 +244,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
         "messaging",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let none = call(&connect(), "offer").unwrap_err();
     assert!(none.to_string().contains("service_unknown"), "{none}");
@@ -261,14 +261,14 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
         )
         .unwrap();
     // Only the callers its methods name: an unsupervised process is refused.
-    supervision.revoke(pid, &crate::codex::process_start(pid));
+    supervision.revoke(pid, &crate::agents::discovery::process_start(pid));
     let refused = call(&connect(), "offer").unwrap_err();
     assert!(refused.to_string().contains("service_refused"), "{refused}");
     supervision.trust(
         "messaging",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let (seen, events) = std::sync::mpsc::channel();
     thread::scope(|scope| {
@@ -344,7 +344,7 @@ fn plugins_offer_actions_that_end_with_them() {
         "dictation",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let plugin = connect("dictation");
     plugin.call("set_actions", offered.clone()).unwrap();
@@ -398,7 +398,7 @@ fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
         "messaging",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let app = connect("messaging");
     app.call("hold_alerts", json!({})).unwrap();
@@ -459,7 +459,7 @@ fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
         "dictation",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let plugin = connect("dictation");
     plugin.call("report_dictation", listening.clone()).unwrap();
@@ -714,7 +714,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
         "ntfy",
         crate::plugins::Manifest::default(),
         pid,
-        crate::codex::process_start(pid),
+        crate::agents::discovery::process_start(pid),
     );
     let ntfy = Client::connect(server.path(), "ntfy").unwrap();
     ntfy.subscribe(&[Topic::Notifications]).unwrap();
@@ -798,7 +798,7 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     )
     .unwrap();
     let pid = std::process::id();
-    let start = crate::codex::process_start(pid);
+    let start = crate::agents::discovery::process_start(pid);
     // A malformed report passes the role check and fails on its own terms.
     let report = |method: &str| {
         let client = Client::connect(server.path(), "tunnel").unwrap();

@@ -330,13 +330,13 @@ mod tests {
             let plan = Plan::new(from, to);
             assert!(plan.master && plan.shared && plan.restart.is_none());
             // What the worker's reload does with it: the only test that sets it.
-            crate::master_start::configure(&to.config.master, None, None).unwrap();
+            crate::agents::master_start::configure(&to.config.master, None, None).unwrap();
             assert_eq!(
-                crate::master_start::project_name(),
+                crate::agents::master_start::project_name(),
                 Some(to.config.master.project.clone()).filter(|project| !project.is_empty())
             );
             assert_eq!(
-                crate::master_start::kept_project(),
+                crate::agents::master_start::kept_project(),
                 Some(to.config.master.kept.clone()).filter(|project| !project.is_empty())
             );
         }

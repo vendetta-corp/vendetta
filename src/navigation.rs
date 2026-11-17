@@ -126,7 +126,7 @@ pub(crate) fn previous_agent(panes: &[Pane], recent: &str, current: &str) -> Opt
                 .find(|pane| pane.id == id && !pane.dead && !pane.agents.is_empty())
         })
         .or_else(|| {
-            crate::codex::ranked_agents(panes, usize::MAX)
+            crate::agents::discovery::ranked_agents(panes, usize::MAX)
                 .into_iter()
                 .map(|item| item.pane)
                 .find(|pane| pane.id != current)
@@ -214,7 +214,7 @@ pub(crate) fn open_project(
         return Ok(TerminalRef::new(server, id));
     }
     let mut entry = entry.clone();
-    crate::providers::recover_metadata(&mut entry)?;
+    crate::agents::providers::recover_metadata(&mut entry)?;
     let cwd = entry.cwd;
     ensure!(
         !cwd.is_empty()
@@ -264,7 +264,7 @@ pub(crate) fn chooser_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codex::Agent;
+    use crate::agents::discovery::Agent;
     use crate::host::tests::master_pane;
     use vendetta_protocol::Provider;
 
@@ -275,7 +275,7 @@ mod tests {
             title: "Existing Master".into(),
             pid: 100,
             session_id: "master-thread".into(),
-            state: crate::codex::State::Running,
+            state: crate::agents::discovery::State::Running,
             detail: String::new(),
             updated_ms: 1,
             source: "hook".into(),
@@ -362,7 +362,7 @@ mod tests {
             title: "agent".into(),
             pid: 100,
             session_id: "thread".into(),
-            state: crate::codex::State::Idle,
+            state: crate::agents::discovery::State::Idle,
             detail: String::new(),
             updated_ms: 1,
             source: "hook".into(),

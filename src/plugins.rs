@@ -1,7 +1,7 @@
 //! `[plugins.<name>]` tables and their supervision. The core reads only
 //! `command` and `enabled`; every other key belongs to the plugin, which parses
 //! its own table.
-use crate::{codex, config::Config, control::server::Supervision};
+use crate::{agents::discovery, config::Config, control::server::Supervision};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -769,7 +769,7 @@ fn spawn(launch: &Launch, supervision: &Supervision) -> Result<(Child, ChildStdi
     }
     let mut child = command.spawn().context("Start plugin")?;
     let pid = child.id();
-    let start = codex::process_start(pid);
+    let start = discovery::process_start(pid);
     let mut stdin = child.stdin.take().context("Missing plugin stdin")?;
     let released = if start.is_empty() {
         Err(anyhow::anyhow!("Plugin exited before it was registered"))

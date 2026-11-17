@@ -1,11 +1,11 @@
 //! The resident worker: desktop alerts, what each alert pushes, and plugin lifetime and status.
 
 use crate::{
+    agents::relay::{self, Relay},
     config::Config,
     control::server::{Server, Supervision},
     history::{self, Activity, Entry},
     plugins::Supervisor,
-    relay::{self, Relay},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -526,7 +526,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         None => None,
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
-    crate::auto_delete::start(config.tmux_socket())?;
+    crate::agents::auto_delete::start(config.tmux_socket())?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
         crate::project_reconcile::start(
@@ -721,19 +721,19 @@ fn reload(
         .then(|| Dispatcher::new(&new.config.notifications))
         .transpose()?;
     if plan.master {
-        crate::master_start::configure(
+        crate::agents::master_start::configure(
             &new.config.master,
             new.config.host_tmux().socket.as_deref(),
-            crate::master_start::config_path().map(Path::to_path_buf),
+            crate::agents::master_start::config_path().map(Path::to_path_buf),
         )?;
     }
     if plan.harnesses {
-        crate::harnesses::configure(&new.config.harnesses);
+        crate::agents::harnesses::configure(&new.config.harnesses);
     }
     // Cheap, and read as each reminder is set or due.
-    crate::relay::configure(&new.config.teams);
+    crate::agents::relay::configure(&new.config.teams);
     if plan.launch {
-        crate::terminal::configure(&new.config.launch);
+        crate::agents::terminal::configure(&new.config.launch);
     }
     if let Some(replacement) = replacement {
         *dispatcher = replacement;
@@ -834,7 +834,7 @@ impl Scanner {
             return None;
         }
         if !Provider::parse(&entry.provider)
-            .is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider))
+            .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider))
         {
             return None;
         }
@@ -1069,7 +1069,7 @@ impl Transitions {
                 continue;
             };
             if !Provider::parse(provider)
-                .is_some_and(|provider| crate::providers::LAUNCHABLE.contains(&provider))
+                .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider))
             {
                 continue;
             }
@@ -1342,7 +1342,8 @@ fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(
     if session_id.is_empty() {
         return None;
     }
-    let entries = crate::transcripts::history(provider, session_id, hint, 1, false).ok()??;
+    let entries =
+        crate::agents::transcripts::history(provider, session_id, hint, 1, false).ok()??;
     let last = entries.last().filter(|entry| !entry.owner)?;
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
         return None;
@@ -1429,7 +1430,8 @@ impl MachineBudget {
 /// Whether the process a process key names has ended.
 fn process_gone(process: &str) -> bool {
     vendetta_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
-        boot != vendetta_ui_common::process::boot_id() || crate::codex::process_start(pid) != start
+        boot != vendetta_ui_common::process::boot_id()
+            || crate::agents::discovery::process_start(pid) != start
     })
 }
 
@@ -1490,13 +1492,13 @@ impl Router<'_> {
             return false;
         }
         // A manager's reply to a team update alerts nobody unless it flagged it.
-        if happened.activity == Activity::Completed && crate::relay::quiet(&happened.key) {
+        if happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key) {
             return true;
         }
-        let mutes = crate::mutes::current();
-        let muted = crate::mutes::muted(&mutes, &happened.key, &happened.process);
+        let mutes = crate::agents::mutes::current();
+        let muted = crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
         let managers: Vec<String> = if muted {
-            let teams = crate::teams::current();
+            let teams = crate::agents::teams::current();
             let mut managers = teams.managers_of(&happened.key);
             if managers.is_empty() {
                 managers = teams.managers_of(&happened.process);

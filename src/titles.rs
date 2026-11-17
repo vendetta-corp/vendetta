@@ -81,17 +81,17 @@ pub(crate) fn conversation(
     id: &str,
     indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
 ) -> Option<String> {
-    if !crate::providers::safe_session_id(id) {
+    if !crate::agents::providers::safe_session_id(id) {
         return None;
     }
     let mut file = File::open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
-    crate::providers::session_metadata_file(&mut file, provider, id)?;
+    crate::agents::providers::session_metadata_file(&mut file, provider, id)?;
     let title = match provider {
-        Provider::Omp => crate::providers::omp::conversation_title(&mut file, id)?,
-        Provider::Codex => crate::providers::codex::conversation_title(path, id, indexes)?,
+        Provider::Omp => crate::agents::providers::omp::conversation_title(&mut file, id)?,
+        Provider::Codex => crate::agents::providers::codex::conversation_title(path, id, indexes)?,
         _ => return None,
     };
     (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))

@@ -4,12 +4,12 @@
 //! where an agent is shown and what can be done there: their panes, the project
 //! sessions that hold them, typed input, screen capture, and placing a launch.
 //! [`Hosts`] is every host this user has, each behind `vendetta_host::Backend`;
-//! the core's launch rules (`crate::launch`) run on top. Agents outside every
+//! the core's launch rules (`crate::agents::launch`) run on top. Agents outside every
 //! host need none of this.
 use crate::{
-    codex::Agent,
+    agents::discovery::Agent,
+    agents::master_start::{Guard, Receipt},
     history::Entry,
-    master_start::{Guard, Receipt},
 };
 use anyhow::Result;
 use std::{
@@ -64,7 +64,7 @@ impl Hosts {
         Self(client::Hosts::new(
             socket,
             client::Settings {
-                default_kind: Box::new(|| crate::terminal::default_host().to_owned()),
+                default_kind: Box::new(|| crate::agents::terminal::default_host().to_owned()),
                 raise: Box::new(|pid| {
                     let _ = crate::desktop::focus_window(pid);
                 }),
@@ -148,7 +148,7 @@ pub(crate) trait Host: Send + Sync {
 
     /// Settle a starting Master once its agent is discovered.
     fn observe_master_start(&self, server: &str, panes: &[Pane]) {
-        crate::launch::observe_master_start(self, server, panes)
+        crate::agents::launch::observe_master_start(self, server, panes)
     }
 
     fn launch_agent(
@@ -156,10 +156,10 @@ pub(crate) trait Host: Send + Sync {
         provider: Provider,
         cwd: &str,
         destination: LaunchDestination<'_>,
-        choice: &crate::harnesses::Choice,
+        choice: &crate::agents::harnesses::Choice,
         arguments: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::agent(self, provider, cwd, destination, choice, arguments)
+        crate::agents::launch::agent(self, provider, cwd, destination, choice, arguments)
     }
 
     fn launch_profile(
@@ -167,11 +167,11 @@ pub(crate) trait Host: Send + Sync {
         provider: Provider,
         cwd: &str,
         destination: LaunchDestination<'_>,
-        profile: &crate::session_profiles::Profile,
-        choice: &crate::harnesses::Choice,
+        profile: &crate::agents::session_profiles::Profile,
+        choice: &crate::agents::harnesses::Choice,
         arguments: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::profile(self, provider, cwd, destination, profile, choice, arguments)
+        crate::agents::launch::profile(self, provider, cwd, destination, profile, choice, arguments)
     }
 
     /// Start an agent for a schedule, resuming `session_id` when given.
@@ -183,7 +183,7 @@ pub(crate) trait Host: Send + Sync {
         arguments: &[&str],
         session_id: Option<&str>,
     ) -> Result<LaunchReceipt> {
-        crate::launch::scheduled(self, provider, cwd, session, arguments, session_id)
+        crate::agents::launch::scheduled(self, provider, cwd, session, arguments, session_id)
     }
 
     fn launch_command(
@@ -192,7 +192,7 @@ pub(crate) trait Host: Send + Sync {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::command(self, cwd, destination, command)
+        crate::agents::launch::command(self, cwd, destination, command)
     }
 
     fn launch_master_command(
@@ -203,12 +203,12 @@ pub(crate) trait Host: Send + Sync {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::launch::master_command(self, guard, project, cwd, destination, command)
+        crate::agents::launch::master_command(self, guard, project, cwd, destination, command)
     }
 
     /// Reopen an exited conversation from history.
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
-        crate::launch::restore(self, entry)
+        crate::agents::launch::restore(self, entry)
     }
 
     /// Prove an idle agent can be restored exactly before it is stopped, and
@@ -220,7 +220,7 @@ pub(crate) trait Host: Send + Sync {
         pane_start: &str,
         persist: bool,
     ) -> Result<()> {
-        crate::launch::validate_idle_restore(entry, pane_pid, pane_start, persist)
+        crate::agents::launch::validate_idle_restore(entry, pane_pid, pane_start, persist)
     }
 }
 
@@ -244,7 +244,7 @@ impl Host for Hosts {
     fn restore(&self, entry: &Entry) -> Result<LaunchReceipt> {
         // Back in the kind of host it ran in, wherever new launches go now.
         let kind = vendetta_host::server_kind(&entry.server).map(str::to_owned);
-        crate::launch::restore(&self.preferring(kind), entry)
+        crate::agents::launch::restore(&self.preferring(kind), entry)
     }
 
     fn capture(&self, pane: &Pane, lines: u32) -> Result<String> {

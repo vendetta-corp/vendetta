@@ -5,7 +5,7 @@ use vendetta_protocol::{State, pane::same_server};
 #[test]
 fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
     let dir = crate::test_support::tempdir().unwrap();
-    let found = Discovered::outside_tmux(crate::codex::Agent {
+    let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
         provider: Provider::Claude,
         title: String::new(),
         pid: u32::MAX,
@@ -43,7 +43,7 @@ fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&notifications, fs::Permissions::from_mode(0o700)).unwrap();
     let entries = [(listed[0].clone(), Vec::new())];
-    let requests = crate::lifecycle::prepare(&notifications, &entries).unwrap();
+    let requests = crate::agents::lifecycle::prepare(&notifications, &entries).unwrap();
     assert_eq!(requests.len(), 1);
 }
 
@@ -51,7 +51,7 @@ fn an_observation_without_a_start_time_never_stands_for_its_conversation() {
 fn agents_outside_tmux_are_live_history_entries() {
     let dir = crate::test_support::tempdir().unwrap();
     let pid = std::process::id();
-    let found = Discovered::outside_tmux(crate::codex::Agent {
+    let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
         provider: Provider::Codex,
         title: String::new(),
         pid,
@@ -307,7 +307,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
         title: "π > New conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
-        agents: vec![crate::codex::Agent {
+        agents: vec![crate::agents::discovery::Agent {
             provider: Provider::Omp,
             title: "New conversation".into(),
             pid: std::process::id(),
@@ -385,7 +385,10 @@ fn expiry_preserves_live_recent_and_locked_journals() {
     let lock = Lock(lock);
     let pid = std::process::id();
     let live = write(
-        &format!("hook-codex-{pid}-{}.json", crate::codex::process_start(pid)),
+        &format!(
+            "hook-codex-{pid}-{}.json",
+            crate::agents::discovery::process_start(pid)
+        ),
         true,
     );
     let unknown = write("unrelated.json", true);
@@ -631,13 +634,13 @@ fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        keys.push(crate::lifecycle::conversation(&e));
+        keys.push(crate::agents::lifecycle::conversation(&e));
     }
     let listed = load(dir.path(), now);
     assert!(
         !listed
             .iter()
-            .any(|entry| crate::lifecycle::conversation(entry) == keys[0])
+            .any(|entry| crate::agents::lifecycle::conversation(entry) == keys[0])
     );
     assert_eq!(recorded_in(dir.path(), &keys[0], now).len(), 1);
     assert_eq!(
@@ -649,7 +652,7 @@ fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
     assert!(
         !refresh_from(dir.path(), &[], &[], usize::MAX, now)
             .iter()
-            .any(|entry| crate::lifecycle::conversation(entry) == keys[0])
+            .any(|entry| crate::agents::lifecycle::conversation(entry) == keys[0])
     );
     let resumable = conversation_from(dir.path(), &[], &[], &keys[0], now);
     assert_eq!(resumable.len(), 1);
@@ -693,7 +696,7 @@ fn restart_and_reboot_archives_keep_identity_despite_reused_process_ticks() {
     let current = entry();
     let mut archived = current.clone();
     archived.pid = std::process::id();
-    archived.process_start = crate::codex::process_start(archived.pid);
+    archived.process_start = crate::agents::discovery::process_start(archived.pid);
     let (prefix, _) = archived.server.rsplit_once(',').unwrap();
     archived.server = format!("{prefix},previous-boot");
     archived.boot = "previous-boot".into();
@@ -710,7 +713,7 @@ fn restart_and_reboot_archives_keep_identity_despite_reused_process_ticks() {
 
     let mut legacy = current.clone();
     legacy.pid = std::process::id();
-    legacy.process_start = crate::codex::process_start(legacy.pid);
+    legacy.process_start = crate::agents::discovery::process_start(legacy.pid);
     legacy.server = legacy.server.rsplit_once(',').unwrap().0.to_owned();
     legacy.boot = "legacy-boot".into();
     assert!(append(dir.path(), "observed", &legacy).unwrap());
@@ -749,7 +752,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
     archived.server = "/tmp/retired-server,123,99".into();
     archived.provider = "omp".into();
     archived.pid = std::process::id();
-    archived.process_start = crate::codex::process_start(archived.pid);
+    archived.process_start = crate::agents::discovery::process_start(archived.pid);
     archived.session_file = dir
         .path()
         .join("exact.jsonl")
@@ -775,7 +778,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
         title: "Restored conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
-        agents: vec![crate::codex::Agent {
+        agents: vec![crate::agents::discovery::Agent {
             provider: Provider::parse(&archived.provider).unwrap(),
             title: "Restored conversation".into(),
             pid: archived.pid,
@@ -854,7 +857,7 @@ fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut current = entry();
     current.pid = std::process::id();
-    current.process_start = crate::codex::process_start(current.pid);
+    current.process_start = crate::agents::discovery::process_start(current.pid);
     append(dir.path(), "hook", &current).unwrap();
     assert!(refresh_from(dir.path(), &[], &[], 10, current.updated_ms).is_empty());
     let mut previous = current.clone();
@@ -872,7 +875,7 @@ fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
 
 #[test]
 fn an_exited_claude_session_without_a_transcript_is_not_archived() {
-    use crate::providers::sessions::tests::{CLAUDE_ID, claude_record};
+    use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
@@ -973,7 +976,7 @@ fn a_conversations_transcript_comes_from_its_newest_entry() {
 
 #[test]
 fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
-    use crate::providers::sessions::tests::{CLAUDE_ID, claude_record};
+    use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
@@ -1004,7 +1007,7 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
         title: crate::titles::host_name().into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
-        agents: vec![crate::codex::Agent {
+        agents: vec![crate::agents::discovery::Agent {
             provider: Provider::Claude,
             title: String::new(),
             pid: std::process::id(),

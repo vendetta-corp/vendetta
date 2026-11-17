@@ -1,0 +1,319 @@
+//! Closing terminals and deleting conversations with their topics and chats:
+//! building a plan ([`Deletion`]) from the worker's own state and carrying out
+//! one the owner confirmed.
+use crate::{
+    agents::discovery::Monitor,
+    history::Recorded as _,
+    host::{Host, Hosts},
+};
+use anyhow::Result;
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+pub(crate) use vendetta_protocol::deletion::{Deletion, Kind};
+
+/// A plan for `targets` and `entries`, with the topics and chats bound to each.
+pub(crate) fn planned(
+    server: &str,
+    targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
+    panes: &[crate::host::Pane],
+    entries: Vec<crate::history::Entry>,
+) -> Result<Deletion> {
+    let entries = entries
+        .into_iter()
+        .map(|entry| {
+            let bound = crate::agents::lifecycle::bound(&entry)?;
+            Ok((entry, bound))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Deletion::new(server, targets, panes, entries))
+}
+
+/// Deleting one exited conversation from the history, with its topics
+/// and chats; it closes no terminal.
+pub(crate) fn exited(server: &str, entry: crate::history::Entry) -> Result<Deletion> {
+    anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
+    planned(server, Vec::new(), &[], vec![entry])
+}
+
+/// What only the worker does with a plan: check it against the live state
+/// and carry it out.
+trait Carry {
+    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
+    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()>;
+}
+
+impl Carry for Deletion {
+    fn validate(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
+        for (entry, _) in &self.entries {
+            if entry.exited {
+                anyhow::ensure!(
+                    entry.process_exited(),
+                    "An archived process is still running; refresh selection"
+                );
+            }
+        }
+        if self.targets.is_empty() && self.scopes.is_empty() {
+            return Ok(());
+        }
+        let mut panes = hosts.panes()?;
+        Monitor::default().refresh(&mut panes);
+        anyhow::ensure!(
+            self.targets
+                .iter()
+                .all(|(_, target)| panes.iter().any(|pane| pane.server == target.server)),
+            "Terminal host changed; review a fresh confirmation"
+        );
+        self.validate_members(&panes)?;
+        anyhow::ensure!(
+            Self::pane_keys(&self.targets, &panes) == self.panes,
+            "Selected panes changed; review a fresh confirmation"
+        );
+        let processes = crate::agents::discovery::processes();
+        let mut pid = chooser;
+        for _ in 0..128 {
+            anyhow::ensure!(
+                !self
+                    .panes
+                    .iter()
+                    .any(|(_, _, selected, _)| *selected == pid),
+                "Cannot close the chooser or an ancestor terminal"
+            );
+            let Some((parent, _)) = processes.get(&pid) else {
+                break;
+            };
+            if *parent == pid {
+                break;
+            }
+            pid = *parent;
+        }
+        let live = crate::history::live_entries(&panes, &[]);
+        let mut expected: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(entry, _)| !entry.exited)
+            .map(|(entry, _)| (entry.agent_key(), entry.session_id.clone()))
+            .collect();
+        let mut actual: Vec<_> = live
+            .iter()
+            .filter(|entry| {
+                !entry.exited
+                    && panes
+                        .iter()
+                        .any(|pane| Self::contains(&self.targets, pane) && entry.matches_pane(pane))
+            })
+            .map(|entry| (entry.agent_key(), entry.session_id.clone()))
+            .collect();
+        expected.sort();
+        expected.dedup();
+        actual.sort();
+        actual.dedup();
+        anyhow::ensure!(
+            actual == expected,
+            "Selected conversations changed; review a fresh confirmation"
+        );
+        Ok(())
+    }
+
+    /// Carries out the plan for the chooser process `chooser`, which, with its
+    /// ancestors, is never closed.
+    fn execute(&self, hosts: &Hosts, chooser: u32) -> Result<()> {
+        self.validate(hosts, chooser)?;
+        let directory = crate::agents::lifecycle::directory();
+        let requests = crate::agents::lifecycle::prepare(&directory, &self.entries)?;
+        // A declared agent the owner closes is paused before its pane goes,
+        // so its exit is never taken for one to resume.
+        let keys: Vec<String> = self
+            .entries
+            .iter()
+            .flat_map(|(entry, _)| {
+                [
+                    crate::agents::lifecycle::conversation(entry),
+                    crate::agents::lifecycle::process(entry),
+                ]
+            })
+            .collect();
+        // Unreadable declared agents never block the owner's deletion: then
+        // nothing restarts one either.
+        let paused =
+            crate::project_file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+                .unwrap_or_else(|error| {
+                    eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
+                    Vec::new()
+                });
+        // The agents no close has gone out to yet (an exited one never needs
+        // one): only theirs is a pause to take back if this fails. One whose
+        // close went out stays paused, exited by now or not.
+        let mut unclosed: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .map(|(entry, _)| {
+                (
+                    crate::agents::lifecycle::conversation(entry),
+                    crate::agents::lifecycle::process(entry),
+                )
+            })
+            .collect();
+        let result = (|| {
+            let original = if self.targets.is_empty() {
+                Vec::new()
+            } else {
+                hosts.panes()?
+            };
+            // Revalidate after durable preparation, before the first local mutation.
+            self.validate(hosts, chooser)?;
+            let mut remaining = self.clone();
+            for (kind, target) in &self.targets {
+                if !remaining
+                    .targets
+                    .iter()
+                    .any(|(_, pending)| pending == target)
+                {
+                    continue;
+                }
+                remaining.validate(hosts, chooser)?;
+                let target_scope = [(*kind, target.clone())];
+                let selected: HashSet<_> = original
+                    .iter()
+                    .filter(|pane| Self::contains(&target_scope, pane))
+                    .map(|pane| (pane.server.as_str(), pane.id.as_str()))
+                    .collect();
+                hosts.close((*kind).into(), target)?;
+                remaining.targets.retain(|(_, pending)| {
+                    pending != target
+                        && !pending.target.rsplit_once('.').is_some_and(|(_, id)| {
+                            selected.contains(&(pending.server.as_str(), id))
+                        })
+                });
+                remaining.panes.retain(|(server, id, _, _)| {
+                    !selected.contains(&(server.as_str(), id.as_str()))
+                });
+                remaining.scoped_members.retain(|(server, _, id, _, _, _)| {
+                    !selected.contains(&(server.as_str(), id.as_str()))
+                });
+                remaining.entries.retain(|(entry, _)| {
+                    entry.exited
+                        || !selected.contains(&(entry.server.as_str(), entry.pane.as_str()))
+                });
+                unclosed = remaining
+                    .entries
+                    .iter()
+                    .map(|(entry, _)| {
+                        (
+                            crate::agents::lifecycle::conversation(entry),
+                            crate::agents::lifecycle::process(entry),
+                        )
+                    })
+                    .collect();
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while self
+                .entries
+                .iter()
+                .any(|(entry, _)| !entry.process_exited())
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            anyhow::ensure!(
+                self.entries.iter().all(|(entry, _)| entry.process_exited()),
+                "Local close was not confirmed; topic and chat cleanup remains blocked"
+            );
+            for (entry, _) in &self.entries {
+                // A machine's entry is in its own history, which it deleted.
+                if crate::machines::route::entry_machine(entry).is_some() {
+                    continue;
+                }
+                let mut exited = entry.clone();
+                exited.exited = true;
+                crate::history::delete(&exited)?;
+            }
+            for request in &requests {
+                crate::agents::lifecycle::recover_prepared(&directory, request)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            // Only a close that never went out or was refused takes back its pause.
+            let unclosed: Vec<String> = unclosed
+                .into_iter()
+                .flat_map(|(conversation, process)| [conversation, process])
+                .collect();
+            let _ = crate::project_file::unpause(&paused, &unclosed);
+            for request in &requests {
+                if !crate::agents::lifecycle::recover_prepared(&directory, request).unwrap_or(false)
+                {
+                    let _ = crate::agents::lifecycle::transition(
+                        &directory,
+                        &request.id,
+                        crate::agents::lifecycle::State::Prepared,
+                        crate::agents::lifecycle::State::Blocked,
+                    );
+                }
+            }
+        }
+        result
+    }
+}
+
+/// Rebuilds a confirmed plan from the current state and carries it out
+/// only if it is unchanged.
+pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Result<()> {
+    let server = hosts.server_key()?;
+    let mut panes = hosts.panes()?;
+    Monitor::default().refresh(&mut panes);
+    let mut fresh = planned(
+        &server,
+        confirmed.targets.clone(),
+        &panes,
+        confirmed
+            .entries
+            .iter()
+            .map(|(entry, _)| entry.clone())
+            .collect(),
+    )?;
+    fresh.scoped_members = Deletion::scope_members(&confirmed.scopes, &panes);
+    fresh.scopes = confirmed.scopes.clone();
+    anyhow::ensure!(
+        serde_json::to_value(&fresh)? == serde_json::to_value(confirmed)?,
+        "Selected panes changed; review a fresh confirmation"
+    );
+    fresh.validate_members(&panes)?;
+    fresh.execute(hosts, chooser)?;
+    // A deleted conversation leaves its team; a deleted manager's members are free.
+    let gone: Vec<String> = fresh
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::agents::lifecycle::conversation(entry))
+        .collect();
+    let _ = crate::agents::teams::update(|teams| {
+        teams.forget(|key| gone.iter().any(|deleted| deleted == key));
+        Ok(())
+    });
+    let _ = crate::agents::mutes::update(|mutes| {
+        crate::agents::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
+        Ok(())
+    });
+    for key in &gone {
+        crate::peers::notes::forget(key);
+    }
+    let processes: Vec<String> = fresh
+        .entries
+        .iter()
+        .map(|(entry, _)| crate::agents::lifecycle::process(entry))
+        .collect();
+    for store in [&crate::agents::kept::KEPT, &crate::agents::kept::EPHEMERAL] {
+        let _ = store.update(|kept| {
+            crate::agents::kept::forget(kept, |key| {
+                gone.iter().chain(&processes).any(|deleted| deleted == key)
+            });
+            Ok(())
+        });
+    }
+    // A declared agent whose conversation the owner deleted is paused,
+    // and starts fresh when they start it again.
+    let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
+    let _ = crate::project_file::forget_conversations(&deleted);
+    Ok(())
+}
