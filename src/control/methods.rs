@@ -59,7 +59,7 @@ impl std::error::Error for Stale {}
 /// from another boot, or whose pid no longer runs with its start time; a
 /// machine's process once its project is no longer a container project (its
 /// container went with it). Also whether that is why. Never a peer's.
-pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
+pub(super) fn process_gone(key: &str) -> Result<(bool, bool)> {
     if let Some((machine, _)) = vendetta_protocol::machine_identity(key) {
         let state = vendetta_protocol::state_directory();
         let recorded = crate::people::machines::projects::read(&state)?.contains_key(machine);
@@ -74,7 +74,7 @@ pub(crate) fn process_gone(key: &str) -> Result<(bool, bool)> {
     ))
 }
 
-pub(crate) fn replaced_process_exited(previous: &str, current: &str) -> bool {
+pub(super) fn replaced_process_exited(previous: &str, current: &str) -> bool {
     let Some((old_boot, old_provider, old_pid, old_start)) = process_identity(previous) else {
         return false;
     };
@@ -169,7 +169,7 @@ impl SharedScan {
         self.0.lock().unwrap().clone()
     }
 }
-pub struct Control {
+pub(crate) struct Control {
     host: Arc<crate::hosts::host::Hosts>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
@@ -431,7 +431,7 @@ impl Control {
 
     /// Offer this control's scans without reusing others': the watcher,
     /// whose every scan must see the moment it runs.
-    pub(crate) fn publishing_scans(mut self, shared: SharedScan) -> Self {
+    pub(super) fn publishing_scans(mut self, shared: SharedScan) -> Self {
         self.shared = Some(shared);
         self
     }
@@ -464,7 +464,7 @@ impl Control {
 
     /// This connection is a machine's link from its host, which decided
     /// the origin of each prompt it sends.
-    pub(crate) fn machine_link(mut self, link: bool) -> Self {
+    pub(super) fn machine_link(mut self, link: bool) -> Self {
         self.machine_link = link;
         self
     }
@@ -555,7 +555,7 @@ impl Control {
     /// Let plugin processes supervised by this worker use the plugin-only
     /// methods. The control server supplies a check of the kernel-verified peer
     /// that runs on every call, so a recycled pid is never trusted.
-    pub(crate) fn supervised(
+    pub(super) fn supervised(
         mut self,
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {
@@ -589,7 +589,7 @@ impl Control {
     }
 
     /// The process on the other end of a socket connection.
-    pub(crate) fn peer(mut self, pid: u32) -> Self {
+    pub(super) fn peer(mut self, pid: u32) -> Self {
         self.peer = Some(pid);
         self
     }
@@ -851,7 +851,7 @@ impl Control {
 
     /// Sends a manager `text` as a prompt through the usual guards. `None`
     /// when it took it; else why not. Never retried.
-    pub(crate) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
+    pub(super) fn tell_manager(&mut self, manager: &str, text: &str) -> Option<String> {
         self.tell(manager, text, false, "Team change", None)
     }
 
@@ -894,7 +894,7 @@ impl Control {
 
     /// Sends `text` to the listed agent `id` as the supervised plugin whose
     /// label is `label`, through `send_message`'s guards (`plugin_prompt`).
-    pub(crate) fn send_as_plugin(
+    pub(super) fn send_as_plugin(
         &mut self,
         id: &str,
         text: &str,
@@ -2747,7 +2747,7 @@ impl Control {
         Ok(json!({"id":id,"terminated":true,"rejected":false}))
     }
 
-    pub(crate) fn send_image(
+    pub(super) fn send_image(
         &mut self,
         id: &str,
         images: &[crate::media::Image],
@@ -3021,7 +3021,7 @@ impl Control {
     /// Whether the caller is the exact Master of `project` or runs under it.
     /// Terminal-control guards reject a Master ancestor and so do not apply
     /// here; this authorizes the exact Master, not every pane's descendants.
-    pub(crate) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
+    pub(super) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
         ensure!(
             !project.is_empty(),
             "There is no Master here: no [master] project is set"
@@ -3081,7 +3081,7 @@ impl Control {
         Ok(serde_json::from_value(reply)?)
     }
 
-    pub fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+    pub(crate) fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
         self.depth += 1;
         let result = if self.depth == 1 && !self.local_only && !self.without_peers {
             match crate::people::peers::route::route(self, name, &arguments) {
