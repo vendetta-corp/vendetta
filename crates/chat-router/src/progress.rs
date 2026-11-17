@@ -412,7 +412,7 @@ impl Router {
                 );
                 if !first {
                     return Ok(self
-                        .post_progress(index, &key, Posted::Card(progress))
+                        .post_progress(index, &key, Posted::Card(Box::new(progress)))
                         .is_some());
                 }
             }
@@ -622,7 +622,7 @@ impl Router {
 }
 
 enum Posted {
-    Card(Progress),
+    Card(Box<Progress>),
     Update(ProgressUpdate),
 }
 
