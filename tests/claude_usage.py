@@ -30,8 +30,11 @@ BINARY = build.BIN / 'vendetta'
 # token only ever reaches the loopback model.
 TOKEN = 'sk-ant-oat01-' + 'x' * 80
 PROMPT = 'SYNTHETIC USAGE PROMPT about the owned fixture'
-# Claude refuses a long foreground sleep, so the command waits another way.
-SLEEP = 'python3 -c "import time; time.sleep(20)"'
+# The command waits, at most a minute, for the test to open this gate once it has read the
+# turn mid-way: Claude refuses a long foreground sleep, so it waits in Python.
+GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-usage-{os.getpid()}.gate'
+SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
+         f'for _ in range(600))"')
 DONE = 'SYNTHETIC USAGE DONE'
 RESET = int(time.time()) + 3 * 3600
 ACCOUNT = '00000000-0000-4000-8000-0000000000aa'
@@ -175,6 +178,7 @@ def main():
             keyed = control.call('agent_info', {'conversation_key': claude()['conversation_key']})
             assert shown(keyed) == shown(read), (keyed['limits'], read['limits'])
             assert all(limit['as_of_ms'] >= sent for limit in keyed['limits']), keyed['limits']
+            GATE.touch()
             wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=40)
         print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s newest reading, by handle or conversation')
     finally:
@@ -182,6 +186,7 @@ def main():
             control.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
+        GATE.unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
 
 

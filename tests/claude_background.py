@@ -30,8 +30,11 @@ KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC BACKGROUND PROMPT about the owned fixture'
 LAUNCHED = 'SYNTHETIC SUBAGENT LAUNCHED'
 TASK = 'SYNTHETIC BACKGROUND TASK for the owned fixture'
-# Claude refuses a long foreground sleep, so the command waits another way.
-SLEEP = 'python3 -c "import time; time.sleep(25)"'
+# The subagent's command waits, at most a minute, for the test to open this gate: Claude
+# refuses a long foreground sleep, so it waits in Python.
+GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-background-{os.getpid()}.gate'
+SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
+         f'for _ in range(600))"')
 REPORT = 'SYNTHETIC BACKGROUND REPORT'
 NOTIFIED = 'SYNTHETIC REPORT READ'
 SECOND = 'SYNTHETIC SECOND PROMPT while the subagent works'
@@ -170,6 +173,7 @@ def main():
             wait(lambda: SECOND_REPLY in screen(), lambda: f'The prompt sent meanwhile did not run:\n{screen()}')
             assert NOTIFIED not in screen(), f'The subagent ended too soon:\n{screen()}'
             wait(lambda: state('idle'), lambda: f'After the prompt sent meanwhile ran, the session read {claude()}')
+            GATE.touch()
 
             # The subagent's report wakes it into an ordinary new turn, idle again once it ends.
             wait(lambda: NOTIFIED in screen(), lambda: f'The subagent\'s report did not run:\n{screen()}', timeout=60)
@@ -181,6 +185,7 @@ def main():
             control.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
+        GATE.unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
 
 

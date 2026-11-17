@@ -31,7 +31,13 @@ SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'
 STREAMING = 'SYNTHETIC PROMPT SENT WHILE STREAMING'
 TOOL = 'SYNTHETIC TOOL PROMPT for a slow command'
 DURING = 'SYNTHETIC PROMPT SENT DURING A TOOL'
-SLEEP = 'python3 -c "import time; time.sleep(8)"'
+# The tool waits, at most a minute, for the test to open this gate, and the long answer streams
+# for at most 8 s, until STREAMED: each long enough for a prompt sent meanwhile to be seen
+# waiting, and no longer.
+GATE = Path(tempfile.gettempdir()) / f'vendetta-claude-held-{os.getpid()}.gate'
+SLEEP = (f'python3 -c "import os, time; any(os.path.exists(\'{GATE}\') or time.sleep(0.1) '
+         f'for _ in range(600))"')
+STREAMED = threading.Event()
 TOOL_ID = 'toolu_owned_sleep'
 # The Mod's band above the prompt.
 SENT = 'Sent from Vendetta'
@@ -119,7 +125,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 out.write(event('content_block_delta', {'type': 'content_block_delta', 'index': 0,
                                                         'delta': {'type': 'text_delta', 'text': word + ' '}}))
                 out.flush()
-                time.sleep(delay / len(words))
+                if delay:
+                    STREAMED.wait(delay / len(words))
             stop = 'end_turn'
         out.write(event('content_block_stop', {'type': 'content_block_stop', 'index': 0}))
         out.write(event('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': stop, 'stop_sequence': None},
@@ -236,16 +243,18 @@ def main():
             assert receipts[STREAMING]['delivery'] == 'waiting' and delivery(STREAMING) == 'waiting', receipts
             with lock:
                 assert not any(STREAMING in carried for carried in requests), 'Read before the turn ended'
+            STREAMED.set()
             joined(STREAMING, read(STREAMING))
             was_read(STREAMING)
             wait(idle, lambda: f'Claude did not end its turn:\n{screen()}')
 
             send(TOOL)
-            wait(lambda: 'sleep(8)' in screen(), lambda: f'The tool did not start:\n{screen()}')
+            wait(lambda: 'os.path.exists' in screen(), lambda: f'The tool did not start:\n{screen()}')
             start, received = send(DURING)
             print(f'during a tool: accepted in {received - start:.2f}s, '
                   f'shown {shown(DURING, received, True):.2f}s later')
             assert receipts[DURING]['delivery'] == 'waiting' and delivery(DURING) == 'waiting', receipts
+            GATE.touch()
             joined(DURING, read(DURING))
             was_read(DURING)
             with lock:
@@ -262,6 +271,7 @@ def main():
             control.socket.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
+        GATE.unlink(missing_ok=True)
         shutil.rmtree(root, ignore_errors=True)
 
 
