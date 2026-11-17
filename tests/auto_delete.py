@@ -23,6 +23,7 @@ import teams  # noqa: E402
 
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 BINARY = build.BIN / 'vendetta'
+FIRST_PASS = 3
 TUI = BINARY.with_name('vendetta-tui')
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 DAY = 24 * 60 * 60 * 1000
@@ -63,6 +64,8 @@ def main():
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(temp / 'config'), 'XDG_DATA_HOME': str(temp / 'data'),
                'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
+               # The worker's first pass, 20 s after it starts, shortened.
+               'VENDETTA_TEST_AUTO_DELETE_FIRST_MS': str(FIRST_PASS * 1000),
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
         for name in ('TMUX', 'TMUX_PANE'):
             env.pop(name, None)
@@ -245,7 +248,7 @@ def main():
                 print('PASS the dry run lists what a pass would delete and why each other conversation stays')
 
                 # Past the worker's first pass, with auto-delete off: nothing goes.
-                time.sleep(max(0, 30 - (time.monotonic() - started)))
+                time.sleep(max(0, FIRST_PASS + 5 - (time.monotonic() - started)))
                 assert requests() == [], requests()
                 assert all(value in listed() for value in conversation.values())
                 assert 'Auto-delete: deleted' not in log.read_text(errors='replace')

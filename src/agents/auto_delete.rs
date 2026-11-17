@@ -771,8 +771,10 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
             let mut control: Option<crate::control::methods::Control> = None;
-            let mut next = Instant::now() + FIRST_PASS;
-            let mut next_check = Instant::now() + FIRST_PASS;
+            let first = crate::worker::timer("AUTO_DELETE_FIRST", FIRST_PASS);
+            let every = crate::worker::timer("AUTO_DELETE_CHECK", CHECK);
+            let mut next = Instant::now() + first;
+            let mut next_check = Instant::now() + first;
             let mut seen = stamp().ok();
             loop {
                 heartbeat.beat();
@@ -790,7 +792,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if full {
                     next = Instant::now() + INTERVAL;
                 }
-                next_check = Instant::now() + CHECK;
+                next_check = Instant::now() + every;
                 let enabled = full && matches!(configured(), Ok((true, _)));
                 if !enabled && crate::agents::kept::EPHEMERAL.current().is_empty() {
                     continue;

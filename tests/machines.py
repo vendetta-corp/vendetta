@@ -231,6 +231,8 @@ def main():
         env.pop(variable, None)
     # Unix socket paths are short; the runtime folder stays in /tmp.
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
+    # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
+    env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir),
                # The worker's own git config, which a git-host provider includes into.
@@ -990,6 +992,8 @@ def people_main(options):
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
     runtime_dir = people_fixture.short_runtime('mxpm-')
+    # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
+    env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)

@@ -1234,8 +1234,9 @@ impl Transitions {
     }
 
     fn due(&mut self, now: Instant) -> Vec<Observed> {
+        let repeat = crate::worker::timer("ALERT_REPEAT", REPEAT);
         self.recent
-            .retain(|_, at| now.saturating_duration_since(*at) < REPEAT);
+            .retain(|_, at| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|(at, _)| *at <= now);

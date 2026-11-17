@@ -103,7 +103,10 @@ impl Conn {
 
     /// Whether the reporter stopped reading or answering.
     fn stalled(&self) -> bool {
-        self.stalled_for(WRITE_DEADLINE, SILENCE)
+        self.stalled_for(
+            WRITE_DEADLINE,
+            crate::worker::timer("LINK_SILENCE", SILENCE),
+        )
     }
 
     fn stalled_for(&self, write: Duration, silence: Duration) -> bool {
