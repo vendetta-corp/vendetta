@@ -7,6 +7,7 @@ pub mod backend;
 pub mod inbox;
 pub mod marks;
 pub mod photo_cache;
+pub mod plugin;
 pub mod questions;
 pub mod references;
 pub mod replies;

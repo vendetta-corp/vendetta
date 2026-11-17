@@ -1,27 +1,6 @@
-//! The router over Telegram and Discord themselves, and the plugin's own settings.
+//! The router over Telegram's adapter itself.
 
 use super::*;
-
-#[test]
-fn discord_sends_the_voice_retry_and_takes_its_press() {
-    let (_directory, harness, mut router) = voice_fixture("idle", "heard on retry");
-    harness.lock().discord = true;
-    harness.lock().discord_callbacks = Some(crate::discord::callback_data);
-    harness.lock().fail_transcription = true;
-    queue_voice(&router, &harness, 1);
-    tick_voice(&mut router).unwrap();
-    let token = retry_button(&harness).expect("a Retry button Discord sends");
-    assert!(
-        router.state.notices.is_empty(),
-        "the notice's outcome is certain"
-    );
-    harness.lock().fail_transcription = false;
-    let destination = router.state.topics[0].destination.clone().unwrap();
-    click(&harness, 2, destination, &token);
-    tick_voice(&mut router).unwrap();
-    assert_eq!(mutations(&harness).len(), 1);
-    assert_eq!(mutations(&harness)[0].1["text"], "heard on retry");
-}
 
 #[test]
 #[ignore = "requires an owned loopback Bot API and synthetic snapshot fixture"]
@@ -300,27 +279,4 @@ fn omp_tool_images_reach_telegram_topic_without_text_or_replay() {
             );
         }
     }
-}
-
-#[test]
-fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
-    let settings: crate::Settings =
-        serde_json::from_value(json!({"idle_timeout":{"enabled":false}})).unwrap();
-    assert!(!settings.idle_timeout.enabled);
-    assert_eq!(settings.idle_timeout.timeout_secs, 21600);
-    for value in [
-        json!({"timeout_secs":0}),
-        json!({"timeout_secs":-1}),
-        json!({"timeout_secs":1.5}),
-        json!({"timeout_secs":u64::MAX}),
-        json!({"unknown":true}),
-    ] {
-        let decoded = serde_json::from_value::<crate::Settings>(json!({"idle_timeout":value}));
-        assert!(
-            decoded.is_err() || crate::validate(&decoded.unwrap(), &Default::default()).is_err()
-        );
-    }
-    let settings: crate::Settings = serde_json::from_value(json!({})).unwrap();
-    assert!(settings.idle_timeout.enabled);
-    assert_eq!(settings.idle_timeout.timeout_secs, 21600);
 }

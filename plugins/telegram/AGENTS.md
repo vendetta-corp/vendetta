@@ -1,0 +1,21 @@
+# Telegram
+
+Rules for `plugins/telegram`. The router and the rules every platform keeps are in `crates/chat-router/AGENTS.md`.
+
+## Files
+
+- `plugins/telegram`: the `vendetta-telegram` plugin: the Telegram adapter (`src/telegram.rs`, its Markdown in `src/rendering.rs`), its `[plugins.telegram]` table and `start` (`src/lib.rs`), and the offline `recovery` command for its checkpoints. `src/router_tests/` tests the router over the adapter with the crate's harness; `src/lifecycle_smoke.rs` is its owned lifecycle.
+
+## Validation
+
+Lifecycle changes also run `python3 tests/tmux_telegram_lifecycle.py`, which uses
+owned OMP processes and synthetic loopback model/Bot API endpoints to exercise
+Telegram confirmation, stop/resume, and chooser-to-worker topic deletion. Its
+smokes run the plugin crate's ignored tests as the supervised plugin of an
+owned worker, so build the test binary first with `cargo test --workspace --locked --no-run`.
+
+Pages skill changes also run `python3 tests/page_template.py`, which runs the skill's
+starter page in headless Chrome against a stand-in page API.
+
+The native image smoke checks require ImageMagick's `magick` to verify image
+contents and ordering after the provider's own resizing or re-encoding.

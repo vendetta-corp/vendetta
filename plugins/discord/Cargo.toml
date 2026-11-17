@@ -1,47 +1,36 @@
 [package]
-name = "vendetta-messaging"
+name = "vendetta-discord"
 version = "0.1.0"
 edition = "2024"
-description = "Telegram and Discord messaging plugin for Vendetta"
+description = "Discord plugin for Vendetta"
 license = "AGPL-3.0-only"
 
 [lib]
-name = "vendetta_messaging"
+name = "vendetta_discord"
 path = "src/lib.rs"
 
 [[bin]]
-name = "vendetta-messaging"
+name = "vendetta-discord"
 path = "src/main.rs"
 
 [dependencies]
-libc.workspace = true
 anyhow.workspace = true
 base64.workspace = true
-flate2.workspace = true
-chrono.workspace = true
-chrono-tz.workspace = true
 clap.workspace = true
-imagesize.workspace = true
 pulldown-cmark.workspace = true
-ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-toml.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true
-vendetta-app-wire = { path = "../../crates/app-wire" }
 vendetta-chat-router = { path = "../../crates/chat-router" }
 vendetta-credentials = { path = "../../crates/credentials" }
 vendetta-http = { path = "../../crates/http" }
-vendetta-kit = { path = "../../crates/kit" }
 vendetta-media = { path = "../../crates/media" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
 vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
-image-webp.workspace = true
 png.workspace = true
 parking_lot.workspace = true
 tempfile.workspace = true

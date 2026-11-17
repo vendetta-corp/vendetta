@@ -1,6 +1,4 @@
-//! The router over this plugin's own transports: the app, Discord's status
-//! cards, Telegram's adapter, and the plugin's settings. The harness is the
-//! router crate's.
+//! The router over the app's own transport, with the router crate's harness.
 
 #[allow(unused_imports)]
 use anyhow::{Context, Result, bail, ensure};
@@ -39,8 +37,6 @@ use vendetta_protocol::{Deletion, DeletionState, Provider};
 
 mod app_chats;
 mod app_transport;
-mod platforms;
-mod status_cards;
 
 fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
     let directory = tempfile::tempdir().unwrap();
@@ -79,9 +75,4 @@ fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
         .collect();
     messages.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
     messages
-}
-
-/// Discord's status cards and dashboard, which these tests read.
-fn discord_drawing() -> Arc<dyn vendetta_chat_router::StatusDrawing> {
-    Arc::new(crate::presentation::Drawing)
 }

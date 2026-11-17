@@ -1,4 +1,4 @@
-"""Run an ignored vendetta-messaging test as the supervised plugin of an owned worker.
+"""Run an ignored chat plugin or router test as the supervised plugin of an owned worker.
 
 The plugin can only act through the worker's control socket, so these smokes
 start a real `vendetta notify run` whose messaging plugin command is the test
@@ -20,11 +20,11 @@ END = '# --- end owned plugin smoke ---'
 
 
 def test_binary(explicit, test):
-    """The messaging plugin's or chat router's unit-test executable that lists `test`."""
+    """The Telegram plugin's or chat router's unit-test executable that lists `test`."""
     if explicit:
         return explicit.resolve()
     deps = ROOT / 'target/debug/deps'
-    candidates = sorted([*deps.glob('vendetta_messaging-*'), *deps.glob('vendetta_chat_router-*')],
+    candidates = sorted([*deps.glob('vendetta_telegram-*'), *deps.glob('vendetta_chat_router-*')],
                         key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in candidates:
         if path.suffix or not os.access(path, os.X_OK):
@@ -56,7 +56,7 @@ class Smoke:
         if not re.search(r'^\[plugins\.host-tmux\]', base, re.M):
             base += f'\n[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
         command = [str(unit_binary), '--exact', test, '--ignored', '--nocapture']
-        config.write_text(base + f'{MARK}\n[plugins.messaging]\ncommand = {json.dumps(command)}\n{END}\n')
+        config.write_text(base + f'{MARK}\n[plugins.telegram]\ncommand = {json.dumps(command)}\n{END}\n')
         runtime = root / 'runtime'
         runtime.mkdir(mode=0o700, exist_ok=True)
         self.binary = str(binary)

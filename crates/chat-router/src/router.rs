@@ -1444,7 +1444,7 @@ pub struct Router {
     pub(crate) spoken_deadline: Duration,
     /// How long a tick sends input that waited behind settled spoken sends.
     spoken_flush_budget: Duration,
-    /// `[plugins.messaging.voice] max_seconds`: a longer voice note is cut there.
+    /// The plugin's `voice.max_seconds`: a longer voice note is cut there.
     voice_max_seconds: u32,
     #[cfg(feature = "testing")]
     pub master_project: String,
