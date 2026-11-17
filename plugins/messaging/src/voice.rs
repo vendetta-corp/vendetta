@@ -441,7 +441,7 @@ impl Router {
         retry: Option<(String, String, String)>,
     ) -> Result<()> {
         let retryable = retry.is_some()
-            && matches!(self.transport.platform(), "telegram" | "discord")
+            && self.transport.retries_voice()
             && update.marks.is_none()
             && (update.voice.is_some()
                 || std::iter::once(update)

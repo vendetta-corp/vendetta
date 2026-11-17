@@ -165,7 +165,7 @@ impl Router {
         if !self.idle_timeout.enabled {
             return Some("disabled");
         }
-        if !crate::owner_chat(self.transport.platform()) {
+        if !self.transport.owner_chat() {
             return Some("excluded: only Telegram- and app-bound conversations are in scope");
         }
         if !self.master_project.is_empty() && agent.project == self.master_project {
@@ -305,7 +305,7 @@ impl Router {
         self.idle_timeout.validate()?;
         // Recovery observes only; even disabling the feature must not erase prior intent.
         self.confirm_idle_exits()?;
-        if !self.idle_timeout.enabled || !crate::owner_chat(self.transport.platform()) {
+        if !self.idle_timeout.enabled || !self.transport.owner_chat() {
             return self.forget_idle_observations();
         }
         let agents = match self.discover_observed() {

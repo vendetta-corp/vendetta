@@ -1510,7 +1510,7 @@ impl Router {
             personal_master: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
-            pages: crate::app::pages_directory(),
+            pages: crate::pages_directory(),
             reply_retry: HashMap::new(),
             idle_timeout: super::IdleTimeoutSettings::default(),
             unknown_since: HashMap::new(),
@@ -1608,7 +1608,7 @@ impl Router {
     /// The owner's chat with the configured Master, whose schedule runs a
     /// plugin may hold back or acknowledge.
     pub(crate) fn master_destination(&self, destination: &Destination) -> bool {
-        if !crate::owner_chat(self.transport.platform()) || self.master_project.is_empty() {
+        if !self.transport.owner_chat() || self.master_project.is_empty() {
             return false;
         }
         let Some((conversation, process)) = &self.personal_master else {
@@ -1629,13 +1629,13 @@ impl Router {
     /// Whether Master's messages carry the personal task list. The app shows
     /// tasks on their own screen, so its messages do not.
     fn lists_tasks(&self, destination: &Destination) -> bool {
-        self.transport.platform() != "app" && self.personal_destination(destination)
+        !self.transport.shows_tasks() && self.personal_destination(destination)
     }
 
     fn personal_footer(&self) -> super::StyledText {
         personal_projection(self.control.call(
             "service_call",
-            crate::app_server::tasks_call(vendetta_protocol::tasks::PROJECTION, json!({})),
+            crate::backend::tasks_call(vendetta_protocol::tasks::PROJECTION, json!({})),
         ))
     }
 

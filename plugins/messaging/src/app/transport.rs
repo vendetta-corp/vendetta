@@ -359,6 +359,15 @@ pub(super) fn styled(text: &StyledText) -> Value {
 }
 
 impl Transport for App {
+    fn owner_chat(&self) -> bool {
+        true
+    }
+    fn shows_tasks(&self) -> bool {
+        true
+    }
+    fn topic_word(&self) -> &'static str {
+        "chat"
+    }
     fn platform(&self) -> &str {
         "app"
     }

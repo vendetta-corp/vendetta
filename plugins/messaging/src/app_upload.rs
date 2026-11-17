@@ -170,7 +170,7 @@ impl Uploads {
                 "Too many videos are uploading; try again in a minute"
             );
         }
-        let suffix: String = crate::app_devices::random_bytes::<12>()?
+        let suffix: String = crate::random_bytes::<12>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();

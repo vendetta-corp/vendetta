@@ -348,7 +348,7 @@ impl Router {
         if self.initial_session_update(update)? {
             return Ok(true);
         }
-        if !crate::owner_chat(self.transport.platform()) {
+        if !self.transport.owner_chat() {
             return Ok(false);
         }
         let command = matches!(

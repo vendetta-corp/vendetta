@@ -4,6 +4,7 @@
 use crate::app::{Attachment, AttachmentKind, Hub, OwnerInput};
 use crate::app_devices::Store;
 use crate::app_wire as wire;
+use crate::backend::tasks_call;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -26,8 +27,7 @@ use tungstenite::{
 };
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
-pub(crate) use self::schedule::*;
-use self::{agents::*, handle::*, projections::*, serve::*, session::*, watchers::*};
+use self::{agents::*, handle::*, projections::*, schedule::*, serve::*, session::*, watchers::*};
 
 pub(crate) const PATH: &str = "/v1";
 const MAX_CONNECTIONS: usize = 8;

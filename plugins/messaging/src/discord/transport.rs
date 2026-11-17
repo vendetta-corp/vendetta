@@ -240,6 +240,18 @@ impl Discord {
 }
 
 impl Transport for Discord {
+    fn status_drawing(&self) -> Option<std::sync::Arc<dyn crate::StatusDrawing>> {
+        Some(std::sync::Arc::new(crate::presentation::Drawing))
+    }
+    fn deletes_unconfirmed(&self) -> bool {
+        true
+    }
+    fn stop_guards_state(&self) -> bool {
+        false
+    }
+    fn retries_voice(&self) -> bool {
+        true
+    }
     fn status_root(&self) -> Option<Destination> {
         Some(Destination {
             channel: self.channel.clone(),

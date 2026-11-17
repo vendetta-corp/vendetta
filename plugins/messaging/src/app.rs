@@ -7,6 +7,7 @@ use crate::{
     RenameOutcome, Rendered, StyledText, Transport,
     app_wire::{self as wire, Kind, Sender, TextFormat},
     inbox::Inbox,
+    pages_directory,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -272,7 +273,7 @@ impl Hub {
         let persisted = read_persisted(&directory)?;
         sweep_avatars(&directory, &persisted);
         let media = crate::media_store::Store::open(directory.join("media"))?;
-        let epoch = crate::app_devices::random_bytes::<8>()?
+        let epoch = crate::random_bytes::<8>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();

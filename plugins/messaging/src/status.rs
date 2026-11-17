@@ -4,7 +4,6 @@ use super::*;
 
 impl Router {
     pub(super) fn dashboard_callback(&mut self, update: &Incoming) -> Result<()> {
-        use crate::presentation::{self, DashboardAction};
         self.active()?;
         ensure!(
             update.authorized
@@ -24,6 +23,10 @@ impl Router {
             .callback
             .as_ref()
             .context("Missing dashboard control")?;
+        let drawing = self
+            .transport
+            .status_drawing()
+            .context("Missing status drawing")?;
         ensure!(
             self.state.dashboard.iter().any(|page| {
                 page.destination == update.destination
@@ -31,8 +34,9 @@ impl Router {
             }) || self.transport.is_private_view(&callback.id),
             "Dashboard control is stale"
         );
-        let action =
-            presentation::dashboard_action(&callback.data).context("Invalid dashboard control")?;
+        let action = drawing
+            .action(&callback.data)
+            .context("Invalid dashboard control")?;
         let agents = self.discover().ok();
         let entries: Vec<_> = self
             .status_entries(agents.as_deref())?
@@ -41,15 +45,15 @@ impl Router {
             .collect();
         let health = self.dashboard_health(agents.is_some());
         let rendered = match action {
-            DashboardAction::Refresh => {
+            crate::DashboardAction::Refresh => {
                 for cache in self.status_cache.values_mut() {
                     cache.fingerprint.clear();
                     cache.next_read = Instant::now();
                 }
-                presentation::dashboard_view(&entries, &health, "all", 0)
+                drawing.view(&entries, &health, "all", 0)
             }
-            DashboardAction::View { filter, page } => {
-                presentation::dashboard_view(&entries, &health, &filter, page)
+            crate::DashboardAction::View { filter, page } => {
+                drawing.view(&entries, &health, &filter, page)
             }
         };
         self.active()?;
@@ -278,8 +282,8 @@ impl Router {
     pub(super) fn status_entries(
         &mut self,
         agents: Option<&[Agent]>,
-    ) -> Result<Vec<(usize, crate::presentation::StatusEntry)>> {
-        use crate::presentation::{StatusEntry, StatusKind};
+    ) -> Result<Vec<(usize, crate::StatusEntry)>> {
+        use crate::{StatusEntry, StatusKind};
         self.active()?;
         if agents.is_some()
             && let Some(now) = std::time::SystemTime::now()
@@ -463,27 +467,30 @@ impl Router {
         Ok(entries)
     }
 
-    pub(super) fn dashboard_health(&self, available: bool) -> crate::presentation::DashboardHealth {
-        crate::presentation::DashboardHealth {
+    pub(super) fn dashboard_health(&self, available: bool) -> crate::DashboardHealth {
+        crate::DashboardHealth {
             observed_ms: self.last_status_observed_ms,
             available,
         }
     }
 
     pub(super) fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
-        use crate::presentation;
         self.active()?;
         let root = self
             .transport
             .status_root()
             .context("Missing status root")?;
+        let drawing = self
+            .transport
+            .status_drawing()
+            .context("Missing status drawing")?;
         let entries = self.status_entries(agents)?;
         // Round-robin scan skips unchanged cards without issuing any network IO.
         let start = entries.partition_point(|(index, _)| *index < self.next_card);
         for step in 0..entries.len() {
             let (index, entry) = &entries[(start + step) % entries.len()];
             let index = *index;
-            let rendered = presentation::card(entry);
+            let rendered = drawing.card(entry);
             let checksum = fingerprint(std::slice::from_ref(&rendered), &[])?;
             if !self.status_due(&format!("card:{index}"), &checksum) {
                 continue;
@@ -495,7 +502,7 @@ impl Router {
             break;
         }
         let entries: Vec<_> = entries.into_iter().map(|(_, entry)| entry).collect();
-        let mut pages = presentation::dashboard(&entries, &self.dashboard_health(agents.is_some()));
+        let mut pages = drawing.dashboard(&entries, &self.dashboard_health(agents.is_some()));
         let first_url = self
             .state
             .dashboard
@@ -504,7 +511,7 @@ impl Router {
             .and_then(|id| self.transport.status_link(&root, Some(id)));
         while pages.len() < self.state.dashboard.len() {
             // Retain and clear old pages instead of deleting a remotely uncertain action.
-            pages.push(presentation::inactive_dashboard(first_url.as_deref()));
+            pages.push(drawing.inactive_dashboard(first_url.as_deref()));
         }
         while self.state.dashboard.len() < pages.len() {
             self.state.dashboard.push(DashboardPage {

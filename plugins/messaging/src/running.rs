@@ -236,7 +236,7 @@ impl Router {
         {
             return Ok(());
         }
-        let footer = if personal && self.transport.platform() != "app" {
+        let footer = if personal && !self.transport.shows_tasks() {
             Some(self.personal_footer())
         } else {
             live.todos.as_ref().map(TodoPlan::footer)
@@ -819,15 +819,12 @@ fn progress_failure(error: &anyhow::Error) -> (Option<Option<Duration>>, bool) {
     if let Some(refused) = error.downcast_ref::<crate::Refused>() {
         return (Some(refused.retry_after), false);
     }
-    if let Some(limited) = error.downcast_ref::<crate::discord::RateLimited>() {
+    if let Some(limited) = error.downcast_ref::<crate::RateLimited>() {
         return (Some(Some(limited.0)), false);
     }
     // Discord answers 404 for a deleted message and 403 for a lost channel; a
     // new message reaches a live channel and is refused by a lost one.
-    if error
-        .downcast_ref::<crate::discord::RejectedScope>()
-        .is_some()
-    {
+    if error.downcast_ref::<crate::RejectedScope>().is_some() {
         return (None, true);
     }
     (None, false)

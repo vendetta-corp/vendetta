@@ -928,7 +928,7 @@ fn pinned_id(pinned: &str) -> Option<(String, Option<String>)> {
         let hex = hex.get(..32)?;
         hex.bytes()
             .all(|b| b.is_ascii_hexdigit())
-            .then(|| format!("{}{hex}", crate::media_store::PREFIX))
+            .then(|| format!("{}{hex}", crate::app_wire::PINNED_PREFIX))
     };
     let witnessed = [MediaKind::Video, MediaKind::Audio]
         .into_iter()

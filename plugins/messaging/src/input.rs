@@ -526,10 +526,7 @@ impl Router {
                 Refusal::ClaudeReset, "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent.",
             ));
         }
-        if initial.is_none()
-            && crate::owner_chat(self.transport.platform())
-            && commands::new_command(text)
-        {
+        if initial.is_none() && self.transport.owner_chat() && commands::new_command(text) {
             let agents = self.discover();
             let agents = self.input_preflight(update, agents)?;
             // Project names select the explicitly configured Master, never merge
@@ -562,12 +559,12 @@ impl Router {
             }
         }
         if command == Some("/delete") {
-            if self.transport.platform() == "discord" {
+            if self.transport.deletes_unconfirmed() {
                 return done(self.delete_topic(index, update.sequence));
             }
             return done(self.confirm_delete(index, update.sequence));
         }
-        if command == Some("/stop") && crate::owner_chat(self.transport.platform()) {
+        if command == Some("/stop") && self.transport.owner_chat() {
             if self.terminate_topic(index, update.sequence)? {
                 self.archive(index)?;
                 return done(self.notice(&update.destination, "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it."));
@@ -1434,7 +1431,7 @@ impl Router {
             self.retire_lost_inputs(&update.destination);
             self.start_progress_below(update);
         }
-        if !crate::owner_chat(self.transport.platform()) {
+        if !self.transport.owner_chat() {
             return self.save();
         }
         // The outcome is final even if displaying it fails. Commit consumption

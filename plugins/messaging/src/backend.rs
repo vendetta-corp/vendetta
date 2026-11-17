@@ -81,3 +81,8 @@ impl Backend {
         .unwrap_or(false)
     }
 }
+
+/// A call to the `tasks` service.
+pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
+    json!({"service": vendetta_protocol::tasks::SERVICE, "method": method, "args": args})
+}

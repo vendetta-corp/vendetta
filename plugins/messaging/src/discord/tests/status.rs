@@ -110,7 +110,7 @@ fn status_create_whitelists_native_panels_and_never_pins() {
 
 #[test]
 fn dashboard_receipt_trimming_does_not_lose_creation_or_repeat_edits() {
-    use crate::presentation::{self, StatusEntry, StatusKind};
+    use crate::{StatusEntry, StatusKind, presentation};
     let stored = Arc::new(Mutex::new(None::<Value>));
     let received = stored.clone();
     let server = Server::new(move |request| {
@@ -150,7 +150,7 @@ fn dashboard_receipt_trimming_does_not_lose_creation_or_repeat_edits() {
             control_token: None,
             can_stop: false,
         }],
-        &presentation::DashboardHealth {
+        &crate::DashboardHealth {
             observed_ms: 0,
             available: true,
         },
