@@ -110,16 +110,12 @@
 .working__toggle:hover:not(:disabled) {
   background: var(--q-paper-2);
 }
-/* One mono line, its parts joined by middots: ● Working · Bash(cargo test) · todo 2/4 · the step. */
-.working__toggle > :is(.working__tool, .working__count, .working__step)::before {
+/* One line, its parts joined by middots: ● Working · 2m 10s · 1/5 · 1 blocked · the item. */
+.working__toggle > :is(.working__count, .working__blocked, .working__step)::before {
   content: "·";
   margin-right: 6px;
   color: var(--q-faint);
   font-weight: 400;
-}
-/* The call in flight in the running tone; a done one dims with its name. */
-.working__tool .tool-line__icon {
-  color: var(--tone-live);
 }
 .working__toggle:disabled {
   cursor: default;
@@ -133,6 +129,11 @@
   flex: none;
   color: var(--q-muted);
 }
+.working__blocked {
+  flex: none;
+  font-family: var(--font-body);
+  color: var(--tone-alarm);
+}
 .working__step {
   flex: 1;
   min-width: 0;
@@ -141,32 +142,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* The tool call in flight keeps the line one line: the plan's step gives way
-   first, down to what the tool leaves it, and on narrower screens goes. */
-.working__toggle.has-tool .working__step {
-  flex: 0 100 auto;
-}
-.working__tool {
-  flex: 0 1 auto;
-  max-width: 65%;
-}
-@container working (max-width: 720px) {
-  .working__toggle.has-tool .working__step {
-    display: none;
-  }
-  .working__tool {
-    max-width: none;
-  }
-}
-/* On a phone the call takes the word and the progress's place; the dots still say it works. */
-@container working (max-width: 480px) {
-  .working__toggle.has-tool :is(.working__label, .working__count) {
-    display: none;
-  }
-  .working__toggle.has-tool > .working__tool::before {
-    content: none;
-  }
 }
 .working__chevron {
   flex: none;
@@ -182,32 +157,6 @@
   overflow: auto;
   padding: var(--space-2xs) 0 var(--space-xs);
   animation: q-open var(--q-dur) var(--q-ease);
-}
-/* The call in flight in full: its name, then what it was given, wrapped. */
-.working__call {
-  display: grid;
-  gap: 2px;
-  padding-bottom: var(--space-xs);
-}
-.working__call + * {
-  border-top: var(--rule-hair) solid var(--q-rule);
-  padding-top: var(--space-xs);
-}
-.working__call-name {
-  font: 500 var(--text-sm) / 1.4 var(--font-body);
-  color: var(--q-ink);
-}
-.working__call.is-done .working__call-name {
-  color: var(--q-muted);
-  font-weight: 400;
-}
-.working__call-detail {
-  margin: 0;
-  font: 400 var(--text-xs) / 1.5 var(--font-mono);
-  color: var(--q-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
 }
 @keyframes q-open {
   from {
@@ -254,35 +203,6 @@
     transform: translateY(-3px);
   }
 }
-/* A todo list: its title and progress, then its steps as a timeline (quiet.css's `.q-steps`). */
-.plan {
-  display: grid;
-  gap: var(--space-xs);
-}
-.plan__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-  font-size: var(--q-section);
-  font-weight: 600;
-  color: var(--q-muted);
-}
-.plan__head .num {
-  font: 600 var(--q-count) / 1 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--q-faint);
-}
-.plan__items {
-  display: grid;
-  gap: var(--space-2xs);
-}
-.plan__phase {
-  margin-top: var(--space-3xs);
-  font-size: var(--q-meta);
-  font-weight: 500;
-  color: var(--q-muted);
-}
-
 .modes {
   display: flex;
   gap: var(--space-3xs);

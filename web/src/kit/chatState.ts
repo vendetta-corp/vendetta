@@ -47,6 +47,8 @@ export interface ChatState {
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
+  /** Each chat's Progress, by topic, while its agent has a plan. */
+  progress: Record<string, Wire.Progress>;
   /** Queued messages a server restart dropped before they were sent. */
   droppedQueues: Record<string, QueueItem[]>;
 }
@@ -103,6 +105,7 @@ interface Report {
   removedTopics: string[];
   groups?: ProjectGroup[];
   queues?: Record<string, MessageQueue>;
+  progress?: Record<string, Wire.Progress>;
   dropped?: Record<string, QueueItem[]>;
   chats: ChatReport[];
   failed?: string[];
@@ -132,6 +135,7 @@ function project(state: ChatState, report: Report): ChatState {
     !report.removedTopics.length &&
     !report.groups &&
     !report.queues &&
+    !report.progress &&
     !report.dropped &&
     !report.chats.length;
   if (same) return state;
@@ -143,6 +147,7 @@ function project(state: ChatState, report: Report): ChatState {
   }
   if (report.groups) next.groups = Object.fromEntries(report.groups.map((g) => [g.id, g]));
   if (report.queues) next.queues = report.queues;
+  if (report.progress) next.progress = report.progress;
   if (report.dropped) next.droppedQueues = report.dropped;
   if (report.chats.length) {
     next.messages = { ...state.messages };
@@ -188,6 +193,7 @@ export function emptyState(): ChatState {
     transcription: false,
     admin: false,
     queues: {},
+    progress: {},
     droppedQueues: {},
   });
 }
@@ -417,7 +423,7 @@ export function find(state: ChatState, topic: string | undefined, messageId: str
 /** A local placeholder for a message being sent. */
 export function addOutgoing(
   state: ChatState,
-  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken" | "pageMarks">,
+  outgoing: { clientId: string; topic?: string; text: string; kind: Message["kind"]; blobs: Message["blobs"]; replyTo?: string; page?: string } & Pick<Message, "marks" | "marked" | "spoken" | "pageMarks" | "progressItem">,
 ): ChatState {
   const wire = {
     topic: outgoing.topic,
@@ -437,6 +443,7 @@ export function addOutgoing(
       subtitles: b.subtitles,
     })),
     reply_to: outgoing.replyTo,
+    ...(outgoing.progressItem ? { progress_item: outgoing.progressItem } : {}),
     page: outgoing.page || undefined,
     ...(outgoing.marks?.length ? { marks: outgoing.marks, marked: outgoing.marked ?? [] } : {}),
     ...(outgoing.spoken?.length ? { spoken: outgoing.spoken } : {}),

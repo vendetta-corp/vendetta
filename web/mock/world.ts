@@ -84,6 +84,8 @@ const referenceLink = (topic: string, reply?: string) => `vendetta://conversatio
 
 export const messages: J[] = [];
 export const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
+/** Each chat's Progress, as the snapshot's `progress` and `agent_progress` carry it. */
+export const progress: Record<string, J> = {};
 export const queues: Record<string, { items: { id: string; text: string }[]; sending?: string; paused: boolean }> = {};
 /** Pages' saved state, by page name, as `<page>.state.json` beside each page. */
 export const pageStates: Record<string, unknown> = {};

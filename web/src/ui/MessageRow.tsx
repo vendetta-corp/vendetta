@@ -9,11 +9,11 @@ import type { Note } from "../kit/wire";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
-import { type Plan, isResolvedMenu, questionCard } from "../kit/question";
+import { isResolvedMenu, questionCard } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
-import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu, StepTimeline } from "./common";
+import { type MenuItem, Button, Dialog, Menu, cx, separator, useMenu } from "./common";
 import { type LinkHandler, linkified, Markdown, mentionLinked, mentionMarkdown, MoreButton, StyledText } from "./Markdown";
 import { AudioBubble, AudioFile, DocumentBubble, ImageGrid, UploadProgress } from "./Media";
 import { MarkedReply } from "./MarkedReply";
@@ -24,6 +24,7 @@ import { PageCard } from "./Pages";
 import { TimerCard } from "./Timer";
 import { AnsweredCard, ChoiceButtons, QuestionCard, ResolvedQuestion } from "./QuestionCard";
 import { ApprovalCard } from "./ApprovalCard";
+import { ProgressCard, ProgressItemQuote, ProgressUpdateLine } from "./Progress";
 import { type GroupPlace, cardOf } from "../kit/approval";
 import { canShare, shareText } from "./share";
 
@@ -266,34 +267,12 @@ export function ReplyQuote({ message, onClick }: { message: Message; onClick?: (
   );
 }
 
-/** Live commentary and reasoning with the plan as a checklist, for progress outside the working bar. */
+/** A running turn's live commentary and reasoning; the agent's Progress shows above the composer and as its own messages. */
 function ProgressContent({ message, active, collapsed, onToggle, onLink }: { message: Message; active: boolean; collapsed: boolean; onToggle?: () => void; onLink?: LinkHandler }) {
-  const plan = message.plan;
   return (
     <div className="progress">
       <span className={cx("progress__label", active && "is-active")}>{active ? "Working" : "Progress"}</span>
       {message.text && <Markdown text={message.text} dimQuotes limit={PROGRESS_EXCERPT} tail collapsed={collapsed} onToggle={onToggle} onLink={onLink} />}
-      {plan ? <PlanView plan={plan} /> : message.footer && <p className="progress__footer"><StyledText text={message.footer.text} bold={message.footer.bold} /></p>}
-    </div>
-  );
-}
-
-/** A todo list as a step timeline: a check disc when done, a turning arc when current, hollow while pending. */
-export function PlanView({ plan }: { plan: Plan }) {
-  return (
-    <div className="plan">
-      <div className="plan__head">
-        <span>{plan.title}</span>
-        <span className="num" role="img" aria-label={`${plan.done} of ${plan.total} done`}>
-          {plan.done}/{plan.total}
-        </span>
-      </div>
-      {plan.phases.map((phase, p) => (
-        <section className="plan__items" key={p} aria-label={phase.name}>
-          {plan.phases.length > 1 && <h4 className="plan__phase">{phase.name}</h4>}
-          <StepTimeline steps={phase.items.map((item) => ({ text: item.text, status: item.status === "active" ? "current" : item.status }))} />
-        </section>
-      ))}
     </div>
   );
 }
@@ -627,6 +606,8 @@ export const MessageRow = memo(function MessageRow({
   else if (!owner && isResolvedMenu(message)) bubble = <ResolvedQuestion message={message} highlighted={highlighted} />;
   else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} run={preview ? undefined : message.questionRun} highlighted={highlighted} />;
   else if (approval) bubble = <ApprovalCard card={approval} message={message} place={place} />;
+  else if (!owner && message.format === "progress_card" && message.progress && message.topic) bubble = <ProgressCard progress={message.progress} topic={message.topic} highlighted={highlighted} />;
+  else if (!owner && message.format === "progress_update" && message.progressUpdate) bubble = <ProgressUpdateLine update={message.progressUpdate} highlighted={highlighted} />;
   else if (!card) {
     const content = <MessageContent message={message} active={latest && running} collapsed={collapsed} onToggle={toggle} gallery={gallery} onLink={onLink} />;
     bubble = imagesOnly ? (
@@ -655,6 +636,7 @@ export const MessageRow = memo(function MessageRow({
     >
       <div className="message__stack">
         {target && <ReplyQuote message={target} onClick={onJump ? () => onJump(target.id) : undefined} />}
+        {!target && message.progressItem && <ProgressItemQuote item={message.progressItem} />}
         {owner && message.page && (
           <span className="from-page">
             <AppWindow size={12} aria-hidden /> from {message.page}

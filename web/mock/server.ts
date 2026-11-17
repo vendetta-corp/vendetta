@@ -23,6 +23,7 @@ import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
+import { progressRoute, resetProgress } from "./progress";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
   reset();
@@ -40,6 +41,7 @@ function emptyWorld() {
 }
 function reset() {
   setEmpty(false);
+  resetProgress();
   marks.reset();
   launches.length = 0;
   resetMedia();
@@ -171,6 +173,8 @@ Bun.serve({
     if (provided) return provided;
     const marked = marks.route(url);
     if (marked) return marked;
+    const planned = progressRoute(url);
+    if (planned) return planned;
     const shared = sharing.route(url, () => {
       reset();
       resetLink();

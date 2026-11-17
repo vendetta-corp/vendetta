@@ -1,17 +1,17 @@
-// Lines around the chat: connection, approval, find, working state and plan,
+// Lines around the chat: connection, approval, find, working state and Progress,
 // the queue, and the listening player.
 import { ChevronDown, ChevronUp, GripVertical, Hand, ListOrdered, Lock, Pause, Pencil, Play, RotateCcw, RotateCw, Search, SkipBack, Trash2, WifiOff, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { MessageQueue, QueueItem } from "../kit/chatState";
 import { queuedEdited, queuedShown } from "../kit/mentions";
-import { type Message, type ToolCall, currentTool, elapsedText, toolText } from "../kit/models";
+import { type ToolCall, elapsedText, toolText } from "../kit/models";
+import type { Progress } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
-import { StyledText, ToolLine } from "./Markdown";
-import { PlanView } from "./MessageRow";
+import { ProgressList, progressFocus } from "./Progress";
 
 /** The link when it is not online, as iOS words it: above the chat list and in a chat. */
 export function ConnectionBanner() {
@@ -108,7 +108,6 @@ export function Dots() {
   );
 }
 
-/** The agent's working state: one line with the plan's progress and the tool call in flight, or the last one made, expanding to the whole plan. */
 /** How long the turn has run, ticking each second. */
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -119,40 +118,41 @@ function Elapsed({ since }: { since: number }) {
   return <span className="working__elapsed num">{elapsedText(now - since)}</span>;
 }
 
-export function WorkingBar({ status, tools = [], accessory, since, label = "Working", queued }: { status?: Message; tools?: ToolCall[]; accessory?: ReactNode; since?: number; label?: string; queued?: string }) {
-  const [expanded, setExpanded] = useState<boolean>(() => readLocal("workingBarExpanded", false));
-  const summary = status?.plan;
-  const footer = status?.footer;
-  const plan = summary ?? footer;
-  const items = summary?.phases.flatMap((phase) => phase.items) ?? [];
-  const current = items.find((i) => i.status === "active") ?? items.find((i) => i.status === "pending");
-  const tool = currentTool(tools);
-  // The line opens to the call in flight in full, which one line often cuts, and the plan.
-  const opens = !!plan || !!tool;
+/**
+ * The line above the composer: while the agent works, Working and how long,
+ * then its Progress (done/total and the item in progress, else the next, else
+ * the last done, and how many are blocked); with a plan and the agent not
+ * working, the Progress alone. It opens to the whole plan.
+ */
+export function WorkingBar({ working, progress, topic, accessory, since, label = "Working", queued }: { working: boolean; progress?: Progress; topic?: string; accessory?: ReactNode; since?: number; label?: string; queued?: string }) {
+  const [expanded, setExpanded] = useState<boolean>(() => readLocal("progressExpanded", false));
+  const opens = !!progress && !!topic;
+  const focus = progress && progressFocus(progress);
+  const blocked = progress?.summary.blocked ?? 0;
   return (
-    <div className="working">
+    <div className={cx("working", !working && "is-idle")}>
       <div className="working__line">
         <button
           type="button"
-          className={cx("working__toggle", tool && "has-tool")}
+          className="working__toggle"
           disabled={!opens}
           aria-expanded={opens ? expanded : undefined}
+          aria-label={opens ? (expanded ? "Hide Progress" : "Show Progress") : undefined}
           onClick={() => {
             setExpanded(!expanded);
-            writeLocal("workingBarExpanded", !expanded);
+            writeLocal("progressExpanded", !expanded);
           }}
         >
-          <Dots />
-          <span className="working__label">{label}</span>
-          {since !== undefined && <Elapsed since={since} />}
-          {/* One line: the call in flight, then the todo's progress and its current step. */}
-          {tool && <ToolLine className="working__tool" name={tool.call.name} detail={tool.call.detail} more={tool.more} done={tool.call.done} title={tools.map(toolText).join("\n")} />}
-          {summary && summary.total > 0 && (
+          {working && <Dots />}
+          <span className="working__label">{working ? label : "Progress"}</span>
+          {working && since !== undefined && <Elapsed since={since} />}
+          {progress && (
             <>
-              <span className="working__count num">
-                todo {summary.done}/{summary.total}
+              <span className="working__count num" role="img" aria-label={`${progress.summary.done} of ${progress.summary.total} done`}>
+                {progress.summary.done}/{progress.summary.total}
               </span>
-              {current && <span className="working__step">{current.text}</span>}
+              {blocked > 0 && <span className="working__blocked">{blocked} blocked</span>}
+              {focus && <span className="working__step">{focus.text}</span>}
             </>
           )}
           {opens && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
@@ -163,13 +163,7 @@ export function WorkingBar({ status, tools = [], accessory, since, label = "Work
       </div>
       {expanded && opens && (
         <div className="working__plan">
-          {tool && (
-            <div className={cx("working__call", tool.call.done && "is-done")}>
-              <span className="working__call-name">{tool.call.name}</span>
-              {tool.call.detail && <pre className="working__call-detail">{tool.call.detail}</pre>}
-            </div>
-          )}
-          {summary ? <PlanView plan={summary} /> : footer && <p><StyledText text={footer.text} bold={footer.bold} /></p>}
+          <ProgressList progress={progress} topic={topic} replyable={() => true} />
         </div>
       )}
     </div>

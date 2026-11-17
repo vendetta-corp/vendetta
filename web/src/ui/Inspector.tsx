@@ -1,8 +1,7 @@
-// The agent beside its chat on wide screens: status, terminal, plan, queue,
+// The agent beside its chat on wide screens: status, terminal, Progress, queue,
 // and photos. Narrow screens show status and terminal in a dialog.
 import { AudioLines, Eye, ListOrdered, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import { machineDown, stateLabel } from "../kit/models";
 import { queuedShown } from "../kit/mentions";
@@ -13,7 +12,7 @@ import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confir
 import { isVideo } from "../kit/media";
 import { chatMedia, openMedia } from "../model/viewer";
 import { VideoThumb } from "./Video";
-import { PlanView } from "./MessageRow";
+import { ProgressList } from "./Progress";
 import { TeamView } from "./TeamView";
 import { UsagePanel } from "./Usage";
 
@@ -95,12 +94,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const [queueOpen, setQueueOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
-  const status = useMemo(() => {
-    if (info?.state !== "running") return undefined;
-    // The running turn's status, as the chat's working bar has it.
-    return chat.rows(store.state, topic, { rows: 20, showThinking: true, showToolCalls: true, foldResponses: false, running: true }).status;
-  }, [list, topic, info?.state]);
-  const plan = status?.plan;
+  const progress = useApp((s) => (topic ? s.state.progress[topic] : undefined));
   const mine = inspection && inspection.topic === topic ? inspection : undefined;
   const view = useApp((s) => s.inspectorView);
   // The view stays as the owner moves between chats: Terminal reads the chat now shown.
@@ -211,12 +205,15 @@ export function Inspector({ topic }: { topic?: string }) {
           <InspectionBody inspection={mine} />
         </section>
       )}
-      {plan && (
+      {progress && topic && (
         <section className="inspector__section">
           <header>
-            <h3>Plan</h3>
+            <h3>Progress</h3>
+            <span className="num muted">
+              {progress.summary.done}/{progress.summary.total}
+            </span>
           </header>
-          <PlanView plan={plan} />
+          <ProgressList progress={progress} topic={topic} replyable={() => true} />
         </section>
       )}
       {queue && (
