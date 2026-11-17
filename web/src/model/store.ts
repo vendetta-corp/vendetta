@@ -184,6 +184,17 @@ export function uploads(attachments: Outgoing[]): Promise<Wire.Upload[]> {
 }
 
 /** The page a message is sent from: its blob, and its title for the chat. */
+/** The Progress item a reply goes to: its chat, its plan's and its own `id`, and its text for the quote. */
+export interface ProgressReply {
+  topic: string;
+  plan: string;
+  item: string;
+  text: string;
+}
+
+/** What an owner message replies to: a message's ID, or a Progress item. */
+export type ReplyTarget = string | Pick<ProgressReply, "plan" | "item" | "text">;
+
 export interface PageOrigin {
   blob: string;
   title: string;
@@ -399,8 +410,8 @@ export class AppStore {
   simple: boolean = readLocal("simple", true);
   /** The tool calls agents made show in chats, between their responses; this device's choice. */
   showToolCalls: boolean = readLocal("showToolCalls", true);
-  /** A running agent's tool calls in flight show in its chat's working line; this device's choice. */
-  showCurrentTools: boolean = readLocal("showCurrentTools", true);
+  /** The Progress item the composer replies to, in its chat; one reference at a time, so a replied-to message clears it. */
+  progressReply?: ProgressReply;
   /** Chats a project lists before "See all"; 0 lists them all. */
   projectLimit: number = readLocal("projectLimit", 5);
   pins: Pins = readLocal("pins", { projects: [], chats: [] });
@@ -1133,7 +1144,7 @@ export class AppStore {
   // MARK: Sending
 
   /** Sends a message as the owner; `page` names the page it came from. Returns its client ID. */
-  send(text: string, topic?: string, replyTo?: string, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
+  send(text: string, topic?: string, replyTo?: ReplyTarget, attachments: Outgoing[] = [], mentions: MentionRef[] = [], page?: PageOrigin): string | undefined {
     const trimmed = text.trim();
     if (!trimmed && !attachments.length) return undefined;
     // Its photo references show as chips while it goes, as Vendetta's copy will.
@@ -1142,7 +1153,8 @@ export class AppStore {
       const frame: Record<string, unknown> = { type: "send", client_id: clientId, topic: topic ?? null };
       if (trimmed) frame.text = trimmed;
       if (mentions.length) frame.mentions = mentions;
-      if (replyTo) frame.reply_to = replyTo;
+      if (typeof replyTo === "string") frame.reply_to = replyTo;
+      else if (replyTo) frame.progress_item = { plan: replyTo.plan, item: replyTo.item };
       if (page) frame.page = page.blob;
       if (attachments.length) {
         try {
@@ -1219,7 +1231,7 @@ export class AppStore {
   }
 
   /** Puts the owner's message in the chat, its attachments kept in this browser until it is sent or discarded. Returns its client ID. */
-  private stage(text: string, topic: string | undefined, replyTo: string | undefined, attachments: Outgoing[], page?: PageOrigin): string {
+  private stage(text: string, topic: string | undefined, replyTo: ReplyTarget | undefined, attachments: Outgoing[], page?: PageOrigin): string {
     const clientId = crypto.randomUUID();
     let kind: MessageKind = "text";
     if (attachments.length === 1) kind = attachments[0].kind === "photo" ? "image" : attachments[0].kind;
@@ -1229,7 +1241,8 @@ export class AppStore {
       this.blobs.store(id, a.data);
       return { id, mime: a.mime, size: a.data.size, fileName: a.fileName, duration: a.duration };
     });
-    this.state = chat.addOutgoing(this.state, { clientId, topic, text, kind, blobs: local, replyTo, page: page?.title });
+    const reply = typeof replyTo === "string" ? { replyTo } : replyTo ? { progressItem: { plan: replyTo.plan, item: replyTo.item, text: replyTo.text } } : {};
+    this.state = chat.addOutgoing(this.state, { clientId, topic, text, kind, blobs: local, ...reply, page: page?.title });
     if (attachments.length) this.localUploads.set(clientId, attachments);
     if (kind === "voice") this.keep({ clientId, topic, blobs: local.map((b) => b.id), at: Date.now() });
     this.changed();
@@ -1240,7 +1253,7 @@ export class AppStore {
    * A voice note recorded but not sent, as when its chat closed while
    * recording: it waits in its chat, failed, until the owner sends or discards it.
    */
-  keepVoice(topic: string | undefined, note: VoiceNote, reason: string, replyTo?: string) {
+  keepVoice(topic: string | undefined, note: VoiceNote, reason: string, replyTo?: ReplyTarget) {
     const clientId = this.stage("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
     this.failLocal(clientId, reason);
   }
@@ -1295,7 +1308,7 @@ export class AppStore {
     pending.resolve(outcome);
   }
 
-  sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: string) {
+  sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: ReplyTarget) {
     this.send("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
   }
 
@@ -1330,11 +1343,11 @@ export class AppStore {
         for (const blob of current.blobs) if (blob.id.startsWith("local-")) this.blobs.remove(blob.id);
         this.release(message.clientId);
         // It names the same photos again, as it did the first time.
-        this.send(message.text, message.topic, message.replyTo, attachments, photoRefs(message.text, attachments));
+        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments));
       } else if (message.delivery === "rejected") {
         const attachments = await this.savedAttachments(message);
         if (!attachments) return this.showToast("Its attachments are no longer in this browser", true);
-        this.send(message.text, message.topic, message.replyTo, attachments, photoRefs(message.text, attachments));
+        this.send(message.text, message.topic, message.replyTo ?? message.progressItem, attachments, photoRefs(message.text, attachments));
       }
     } finally {
       this.retrying.delete(retry);
@@ -1617,9 +1630,10 @@ export class AppStore {
     this.changed();
   }
 
-  setShowCurrentTools(value: boolean) {
-    this.showCurrentTools = value;
-    writeLocal("showCurrentTools", value);
+  /** Replies to a Progress item from the strip or a card: the composer shows it as a replied-to message. */
+  replyToProgressItem(reply: ProgressReply | undefined) {
+    if (this.progressReply === reply) return;
+    this.progressReply = reply;
     this.changed();
   }
 

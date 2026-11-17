@@ -647,10 +647,6 @@ button.thinking__label {
 .progress__label.is-active {
   color: var(--tone-live);
 }
-.progress__footer {
-  font-size: var(--text-sm);
-  white-space: pre-wrap;
-}
 
 .eq {
   display: inline-flex;

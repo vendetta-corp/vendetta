@@ -327,6 +327,12 @@ export interface Message {
   thinking?: number[];
   /** The agent's todo list during a turn. */
   plan?: Wire.Plan;
+  /** A `progress_card`'s plan: the agent's Progress as it was when created or replaced. */
+  progress?: Wire.Progress;
+  /** A `progress_update`'s change of the agent's Progress. */
+  progressUpdate?: Wire.ProgressUpdate;
+  /** The Progress item an owner message replied to. */
+  progressItem?: Wire.ProgressItemRef;
   /** A question menu as a card; `resolved` once it takes no more answers. */
   question?: Wire.Question;
   /** On the receipt of an answer the agent took: each question with what was picked or typed. */
@@ -454,6 +460,9 @@ export function fromWire(message: Wire.Message): Message {
     responses: message.responses,
     thinking: message.responses && message.thinking?.length ? message.thinking : undefined,
     plan: message.plan,
+    ...(message.progress ? { progress: message.progress } : {}),
+    ...(message.progress_update ? { progressUpdate: message.progress_update } : {}),
+    ...(message.progress_item ? { progressItem: message.progress_item } : {}),
     question: message.question,
     ...(answered ? { answered } : {}),
     ...(message.approval ? { approval: message.approval } : {}),

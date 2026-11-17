@@ -9,12 +9,13 @@ import type { Message } from "../kit/models";
 import type { NotePerson } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
-import { type Outgoing, store, useApp } from "../model/store";
+import { type Outgoing, type ProgressReply, type ReplyTarget, store, useApp } from "../model/store";
 import { MAX_UPLOAD, MAX_UPLOADS, uploads, videoMime } from "../model/upload";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
 import { ReplyQuote } from "./MessageRow";
+import { ProgressItemQuote } from "./Progress";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { HintChip, focusComposerSoon, useHint, useHintsShown, useShortcut } from "./shortcuts";
@@ -439,6 +440,7 @@ export function Composer({
   topic,
   replyTo,
   setReplyTo,
+  progressReply,
   running,
   pending,
   clearPending,
@@ -446,6 +448,8 @@ export function Composer({
   topic?: string;
   replyTo?: Message;
   setReplyTo: (m?: Message) => void;
+  /** The Progress item it replies to, in place of a message. */
+  progressReply?: ProgressReply;
   /** The agent's turn runs: Send still sends now; Queue keeps a message for after the turn, and Stop ends it. */
   running: boolean;
   pending: Outgoing[];
@@ -498,7 +502,7 @@ export function Composer({
   };
 
   // The agent's slash commands while a command name is typed; not in replies, which refuse them.
-  const typingCommand = !!topic && !replyTo && !recording && slashQuery(text) !== undefined;
+  const typingCommand = !!topic && !replyTo && !progressReply && !recording && slashQuery(text) !== undefined;
   const chatCommands = useApp((s) => (topic ? s.commands.get(topic) : undefined));
   const commandsAsked = !!chatCommands;
   useEffect(() => {
@@ -559,8 +563,14 @@ export function Composer({
     }
   }, [pending, clearPending]);
   useEffect(() => {
-    if (replyTo) field.current?.focus();
-  }, [replyTo]);
+    if (replyTo || progressReply) field.current?.focus();
+  }, [replyTo, progressReply]);
+  /** What a send replies to: the message, else the Progress item. */
+  const reply: ReplyTarget | undefined = replyTo?.id ?? progressReply;
+  const clearReply = useCallback(() => {
+    setReplyTo(undefined);
+    store.replyToProgressItem(undefined);
+  }, [setReplyTo]);
   // Opening a chat, or another one, puts the caret here on a computer with a keyboard,
   // unless the owner is typing elsewhere; a touch screen keeps its keyboard down.
   useEffect(() => {
@@ -609,10 +619,10 @@ export function Composer({
 
   const sendNote = useCallback(
     (note: VoiceNote) => {
-      store.sendVoice(topic, note, replyTo?.id);
-      setReplyTo(undefined);
+      store.sendVoice(topic, note, reply);
+      clearReply();
     },
-    [topic, replyTo, setReplyTo],
+    [topic, reply, clearReply],
   );
   useEffect(() => {
     if (!limit) return;
@@ -648,7 +658,7 @@ export function Composer({
   const named = sharedChat ? peopleNamed(text, people) : [];
   const noting = named.length > 0;
   /** What keeps the message from going as a note: it takes no attachments and is no reply. */
-  const noteHeld = !noting ? undefined : attachments.length && replyTo ? "Remove the attachments and the reply to send it as a note." : attachments.length ? "Remove the attachments to send it as a note." : replyTo ? "Cancel the reply to send it as a note." : undefined;
+  const noteHeld = !noting ? undefined : attachments.length && reply ? "Remove the attachments and the reply to send it as a note." : attachments.length ? "Remove the attachments to send it as a note." : reply ? "Cancel the reply to send it as a note." : undefined;
   const [writingNote, setWritingNote] = useState(false);
   const writeNote = async () => {
     const typed = text.trim();
@@ -675,12 +685,12 @@ export function Composer({
   const send = () => {
     if (noting) return void writeNote();
     if (!canSend) return;
-    store.send(text, topic, replyTo?.id, attachments, [...mentionRefs(text, current(mentioned)), ...photoRefs(text, attachments)]);
+    store.send(text, topic, reply, attachments, [...mentionRefs(text, current(mentioned)), ...photoRefs(text, attachments)]);
     setText("");
     setExpanded(false);
     setMentioned([]);
     setAttachments([]);
-    setReplyTo(undefined);
+    clearReply();
   };
   const enqueue = async () => {
     if (!topic) return;
@@ -702,10 +712,10 @@ export function Composer({
         </div>
       )}
       {!expanded && selected && <FormatBar field={field} className="composer__format" />}
-      {replyTo && (
+      {(replyTo || progressReply) && (
         <div className="composer__reply">
-          <ReplyQuote message={replyTo} />
-          <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={() => setReplyTo(undefined)} />
+          {replyTo ? <ReplyQuote message={replyTo} /> : progressReply && <ProgressItemQuote item={progressReply} />}
+          <Button variant="ghost" size="sm" label="Cancel reply" icon={<X size={15} />} onClick={clearReply} />
         </div>
       )}
       {term !== undefined && <MentionPicker term={term} attachments={attachments} people={people} active={activeMention} setActive={setActiveMention} pick={pickMention} />}
@@ -837,10 +847,10 @@ export function Composer({
                 if (event.key === "Escape" && expanded) {
                   event.preventDefault();
                   setExpanded(false);
-                } else if (event.key === "Escape" && replyTo) {
+                } else if (event.key === "Escape" && reply) {
                   // The reply goes first; the next Escape leaves the box.
                   event.preventDefault();
-                  setReplyTo(undefined);
+                  clearReply();
                 }
               }}
             />

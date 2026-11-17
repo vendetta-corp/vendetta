@@ -1,5 +1,5 @@
 // Settings and pairing.
-import { Bell, BellOff, BellRing, Brain, Check, Layers, Link2, ListTree, Palette, Monitor, Moon, Paintbrush, RotateCw, Server, SlidersHorizontal, Sun, UnfoldVertical, Unlink, Volume2, Wrench } from "lucide-react";
+import { Bell, BellOff, BellRing, Brain, Check, Layers, Link2, ListTree, Palette, Monitor, Moon, Paintbrush, RotateCw, Server, SlidersHorizontal, Sun, UnfoldVertical, Unlink, Volume2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ALERT_SOUNDS, alertLabel } from "../kit/alerts";
 import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } from "../kit/support";
@@ -160,7 +160,6 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
   const foldResponses = useApp((s) => s.foldResponses);
   const showThinking = useApp((s) => s.showThinking);
   const showToolCalls = useApp((s) => s.showToolCalls);
-  const showCurrentTools = useApp((s) => s.showCurrentTools);
   const projectLimit = useApp((s) => s.projectLimit);
   const notifications = useApp((s) => s.notificationsEnabled);
   const push = useApp((s) => s.pushEnabled);
@@ -300,14 +299,6 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
                   <span className="small muted">Each tool call the agent made, one line each between its replies. Only this browser; the other apps choose for themselves.</span>
                 </div>
                 <Switch checked={showToolCalls} label="Show tool calls" onChange={(on) => store.setShowToolCalls(on)} />
-              </div>
-              <div className="setting">
-                <Wrench size={18} aria-hidden />
-                <div className="setting__text">
-                  <strong>Show live tool</strong>
-                  <span className="small muted">A running agent’s tool call in flight, in the line above the message box. Only this browser; the other apps choose for themselves.</span>
-                </div>
-                <Switch checked={showCurrentTools} label="Show live tool" onChange={(on) => store.setShowCurrentTools(on)} />
               </div>
             </section>
           )}

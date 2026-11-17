@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, Bookmar
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, inFlight, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
+import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
@@ -148,7 +148,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const foldResponses = useApp((s) => s.foldResponses) || simple;
   const showThinking = useApp((s) => s.showThinking) && !simple;
   const showToolCalls = useApp((s) => s.showToolCalls) && !simple;
-  const showCurrentTools = useApp((s) => s.showCurrentTools) && !simple;
+  const progress = useApp((s) => (topic ? s.state.progress[topic] : undefined));
+  const progressReply = useApp((s) => (topic && s.progressReply?.topic === topic ? s.progressReply : undefined));
   const nameRow = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   /** The team tag goes beneath the name, into the subtitle, when beside it the whole name would not fit. */
@@ -173,7 +174,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const voiceOn = useApp((s) => s.state.transcription);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const [replyTo, setReplyTo] = useState<Message>();
+  const [replyTo, setReplyToMessage] = useState<Message>();
+  // One reference at a time: a replied-to message clears a Progress item, and the other way round.
+  const setReplyTo = useCallback((m?: Message) => {
+    setReplyToMessage(m);
+    if (m) store.replyToProgressItem(undefined);
+  }, []);
+  useEffect(() => {
+    if (progressReply) setReplyToMessage(undefined);
+  }, [progressReply]);
   const [shown, setShown] = useState(PAGE);
   const [reading, setReading] = useState<Message>();
   const [photos, setPhotos] = useState(false);
@@ -218,7 +227,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list, topic, shown, showThinking, showToolCalls, folding, running],
   );
-  const { start, status, rows, working } = drawn;
+  const { start, rows, working } = drawn;
   const messages = drawn.shown;
   /** How the window counts rows, for a jump to an older reply. */
   const counting = useRef({ showThinking, showToolCalls, foldResponses: folding });
@@ -259,6 +268,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
 
   useEffect(() => {
     setReplyTo(undefined);
+    store.replyToProgressItem(undefined);
     setShown(PAGE);
     setFinding(null);
     setUsage(false);
@@ -719,7 +729,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
-        {(simple ? !!simpleLine : running) && <WorkingBar label={simple ? simpleLine : undefined} since={running ? since : undefined} status={status} tools={showCurrentTools ? inFlight(info) : undefined} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (
@@ -729,6 +739,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             topic={topic}
             replyTo={replyTo}
             setReplyTo={setReplyTo}
+            progressReply={progressReply}
             running={running}
             pending={pending}
             clearPending={clearPending}

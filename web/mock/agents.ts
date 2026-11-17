@@ -112,6 +112,7 @@ const vendettaCommands = [
   cmd("unmute", "Let this chat notify you again", "vendetta"),
   cmd("keep", "Never auto-delete this conversation", "vendetta"),
   cmd("unkeep", "Let auto-delete remove this conversation once stopped", "vendetta"),
+  cmd("progress", "Show this agent's Progress", "vendetta"),
   cmd("photo", "Send an image file from the agent's machine to this chat", "vendetta", "<path>"),
   cmd("queue", "Queue a prompt for after the agent's turn", "vendetta", "<prompt>"),
 ];
