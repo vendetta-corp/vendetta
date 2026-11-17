@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A Claude Code session takes Vendetta input again after Vendetta is reinstalled
 and its worker restarted, as a deploy does; after its bridge helper is killed;
-and after its records could not be written for a while, as on a full disk.
+and after its records could not be written for a while, as on a full disk. While
+idle it keeps its activity time across the reinstall and the killed helper, and
+the records the replaced helpers left are removed.
 
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed
 from a copy of the binaries in the test's own folder, and a synthetic loopback
@@ -20,6 +22,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
@@ -111,38 +114,56 @@ def main():
             agent = claude()
             return agent if agent and agent['state'] == 'idle' else None
 
-        agent = wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': BEFORE})
-        assert receipt.get('submitted') is True, receipt
-        wait(lambda: 'SYNTHETIC REPLY BEFORE' in screen(), f'The first prompt did not run:\n{screen()}', timeout=60)
-        wait(idle, f'Claude did not settle after the first prompt:\n{screen()}', timeout=60)
+        records = lambda: sorted((root / 'state/vendetta').glob('claude-native-*.json'))
+        helpers = lambda: {int(path.name[:-5].split('-')[4]) for path in records()}
+
+        def settled(text, reply):
+            """Sends `text`; the idle agent once its reply ran, and the time it settled at,
+            a while before what comes next, so a reset activity time would show."""
+            agent = wait(idle, f'Claude was not idle before {text}:\n{screen()}', timeout=60)
+            receipt = rpc.call('send_message', {'id': agent['id'], 'text': text})
+            assert receipt.get('submitted') is True, receipt
+            wait(lambda: reply in screen(), f'{text} did not run:\n{screen()}', timeout=60)
+            agent = wait(idle, f'Claude did not settle after {text}:\n{screen()}', timeout=60)
+            time.sleep(3)
+            return agent['updated_ms']
+
+        wait(idle, f'Claude never became ready for Vendetta:\n{screen()}', timeout=60)
+        at = settled(BEFORE, 'SYNTHETIC REPLY BEFORE')
 
         # The deploy: new binaries over the old, then the worker restarts.
+        first = helpers()
         rpc.close()
         rpc = None
         tmux_control.stop_tmux_host(env)
         install(new, bin_dir)
         rpc = tmux_control.Worker(socket, env)
-        agent = wait(idle, lambda: f'Claude did not take input again after the reinstall: {claude()}\n{screen()}',
+        wait(lambda: helpers() - first, f'No new helper started after the reinstall: {records()}', timeout=60)
+        agent = wait(lambda: (agent := idle()) and helpers() - first and agent,
+                     lambda: f'Claude did not take input again after the reinstall: {claude()}\n{screen()}',
                      timeout=60)
-        receipt = rpc.call('send_message', {'id': agent['id'], 'text': AFTER})
-        assert receipt.get('submitted') is True, receipt
-        wait(lambda: 'SYNTHETIC REPLY AFTER' in screen(), f'The prompt after the reinstall did not run:\n{screen()}',
-             timeout=60)
-        print('PASS a Claude session takes Vendetta input again after a reinstall and a worker restart, untouched')
+        assert agent['updated_ms'] == at, (at, agent)
+        wait(lambda: len(records()) == 1, lambda: f'Replaced helpers left records: {records()}', timeout=90)
+        at = settled(AFTER, 'SYNTHETIC REPLY AFTER')
+        print('PASS a Claude session takes Vendetta input again after a reinstall and a worker restart, '
+              'untouched; idle, it keeps its activity time, and old records go')
 
         # A helper killed outright leaves its record behind; the Mod starts another.
-        helpers = lambda: {int(path.name[:-5].split('-')[4])
-                           for path in (root / 'state/vendetta').glob('claude-native-*.json')}
-        for helper in helpers():
+        second = helpers()
+        for helper in second:
             try:
                 os.kill(helper, signal.SIGKILL)
             except ProcessLookupError:
                 pass
         wait(lambda: (agent := claude()) and agent['state'] != 'idle', 'The killed helper still read idle',
              timeout=15, every=.05)
-        wait(idle, lambda: f'Claude did not take input again after its helper was killed: {claude()}', timeout=30)
-        print('PASS a helper killed outright is replaced, and the session takes input again')
+        wait(lambda: helpers() - second, f'No helper replaced the killed one: {records()}', timeout=30)
+        agent = wait(idle, lambda: f'Claude did not take input again after its helper was killed: {claude()}',
+                     timeout=30)
+        assert agent['updated_ms'] == at, (at, agent)
+        wait(lambda: len(records()) == 1, lambda: f'The killed helper left its record: {records()}', timeout=90)
+        print('PASS a helper killed outright is replaced, the session takes input again, '
+              'and keeps its activity time')
 
         # Records that cannot be written (a full disk) leave the session unknown,
         # never idle, and it takes input again once they can.
