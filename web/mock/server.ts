@@ -10,6 +10,8 @@ const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
 const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
+import { resolve } from "node:path";
+import { custom } from "./custom";
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
@@ -188,6 +190,10 @@ if (process.env.MOCK_DEMO) {
   demoWorld();
   resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
 }
+if (process.env.MOCK_WORLD) {
+  const arrange = (await import(resolve(process.env.MOCK_WORLD))).default;
+  await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base") });
+}
 
 Bun.serve({
   port,
@@ -251,6 +257,12 @@ Bun.serve({
     if (url.pathname === "/master-history") {
       setMasterInHistory(true);
       return new Response("listed");
+    }
+    if (url.pathname.startsWith("/beat/")) {
+      // A moment of MOCK_WORLD's world, by name.
+      const beat = custom.beats[url.pathname.slice(6)];
+      if (!beat) return new Response("no such beat", { status: 404 });
+      return request.text().then(async (body) => Response.json((await beat(url.searchParams, body)) ?? null));
     }
     const ui = uiRoute(url);
     if (ui) return ui;

@@ -11,6 +11,7 @@ import { keptUpload, uploadRefusal } from "./uploads";
 import { takePageMarks } from "./diff";
 import { progressItemOf } from "./progress";
 import { hold } from "./ledger";
+import { custom } from "./custom";
 
 /** Each chat's latest turn; an interrupted turn says nothing more. */
 export const turns: Record<string, number> = {};
@@ -43,6 +44,7 @@ function runWaiting(topic: string): boolean {
 }
 
 function turn(topic: string, prompt: string) {
+  if (custom.turn?.(topic, prompt)) return;
   const run = (turns[topic] = (turns[topic] ?? 0) + 1);
   const current = (fn: () => void) => () => turns[topic] === run && fn();
   turning.add(topic);
@@ -273,7 +275,7 @@ export function handleSend(ws: any, frame: J) {
       return;
     }
     later(() => {
-      Object.assign(owner, derive({ ...owner, transcript: "This is what the voice note said, transcribed." }));
+      Object.assign(owner, derive({ ...owner, transcript: custom.transcript?.(topic) ?? "This is what the voice note said, transcribed." }));
       emit({ type: "edit", message: owner });
     }, 900);
   }

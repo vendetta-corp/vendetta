@@ -655,6 +655,12 @@ export const diffWorld = { inline: false };
 /** Called when a page changed, so open pages get their patches: set by ui.ts. */
 export const diffHooks = { changed: () => {} };
 
+/** A world from outside (mock/custom.ts) brings its own changes; `hunk` builds their hunks. */
+export function arrangeChanges(list: Change[]) {
+  world = list;
+}
+export { h as hunk };
+
 export function resetDiff() {
   world = changes();
   pageMarkSends.length = 0;
