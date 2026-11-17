@@ -67,15 +67,16 @@ renders every film in `src/films.ts`, and writes `site/public/media/<slug>.mp4`,
 
 - A film is a list of shots: captures by slug, where each clip starts, how long, the caption.
   Only device frames, captions, the wordmark, cuts, and slow pushes are drawn.
-- Films name captures by exact slug. Phone shots use the web client's takes (`-web`); the
-  iPhone captures without the suffix are simulator rehearsals and are not used.
+- Films name captures by exact slug. Phone shots use the iPhone app's takes (plain slugs); a
+  `-web` take stays where the native one is another conversation than the film's story, stops
+  short of the beat, or does not exist. `src/films.ts` says which and why.
 - In a wide film a phone stands whole at the left with the caption beside it and one part of
   its screen again, larger (`detail`). A desktop or terminal capture spans the frame and shows
   the part of its height that `focus` names.
 - Clips that films cut to the frame carry `marks` in their manifest (seconds of `asked`,
   `tapped`, `answered`), written by the capture scripts, so a re-capture moves the cuts with it.
 - The hero, `one-conversation`, and the tour's opening use four takes of one moment: the rate
-  limiting agent asks and is answered. `chooser-question` and `agent-question` (terminal) and
-  `question-arrives-web` and `question-elsewhere` (world `dev-hero`) say the same words.
+  limiting agent asks and is answered. `chooser-question` and `agent-question` (terminal),
+  `question-arrives` (iPhone), and `question-elsewhere` (web, world `dev-hero`) say the same words.
 - Rendering runs at `nice 15`, two frames at a time (`FILMS_CONCURRENCY`), and waits while the
   load is above 24 (`FILMS_MAX_LOAD`).

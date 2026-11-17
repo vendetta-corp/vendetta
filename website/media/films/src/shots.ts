@@ -51,8 +51,8 @@ export interface Shot {
   /** The same shot for the vertical cut, when it needs other captures. */
   vertical?: Item[];
   title?: Title;
-  /** `desk`: the first capture large on the left, the second (a phone) flat at the right. Otherwise a row, or a column in a tall film. */
-  layout?: "desk";
+  /** `desk`: the first capture large on the left, the second (a phone) flat at the right. `beside`: the first (a phone) whole at the left, the caption beside it and the second capture under the caption. Otherwise a row, or a column in a tall film. */
+  layout?: "desk" | "beside";
   /** Where the camera starts: its scale (1 by default). The push goes on from there. */
   cam?: number;
   /** How far the slow push goes, as a fraction (0.02 by default), and toward where on the stage. */
