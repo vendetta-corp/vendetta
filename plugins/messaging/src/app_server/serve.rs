@@ -1,0 +1,400 @@
+//! Accepting connections: the listener, throttling failed handshakes, media
+//! links, and reading and writing a WebSocket's frames.
+use super::*;
+
+pub(super) fn serve(listener: TcpListener, shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-accept".into())
+        .spawn(move || {
+            let heartbeat = vendetta_protocol::Heartbeat::new("App accept", ACCEPT_WATCH);
+            while !shared.stop.load(Ordering::Acquire) {
+                heartbeat.beat();
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if shared.active.fetch_add(1, Ordering::AcqRel)
+                            >= MAX_CONNECTIONS + crate::app_media::CONNECTIONS
+                        {
+                            shared.active.fetch_sub(1, Ordering::AcqRel);
+                            continue;
+                        }
+                        let shared = shared.clone();
+                        let spawned = thread::Builder::new().name("app-connection".into()).spawn({
+                            let shared = shared.clone();
+                            move || {
+                                let _ = connection(stream, &shared);
+                                shared.active.fetch_sub(1, Ordering::AcqRel);
+                            }
+                        });
+                        if spawned.is_err() {
+                            shared.active.fetch_sub(1, Ordering::AcqRel);
+                        }
+                    }
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(200)),
+                }
+            }
+        })?;
+    Ok(())
+}
+
+pub(super) fn throttled(shared: &Shared) -> bool {
+    let mut failures = shared.failures.lock().unwrap_or_else(|p| p.into_inner());
+    while failures
+        .front()
+        .is_some_and(|at| at.elapsed() > FAILURE_WINDOW)
+    {
+        failures.pop_front();
+    }
+    failures.len() >= FAILURES
+}
+
+pub(super) fn fail(shared: &Shared) {
+    let mut failures = shared.failures.lock().unwrap_or_else(|p| p.into_inner());
+    failures.push_back(Instant::now());
+}
+
+/// Whether a media URL's token still grants its copy: unexpired, and its
+/// device still paired.
+pub(super) fn media_granted(shared: &Shared, token: &str) -> bool {
+    let Some(grant) = shared
+        .media_urls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(token, crate::app_devices::now_ms())
+    else {
+        return false;
+    };
+    shared.store.read().is_ok_and(|devices| {
+        devices
+            .devices
+            .iter()
+            .any(|record| record.id == grant.device)
+    })
+}
+
+/// The file a media URL's token grants, while its device is paired.
+pub(super) fn media_lookup(shared: &Shared, token: &str) -> crate::app_media::Found {
+    use crate::app_media::Found;
+    let now = crate::app_devices::now_ms();
+    let Some(grant) = shared
+        .media_urls
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(token, now)
+    else {
+        return Found::Missing;
+    };
+    let paired = shared.store.read().is_ok_and(|devices| {
+        devices
+            .devices
+            .iter()
+            .any(|record| record.id == grant.device)
+    });
+    if !paired {
+        return Found::Missing;
+    }
+    match shared.hub.media().open_file(&grant.blob) {
+        Some((file, meta)) => Found::File {
+            file,
+            meta,
+            etag: grant.blob.clone(),
+            expires_ms: grant.expires_ms,
+        },
+        None => Found::Gone,
+    }
+}
+
+/// Frames at least this long go deflated.
+pub(super) const DEFLATE_FROM: usize = 2048;
+
+/// The most content keys a client lists as already held.
+pub(super) const MAX_KNOWN: usize = 10_000;
+
+pub(super) fn send(socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
+    send_text(socket, value.to_string())
+}
+
+/// A frame as JSON text, or, when it is long enough to gain, that text
+/// deflated (RFC 1951) in a binary frame.
+pub(super) fn send_text(socket: &mut WebSocket<TcpStream>, text: String) -> Result<()> {
+    if text.len() >= DEFLATE_FROM {
+        use flate2::{Compression, write::DeflateEncoder};
+        use std::io::Write;
+        let mut encoder =
+            DeflateEncoder::new(Vec::with_capacity(text.len() / 4), Compression::default());
+        encoder.write_all(text.as_bytes())?;
+        socket.send(Message::binary(encoder.finish()?))?;
+    } else {
+        socket.send(Message::text(text))?;
+    }
+    Ok(())
+}
+
+/// One event goes as it is; several go as one `events` frame up to `seq`.
+/// `copies` are [`crate::app::State::copies`] of `events`, taken with them.
+pub(super) fn send_events(
+    socket: &mut WebSocket<TcpStream>,
+    events: &[Arc<String>],
+    seq: u64,
+    copies: &std::collections::HashMap<String, Option<Value>>,
+) -> Result<()> {
+    match events {
+        [] => Ok(()),
+        [event] => send_text(socket, event.as_str().to_owned()),
+        _ => send_text(socket, crate::app::batch(events, seq, copies).to_string()),
+    }
+}
+
+/// What one bounded read brought: a message, a sign the peer is there (a pong
+/// to the server's ping, or any other frame), or nothing yet.
+pub(super) enum Incoming {
+    Json(Value),
+    Alive,
+    Nothing,
+}
+
+pub(super) fn read_incoming(socket: &mut WebSocket<TcpStream>) -> Result<Incoming> {
+    match socket.read() {
+        Ok(Message::Text(text)) => Ok(Incoming::Json(
+            serde_json::from_str(text.as_str()).context("Invalid app message")?,
+        )),
+        Ok(Message::Close(_)) => bail!("closed"),
+        Ok(_) => Ok(Incoming::Alive),
+        Err(tungstenite::Error::Io(error))
+            if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            Ok(Incoming::Nothing)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn read_json(socket: &mut WebSocket<TcpStream>) -> Result<Option<Value>> {
+    Ok(match read_incoming(socket)? {
+        Incoming::Json(value) => Some(value),
+        Incoming::Alive | Incoming::Nothing => None,
+    })
+}
+
+// The callback signature is fixed by tungstenite.
+#[allow(clippy::result_large_err)]
+pub(super) fn only_endpoint(
+    request: &Request,
+    response: Response,
+) -> Result<Response, ErrorResponse> {
+    if request.uri().path() == PATH {
+        Ok(response)
+    } else {
+        let mut reject = ErrorResponse::new(Some("Not found".into()));
+        *reject.status_mut() = tungstenite::http::StatusCode::NOT_FOUND;
+        Err(reject)
+    }
+}
+
+/// Holds one of a bounded number of slots while alive.
+pub(super) struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(counter: &'a AtomicUsize, limit: usize) -> Option<Self> {
+        if counter.fetch_add(1, Ordering::AcqRel) >= limit {
+            counter.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(counter))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(HANDSHAKE))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_nodelay(true)?;
+    // Players open several media streams; they never take the app's slots.
+    if crate::app_media::is_media(&stream)? {
+        let Some(_slot) = Slot::take(&shared.media_active, crate::app_media::CONNECTIONS) else {
+            return crate::app_media::busy(stream);
+        };
+        let served = crate::app_media::serve(
+            stream,
+            |token| media_lookup(shared, token),
+            |token| media_granted(shared, token),
+        );
+        // A player cancelling a request closes its connection: only the rest is news.
+        if let Err(error) = &served
+            && !crate::app_media::reader_left(error)
+        {
+            eprintln!("app media response ended early: {error:#}");
+        }
+        return served;
+    }
+    let Some(_slot) = Slot::take(&shared.app_active, MAX_CONNECTIONS) else {
+        return Ok(());
+    };
+    // A plain page request gets the web client's files; it still holds one of the
+    // connection slots, and both its head and its response are time-bounded.
+    if let Some(root) = &shared.web
+        && let Some(head) = crate::app_web::page_request(&stream)?
+    {
+        return crate::app_web::serve(stream, root, head);
+    }
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_MESSAGE_BYTES));
+    let mut socket = tungstenite::accept_hdr_with_config(stream, only_endpoint, Some(config))?;
+    if throttled(shared) {
+        thread::sleep(Duration::from_secs(1));
+        let _ = send(
+            &mut socket,
+            &json!({"type":"error","code":"busy","message":"Too many failed attempts; try again shortly"}),
+        );
+        return Ok(());
+    }
+    let deadline = Instant::now() + HANDSHAKE;
+    let hello = loop {
+        ensure!(Instant::now() < deadline, "Handshake timed out");
+        if let Some(value) = read_json(&mut socket)? {
+            break value;
+        }
+    };
+    let (device, epoch, cursor) = match hello["type"].as_str() {
+        Some("pair") => {
+            let code = hello["code"].as_str().unwrap_or_default();
+            let name = hello["device_name"].as_str().unwrap_or("iPhone");
+            match shared.store.redeem(code, name) {
+                Ok((device, token)) => {
+                    send(
+                        &mut socket,
+                        &json!({"type":"paired","device":device,"token":token}),
+                    )?;
+                    (device, String::new(), 0)
+                }
+                Err(error) => {
+                    fail(shared);
+                    let _ = send(
+                        &mut socket,
+                        &json!({"type":"error","code":"pairing","message":error.to_string()}),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        Some("hello") => {
+            let token = hello["token"].as_str().unwrap_or_default();
+            let device = shared
+                .store
+                .read()?
+                .authenticate(token)
+                .map(|device| device.id.clone());
+            let Some(device) = device else {
+                fail(shared);
+                let _ = send(
+                    &mut socket,
+                    &json!({"type":"error","code":"unauthorized","message":"This device is not paired"}),
+                );
+                return Ok(());
+            };
+            (
+                device,
+                hello["epoch"].as_str().unwrap_or_default().to_owned(),
+                hello["cursor"]
+                    .as_str()
+                    .and_then(|cursor| cursor.parse().ok())
+                    .or_else(|| hello["cursor"].as_u64())
+                    .unwrap_or(0),
+            )
+        }
+        _ => {
+            fail(shared);
+            return Ok(());
+        }
+    };
+    let _ = shared.store.update(|devices| {
+        if let Some(record) = devices.devices.iter_mut().find(|d| d.id == device) {
+            record.last_seen_ms = crate::app_devices::now_ms();
+        }
+        Ok(())
+    });
+    let id = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    let handshake = Handshake {
+        epoch,
+        cursor,
+        known: hello["known"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_KNOWN)
+            .filter_map(|key| {
+                key.as_str()
+                    .filter(|key| key.len() <= 64)
+                    .map(str::to_owned)
+            })
+            .collect(),
+    };
+    {
+        let mut state = shared.hub.lock();
+        state.open.insert(id);
+        state.devices.insert(id, device.clone());
+    }
+    // What the owner's journal shows of the link: never content or errors' text.
+    let short: String = device.chars().take(8).collect();
+    let opened = Instant::now();
+    eprintln!("app connection {id} of device {short} opened");
+    let result = session(&mut socket, shared, id, &device, &handshake);
+    eprintln!(
+        "app connection {id} of device {short} ended after {}s: {}",
+        opened.elapsed().as_secs(),
+        ending(&result)
+    );
+    {
+        let mut state = shared.hub.lock();
+        state.foreground.remove(&id);
+        state.devices.remove(&id);
+        state.open.remove(&id);
+        state.direct.retain(|item| item.connection != id);
+    }
+    ui::forget(shared, id);
+    // Its calls still waiting are dropped unrun.
+    shared
+        .calls
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .waiting
+        .retain(|(connection, _)| *connection != id);
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    result
+}
+
+/// Why a session ended, as one of a few fixed phrases.
+pub(super) fn ending(result: &Result<()>) -> &'static str {
+    let Err(error) = result else {
+        return "closed";
+    };
+    if error.to_string() == "Idle app connection" {
+        return "no frame from the app, not even a pong, for the idle limit";
+    }
+    match error.downcast_ref::<tungstenite::Error>() {
+        Some(tungstenite::Error::Io(io))
+            if matches!(io.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            "a write timed out"
+        }
+        Some(tungstenite::Error::Io(_)) => "the connection failed",
+        Some(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => "closed",
+        // What iOS does to a suspended app's socket: the TCP connection ends
+        // without a close frame.
+        Some(tungstenite::Error::Protocol(
+            tungstenite::error::ProtocolError::ResetWithoutClosingHandshake,
+        )) => "the app left without closing",
+        Some(tungstenite::Error::Protocol(_)) => "a protocol error",
+        _ => "an error",
+    }
+}
