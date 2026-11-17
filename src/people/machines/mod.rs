@@ -9,6 +9,7 @@ pub mod container;
 pub mod host_calls;
 pub mod inside;
 pub mod link;
+pub mod project_file;
 pub mod projects;
 pub mod proxy_check;
 pub mod remote;
