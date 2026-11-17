@@ -357,10 +357,13 @@ fn declared_guard(
     target: &Target,
     args: &Value,
 ) -> Result<Option<Value>> {
-    if !matches!(
-        method,
-        "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
-    ) {
+    // The worker's own reconciler keeps them: its starts hold their own fence.
+    if control.worker_caller()
+        || !matches!(
+            method,
+            "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
+        )
+    {
         return Ok(None);
     }
     let keys = target_keys(links, target);
