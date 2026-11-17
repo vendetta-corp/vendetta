@@ -95,7 +95,7 @@ const phStill = (slug: string, dur: number, caption: string, detail: Part): Shot
 const HEADLINE = "Remote control for the agents\non your computer";
 const endCard = (dur: number): Shot => ({ dur, say: "Free and open source", title: { headline: HEADLINE, lines: ["Free and open source"], mono: "vendetta.sh" } });
 const askedPhone = marks(PHONE).asked;
-const CARD: Part = [0, 0.185, 1, 0.25];
+const CARD: Part = [0, 0.37, 1, 0.26];
 
 const developers: Shot[] = [
   clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent", 0),
@@ -111,7 +111,7 @@ const developers: Shot[] = [
   clip("restore", 1.0, 3.2, "Enter reopens an ended conversation", 0),
   clip("restore", 4.2, 2.8, "Enter reopens an ended conversation", 0),
   clip("schedule-history", 2.0, 6, "A failed run pauses until you look", 0, 1.6),
-  { dur: 4, caption: "At the desk, the answer is in its terminal", items: [{ slug: PANE, from: marks(PANE).answered - 1, side: true }] },
+  { dur: 4, caption: "At the desk, the answer is in its terminal", items: [{ slug: PANE, from: marks(PANE).answered - 1, side: true, detail: [0, 0.44, 1, 0.3] }] },
 ];
 
 const tour: Shot[] = [
@@ -124,12 +124,12 @@ const tour: Shot[] = [
   ph("approval-web", 5.1, 2.4, "Approve a command from anywhere", [0, 0.2, 1, 0.25]),
   ph("voice-note-web", 2.6, 1.6, "Send a voice note", [0, 0.73, 1, 0.26], 1.8),
   ph("voice-note-web", 5.48, 2.9, "Send a voice note", [0, 0.62, 1, 0.27], 1.8),
-  ph("listen-web", 3.5, 4, "Hear the reply read aloud", [0, 0.66, 1, 0.25], 1.3),
+  ph("listen-web", 3.2, 4, "Hear the reply read aloud", [0, 0.66, 1, 0.25], 0.85),
   ph("marks-video-web", 2.0, 5, "Box the frame that's wrong", [0, 0.2, 1, 0.27], 1.3),
   clip("team-tree", 2.5, 3.5, "A manager agent leads a team", 0.1),
   clip("team-tree", 6.0, 3.5, "A manager agent leads a team", 0.1),
   clip("webhook-run", 4.0, 5, "A webhook starts a run", 0, 1.4),
-  ph("share-project-web", 2.5, 6.5, "Share a project with someone", [0, 0.52, 1, 0.27], 1.3),
+  ph("share-project-web", 3.3, 6.5, "Share a project with someone", [0, 0.52, 1, 0.27], 1.2),
   phStill("friends-chat-web", 4, "Every message says who sent it", [0, 0.33, 1, 0.25]),
   { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "screen-browser" }, { slug: "page-pinned-web", from: 3 }] },
   { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "still-chooser" }, { slug: "screen-desktop" }] },
@@ -155,18 +155,18 @@ const founders: Shot[] = [
   clip("team-tree", 6.0, 4.5, "A member's question opens from the tree", 0.1),
   clip("webhook-run", 2.5, 5, "A support ticket starts a triage run", 0.3),
   clip("webhook-run", 7.5, 4.5, "A new agent takes the ticket", 0),
-  ph("listen-web", 1.5, 3.5, "Monday's report arrives from the chief", [0, 0.1, 1, 0.26]),
-  ph("listen-web", 5.0, 5, "Listen reads it aloud", [0, 0.66, 1, 0.25]),
+  ph("listen-web", 1.2, 4, "Monday's report arrives from the chief", [0, 0.1, 1, 0.26], 0.85),
+  ph("listen-web", 4.6, 3.5, "Listen reads it aloud", [0, 0.66, 1, 0.25], 0.55),
   phStill("company-pricing-web", 5, "A lead answers with options on a page", [0, 0.2, 1, 0.27]),
   still("company-overview", 4.5, "A refund waits for the owner's answer", 0, { crop: [0, 0, 0.56, 0.7] }),
 ];
 
 const friends: Shot[] = [
-  still("still-settings-people-focus", 5, "Dessi adds Tom and Rui as people", 0.15),
+  still("still-settings-people-focus", 4.4, "Dessi adds Tom and Rui as people", 0),
   clip("container-project", 1.5, 4, "The project runs in a container", 0.2, 1.4),
   clip("container-project", 7.1, 4, "The project runs in a container", 0.2, 1.4),
-  ph("share-project-web", 2.0, 5, "She shares it with each of them", [0, 0.52, 1, 0.27]),
-  ph("share-project-web", 7.0, 5, "She shares it with each of them", [0, 0.52, 1, 0.27]),
+  ph("share-project-web", 3.4, 4, "She shares it with each of them", [0, 0.52, 1, 0.27]),
+  ph("share-project-web", 7.4, 4.6, "She shares it with each of them", [0, 0.52, 1, 0.27]),
   phStill("friends-chat-web", 4, "Every message says who sent it", [0, 0.33, 1, 0.25]),
   phStill("friends-chat-web", 4, "The agent answers each of them by name", [0, 0.62, 1, 0.25]),
 ];
