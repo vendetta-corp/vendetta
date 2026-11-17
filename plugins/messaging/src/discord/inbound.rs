@@ -1,5 +1,9 @@
 //! What arrives from Discord: Gateway events and history pages decoded into owner input and callbacks, and the attachments they reference.
 
+use super::payload::{
+    ControlKind, component_nodes, has_control, native_payload, question_controls,
+};
+use super::status::canonical_status;
 use super::*;
 
 impl Discord {
