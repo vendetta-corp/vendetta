@@ -1,0 +1,239 @@
+/*
+ * Vendetta's design tokens. The interface is monochrome: ink on paper, hairlines,
+ * square-ish corners. The only chroma on screen means something: an agent's state,
+ * a project's color on the board, or the app color the owner chose.
+ */
+:root {
+  color-scheme: dark;
+
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+
+  --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-body: 0.9375rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
+  --line: 1.55;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 100ms;
+  --dur-short: 180ms;
+  --dur-long: 360ms;
+
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  /* An open menu, above sticky bars such as the phone's dock. */
+  --z-menu: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+
+  --radius-tag: 4px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-round: 999px;
+  --rule-hair: 1px;
+
+  --control: 32px;
+  --control-sm: 28px;
+  --sidebar: clamp(280px, 19vw, 340px);
+  --inspector: clamp(300px, 19vw, 380px);
+  --measure: 780px;
+
+  /* The quiet look (REDESIGN-SPEC.md): type, row metrics, and motion, the same names as iOS's Quiet. */
+  --q-big: 2.125rem;
+  --q-numeral: 3rem;
+  --q-heading: var(--text-lg);
+  --q-section: var(--text-sm);
+  --q-row-title: var(--text-body);
+  --q-row-secondary: var(--text-sm);
+  --q-meta: var(--text-xs);
+  --q-label: var(--text-sm);
+  --q-chip: var(--text-xs);
+  --q-count: var(--text-xs);
+  --q-gutter: 16px;
+  --q-row-pad: 8px;
+  --q-line-gap: 2px;
+  --q-mark: 36px;
+  --q-mark-gap: 12px;
+  --q-row-2: 52px;
+  --q-task-row: 36px;
+  --q-section-above: 20px;
+  --q-section-below: 6px;
+  --q-ruled-row: 32px;
+  --q-step-pitch: 30px;
+  --q-step-marker: 14px;
+  --q-inset-pad: 10px;
+  --q-inset-radius: 6px;
+  --q-chip-radius: 6px;
+  --q-dur: 150ms;
+  --q-ease: ease-out;
+  /* Quiet surfaces and ink, dark measured from Linear's inbox. Screens adopt them as they are restyled. */
+  --q-paper: #171719;
+  --q-paper-2: #242426;
+  --q-paper-3: #363638;
+  --q-ink: #eeeeef;
+  --q-ink-2: #a4a4a6;
+  --q-muted: #848486;
+  --q-faint: #666668;
+  --q-rule: #262628;
+  --q-rule-2: #3a3a3c;
+
+  /* Night: neutral carbon. */
+  --color-paper: oklch(16.5% 0.004 264);
+  --color-paper-2: oklch(19.5% 0.005 264);
+  --color-paper-3: oklch(24% 0.006 264);
+  --color-ink: oklch(95% 0.003 264);
+  --color-ink-2: oklch(84% 0.005 264);
+  --color-muted: oklch(68% 0.008 264);
+  --color-rule: oklch(26.5% 0.006 264);
+  --color-rule-2: oklch(35% 0.008 264);
+
+  --color-accent: var(--color-ink);
+  --color-accent-ink: var(--color-paper);
+  --color-focus: var(--color-ink);
+
+  /* What the terminal chooser's status icons mean, in the same colors. */
+  --tone-live: oklch(78% 0.17 150);
+  --tone-ready: oklch(76% 0.11 245);
+  --tone-ask: oklch(84% 0.15 88);
+  --tone-alarm: oklch(70% 0.19 25);
+  /* Thinking, apart from what the agent says: the board's violet, project colour 8 (COLOR-DECISIONS.md 5c). */
+  --tone-think: #c05ae2;
+  --tone-quiet: var(--color-muted);
+  --color-accent-2: var(--tone-alarm);
+  --color-live: var(--tone-live);
+  --color-error: var(--tone-alarm);
+
+  --fill-low: var(--tone-live);
+  --fill-mid: var(--tone-ask);
+  --fill-high: var(--tone-alarm);
+
+  --color-owner: var(--color-paper-3);
+  --color-owner-edge: var(--color-rule-2);
+  --color-hover: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  --color-press: color-mix(in oklab, var(--color-ink) 10%, transparent);
+  --color-selected: color-mix(in oklab, var(--color-ink) 10%, transparent);
+  --color-scrim: oklch(8% 0.004 264 / 0.66);
+  --color-code: oklch(13.5% 0.004 264);
+  --color-terminal: oklch(11% 0.004 264);
+  --color-terminal-ink: oklch(90% 0.004 264);
+
+  --tok-keyword: oklch(78% 0.1 310);
+  --tok-string: oklch(80% 0.1 150);
+  --tok-number: oklch(82% 0.1 75);
+  --tok-type: oklch(80% 0.08 225);
+  --tok-comment: var(--color-muted);
+
+  --color-photo-scrim: oklch(10% 0.004 264 / 0.6);
+  --color-photo-ink: oklch(97% 0.002 264);
+  --color-gallery-ink: oklch(94% 0.003 264);
+  --color-gallery-hover: oklch(100% 0 0 / 0.08);
+
+  --shadow-card: 0 12px 32px -12px oklch(4% 0.004 264 / 0.7);
+
+  /* App colors (Settings > Color), as base hues; the theme sets the lightness. */
+  --accent-teal: oklch(70% 0.12 190);
+  --accent-blue: oklch(70% 0.17 250);
+  --accent-indigo: oklch(70% 0.18 275);
+  --accent-purple: oklch(70% 0.17 305);
+  --accent-pink: oklch(70% 0.16 350);
+  --accent-red: oklch(70% 0.18 25);
+  --accent-orange: oklch(70% 0.16 55);
+  --accent-green: oklch(70% 0.15 150);
+  --accent-graphite: oklch(70% 0.012 264);
+  --accent-l: 78%;
+  --owner-l: 25%;
+  --owner-edge-l: 34%;
+  --owner-c: 0.22;
+}
+
+/* Day: white paper, the same structure. */
+:root[data-mode="light"] {
+  color-scheme: light;
+  --color-paper: oklch(99% 0.001 264);
+  --color-paper-2: oklch(97% 0.002 264);
+  --color-paper-3: oklch(93.5% 0.003 264);
+  --color-ink: oklch(20% 0.006 264);
+  --color-ink-2: oklch(35% 0.008 264);
+  --color-muted: oklch(49% 0.01 264);
+  --color-rule: oklch(91% 0.003 264);
+  --color-rule-2: oklch(82% 0.005 264);
+  --tone-live: oklch(50% 0.15 150);
+  --tone-ready: oklch(50% 0.13 250);
+  --tone-ask: oklch(55% 0.13 75);
+  --tone-alarm: oklch(52% 0.2 27);
+  --tone-think: #8e25b1;
+  --color-scrim: oklch(25% 0.006 264 / 0.32);
+  --color-code: oklch(97% 0.002 264);
+  --tok-keyword: oklch(46% 0.16 310);
+  --tok-string: oklch(44% 0.12 150);
+  --tok-number: oklch(50% 0.13 60);
+  --tok-type: oklch(45% 0.12 245);
+  --shadow-card: 0 12px 32px -14px oklch(30% 0.006 264 / 0.28);
+  --accent-l: 48%;
+  --owner-l: 93%;
+  --owner-edge-l: 85%;
+  --owner-c: 0.14;
+  --q-paper: #fbfbfc;
+  --q-paper-2: #f0f0f2;
+  --q-paper-3: #e2e2e5;
+  --q-ink: #151619;
+  --q-ink-2: #4a4c51;
+  --q-muted: #6e7076;
+  --q-faint: #8e9096;
+  --q-rule: #e4e4e7;
+  --q-rule-2: #c8c9cc;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-mode]) {
+    color-scheme: light;
+    --color-paper: oklch(99% 0.001 264);
+    --color-paper-2: oklch(97% 0.002 264);
+    --color-paper-3: oklch(93.5% 0.003 264);
+    --color-ink: oklch(20% 0.006 264);
+    --color-ink-2: oklch(35% 0.008 264);
+    --color-muted: oklch(49% 0.01 264);
+    --color-rule: oklch(91% 0.003 264);
+    --color-rule-2: oklch(82% 0.005 264);
+    --tone-live: oklch(50% 0.15 150);
+    --tone-ready: oklch(50% 0.13 250);
+    --tone-ask: oklch(55% 0.13 75);
+    --tone-alarm: oklch(52% 0.2 27);
+    --tone-think: #8e25b1;
+    --color-scrim: oklch(25% 0.006 264 / 0.32);
+    --color-code: oklch(97% 0.002 264);
+    --tok-keyword: oklch(46% 0.16 310);
+    --tok-string: oklch(44% 0.12 150);
+    --tok-number: oklch(50% 0.13 60);
+    --tok-type: oklch(45% 0.12 245);
+    --shadow-card: 0 12px 32px -14px oklch(30% 0.006 264 / 0.28);
+    --accent-l: 48%;
+    --owner-l: 93%;
+    --owner-edge-l: 85%;
+    --owner-c: 0.14;
+    --q-paper: #fbfbfc;
+    --q-paper-2: #f0f0f2;
+    --q-paper-3: #e2e2e5;
+    --q-ink: #151619;
+    --q-ink-2: #4a4c51;
+    --q-muted: #6e7076;
+    --q-faint: #8e9096;
+    --q-rule: #e4e4e7;
+    --q-rule-2: #c8c9cc;
+  }
+}
