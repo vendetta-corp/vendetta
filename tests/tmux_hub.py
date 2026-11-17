@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from tmux_control import Worker, atomic_json, process_start
+import owned_worker  # noqa: E402
 import tmux_control
 
 
@@ -167,7 +168,8 @@ def main():
             assert schedule['guard'] == {'service': 'personal-hub', 'method': 'guard',
                                          'args': {'kind': 'reminder', 'key': 'fixture-key'}}, schedule
             assert schedule['prompt'].startswith('Personal hub reminder intent, key fixture-key.'), schedule
-            listed = control.call('list_schedules')['schedules']
+            # Hidden from a caller that is not the owner.
+            listed = owned_worker.call_without_terminal(env, 'list_schedules')['result']['schedules']
             assert not any(entry['schedule']['id'] == schedule['id'] for entry in listed), listed
             assert control.call('service_call', {'service': 'personal-hub', 'method': 'guard',
                                                  'args': {'kind': 'reminder', 'key': 'fixture-key'}}) \

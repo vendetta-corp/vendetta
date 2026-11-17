@@ -87,10 +87,10 @@ class Kitty:
     def text(self, window):
         return self.run('get-text', '--match', f'id:{window}')
 
-    def tab(self, env, *command, cwd='/tmp', title='owned'):
+    def tab(self, env, *command, cwd='/tmp', title='owned', front=False):
         passed = [f'--env={name}={env[name]}' for name in ('XDG_STATE_HOME', 'FIXTURE_LOG', 'PATH') if name in env]
-        return int(self.run('launch', '--type=tab', '--keep-focus', f'--tab-title={title}', f'--cwd={cwd}',
-                            *passed, *command))
+        return int(self.run('launch', '--type=tab', *([] if front else ['--keep-focus']), f'--tab-title={title}',
+                            f'--cwd={cwd}', *passed, *command))
 
     def close(self):
         with contextlib.suppress(ProcessLookupError):
@@ -207,9 +207,10 @@ def kitty_only(kitty, host, env, socket, config, temp, project):
     wait_for(lambda: layout() == 'tall' and kitty.focused() == moved, f'agents-layout from a tab beside: {layout()}')
     print('PASS agents-layout toggles the Kitty Agents tab between stack and its layout')
 
-    # The chooser drawn in an ordinary Kitty tab, driven by its keys.
+    # The chooser drawn in an ordinary Kitty tab, driven by its keys, in front:
+    # the worker takes only a chooser the owner sees as the owner's.
     chooser = kitty.tab(env, str(TUI), '--socket', socket, '--config', str(config),
-                        '--client', viewport, cwd=str(project), title='chooser')
+                        '--client', viewport, cwd=str(project), title='chooser', front=True)
     wait_for(lambda: 'site' in kitty.text(chooser), f'Chooser never listed the project')
     # Its preview shows the agent's Kitty window; typing there reaches that window.
     def agent_previewed():

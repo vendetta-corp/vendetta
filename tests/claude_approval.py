@@ -21,6 +21,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
@@ -167,10 +168,12 @@ def main():
         assert read and read['tool'] == 'Bash' and read['input']['command'] == DECLINE_CALL['command'], read
         # The command whole, for the app's approval card.
         assert read['full'] == {'command': DECLINE_CALL['command']}, read
-        # Only a plugin the worker supervises answers; an agent's client is refused.
-        refused = rpc.call('answer_agent_approval', {'id': agent['id'], 'approval_id': read['id'], 'allow': True},
-                           error=True)
-        assert 'supervised' in refused, refused
+        # Only the owner and plugins the worker supervises answer; a caller
+        # with no terminal is neither.
+        refused = owned_worker.call_without_terminal(
+            env, 'answer_agent_approval', {'approval_id': read['id'], 'allow': True},
+            process_key=agent['process_key']).get('error') or ''
+        assert 'owner_only' in refused and 'supervises' in refused, refused
         assert DIALOG in screen(), 'An unsupervised answer touched the dialog'
         response = answered(False)
         assert response['answer']['result'] == {'id': response['answer']['result']['id'], 'answered': True,
