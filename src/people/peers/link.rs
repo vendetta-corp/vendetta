@@ -28,6 +28,9 @@ const HISTORY: u8 = 2;
 const SHARES: u8 = 4;
 const PROVIDERS: u8 = 8;
 const ALL: u8 = AGENTS | HISTORY | SHARES | PROVIDERS;
+/// A transcript grew: the overview's previews may have changed, though no
+/// listing did.
+const PREVIEWS: u8 = 16;
 
 /// What an event from a person's worker may have changed. The shares, a
 /// short list, come with the agents and the history, so a listing never
@@ -438,7 +441,7 @@ fn linked(
                     return Err(error);
                 }
                 last = Instant::now();
-                if due == ALL {
+                if due & ALL == ALL {
                     last_full = last;
                 }
             }
@@ -446,6 +449,7 @@ fn linked(
         // Events say only what changed; each makes the next refresh due.
         match client.next_event(REFRESH_GAP)? {
             Some(Event::Transcript { process_key }) => {
+                link.wake(PREVIEWS);
                 if let Some(key) = peer_key(&person, &process_key) {
                     (peers.context.publish)(&Event::Transcript { process_key: key });
                 }
@@ -464,6 +468,7 @@ fn linked(
         for event in client.drain_events()? {
             match event {
                 Event::Transcript { process_key } => {
+                    link.wake(PREVIEWS);
                     if let Some(key) = peer_key(&person, &process_key) {
                         (peers.context.publish)(&Event::Transcript { process_key: key });
                     }
@@ -536,8 +541,8 @@ fn bounded(list: Vec<Value>, limit: usize) -> Vec<Value> {
         .collect()
 }
 
-/// Reads the listings `due` names again, and the overview with the agents
-/// or the history; the rest stay as last read.
+/// Reads the listings `due` names again, and the overview when the agents
+/// listed, the history, or a transcript changed; the rest stay as last read.
 fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) -> Result<()> {
     let call = |method: &str, params: Value| client.call_timeout(method, params, REFRESH_CALL);
     let list = |value: &Value, field: &str| -> Vec<Value> {
@@ -557,7 +562,8 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
         next.by = shown_by(&link.person.lock().unwrap(), &shares, hello);
         next.shares = bounded(list(&shares, "shares"), 1024);
     }
-    if due & (AGENTS | HISTORY) != 0 {
+    let agents_moved = due & AGENTS != 0 && link.snapshot.lock().unwrap().agents != next.agents;
+    if due & ALL == ALL || agents_moved || due & (HISTORY | PREVIEWS) != 0 {
         next.overview = call("overview", json!({})).ok().filter(|overview| {
             serde_json::to_vec(overview).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64)
         });
