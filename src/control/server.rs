@@ -356,7 +356,7 @@ impl Server {
 
     /// Tells the owner something from the worker itself: an alert, as
     /// `vendetta alert` sounds, and a HUD notification.
-    pub(crate) fn owner_alert(&self) -> crate::project_reconcile::Alerter {
+    pub(crate) fn owner_alert(&self) -> crate::projects::reconcile::Alerter {
         let hub = self.hub.clone();
         Arc::new(move |title: &str, text: &str| {
             let now = chrono::Utc::now().timestamp_millis();
@@ -386,7 +386,7 @@ impl Server {
 
     /// Starts `watch_agents` on demand: the reconciler watches only while
     /// a trusted project file declares an agent, and drops it otherwise.
-    pub(crate) fn agent_watcher(&self) -> crate::project_reconcile::Watcher {
+    pub(crate) fn agent_watcher(&self) -> crate::projects::reconcile::Watcher {
         let hub = self.hub.clone();
         Arc::new(move || {
             let (sender, receiver) = mpsc::sync_channel(8);
@@ -2005,7 +2005,7 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         )),
     );
     // And a project file's agents.
-    let projects = changed(&mut observed.projects, crate::project_file::generation());
+    let projects = changed(&mut observed.projects, crate::projects::file::generation());
     if projects {
         events.push(Event::ProjectFiles);
     }

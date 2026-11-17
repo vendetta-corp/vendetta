@@ -55,7 +55,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .map(|(_, list)| list);
     control.peek(lists);
     scheduled_by(&mut overview, &agents);
-    overview["project_files"] = json!(crate::project_file::overview());
+    overview["project_files"] = json!(crate::projects::file::overview());
     Ok(overview)
 }
 
@@ -102,7 +102,7 @@ fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result
         }
     }
     Ok(json!({
-        "colors": crate::project_colors::colors(&live, chrono::Utc::now().timestamp_millis())?
+        "colors": crate::projects::colors::colors(&live, chrono::Utc::now().timestamp_millis())?
     }))
 }
 
@@ -115,11 +115,11 @@ fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<V
                 vendetta_protocol::valid_person_name(person),
                 "Invalid person name"
             );
-            crate::project_colors::shared_project(person, &args.project)
+            crate::projects::colors::shared_project(person, &args.project)
         }
         None => args.project.clone(),
     };
-    crate::project_colors::recolor(&project, args.color, chrono::Utc::now().timestamp_millis())?;
+    crate::projects::colors::recolor(&project, args.color, chrono::Utc::now().timestamp_millis())?;
     Ok(json!({}))
 }
 

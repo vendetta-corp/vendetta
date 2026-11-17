@@ -327,7 +327,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if quit_command(&args.text)
         && !control.is_owner()
         && let Ok((conversation, process)) = control.identity_keys(&args.id)
-        && crate::project_file::is_declared(&conversation, &process)
+        && crate::projects::file::is_declared(&conversation, &process)
     {
         return Ok(json!({"id":args.id,"submitted":false,"rejected":true,
                 "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));

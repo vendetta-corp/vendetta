@@ -137,7 +137,7 @@ impl Carry for Deletion {
         // Unreadable declared agents never block the owner's deletion: then
         // nothing restarts one either.
         let paused =
-            crate::project_file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+            crate::projects::file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
                 .unwrap_or_else(|error| {
                     eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
                     Vec::new()
@@ -240,7 +240,7 @@ impl Carry for Deletion {
                 .into_iter()
                 .flat_map(|(conversation, process)| [conversation, process])
                 .collect();
-            let _ = crate::project_file::unpause(&paused, &unclosed);
+            let _ = crate::projects::file::unpause(&paused, &unclosed);
             for request in &requests {
                 if !crate::agents::lifecycle::recover_prepared(&directory, request).unwrap_or(false)
                 {
@@ -314,6 +314,6 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
     // A declared agent whose conversation the owner deleted is paused,
     // and starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(&processes).cloned().collect();
-    let _ = crate::project_file::forget_conversations(&deleted);
+    let _ = crate::projects::file::forget_conversations(&deleted);
     Ok(())
 }

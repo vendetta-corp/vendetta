@@ -529,7 +529,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
-        crate::project_reconcile::start(
+        crate::projects::reconcile::start(
             config.tmux_socket(),
             server.agent_watcher(),
             server.owner_alert(),

@@ -354,7 +354,7 @@ pub(crate) struct Judge {
     kept: Result<Arc<crate::agents::kept::Kept>, String>,
     /// The ephemeral ones; unreadable, none are.
     ephemeral: Arc<crate::agents::kept::Kept>,
-    declared: Result<crate::project_file::Store, String>,
+    declared: Result<crate::projects::file::Store, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
@@ -401,7 +401,7 @@ impl Judge {
             ephemeral: crate::agents::kept::EPHEMERAL.current(),
             kept: crate::agents::kept::checked()
                 .map_err(|error| format!("Kept conversations: {error}")),
-            declared: crate::project_file::store()
+            declared: crate::projects::file::store()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
@@ -953,7 +953,7 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
-            declared: Ok(crate::project_file::Store::default()),
+            declared: Ok(crate::projects::file::Store::default()),
             schedules: Ok(vec![("daily".into(), "omp".into(), "remembered".into())]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
             master: Some("master".into()),

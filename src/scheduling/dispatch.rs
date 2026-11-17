@@ -460,7 +460,7 @@ fn dispatch_declared(
     id: &str,
 ) -> Result<Value> {
     validate_prompt(&schedule.prompt)?;
-    let declared = crate::project_file::store()?
+    let declared = crate::projects::file::store()?
         .agents
         .into_iter()
         .find(|agent| agent.folder == folder && agent.id == id && agent.active())

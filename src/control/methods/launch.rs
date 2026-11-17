@@ -441,12 +441,12 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         current.pid,
         &current.process_start,
     );
-    let declared = if crate::project_file::is_declared(&conversation, &process) {
+    let declared = if crate::projects::file::is_declared(&conversation, &process) {
         ensure!(
             control.is_owner(),
             "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)"
         );
-        crate::project_file::claim_owner_resume(&[&conversation, &process])?
+        crate::projects::file::claim_owner_resume(&[&conversation, &process])?
     } else {
         None
     };
@@ -458,7 +458,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             .as_ref()
             .err()
             .map(|error| format!("the owner's resume may have started it ({error:#})"));
-        let _ = crate::project_file::settle_owner_resume(claim, failed);
+        let _ = crate::projects::file::settle_owner_resume(claim, failed);
     }
     let receipt = receipt?;
     Ok(

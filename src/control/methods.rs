@@ -1643,7 +1643,7 @@ impl Control {
                     "Another manager leads it too; release it from your team instead",
                 ));
             }
-            if crate::project_file::declared(&conversation).is_some() {
+            if crate::projects::file::declared(&conversation).is_some() {
                 return Ok(rejected(
                     "Its project's vendetta.toml declares it; only the owner deletes it",
                 ));
@@ -2521,16 +2521,16 @@ impl Control {
         }
         // A declared agent the owner stops is paused; nobody else stops one.
         let keys = self.identity_keys(id)?;
-        if crate::project_file::is_declared(&keys.0, &keys.1) {
+        if crate::projects::file::is_declared(&keys.0, &keys.1) {
             // A schedule or a shell is no owner either.
             if !self.is_owner() {
                 return Ok(json!({"id":id,"terminated":false,"rejected":true,
                     "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
             }
-            let paused = crate::project_file::pause(&[&keys.0, &keys.1])?;
+            let paused = crate::projects::file::pause(&[&keys.0, &keys.1])?;
             // Not stopped after all: not paused either.
             if let Err(error) = process.terminate() {
-                let _ = crate::project_file::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
+                let _ = crate::projects::file::unpause(&paused, &[keys.0.clone(), keys.1.clone()]);
                 return Err(error);
             }
         } else {
@@ -2673,7 +2673,7 @@ impl Control {
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
         // Its project file keeps it running: stopping it idle would only restart it.
         if let Ok((conversation, process)) = self.identity_keys(id)
-            && crate::project_file::is_declared(&conversation, &process)
+            && crate::projects::file::is_declared(&conversation, &process)
         {
             return Ok(rejected());
         }
