@@ -346,7 +346,7 @@ extension Topic {
             tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
             reloadPending: t.reloadPending, deletesMs: t.deletesMs, machine: decoded(t.machine), declared: decoded(t.declared),
-            shared: decoded(t.shared), shares: decoded(t.shares) ?? [])
+            shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start))
     }
 }
 

@@ -164,6 +164,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var shared: WireSharedFrom?
     /// Whom this person shares the chat with, its project's shares included.
     public var shares: [WireShareTo] = []
+    /// A new agent's start, until it is ready: the chat shows it as
+    /// `startView` words it, and its composer queues. Live state, never saved.
+    public var start: WireStart?
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managers, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
@@ -175,7 +178,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
         kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
-        shared: WireSharedFrom? = nil, shares: [WireShareTo] = []
+        shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil
     ) {
         self.id = id
         self.title = title
@@ -198,6 +201,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.declared = declared
         self.shared = shared
         self.shares = shares
+        self.start = start
     }
 
     public init(wire: WireTopic) {
@@ -208,7 +212,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
             reloadPending: wire.reload_pending, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
-            shares: wire.shares ?? [])
+            shares: wire.shares ?? [], start: wire.start)
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which

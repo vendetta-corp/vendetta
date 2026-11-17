@@ -40,6 +40,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
     /// its stop is Pause, and Start shows while it is paused or failed.
     /// Without `voice`, where Vendetta transcribes nothing, there is no voice note.
     /// With `unread`, the chat or its team has something unread: Mark as Read leads the rest.
+    /// While its agent starts, it is neither interrupted, stopped, nor sent a voice note.
     /// A chat of a project another person shares works as one's own but for
     /// what stays the sharer's (rename, keep, picture, teams, stop, delete);
     /// while the sharer cannot be reached, nothing that sends.
@@ -47,7 +48,11 @@ public enum ChatAction: String, CaseIterable, Sendable {
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool = false, voice: Bool = true, simple: Bool = false,
         unread: Bool = false
     ) -> [[ChatAction]] {
-        let sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread)
+        var sections = fullMenu(for: topic, interrupt: interrupt, pinned: pinned, open: open, voice: voice, unread: unread)
+        // A starting agent takes nothing yet and cannot be stopped; it can be deleted.
+        if topic.starting {
+            sections = sections.map { $0.filter { !startingHidden.contains($0) } }.filter { !$0.isEmpty }
+        }
         guard simple else { return sections }
         // Simple stops an agent only while it works, as the composer's Stop.
         let working = topic.state == .running || topic.state == .starting
@@ -62,6 +67,9 @@ public enum ChatAction: String, CaseIterable, Sendable {
         .interrupt, .pin, .unpin, .keep, .unkeep, .terminal, .picture,
         .removeFromManager, .managers, .teamChoices, .stopManaging, .start,
     ]
+
+    /// What a chat offers none of while its agent starts (`Topic.starting`).
+    public static let startingHidden: Set<ChatAction> = [.interrupt, .voiceNote, .stop, .pause]
 
     static func fullMenu(
         for topic: Topic, interrupt: Bool, pinned: Bool, open: Bool, voice: Bool, unread: Bool
