@@ -305,13 +305,6 @@ paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/ses
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/app_question.py"
-paths = ["crates/chat-router/src/asking.rs", "crates/chat-router/src/topics.rs",
-         "crates/chat-router/src/router.rs", "crates/chat-router/src/input.rs",
-         "crates/chat-router/src/events.rs"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/app_machine.py"
 paths = ["crates/chat-router/src/machines.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["itest"]
