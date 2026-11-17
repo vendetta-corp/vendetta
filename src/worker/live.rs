@@ -12,17 +12,17 @@ use std::collections::VecDeque;
 use vendetta_kit::live::{self as kit, Content, Counter, Progress, Status, Timer, Tone, Update};
 
 /// Activities showing at once, across every caller.
-pub(crate) const MAX_ACTIVE: usize = 4;
+pub(super) const MAX_ACTIVE: usize = 4;
 /// Ended activities `live` still lists, so a reader sees each end.
 const MAX_ENDED: usize = 16;
 /// Apple ends an activity after 8 hours; this one ends first.
-pub(crate) const MAX_AGE_MS: i64 = 8 * 60 * 60 * 1000 - 5 * 60 * 1000;
+pub(super) const MAX_AGE_MS: i64 = 8 * 60 * 60 * 1000 - 5 * 60 * 1000;
 /// The longest an ended activity stays on the lock screen: Apple's 4 hours.
 const MAX_DISMISS_MS: i64 = 4 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum State {
+pub(super) enum State {
     Active,
     Ended,
 }
@@ -30,19 +30,19 @@ pub(crate) enum State {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Activity {
     /// `agent:KEY`, `plugin:NAME`, or `root`: who may update and end it.
-    pub id: String,
+    pub(super) id: String,
     /// The agent's conversation, whose chat a tap opens.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
-    pub content: Content,
-    pub started_ms: i64,
-    pub updated_ms: i64,
-    pub state: State,
+    pub(super) conversation_key: Option<String>,
+    pub(super) content: Content,
+    pub(super) started_ms: i64,
+    pub(super) updated_ms: i64,
+    pub(super) state: State,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended_ms: Option<i64>,
+    pub(super) ended_ms: Option<i64>,
     /// When an ended one leaves the lock screen; absent: at once.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dismiss_ms: Option<i64>,
+    pub(super) dismiss_ms: Option<i64>,
 }
 
 /// Who calls: what `live_set` and `live_end` act on.
@@ -75,9 +75,9 @@ pub(crate) struct Live {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Set {
     #[serde(default)]
-    pub content: Option<Content>,
+    pub(super) content: Option<Content>,
     #[serde(default)]
-    pub update: Option<Update>,
+    pub(super) update: Option<Update>,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +85,7 @@ pub(crate) struct Set {
 pub(crate) struct End {
     /// How long the ended activity stays on the lock screen.
     #[serde(default)]
-    pub dismiss_after_ms: Option<i64>,
+    pub(super) dismiss_after_ms: Option<i64>,
 }
 
 impl Live {
@@ -259,7 +259,7 @@ pub(crate) struct Fields {
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
-pub(crate) enum ToneArg {
+pub(super) enum ToneArg {
     Ask,
     Alarm,
     Ok,
@@ -350,7 +350,7 @@ fn update(fields: Fields, now_ms: i64) -> Result<Update> {
 }
 
 /// The worker request a command makes.
-pub(crate) fn request(command: Command, now_ms: i64) -> Result<(&'static str, Value)> {
+pub(super) fn request(command: Command, now_ms: i64) -> Result<(&'static str, Value)> {
     Ok(match command {
         Command::Start { title, fields } => {
             let content = kit::merge(
