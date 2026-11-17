@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum Action {
+pub(crate) enum Action {
     Chooser,
     History,
     Overview,
@@ -37,7 +37,7 @@ impl Action {
 const FOCUSED_ENV: &str = "VENDETTA_FOCUSED_PID";
 
 /// The process of the focused desktop window; 0 with none.
-pub(crate) fn focused_window() -> Result<u32> {
+pub(super) fn focused_window() -> Result<u32> {
     if let Some(pid) = std::env::var(FOCUSED_ENV)
         .ok()
         .and_then(|pid| pid.parse().ok())
