@@ -1219,8 +1219,20 @@ impl Control {
                 );
             }
         };
-        // Photos go as a chat sends them: natively where the provider takes
-        // images, else as private files the prompt names.
+        let sent = self.send_first(&id, prompt, provider, images);
+        (key, sent)
+    }
+
+    /// Sends a new agent its first message once, through `send_message`'s
+    /// guards: photos natively where the provider takes images, else as
+    /// private files the prompt names.
+    fn send_first(
+        &mut self,
+        id: &str,
+        prompt: &str,
+        provider: Provider,
+        images: &[vendetta_media::Image],
+    ) -> std::result::Result<(), String> {
         let sent = if images.is_empty() || provider.has_native_images() {
             if images.is_empty() {
                 self.call(
@@ -1228,7 +1240,7 @@ impl Control {
                     json!({"id": id, "text": prompt, "require_idle": false}),
                 )
             } else {
-                self.send_image(&id, images, prompt)
+                self.send_image(id, images, prompt)
             }
         } else {
             crate::people::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
@@ -1238,7 +1250,7 @@ impl Control {
                 )
             })
         };
-        let sent = sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
+        sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
             if sent["submitted"] == true {
                 Ok(())
             } else {
@@ -1247,8 +1259,127 @@ impl Control {
                     .unwrap_or("The agent did not take the first message")
                     .to_owned())
             }
-        });
-        (key, sent)
+        })
+    }
+
+    /// One bounded wait for an agent `create_agent {defer_prompt}` started
+    /// to take input, found by its process or conversation key, or by its
+    /// pane, then its first message sent once. A provider dialog waiting on
+    /// the owner ends the wait at once; nothing is sent then.
+    pub(super) fn deliver_first(
+        &mut self,
+        key: &str,
+        pane: Option<(&str, &str)>,
+        prompt: Option<&str>,
+        images: &[vendetta_media::Image],
+        wait: Duration,
+    ) -> vendetta_protocol::rpc::launch::Delivered {
+        use vendetta_protocol::rpc::launch::{Delivered, FirstOutcome};
+        let deadline = Instant::now() + wait;
+        let mut conversation = None;
+        let mut reason = "The agent has not started yet".to_owned();
+        let done = |outcome, reason: Option<String>, conversation: Option<String>| Delivered {
+            outcome,
+            reason,
+            conversation_key: conversation,
+        };
+        loop {
+            let found = self
+                .call("list_agents", json!({}))
+                .ok()
+                .and_then(|listing| {
+                    listing["agents"]
+                        .as_array()?
+                        .iter()
+                        .find(|agent| {
+                            agent["process_key"] == key
+                                || agent["conversation_key"] == key
+                                || pane.is_some_and(|(server, pane)| {
+                                    agent["server_key"] == server && agent["pane"] == pane
+                                })
+                        })
+                        .cloned()
+                });
+            match found {
+                None => {
+                    if process_gone(key).is_ok_and(|(gone, _)| gone) {
+                        return done(
+                            FirstOutcome::Gone,
+                            Some("The agent exited before it took input".into()),
+                            conversation,
+                        );
+                    }
+                }
+                Some(agent) => {
+                    if let Some(key) = agent["conversation_key"]
+                        .as_str()
+                        .filter(|key| !key.is_empty())
+                    {
+                        conversation = Some(key.to_owned());
+                    }
+                    let id = agent["id"].as_str().unwrap_or_default().to_owned();
+                    let named = agent["session_id"]
+                        .as_str()
+                        .is_some_and(|session| !session.is_empty());
+                    let status = (named && !id.is_empty())
+                        .then(|| {
+                            self.call(
+                                "read_agent",
+                                json!({"id": id, "lines": 1, "check_input": true}),
+                            )
+                            .ok()
+                        })
+                        .flatten();
+                    if let Some(status) = status {
+                        if status["input_ready"] == true {
+                            let provider = agent["provider"]
+                                .as_str()
+                                .and_then(Provider::parse)
+                                .unwrap_or(Provider::Claude);
+                            let text = prompt.unwrap_or_default();
+                            if text.is_empty() && images.is_empty() {
+                                return done(FirstOutcome::Ready, None, conversation);
+                            }
+                            return match self.send_first(&id, text, provider, images) {
+                                Ok(()) => done(FirstOutcome::Sent, None, conversation),
+                                Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
+                            };
+                        }
+                        match status["input_blocked_reason"].as_str() {
+                            Some("approval") => {
+                                return done(
+                                    FirstOutcome::NeedsYou,
+                                    Some(
+                                        "A dialog in its terminal waits for you, such as trusting this folder."
+                                            .into(),
+                                    ),
+                                    conversation,
+                                );
+                            }
+                            Some("question_pending") => {
+                                return done(
+                                    FirstOutcome::NeedsYou,
+                                    Some(
+                                        "A question in its terminal waits for your answer.".into(),
+                                    ),
+                                    conversation,
+                                );
+                            }
+                            other => {
+                                reason = format!(
+                                    "The agent is not taking input yet ({})",
+                                    other.unwrap_or("starting")
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return done(FirstOutcome::Waiting, Some(reason), conversation);
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
     }
 
     /// A manager's team as `vendetta agent team` shows it.

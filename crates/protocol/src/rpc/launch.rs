@@ -87,9 +87,71 @@ pub struct CreateAgent {
     /// Photos sent with the first message, as `send_image` takes them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<crate::MessageImage>,
+    /// Check the first message, start the agent, and answer at once with its
+    /// `process_key`, sending nothing: the caller delivers the message with
+    /// [`DeliverFirst`].
+    #[serde(default, skip_serializing_if = "off")]
+    pub defer_prompt: bool,
 }
 
 impl Request for CreateAgent {
     const METHOD: &'static str = "create_agent";
     type Reply = Value;
+}
+
+/// One bounded wait for an agent `create_agent {defer_prompt}` started to
+/// take input, then its first message sent once, through `send_message`'s
+/// guards. Never retried by the worker: a caller asks again only after an
+/// outcome that sent nothing.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliverFirst {
+    /// The launch receipt's `process_key`, or the conversation key a
+    /// previous reply named.
+    pub agent: String,
+    /// The receipt's `server_key` and `pane`, which find the agent while
+    /// discovery names another process in its pane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::MessageImage>,
+    /// How long this call waits, at most 15000.
+    pub wait_ms: u64,
+}
+
+impl Request for DeliverFirst {
+    const METHOD: &'static str = "deliver_first";
+    type Reply = Delivered;
+}
+
+/// What became of one [`DeliverFirst`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstOutcome {
+    /// The agent took the first message.
+    Sent,
+    /// The agent takes input, and there was no message to send.
+    Ready,
+    /// Still starting; nothing was sent.
+    Waiting,
+    /// A provider dialog in its terminal waits for the owner; nothing was sent.
+    NeedsYou,
+    /// Its process is gone; nothing was sent.
+    Gone,
+    /// It takes input but refused the message; nothing was sent.
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivered {
+    pub outcome: FirstOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The agent's conversation, once known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
 }

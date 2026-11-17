@@ -142,6 +142,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         | "agent_info"
         | "agent_commands"
         | "rename_agent" => return by_id(control, &links, name, args),
+        "deliver_first" => return keys_call(control, &links, name, args, &["agent"]),
         "mute_agents" => return keys_call(control, &links, name, args, &["agents"]),
         "release_agents" => return keys_call(control, &links, name, args, &["agents", "manager"]),
         "set_managers" => return keys_call(control, &links, name, args, &["agent", "managers"]),

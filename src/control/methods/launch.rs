@@ -1,13 +1,14 @@
 //! Creating and resuming agents, and starting the Master.
 
 use super::*;
-use vendetta_protocol::rpc::launch::{CreateAgent, Placement};
+use vendetta_protocol::rpc::launch::{CreateAgent, DeliverFirst, Placement};
 
 pub(super) const METHODS: &[Method] = &[
     ("start_master", start_master),
     ("confirm_master_start", confirm_master_start),
     ("create_agent", create_agent),
     ("resume_agent", resume_agent),
+    ("deliver_first", deliver_first),
 ];
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
@@ -131,6 +132,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     ensure!(
         !args.manager || args.prompt.is_none(),
         "A manager's first message is its request (task)"
+    );
+    ensure!(
+        !args.defer_prompt || (!args.manager && args.placement != Placement::Terminal),
+        "Only an agent in its project's Agents tab defers its first message"
     );
     ensure!(
         args.prompt
@@ -338,8 +343,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 .is_ok(),
             Err(_) => false,
         };
-    // The caller's first message, once the agent takes input.
-    if args.prompt.is_some() || !images.is_empty() {
+    // The caller's first message, once the agent takes input; a deferred
+    // one is the caller's to deliver.
+    if !args.defer_prompt && (args.prompt.is_some() || !images.is_empty()) {
         let prompt = args.prompt.as_deref().unwrap_or_default();
         prompted = Some(match &started {
             Ok(key) => control.first_prompt(&receipt, key, prompt, provider, &images),
@@ -368,6 +374,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "ephemeral":ephemeral,
         "next":"Call list_agents after startup; human trust/setup prompts may require intervention",
     });
+    if let Ok(key) = &started {
+        receipt["process_key"] = json!(key);
+    }
     if let Some((conversation, sent)) = prompted {
         if !conversation.is_empty() {
             receipt["conversation_key"] = json!(conversation);
@@ -470,3 +479,50 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
 
 /// The longest request a new manager's brief carries.
 const MAX_TASK: usize = 32 * 1024;
+
+fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: DeliverFirst = serde_json::from_value(arguments)?;
+    ensure!(!args.agent.is_empty(), "Missing agent");
+    ensure!(
+        (1..=15_000).contains(&args.wait_ms),
+        "wait_ms must be between 1 and 15000"
+    );
+    ensure!(
+        args.prompt
+            .as_ref()
+            .is_none_or(|prompt| !prompt.trim().is_empty()
+                && prompt.len() <= MAX_TASK
+                && !prompt
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+        "A first message is 1 to {MAX_TASK} bytes of text"
+    );
+    ensure!(
+        args.images.len() <= 10,
+        "A first message carries at most ten photos"
+    );
+    let images = args
+        .images
+        .iter()
+        .map(|image| {
+            let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                &image.data,
+            )?)?;
+            ensure!(
+                decoded.mime() == image.mime_type,
+                "Image type does not match its bytes"
+            );
+            Ok(decoded)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let pane = args.server_key.as_deref().zip(args.pane.as_deref());
+    let delivered = control.deliver_first(
+        &args.agent,
+        pane,
+        args.prompt.as_deref(),
+        &images,
+        Duration::from_millis(args.wait_ms),
+    );
+    Ok(serde_json::to_value(delivered)?)
+}

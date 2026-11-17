@@ -645,3 +645,44 @@ fn each_method_has_one_handler() {
     }
     assert_eq!(seen.len(), 90);
 }
+
+#[test]
+fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
+    let (_dir, mut control) = plugin_control(true);
+    let earlier =
+        vendetta_protocol::process_key("00000000-0000-0000-0000-000000000000", "claude", 1, "1");
+    for wait in [0, 15_001] {
+        let error = control
+            .call("deliver_first", json!({"agent": earlier, "wait_ms": wait}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("wait_ms"), "{error}");
+    }
+    assert!(
+        control
+            .call(
+                "deliver_first",
+                json!({"agent": earlier, "wait_ms": 10, "prompt": "  "})
+            )
+            .is_err()
+    );
+    // Nothing lists it and its process is of another boot: gone, nothing sent.
+    let gone = control
+        .call(
+            "deliver_first",
+            json!({"agent": earlier, "wait_ms": 10, "prompt": "hi"}),
+        )
+        .unwrap();
+    assert_eq!(gone["outcome"], "gone", "{gone}");
+    // Its own process, not listed: still waiting once the wait ends.
+    let own = vendetta_protocol::process_key(
+        vendetta_ui_common::process::boot_id(),
+        "claude",
+        std::process::id(),
+        &crate::agents::discovery::process_start(std::process::id()),
+    );
+    let waiting = control
+        .call("deliver_first", json!({"agent": own, "wait_ms": 10}))
+        .unwrap();
+    assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+}
