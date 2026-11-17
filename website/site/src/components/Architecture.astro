@@ -1,0 +1,32 @@
+---
+// How it fits together, after the README's diagram, drawn with hairlines.
+---
+<figure class="diagram arch">
+  <div class="arch-zone">
+    <p class="arch-title">On your computer</p>
+    <div class="arch-node">
+      <b>Your agents</b>
+      <span>Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider. Found in the process list, reporting through their own hooks, extensions, and Mods.</span>
+    </div>
+    <div class="arch-link"></div>
+    <div class="arch-node">
+      <b>Worker, one per user</b>
+      <span>Agents, history, schedules, project colours</span>
+    </div>
+    <div class="arch-link">private control socket</div>
+    <div class="arch-fan">
+      <div class="arch-node"><b>Chooser and overview</b><span>In your terminal</span></div>
+      <div class="arch-node"><b>Plugins</b><span>Messaging, tmux, Kitty, HUD, dictation</span></div>
+      <div class="arch-node"><b>Master</b><span>An agent you trust</span></div>
+    </div>
+  </div>
+  <div class="arch-zone">
+    <p class="arch-title">Leaves it only when you turn it on</p>
+    <ul class="arch-out">
+      <li>Your paired phone and browser</li>
+      <li>A Telegram or Discord bot</li>
+      <li>A transcription provider</li>
+      <li>Push notifications and ntfy</li>
+    </ul>
+  </div>
+</figure>

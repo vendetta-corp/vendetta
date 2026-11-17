@@ -1,0 +1,22 @@
+---
+// The install commands with what they need, used at the end of most pages.
+import Code from "./Code.astro";
+import { INSTALL_COMMANDS, docs } from "../lib/site";
+interface Props { title?: string; commands?: string }
+const { title = "Install", commands = INSTALL_COMMANDS } = Astro.props;
+---
+<section class="section" id="install">
+  <div class="wrap">
+    <div class="split">
+      <div class="split-text">
+        <h2>{title}</h2>
+        <p>You need Linux or macOS and a Rust toolchain. Then pair your phone: <code>vendetta messaging app pair</code>.</p>
+        <p><a class="link" href="/install">The full guide</a></p>
+      </div>
+      <div class="split-visual"><Code code={commands} lang="sh" class="diagram-fill" /></div>
+    </div>
+  </div>
+</section>
+<style>
+  .split-visual :global(.code) { flex: 1; }
+</style>

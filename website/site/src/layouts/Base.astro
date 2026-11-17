@@ -1,0 +1,174 @@
+---
+// Every page: head, nav, footer, and the few lines of script the site uses.
+import "../../../shared/product-tokens.css";
+import "../styles/global.css";
+import plex400 from "../../../shared/fonts/ibm-plex-sans-latin-400-normal.woff2?url";
+import plex500 from "../../../shared/fonts/ibm-plex-sans-latin-500-normal.woff2?url";
+import Logo from "../components/Logo.astro";
+import { SITE_URL, GITHUB_URL, nav, footer, githubStars } from "../lib/site";
+
+interface Props {
+  title: string;
+  description: string;
+  /** Only the logo in the nav and no footer columns: for a person who was sent here. */
+  bare?: boolean;
+  noindex?: boolean;
+}
+const { title, description, bare = false, noindex = false } = Astro.props;
+const path = Astro.url.pathname.replace(/(.)\/$/, "$1");
+const canonical = new URL(path, SITE_URL).href;
+const ogName = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
+const ogImage = new URL(`/og/${ogName}.png`, SITE_URL).href;
+const stars = await githubStars();
+const current = (href: string) => (path === href ? "page" : undefined);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href={plex400} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={plex500} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vendetta" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    <script is:inline>document.documentElement.classList.add("js");</script>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-in">
+        <Logo />
+        {!bare && (
+          <nav class="nav-links" aria-label="Main">
+            {nav.map((item) => <a href={item.href} aria-current={current(item.href)}>{item.label}</a>)}
+            <a href={GITHUB_URL}>GitHub{stars && <Fragment> <span class="mono">{stars}</span></Fragment>}</a>
+          </nav>
+        )}
+        <span class="nav-space"></span>
+        {!bare && <a class="btn" href="/install">Install</a>}
+        {!bare && (
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <nav class="nav-menu-panel" aria-label="Menu">
+              {nav.map((item) => <a href={item.href}>{item.label}</a>)}
+              <a href="/tour">Tour</a>
+              <a href="/pricing">Pricing</a>
+              <a href={GITHUB_URL}>Source on GitHub</a>
+            </nav>
+          </details>
+        )}
+      </div>
+    </header>
+    <main><slot /></main>
+    <footer class="footer">
+      <div class="wrap">
+        {bare ? (
+          <p>Vendetta is free and open source under AGPL-3.0. <a class="link" href="/">What it is</a></p>
+        ) : (
+          <div class="footer-cols">
+            <div class="footer-brand">
+              <Logo />
+              <p>Remote control for the agents on your computer. Open source under AGPL-3.0.</p>
+            </div>
+            {footer.map((column) => (
+              <div>
+                <h2>{column.title}</h2>
+                <ul>{column.links.map((link) => <li><a href={link.href}>{link.label}</a></li>)}</ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </footer>
+    <script>
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+      // The nav gets its hairline once the page has scrolled.
+      const nav = document.querySelector(".nav");
+      const onScroll = () => nav?.classList.toggle("scrolled", scrollY > 4);
+      addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+
+      // Copy buttons read "Copied" for two seconds.
+      for (const button of document.querySelectorAll<HTMLButtonElement>(".code-copy")) {
+        button.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(button.dataset.copy ?? "");
+          button.textContent = "Copied";
+          setTimeout(() => (button.textContent = "Copy"), 2000);
+        });
+      }
+
+      // Clips play while in view and pause out of it; with reduced motion they stay on
+      // their poster behind a Play control. Films keep their controls and pause off screen.
+      const inView = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const video = entry.target as HTMLVideoElement;
+            if (!entry.isIntersecting) video.pause();
+            else if (video.dataset.mode === "loop" && !reduced.matches && !video.closest("[hidden]")) {
+              video.play().catch(() => {});
+            }
+          }
+        },
+        { threshold: 0.35 },
+      );
+      for (const video of document.querySelectorAll<HTMLVideoElement>("video.media-el")) {
+        if (video.dataset.mode === "loop") {
+          video.controls = false;
+          const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
+          if (play && reduced.matches) {
+            play.hidden = false;
+            play.addEventListener("click", () => {
+              play.hidden = true;
+              video.controls = true;
+              video.play().catch(() => {});
+            });
+          }
+        }
+        inView.observe(video);
+      }
+
+      // The waitlist form saves without leaving the page.
+      for (const form of document.querySelectorAll<HTMLFormElement>("[data-waitlist]")) {
+        const note = form.querySelector<HTMLElement>(".waitlist-note")!;
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = form.querySelector("button")!;
+          button.disabled = true;
+          let saved = false;
+          try {
+            const response = await fetch(form.action, {
+              method: "POST",
+              headers: { accept: "application/json" },
+              body: new FormData(form),
+            });
+            saved = response.ok;
+          } catch {}
+          button.disabled = false;
+          note.dataset.state = saved ? "saved" : "error";
+          note.textContent = saved
+            ? "Saved. You'll get one email when the hosted version opens."
+            : "That didn't save. Try again.";
+          if (saved) form.reset();
+        });
+      }
+    </script>
+  </body>
+</html>

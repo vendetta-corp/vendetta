@@ -1,0 +1,24 @@
+---
+// A sequence as a line with dots. Each step has a verb-led label, a sentence, and a clip.
+import Media from "./Media.astro";
+import Code from "./Code.astro";
+import { hasMedia } from "../lib/media";
+interface Step { title: string; text: string; slug?: string; code?: string; file?: string; lang?: "sh" | "text" }
+interface Props { steps: Step[]; compact?: boolean }
+const { steps, compact = false } = Astro.props;
+---
+<ol class:list={["path", compact && "compact"]}>
+  {steps.map((step) => {
+    const shown = step.slug ? hasMedia(step.slug, Astro.url.pathname) : false;
+    return (
+      <li class:list={["path-step", !shown && "bare"]}>
+        <div class="path-text">
+          <h3>{step.title}</h3>
+          <p set:html={step.text} />
+          {step.code && <Code code={step.code} lang={step.lang ?? "sh"} file={step.file} />}
+        </div>
+        {shown && <div class="path-visual"><Media slug={step.slug!} /></div>}
+      </li>
+    );
+  })}
+</ol>

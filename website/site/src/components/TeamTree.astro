@@ -1,0 +1,31 @@
+---
+// A team as a tree: a lead, the leads under it, and their members. A diagram, not a capture.
+import Glyph from "./Glyph.astro";
+const leads = [
+  { name: "Engineering lead", glyph: "run", count: "3 agents", members: ["API", "Web", "Tests"] },
+  { name: "Growth lead", glyph: "ask", count: "2 agents", members: ["Pricing page", "Newsletter"] },
+  { name: "Support lead", glyph: "ready", count: "1 agent", members: ["Inbox triage"] },
+] as const;
+const state = { run: "working", ask: "asking", ready: "ready" } as const;
+---
+<figure class="diagram">
+  <ul class="tree" aria-label="A team: a chief of staff, three leads, and their agents">
+    <li>
+      <div class="tree-row"><Glyph kind="run" label="working" /><b>Chief of staff</b><span class="mono">manager</span></div>
+      <ul>
+        {leads.map((lead) => (
+          <li>
+            <div class="tree-row"><Glyph kind={lead.glyph} label={state[lead.glyph]} /><b>{lead.name}</b><span class="mono">{lead.count}</span></div>
+            <ul>{lead.members.map((member) => <li><div class="tree-row leaf">{member}</div></li>)}</ul>
+          </li>
+        ))}
+      </ul>
+    </li>
+  </ul>
+</figure>
+<style>
+  .tree :global(ul ul .tree-row) { min-height: 30px; padding: 3px 0; }
+  .tree :global(ul ul > li::before) { top: 15px; }
+  .tree :global(ul ul > li:last-child::after) { top: 16px; }
+  .tree :global(.tree-row.leaf::before) { display: none; }
+</style>
