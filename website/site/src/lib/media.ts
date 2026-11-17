@@ -71,9 +71,10 @@ const pageName = (pathname: string) => pathname.replace(/(.)\/$/, "$1");
 
 /** The manifest for a slug, or undefined, in which case the slug is reported for this page. */
 export function getMedia(slug: string, pathname: string): Manifest | undefined {
-  // A recording of the web client at phone width beats a simulator still of the same moment.
-  let { manifest, reason } = load(`${slug}-web`);
-  if (!manifest) ({ manifest, reason } = load(slug));
+  // The native capture first; a still gives way to a recording of the web client at phone width.
+  let { manifest, reason } = load(slug);
+  const web = load(`${slug}-web`).manifest;
+  if (web && (!manifest || (manifest.kind === "still" && web.kind !== "still"))) manifest = web;
   if (!manifest) record(slug, reason!, pageName(pathname));
   return manifest;
 }
