@@ -83,10 +83,8 @@ fn normalized(message: &Value) -> Value {
             message[key] = json!([]);
         }
     }
-    for key in ["rev"] {
-        if message.get(key).is_none() {
-            message[key] = Value::Null;
-        }
+    if message.get("rev").is_none() {
+        message["rev"] = Value::Null;
     }
     message
 }

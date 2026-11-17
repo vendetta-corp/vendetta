@@ -147,7 +147,6 @@ pub(super) fn progress_plan() -> Value {
     let mut seen = hub.lock().seq;
     let mut frames = Vec::new();
     let mut steps = Vec::new();
-    let plan: Option<Value>;
     let mut take = |names: &mut Names, frames: &mut Vec<Value>| -> Vec<Value> {
         let state = hub.lock();
         let events: Vec<Value> = state
@@ -191,10 +190,9 @@ pub(super) fn progress_plan() -> Value {
             .iter()
             .rev()
             .find(|frame| frame["type"] == "agent_progress")
+            && let Some(progress) = progress.get("progress")
         {
-            if let Some(progress) = progress.get("progress") {
-                step["strip"] = strip(progress);
-            }
+            step["strip"] = strip(progress);
         }
         step
     };
@@ -233,7 +231,7 @@ pub(super) fn progress_plan() -> Value {
         &mut frames,
         &mut router,
     );
-    plan = changed_step["frames"]
+    let plan = changed_step["frames"]
         .as_array()
         .unwrap()
         .iter()
