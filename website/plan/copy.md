@@ -70,6 +70,17 @@ Link under each: "See how it goes".
 > Claude Code's permission prompts arrive the same way. You see the command and why
 > Claude wants to run it, then choose Allow once or Deny.
 
+### One conversation
+
+> ## Start at your desk and carry on from your phone
+>
+> The agent runs on your computer the whole time, and the terminal, the browser, and
+> the phone all show that one conversation. A prompt you type in the terminal appears
+> in the chat. An answer you tap on the train is in the terminal when you sit back
+> down.
+>
+> Open whichever screen is nearest and keep going.
+
 ### Your agents stay where they are
 
 > ## Your agents stay where they are
@@ -120,15 +131,32 @@ Link: "All features".
 > A manager does the same for one project. Its team sits under it, and it tells you
 > what you need to know. Approvals never go to either. Those stay with you.
 
-### People
+### Plugins
 
-> ## Add the people you live or work with
+> ## Most of Vendetta is plugins, and you can write your own
 >
-> Add a person and they get a Vendetta of their own on your computer, with their own
-> chats, their own Master, and their own paired phone. Their agents run in containers.
-> You don't see their chats and they don't see yours.
+> Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the
+> overview board are each a separate program that Vendetta starts and keeps running.
+> A plugin of yours uses the same socket they do, in any language.
 >
-> Share a project and you both work in it. Every message says who sent it.
+> It can add a page or a button to the apps, serve a command your agents call, and
+> react when an agent asks, finishes, or fails. The example in the docs is one short
+> Python file.
+>
+> [Write a plugin]
+
+### Sharing and people
+
+> ## Share a project and work in it together
+>
+> Share a project with someone and you both prompt its agents, answer their questions,
+> and start new ones, each from your own phone. Every message says who sent it, and
+> the agent answers that person. Stopping and deleting stay with you, and you can end
+> the share whenever you like.
+>
+> The people you add get a Vendetta of their own on your computer, with their own
+> chats and their own Master. You don't see their chats and they don't see yours,
+> apart from what you share.
 
 ### Yours
 
@@ -239,7 +267,7 @@ enter a code."
 
 | Page | H1 | Sub |
 | --- | --- | --- |
-| /features | Everything Vendetta does | Grouped by where you are: at your desk, away from it, with other people, on a schedule. |
+| /features | Everything Vendetta does | Grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins (a table of the plugins that ship, from the docs). |
 | /tour | Ninety seconds of Vendetta | The film, then every clip by capability. |
 | /install | Install Vendetta | Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair. |
 | /pricing | Free, and you run it | The whole product is open source under AGPL-3.0. A hosted version is planned. A commercial licence is available if AGPL doesn't suit your company. |

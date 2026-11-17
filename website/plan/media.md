@@ -112,7 +112,7 @@ Built from the developer world, with one beat each from the other three.
 | 40–52 | Overview with a manager's team; Monday report | Agents that lead agents |
 | 52–64 | A page with a checklist, ticked on two phones | Share a project with someone |
 | 64–76 | Lock screen, Telegram, HUD in quick cuts | On every screen you own |
-| 76–84 | The agent's own terminal, untouched | Your agents stay where they are |
+| 76–84 | The same turn on terminal, phone, and browser | One conversation on every screen |
 | 84–90 | Wordmark, headline, the install command | Free and open source |
 
 ### Use case films: 45–60 s each
@@ -121,6 +121,9 @@ Four films following the beat tables in [use-cases.md](use-cases.md), one captio
 beat, the same grammar: where the person is, what arrives, what they do, what the agent
 does next.
 
+The hero loop already shows desk, phone, desk. Every use case film ends back on the
+screen it started on, with the conversation where the phone left it.
+
 ### Capability clips: 8–15 s each, silent, loop
 
 Used on the landing page, /features, the README (as GIF or MP4), and at the top of the
@@ -128,6 +131,8 @@ matching docs page.
 
 | Clip | Surface |
 | --- | --- |
+| One conversation: type in the terminal, see it on the phone, answer there, back in the terminal | Terminal, iPhone, web in one frame |
+| A plugin adds a page: save a short file, the page appears in the app | Editor, web |
 | Chooser: open, jump | Terminal |
 | Chooser: compact layout over SSH | Terminal at phone size |
 | Overview lanes, answer on a card | Web |
@@ -153,7 +158,8 @@ matching docs page.
 | Dictation | Desktop |
 | Telegram topic with buttons | Telegram |
 | Add a person, pair | iPhone |
-| Share a project | iPhone |
+| Share a project: share, the other phone gets it, both prompt, messages signed | Two iPhones |
+| End a share | iPhone |
 | Container project | Web |
 | Simple mode | iPhone |
 | Search | Web |

@@ -156,8 +156,11 @@ Your agents stay where they are
 
 - Sections alternate which side the visual is on, and the visual always takes seven
   columns or more.
-- "Your agents stay where they are" is the one full-width pair: terminal and chat side
-  by side showing the same text.
+- "One conversation" is the one full-width row: terminal, phone, and browser side by
+  side showing the same turn, joined by a hairline. "Your agents stay where they are"
+  follows as a split with the agent's terminal alone.
+- "Plugins" is a split: a code block with a short plugin on the left, the page it adds
+  in the app on the right, the same height.
 
 ```
 On every screen you own

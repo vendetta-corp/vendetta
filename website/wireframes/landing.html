@@ -123,12 +123,23 @@
 </section>
 
 <section>
-  <div class="label"><span class="g run"></span> Running</div>
-  <h2 style="max-width:16em">Your agents stay where they are</h2>
-  <p class="ink2" style="max-width:38em;margin-top:20px">Vendetta doesn't wrap your agents or stand in for their interface. They run in your terminal, in tmux or outside it, with their own logins and their own settings. Stop Vendetta and they keep running.</p>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:48px" class="grid">
-    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; tmux · atlas-api</div><div class="term" style="height:230px">&gt; fix the flaky login test<br><br><span class="g run"></span> &nbsp;Reading tests/auth/login.test.ts<br>&nbsp;&nbsp; The test races the session cookie.<br>&nbsp;&nbsp; Adding an await on the redirect…<br><br><span class="muted">the agent's own terminal, untouched</span></div></div>
-    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; Fix flaky login test</div><div style="padding:20px;height:230px;font-size:14px;color:var(--ink-2)"><div style="border-left:2px solid var(--rule-2);padding-left:12px;color:var(--ink)">fix the flaky login test</div><br>Reading tests/auth/login.test.ts<br>The test races the session cookie.<br>Adding an await on the redirect…<br><br><span class="muted mono" style="font-size:12px">the same turn, as a chat</span></div></div>
+  <div class="label"><span class="g run"></span> One conversation</div>
+  <h2 style="max-width:16em">Start at your desk and carry on from your phone</h2>
+  <p class="ink2" style="max-width:38em;margin-top:20px">The agent runs on your computer the whole time, and the terminal, the browser, and the phone all show that one conversation. A prompt you type in the terminal appears in the chat. An answer you tap on the train is in the terminal when you sit back down.</p>
+  <div class="grid" style="grid-template-columns:5fr 250px 5fr;align-items:center;gap:0;position:relative">
+    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; tmux · atlas-api</div><div class="term" style="height:250px">&gt; fix the flaky login test<br><br><span class="g run"></span> &nbsp;Reading tests/auth/login.test.ts<br>&nbsp;&nbsp; The test races the session cookie.<br><span class="g ask"></span> &nbsp;Retry the redirect, or wait on the cookie?<br>&gt; wait on the cookie &nbsp;<span class="muted">from iPhone</span></div></div>
+    <div class="phone" style="margin:0 -1px;z-index:1"><div class="notch"></div><div class="hd"><span class="g run"></span> Fix flaky login test</div><div class="bubble" style="border-left:2px solid var(--rule-2);padding-left:8px;color:var(--ink)">fix the flaky login test <span class="muted">· terminal</span></div><div class="bubble">The test races the session cookie.</div><div class="qcard"><div class="q">Retry the redirect, or wait on the cookie?</div><div class="opt">Retry</div><div class="opt on">Wait on the cookie</div></div></div>
+    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; Fix flaky login test</div><div style="padding:20px;height:250px;font-size:14px;color:var(--ink-2)"><div style="border-left:2px solid var(--rule-2);padding-left:12px;color:var(--ink)">fix the flaky login test <span class="muted">· terminal</span></div><br>The test races the session cookie.<br><br><div style="border-left:2px solid var(--rule-2);padding-left:12px;color:var(--ink)">Wait on the cookie <span class="muted">· iPhone</span></div><br><span class="g run"></span>&nbsp; Adding an await on the redirect…</div></div>
+  </div>
+  <p class="muted mono" style="font-size:12px;margin-top:12px;text-align:center">the same turn on three screens</p>
+</section>
+
+<section class="split rev">
+  <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; tmux · atlas-api</div><div class="term" style="height:230px">&gt; fix the flaky login test<br><br><span class="g run"></span> &nbsp;Reading tests/auth/login.test.ts<br>&nbsp;&nbsp; The test races the session cookie.<br>&nbsp;&nbsp; Adding an await on the redirect…<br><br><span class="muted">the agent's own terminal, untouched</span></div></div>
+  <div>
+    <div class="label"><span class="g run"></span> Running</div>
+    <h2>Your agents stay where they are</h2>
+    <p>Vendetta doesn't wrap your agents or stand in for their interface. They run in your terminal, in tmux or outside it, with their own logins and their own settings. Stop Vendetta and they keep running.</p>
   </div>
 </section>
 
@@ -178,15 +189,35 @@
   </div>
 </section>
 
+<section class="split">
+  <div>
+    <h2>Most of Vendetta is plugins, and you can write your own</h2>
+    <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview board are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
+    <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. <a class="link">Write a plugin</a></p>
+  </div>
+  <div class="grid" style="grid-template-columns:1.2fr 1fr;margin-top:0;gap:12px">
+    <div class="code" style="font-size:12px;height:280px"><span class="muted"># notes.py</span>
+call("ui_set_contributions", [{
+  "id": "note", "slot": "chat_menu",
+  "label": "Add note"}])
+
+call("ui_set_page", {
+  "page": "notes", "title": "Notes",
+  "nodes": {"n1": {"kind": "row",
+    "title": "Ship it"}}})</div>
+    <div class="frame" style="height:280px"><div class="bar"><b></b><b></b><b></b>&nbsp; Notes</div><div style="padding:16px;font-size:14px"><div style="padding:10px 0;border-bottom:1px solid var(--rule)">Ship it</div><div style="padding:10px 0;border-bottom:1px solid var(--rule)">Ask about the cert expiry</div></div><div class="tag">the page it adds</div></div>
+  </div>
+</section>
+
 <section class="split rev">
   <div style="display:flex;gap:20px;justify-content:center">
-    <div class="phone"><div class="notch"></div><div class="hd">groceries</div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
-    <div class="phone hide-s"><div class="notch"></div><div class="hd">groceries</div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
+    <div class="phone"><div class="notch"></div><div class="hd">groceries <span class="muted" style="font-weight:400">· shared with Ani</span></div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="bubble"><b>Peter</b><br>Add coffee too.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
+    <div class="phone hide-s"><div class="notch"></div><div class="hd">groceries <span class="muted" style="font-weight:400">· shared by Peter</span></div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="bubble"><b>Peter</b><br>Add coffee too.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
   </div>
   <div>
-    <h2>Add the people you live or work with</h2>
-    <p>Add a person and they get a Vendetta of their own on your computer, with their own chats, their own Master, and their own paired phone. You don't see their chats and they don't see yours.</p>
-    <p>Share a project and you both work in it. Every message says who sent it.</p>
+    <h2>Share a project and work in it together</h2>
+    <p>Share a project with someone and you both prompt its agents, answer their questions, and start new ones, each from your own phone. Every message says who sent it. Stopping and deleting stay with you.</p>
+    <p>The people you add get a Vendetta of their own on your computer. You don't see their chats and they don't see yours, apart from what you share.</p>
   </div>
 </section>
 
