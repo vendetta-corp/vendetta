@@ -1,180 +1,207 @@
-/* An agent's Progress: status marks, the item list the strip opens and the card shows,
-   the short update line, and the quote of a replied-to item. Sans for words, mono for counts. */
+/* An agent's Progress, as iOS's ProgressViews: items on the step timeline
+   (quiet.css's `.q-steps`), the update lines, and the quote of a replied-to item.
+   Sans for words, mono for counts. */
 
 .progress-mark {
   flex: none;
-  display: inline-grid;
+  position: relative;
+  display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
-  color: var(--q-muted);
-}
-.progress-mark > span {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
   box-sizing: border-box;
+  width: var(--q-step-marker);
+  height: var(--q-step-marker);
+  border-radius: 50%;
+  border: 1.5px solid var(--q-rule-2);
+  color: var(--q-paper);
+  font: 700 9px / 1 var(--font-body);
 }
-.progress-mark--pending > span {
-  border: 1.5px solid var(--q-faint);
+.progress-mark.is-done {
+  border-color: var(--q-ink-2);
+  background: var(--q-ink-2);
 }
-.progress-mark--active > span {
-  background: var(--tone-live);
-  animation: q-pulse 1.8s ease-in-out infinite;
+.progress-mark.is-active {
+  border-color: var(--tone-live);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
 }
-.progress-mark--done {
-  color: var(--q-muted);
-}
-.progress-mark--blocked {
+.progress-mark.is-blocked {
+  border-color: var(--tone-alarm);
   color: var(--tone-alarm);
 }
-.progress-mark--abandoned > span {
-  width: 9px;
-  height: 1.5px;
-  border-radius: 0;
-  background: var(--q-faint);
+.progress-mark.is-abandoned {
+  border-color: var(--q-muted);
+  color: var(--q-muted);
+}
+.working__focus .progress-mark {
+  width: 12px;
+  height: 12px;
 }
 
 .progress-list {
   display: grid;
-  gap: var(--space-2xs);
+  gap: 10px;
 }
-.progress-list ul {
+.progress-list__phase {
+  margin: 0 0 2px;
+  font: 600 var(--q-section) / 1.4 var(--font-body);
+  color: var(--q-muted);
+}
+.progress-list__items {
   display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.progress-list__phase {
-  margin: var(--space-2xs) 0 2px;
-  font: 500 var(--q-meta) / 1.4 var(--font-body);
-  color: var(--q-muted);
-}
+/* Each item on the timeline: its marker joined to the next by a hairline. */
 .progress-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  min-height: 30px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--q-step-marker) 1fr auto;
+  align-items: start;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+.progress-item:last-child {
+  padding-bottom: 0;
+}
+.progress-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--q-step-marker) / 2 - 0.5px);
+  top: calc(var(--q-step-marker) + 7px);
+  bottom: 1px;
+  width: 1px;
+  background: var(--q-rule-2);
+}
+.progress-item > .progress-mark {
+  margin-top: 2px;
+}
+.progress-item__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 .progress-item__text {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-sm);
+  font-size: var(--q-row-secondary);
   line-height: 1.4;
-  color: var(--q-ink);
+  color: var(--q-ink-2);
   overflow-wrap: anywhere;
 }
-.progress-item.is-done .progress-item__text {
-  color: var(--q-ink-2);
-}
-.progress-item.is-abandoned .progress-item__text {
-  color: var(--q-faint);
-  text-decoration: line-through;
-}
-.progress-item__actions {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.icon-button--sm {
-  width: 26px;
-  height: 26px;
-}
-.progress-item__change {
-  padding: 2px 6px;
-  border-radius: var(--radius-control);
-  font-size: var(--text-xs);
-  color: var(--q-ink-2);
-  text-decoration: none;
-}
-.progress-item__change:hover {
-  background: var(--color-hover);
+.progress-item.is-active .progress-item__text {
   color: var(--q-ink);
 }
-
-.progress-count {
-  font: 600 var(--q-count) / 1 var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--q-faint);
-}
-
-/* The card: the plan as created, one outlined block in the agent's run. */
-.progress-card {
-  display: grid;
-  gap: var(--space-2xs);
-  min-width: min(100%, 320px);
-}
-.progress-card__head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-}
-.progress-card__title {
-  font: 600 var(--q-section) / 1.4 var(--font-body);
+.progress-item.is-done .progress-item__text {
   color: var(--q-muted);
 }
-
-/* An update: one quiet line, no bubble, its changes wrapping after the counts. */
-.progress-update {
+.progress-item.is-blocked .progress-item__text {
+  color: var(--tone-alarm);
+}
+.progress-item.is-abandoned .progress-item__text {
+  color: var(--q-muted);
+  text-decoration: line-through;
+}
+.progress-item__links {
   display: flex;
   flex-wrap: wrap;
+  column-gap: 12px;
+}
+.progress-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 var(--q-meta) / 1.3 var(--font-body);
+  color: var(--q-muted);
+  text-decoration: none;
+  cursor: pointer;
+}
+.progress-link:hover {
+  color: var(--q-ink);
+}
+.icon-button--sm {
+  width: 32px;
+  height: 28px;
+}
+.progress-item__reply {
+  margin-top: -4px;
+}
+
+/* `Progress 3/7`, as the card and each update start. */
+.progress-heading {
+  display: inline-flex;
   align-items: baseline;
-  column-gap: var(--space-xs);
-  row-gap: 2px;
-  padding: 2px 0;
-  font-size: var(--text-sm);
+  gap: 6px;
+  font: 600 var(--q-meta) / 1.4 var(--font-body);
   color: var(--q-muted);
 }
-.progress-update.is-found {
-  background: var(--color-find, var(--q-paper-2));
+.progress-count {
+  font: 500 var(--q-count) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
-.progress-update__label {
-  font-weight: 600;
+
+.progress-card {
+  display: grid;
+  gap: 10px;
+  max-width: 640px;
+}
+.progress-update {
+  display: grid;
+  gap: 4px;
+}
+:is(.progress-card, .progress-update).is-found {
+  background: var(--q-paper-2);
 }
 .progress-update__changes {
-  display: contents;
+  display: grid;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .progress-change {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--q-row-secondary);
+  line-height: 1.4;
 }
-.progress-change::before {
-  content: "·";
-  color: var(--q-faint);
+.progress-change__mark {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  color: var(--q-ink-2);
+}
+.progress-change.is-started .progress-change__mark {
+  color: var(--tone-live);
+}
+.progress-change.is-blocked .progress-change__mark {
+  color: var(--tone-alarm);
+}
+.progress-change:is(.is-removed, .is-pending, .is-abandoned) .progress-change__mark {
+  color: var(--q-muted);
 }
 .progress-change__text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--q-ink-2);
+  overflow-wrap: anywhere;
 }
-.progress-change.is-removed .progress-change__text {
-  color: var(--q-faint);
+.progress-change:is(.is-removed, .is-abandoned) .progress-change__text {
+  color: var(--q-muted);
   text-decoration: line-through;
 }
-.progress-change__sign {
-  width: 14px;
-  text-align: center;
-  font: 600 var(--text-sm) / 1 var(--font-mono);
-  color: var(--q-muted);
-}
 
-/* The strip when the agent is not working: the same line, no dot. */
+/* The strip when the agent is not working: no dot, and the count follows the word. */
 .working.is-idle .working__label {
   color: var(--q-muted);
 }
-.working .progress-item {
-  min-height: 28px;
-}
-/* Not working, the count follows the word: "Progress 1/5 · the item". */
 .working.is-idle .working__count::before {
   content: none;
+}
+.working__plan .progress-list {
+  padding-left: 2px;
 }
