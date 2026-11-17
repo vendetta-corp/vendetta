@@ -1013,7 +1013,7 @@ cpus = 1.5
 pids = 512
 machines = 2
 
-[plugins.messaging.app]
+[plugins.app]
 listen = "127.0.0.1:{people_fixture.free_port()}"
 public_url = "wss://test.ts.net:8743/v1"
 

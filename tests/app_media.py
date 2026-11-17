@@ -104,8 +104,8 @@ def main():
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)
-    plugin = binary.parent / 'vendetta-messaging'
-    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    plugin = binary.parent / 'vendetta-app'
+    assert plugin.is_file(), 'Build vendetta-app beside vendetta'
     received = []
 
     with tempfile.TemporaryDirectory(prefix='vendetta-app-media-', dir='/tmp') as temporary:
@@ -195,7 +195,7 @@ def main():
             f'[plugins.speech.transcription]\nprovider = "command"\n'
             f'command = ["python3", "{stand_in}", "{root}"]\ntimeout_seconds = 30\n'
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         tmux = ['tmux', '-S', str(tmux_socket)]
         notify = [str(binary), '--socket', str(tmux_socket), 'notify']
@@ -216,7 +216,7 @@ def main():
             return client, snapshot
 
         def running():
-            return 'messaging=running' in subprocess.run(
+            return 'app=running' in subprocess.run(
                 notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
 
         try:
@@ -229,7 +229,7 @@ def main():
                                    '-e', str(ROOT / 'integrations/omp.ts'),
                                    '--provider', 'openai', '--model', 'fixture'],
                            env=env, check=True)
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = Client(port)
@@ -590,7 +590,7 @@ def main():
             stream.close()
 
             def plugin_pid():
-                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-messag'],
+                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-app'],
                                           capture_output=True, text=True).stdout.split()
                 return int(children[0]) if children else None
 
@@ -736,9 +736,9 @@ def main():
             stream = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
             url = granted['url']
             assert get(Range='bytes=0-1')[0] == 206
-            devices = json.loads(subprocess.run([str(plugin), 'app', 'devices'], env=env,
+            devices = json.loads(subprocess.run([str(plugin), 'devices'], env=env,
                                                 capture_output=True, text=True, check=True).stdout)
-            subprocess.run([str(plugin), 'app', 'revoke', '--', devices[0]['id']], env=env,
+            subprocess.run([str(plugin), 'revoke', '--', devices[0]['id']], env=env,
                            capture_output=True, check=True)
             assert get(Range='bytes=0-1')[0] == 404
             stream.close()

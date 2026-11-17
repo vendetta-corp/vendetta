@@ -137,8 +137,11 @@ def main():
         config = temp / 'worker.toml'
 
         def configure(enabled, note=''):
-            # Messaging with no chat platform: it only says which chats its checkpoints bind.
-            config.write_text(owned_worker.tmux_table(socket) + '[plugins.messaging]\n'
+            # Telegram with no token and the app with no device: each only says which
+            # chats its checkpoints bind.
+            config.write_text(owned_worker.tmux_table(socket) + '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n'
+                              + '[plugins.telegram]\nowner_id = 1\n'
+                              + 'token = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
                               + '[master]\nproject = "hq"\n'
                               + f'[auto_delete]\nenabled = {"true" if enabled else "false"}\n'
                               + 'after = "72h"\nprojects = ["^work", "^coach", "^hq"]\n'
@@ -248,9 +251,9 @@ def main():
                 print('PASS nothing is deleted while auto-delete is off, dry run included')
 
                 # Messaging says which chats are bound before anything goes.
-                wait_for(lambda: any(service['name'] == 'messaging'
-                                     for service in rpc.call('services')['services']),
-                         lambda: 'messaging never served bound_topics:\n'
+                wait_for(lambda: {'app', 'telegram'} <= {service['name']
+                                     for service in rpc.call('services')['services']},
+                         lambda: 'app and telegram never served bound_topics:\n'
                          + log.read_text(errors='replace')[-3000:], timeout=60)
                 configure(True)
                 wait_for(lambda: conversation['gone-topic'] not in listed()

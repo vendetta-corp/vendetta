@@ -156,7 +156,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/app_create_attachments.py"
-paths = ["src/control/methods/launch.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs"]
+paths = ["src/control/methods/launch.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs"]
 before = ["release"]
 
 [[test]]
@@ -233,11 +233,11 @@ run = "python3 tests/master_launcher.py"
 paths = ["src/agents/master_start.rs", "integrations/omp-master", "integrations/omp-master-start"]
 before = ["release"]
 
-# Messaging and apps (crates/chat-router/AGENTS.md, plugins/messaging/AGENTS.md, docs/dev/apps.md)
+# Messaging and apps (crates/chat-router/AGENTS.md, plugins/telegram/AGENTS.md, plugins/discord/AGENTS.md, docs/dev/apps.md)
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
-paths = ["plugins/messaging/**", "crates/chat-router/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/worker/notifications.rs"]
+paths = ["plugins/telegram/**", "crates/chat-router/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/worker/notifications.rs"]
 before = ["release", "test-binary"]
 needs = "omp, magick"
 
@@ -266,40 +266,40 @@ needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-paths = ["plugins/messaging/src/app*.rs", "plugins/messaging/src/app/**", "plugins/messaging/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**"]
+paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/app_live_activity.py"
-paths = ["plugins/messaging/src/live_activity.rs", "plugins/messaging/src/live_activity/**", "plugins/messaging/src/app/live.rs", "crates/chat-router/src/live.rs", "plugins/messaging/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
+paths = ["plugins/app/src/live_activity.rs", "plugins/app/src/live_activity/**", "plugins/app/src/app/live.rs", "crates/chat-router/src/live.rs", "plugins/app/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/web_push.py"
-paths = ["plugins/messaging/src/web_push.rs", "web/public/sw.js"]
+paths = ["plugins/app/src/web_push.rs", "web/public/sw.js"]
 before = ["release"]
 needs = "bun"
 
 [[test]]
 run = "python3 tests/app_media.py"
-paths = ["plugins/messaging/src/media_store.rs", "plugins/messaging/src/app_media.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**"]
+paths = ["plugins/app/src/media_store.rs", "plugins/app/src/app_media.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_media_link.py"
-paths = ["plugins/messaging/src/app_media.rs", "plugins/messaging/src/app_media/**", "plugins/messaging/src/app_server/serve.rs", "tests/app_media_link.py"]
+paths = ["plugins/app/src/app_media.rs", "plugins/app/src/app_media/**", "plugins/app/src/app_server/serve.rs", "tests/app_media_link.py"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/app_person_notes.py"
-paths = ["crates/chat-router/src/person_notes.rs", "plugins/messaging/src/app_server/notes.rs", "plugins/messaging/src/apns.rs"]
+paths = ["crates/chat-router/src/person_notes.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/apns.rs"]
 before = ["release"]
 needs = "bun"
 
 [[test]]
 run = "python3 tests/app_jobs.py"
-paths = ["plugins/messaging/src/app_server/handle.rs", "plugins/messaging/src/app_server/session.rs", "plugins/messaging/src/app_server/sharing.rs", "crates/app-wire/**"]
+paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/session.rs", "plugins/app/src/app_server/sharing.rs", "crates/app-wire/**"]
 before = ["release"]
 
 [[test]]
@@ -311,7 +311,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/app_machine.py"
-paths = ["crates/chat-router/src/machines.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "plugins/messaging/src/app_server/projections.rs"]
+paths = ["crates/chat-router/src/machines.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["release"]
 
 [[test]]
@@ -322,19 +322,19 @@ needs = "Docker"
 
 [[test]]
 run = "python3 tests/app_resume.py"
-paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "src/agents/launch.rs"]
+paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "src/agents/launch.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_mute_references.py"
-paths = ["src/agents/mutes.rs", "crates/chat-router/src/references.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs", "plugins/messaging/src/app_server/projections.rs"]
+paths = ["src/agents/mutes.rs", "crates/chat-router/src/references.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/sharing_app.py"
-paths = ["plugins/messaging/src/app_server/sharing.rs", "src/people/peers/**", "src/people/remote.rs"]
+paths = ["plugins/app/src/app_server/sharing.rs", "src/people/peers/**", "src/people/remote.rs"]
 before = ["release"]
 needs = "Docker or Podman"
 
@@ -610,7 +610,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_ui.py"
-paths = ["src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/messaging/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
+paths = ["src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/app/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
 before = ["release"]
 
 [[test]]
@@ -656,13 +656,13 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
-paths = ["src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md"]
+paths = ["src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
-paths = ["src/plugins/commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/messaging/src/main.rs", "docs/plugins.md"]
+paths = ["src/plugins/commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]
 before = ["release"]
 
 [[test]]
@@ -702,7 +702,7 @@ note = "The plugin's costs on this repo and a synthetic large one, against its t
 
 [[test]]
 run = "python3 tests/diff.py"
-paths = ["plugins/diff/**", "src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/messaging/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/messaging/src/app_server/ui.rs", "tests/diff.py"]
+paths = ["plugins/diff/**", "src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/app/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/app/src/app_server/ui.rs", "tests/diff.py"]
 before = ["release"]
 
 [[test]]

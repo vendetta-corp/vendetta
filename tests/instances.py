@@ -54,7 +54,7 @@ class Fixture:
             (bin_dir / program).symlink_to(HERE / 'stand_in_instances.py')
         self.config = base / 'config.toml'
         self.config.write_text(
-            '[plugins.messaging.app]\nlisten = "127.0.0.1:8743"\n'
+            '[plugins.app]\nlisten = "127.0.0.1:8743"\n'
             'public_url = "wss://test.ts.net:8743/v1"\n'
             '[plugins.github]\nclient_id = "Ov23liFixture"\n'
             f'[people]\nmaster = {"true" if master else "false"}\n')
@@ -164,7 +164,7 @@ def main():
     parser.add_argument('--binary', default=str(HERE.parent / 'target/debug/vendetta'))
     options = parser.parse_args()
     binary = Path(options.binary).resolve()
-    check((binary.parent / 'vendetta-messaging').exists(), 'build vendetta-messaging first')
+    check((binary.parent / 'vendetta-app').exists(), 'build vendetta-app first')
     check((binary.parent / 'vendetta-github').exists(), 'build vendetta-github first')
     with tempfile.TemporaryDirectory(prefix='mx-instances-', dir=HERE.parent / 'target') as base:
         cli = Path(base) / 'cli'
@@ -288,7 +288,7 @@ def scenario(fixture):
     # plugins' commands register in her own Vendetta.
     paired = json.loads(fixture.vendetta('person', 'ana', 'pair', '--json').stdout)
     check(paired['qr'].startswith('vendetta://pair?'), paired)
-    devices = json.loads(fixture.vendetta('person', 'ana', 'messaging', 'app', 'devices').stdout)
+    devices = json.loads(fixture.vendetta('person', 'ana', 'app', 'devices').stdout)
     check(isinstance(devices, (list, dict)), devices)
 
     # A finished add only shows a new pairing code.

@@ -95,8 +95,8 @@ def main():
                 destination=dict(channel='app', thread='chat-88'), name='Eph stale',
                 deleted=False)]))
         config = temp / 'worker.toml'
-        # Messaging with no chat platform: it only says which chats its checkpoints bind.
-        config.write_text(owned_worker.tmux_table(socket) + '[plugins.messaging]\n[master]\nproject = "hq"\n'
+        # The app plugin with no device: it only says which chats its checkpoints bind.
+        config.write_text(owned_worker.tmux_table(socket) + '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n[master]\nproject = "hq"\n'
                           + '[auto_delete]\nenabled = false\nephemeral_after = "1m"\n')
         log = temp / 'worker.log'
 
@@ -120,9 +120,9 @@ def main():
                             for agent in rpc.call('list_agents')['agents']}
 
                 # Messaging says which chats are bound before anything goes.
-                wait_for(lambda: any(service['name'] == 'messaging'
+                wait_for(lambda: any(service['name'] == 'app'
                                      for service in rpc.call('services')['services']),
-                         lambda: 'messaging never served bound_topics:\n'
+                         lambda: 'app never served bound_topics:\n'
                          + log.read_text(errors='replace')[-3000:], timeout=60)
                 shown = wait_for(lambda: (lambda found: all(value in found for value in conversation.values())
                                           and found)(listed()), 'The fixture conversations were not listed')

@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""Exercise worker supervision of the real messaging, HUD, and tab plugins on owned state,
-and of the example plugin in docs/plugins.md, which holds its only copy.
+"""Exercise worker supervision of the real app, Telegram, HUD, and tab plugins on owned
+state, and of the example plugin in docs/plugins.md, which holds its only copy.
 
 After cargo build --release --locked:
     python3 tests/plugin_supervision.py
-No credentials, network, or tmux server are used: the messaging plugin has no
-platform configured and the HUD and tab plugins stay disabled, so they only
-connect, report health, and wait.
+No credentials, network, or tmux server are used: the app plugin has no device, the
+Telegram plugin no token (it reports itself unavailable and serves its checkpoints
+alone), and the HUD and tab plugins stay disabled, so they only connect, report
+health, and wait. A killed Telegram plugin must leave the app plugin serving.
 """
 import argparse
 import os
 from pathlib import Path
 import re
 import signal
+import socket as sock
 import subprocess
 import sys
 import tempfile
 from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'messaging')
+PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'app')
 
 
 def wait_for(predicate, description, timeout=20):
@@ -36,7 +38,7 @@ def children(pid):
     return found
 
 
-def plugin_of(worker, name='messaging'):
+def plugin_of(worker, name='app'):
     program = 'alert-log.py' if name == 'alert-log' else f'vendetta-{name}'
     for child in children(worker):
         try:
@@ -51,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    for name in ('messaging', 'hud-kitty', 'host-tmux'):
+    for name in ('app', 'telegram', 'hud-kitty', 'host-tmux'):
         assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-supervision-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -63,11 +65,16 @@ def main():
             env[variable] = str(directory)
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         socket = root / 'tmux.sock'
+        with sock.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
         example = root / 'alert-log.py'
         example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugins.md').read_text(), re.S).group(1))
         alerts = root / 'alerts.log'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.messaging]\n[plugins.hud-kitty]\n'
+            f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\npublic_url = "wss://127.0.0.1:{port}/v1"\n'
+            '[plugins.telegram]\nowner_id = 1\ntoken = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n')
         command = [str(binary), '--socket', str(socket), 'notify']
         log = (root / 'worker.log').open('w')
@@ -94,7 +101,7 @@ def main():
         try:
             wait_for(running, 'Plugin did not report running')
             first = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
-            print('PASS worker supervises vendetta-messaging, vendetta-hud-kitty, vendetta-host-tmux, and the documented example and reports their health')
+            print('PASS worker supervises vendetta-app, vendetta-hud-kitty, vendetta-host-tmux, and the documented example and reports their health')
 
             alert_test()
             wait_for(lambda: logged() == 1, 'The documented plugin did not log the alert')
@@ -117,12 +124,22 @@ def main():
             print('PASS a killed presentation plugin is restarted without disturbing the others')
 
             os.kill(first, signal.SIGKILL)
-            wait_for(lambda: 'messaging=unavailable' in status() or 'messaging=starting' in status(),
+            wait_for(lambda: 'app=unavailable' in status() or 'app=starting' in status(),
                      'Killed plugin was not reported')
             second = wait_for(lambda: (p := plugin_of(worker.pid)) and p != first and p,
                               'Plugin was not restarted')
             wait_for(running, 'Restarted plugin did not report running')
             print('PASS an exited plugin is reported unavailable, restarted with backoff, and trusted again')
+
+            telegram = wait_for(lambda: plugin_of(worker.pid, 'telegram'), 'Telegram plugin process not found')
+            os.kill(telegram, signal.SIGKILL)
+            wait_for(lambda: (p := plugin_of(worker.pid, 'telegram')) and p != telegram,
+                     'Telegram plugin was not restarted')
+            assert plugin_of(worker.pid) == second, 'The app plugin restarted with Telegram'
+            assert 'app=running' in status(), status()
+            with sock.create_connection(('127.0.0.1', port), timeout=5):
+                pass
+            print('PASS a killed Telegram plugin is restarted alone; the app plugin keeps serving')
 
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')
             stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,

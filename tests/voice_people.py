@@ -46,7 +46,7 @@ from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / 'target/release/vendetta'
-MESSAGING = ROOT / 'target/release/vendetta-messaging'
+MESSAGING = ROOT / 'target/release/vendetta-app'
 KEY = 'SYNTHETIC-elevenlabs-key-' + 'k' * 24
 VOICE = 'TestVoice123'
 HEARD = 'the admin heard ana'
@@ -81,7 +81,7 @@ class Speech(http.server.BaseHTTPRequestHandler):
 def paired(port, env):
     """A new device of ana's: paired, and the snapshot it starts from."""
     pairing = wait(lambda: (lambda done: done.returncode == 0 and done.stdout)(
-        run([str(MESSAGING), 'app', 'pair'], env=env, check=False, timeout=20)),
+        run([str(MESSAGING), 'pair'], env=env, check=False, timeout=20)),
         'pairing (ana\'s app endpoint)', timeout=60)
     code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
     wait(lambda: listening(port), 'ana\'s app endpoint')

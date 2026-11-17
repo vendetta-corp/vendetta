@@ -241,7 +241,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
     args = parser.parse_args()
     binary = (args.bin / 'vendetta').resolve(strict=True)
-    plugin = (args.bin / 'vendetta-messaging').resolve(strict=True)
+    plugin = (args.bin / 'vendetta-app').resolve(strict=True)
     root = Path(tempfile.mkdtemp(prefix='mxperf-'))
     env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE', 'VENDETTA_CONFIG')}
     for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
@@ -261,7 +261,7 @@ def main():
     config.parent.mkdir()
     config.write_text(
         owned_worker.tmux_table(tmux_socket) + '[master]\nproject = "bench-master"\n'
-        f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+        f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
         f'public_url = "wss://example.invalid:{port}/v1"\n' + ('' if args.no_extra else extra_config(root)))
     raw = root / 'raw.py'
     raw.write_text(RAW)
@@ -364,7 +364,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
     if not args.no_extra:
         transcribe_bench(control, root)
     # App: pair, snapshot, actions, reconnects.
-    pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
+    pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
     code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
     client = Client(port)
     started = time.perf_counter()

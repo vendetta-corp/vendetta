@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Live Activities from the real messaging plugin to a stand-in APNs.
 
-After cargo build --release --locked -p vendetta-messaging:
+After cargo build --release --locked -p vendetta-app:
     python3 tests/app_live_activity.py
-Runs the real vendetta-messaging plugin as a stand-in worker's supervised
+Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
 and `VENDETTA_APNS_URL` pointing its pushes at a loopback stand-in. Pairs a
 device that reports its push-to-start token, then checks: the server confirms
@@ -192,7 +192,7 @@ class Apns:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-live-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -208,9 +208,9 @@ def main():
             capture_output=True, text=True, check=True).stdout
         port = free_port()
         config = root / 'config.toml'
-        config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+        config.write_text(f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://box.example.invalid:{port}/v1"\n'
-                          '[plugins.messaging.app.apns]\nteam_id = "TEAM123456"\nkey_id = "KEY1234567"\n'
+                          '[plugins.app.apns]\nteam_id = "TEAM123456"\nkey_id = "KEY1234567"\n'
                           f'topics = ["{BUNDLE}"]\nkey = {{ env = "TEST_APNS_KEY" }}\n')
         env['VENDETTA_CONFIG'] = str(config)
         worker = Worker(root / 'control.sock')
@@ -221,7 +221,7 @@ def main():
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT)
         try:
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = wait_for(lambda: connect(port), 'the app endpoint did not listen')
