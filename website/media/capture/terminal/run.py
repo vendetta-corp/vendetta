@@ -514,7 +514,7 @@ def ask_and_answer(w, rec, changed, asking=4.5, after=4.5):
     return dict(asked=asked, answered=answered)
 
 
-def chooser_question(cols=54, rows=19):
+def chooser_question(cols=46, rows=16):
     w = W.World(agents=rate_working())
     try:
         bring_up(w, (48, 24))

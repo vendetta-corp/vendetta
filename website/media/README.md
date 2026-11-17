@@ -67,8 +67,11 @@ renders every film in `src/films.ts`, and writes `site/public/media/<slug>.mp4`,
 
 - A film is a list of shots: captures by slug, where each clip starts, how long, the caption.
   Only device frames, captions, the wordmark, cuts, and slow pushes are drawn.
-- A phone slug without `-web` (`approval`, `voice-note`) uses the iPhone capture when its
-  manifest exists, otherwise the web client at phone width. Check trims after such a swap.
+- Films name captures by exact slug. Phone shots use the web client's takes (`-web`); the
+  iPhone captures without the suffix are simulator rehearsals and are not used.
+- In a wide film a phone stands whole at the left with the caption beside it and one part of
+  its screen again, larger (`detail`). A desktop or terminal capture spans the frame and shows
+  the part of its height that `focus` names.
 - Clips that films cut to the frame carry `marks` in their manifest (seconds of `asked`,
   `tapped`, `answered`), written by the capture scripts, so a re-capture moves the cuts with it.
 - The hero, `one-conversation`, and the tour's opening use four takes of one moment: the rate
