@@ -306,7 +306,7 @@ fn counter(text: &str) -> Result<Counter> {
 }
 
 fn span_ms(text: &str) -> Result<i64> {
-    Ok(crate::alerts::duration(text)?.num_milliseconds())
+    Ok(crate::worker::alerts::duration(text)?.num_milliseconds())
 }
 
 /// The fields as an update, times from `now_ms`.

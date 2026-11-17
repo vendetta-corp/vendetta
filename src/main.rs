@@ -3,29 +3,25 @@
 
 mod admin;
 mod agents;
-mod alerts;
 mod capabilities;
 mod chooser;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
 mod config;
-mod config_reload;
 mod connections;
 mod control;
-mod file_wake;
 mod hosts;
 mod instances;
 mod listing;
-mod live;
 mod machines;
 mod mcp_bridge;
 mod peers;
 mod projects;
 mod tailnet;
+mod worker;
 use vendetta_media as media;
 mod host_calls;
-mod notifications;
 mod person;
 mod plugin_calls;
 mod plugin_commands;
@@ -204,12 +200,12 @@ enum Action {
     /// Check config.toml, or have the worker apply it now.
     Config {
         #[command(subcommand)]
-        command: config_reload::Command,
+        command: worker::config_reload::Command,
     },
     /// Run the worker: alerts, the control socket, and supervised plugins.
     Notify {
         #[command(subcommand)]
-        command: notifications::Command,
+        command: worker::notifications::Command,
     },
     /// Sound an alert on the owner's devices, in this agent's chat, now or up
     /// to a day ahead. Pending alerts live in the worker's memory only.
@@ -226,7 +222,7 @@ enum Action {
         at: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: alerts::Sound,
+        sound: worker::alerts::Sound,
         /// Cancel the pending alert or timer with this ID instead.
         #[arg(long, value_name = "ID", conflicts_with_all = ["text", "after", "at"])]
         cancel: Option<u64>,
@@ -240,13 +236,13 @@ enum Action {
         text: Option<String>,
         /// The sound devices play.
         #[arg(long, value_enum, default_value = "ping")]
-        sound: alerts::Sound,
+        sound: worker::alerts::Sound,
     },
     /// Show a Live Activity on the owner's iPhone: what this agent is doing,
     /// with progress, a timer, and counters. One per agent.
     Live {
         #[command(subcommand)]
-        command: live::Command,
+        command: worker::live::Command,
     },
     #[command(hide = true)]
     ClaudeBridge,
@@ -382,15 +378,15 @@ fn main() -> Result<()> {
     }) = cli.command
     {
         if let Some(id) = cancel {
-            return alerts::cancel_command(id);
+            return worker::alerts::cancel_command(id);
         }
-        let request = alerts::Request {
+        let request = worker::alerts::Request {
             text: text.unwrap_or_default(),
             after,
             at,
             sound,
         };
-        return alerts::command(&request, "Alert");
+        return worker::alerts::command(&request, "Alert");
     }
     if let Some(Action::Timer {
         duration,
@@ -398,15 +394,15 @@ fn main() -> Result<()> {
         sound,
     }) = cli.command
     {
-        let timer = alerts::Timer {
+        let timer = worker::alerts::Timer {
             duration,
             text,
             sound,
         };
-        return alerts::command(&timer.into(), "Timer");
+        return worker::alerts::command(&timer.into(), "Timer");
     }
     if let Some(Action::Live { command }) = cli.command {
-        return live::command(command);
+        return worker::live::command(command);
     }
     if let Some(Action::Person { name, command }) = &cli.command {
         return person::run(name, command);
@@ -464,7 +460,7 @@ fn main() -> Result<()> {
         return agents::hooks::install_opencode();
     }
     if let Some(Action::Config { command }) = cli.command {
-        return config_reload::command(cli.config, command);
+        return worker::config_reload::command(cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
     agents::master_start::configure(
@@ -489,7 +485,7 @@ fn main() -> Result<()> {
         return scheduling::command(Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
-        return notifications::command(cli.config, command);
+        return worker::notifications::command(cli.config, command);
     }
     // Outside tmux, the worker's own tmux socket, whether or not it runs.
     let socket = cli.socket.clone().or_else(|| {

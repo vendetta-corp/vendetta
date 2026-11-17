@@ -2957,7 +2957,7 @@ impl Control {
                     .iter()
                     .map(|message| {
                         json!({"owner":message.owner,"response":message.response,
-                            "text":crate::notifications::excerpt(&message.text),
+                            "text":crate::worker::notifications::excerpt(&message.text),
                             "ts_ms":message.ts_ms})
                     })
                     .collect();
@@ -2973,7 +2973,7 @@ impl Control {
     fn launcher(&mut self) -> Option<String> {
         let caller = self.caller();
         let listing = self.call("list_agents", json!({})).ok()?;
-        crate::alerts::caller(
+        crate::worker::alerts::caller(
             caller,
             &discovery::processes(),
             listing["agents"].as_array()?,

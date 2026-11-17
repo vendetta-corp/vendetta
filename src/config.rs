@@ -29,7 +29,7 @@ pub struct Config {
     pub icons: Icons,
     /// The TUI's settings, which `vendetta tui` reads.
     pub tui: toml::Table,
-    pub notifications: crate::notifications::Settings,
+    pub notifications: crate::worker::notifications::Settings,
     pub master: vendetta_protocol::Master,
     pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
     pub schedules: Schedules,
@@ -76,7 +76,7 @@ impl Default for Config {
         Self {
             icons: Icons::Auto,
             tui: toml::Table::new(),
-            notifications: crate::notifications::Settings::default(),
+            notifications: crate::worker::notifications::Settings::default(),
             master: vendetta_protocol::Master::default(),
             plugins: std::collections::BTreeMap::new(),
             schedules: Schedules::default(),
@@ -143,7 +143,7 @@ impl Config {
             config.schedules.keep_finished <= 1000,
             "schedules.keep_finished must be 0..1000"
         );
-        crate::notifications::validate(&config.notifications)?;
+        crate::worker::notifications::validate(&config.notifications)?;
         config.master.validate()?;
         if let Some(person) = &config.person {
             person.validate()?;

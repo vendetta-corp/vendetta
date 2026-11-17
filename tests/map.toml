@@ -232,7 +232,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
-paths = ["plugins/messaging/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/notifications.rs"]
+paths = ["plugins/messaging/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/worker/notifications.rs"]
 before = ["release", "test-binary"]
 needs = "omp, magick"
 
@@ -656,7 +656,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/config_reload.py"
-paths = ["src/config_reload.rs", "src/config.rs", "src/plugins.rs", "src/notifications.rs", "src/file_wake.rs"]
+paths = ["src/worker/config_reload.rs", "src/config.rs", "src/plugins.rs", "src/worker/notifications.rs", "src/worker/file_wake.rs"]
 before = ["release"]
 
 [[test]]
@@ -666,7 +666,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/ntfy.py"
-paths = ["plugins/ntfy/**", "src/alerts.rs", "src/notifications.rs"]
+paths = ["plugins/ntfy/**", "src/worker/alerts.rs", "src/worker/notifications.rs"]
 before = ["release"]
 
 [[test]]
