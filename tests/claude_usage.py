@@ -165,8 +165,9 @@ def main():
             assert claude()['state'] == 'running', f'The turn ended too soon:\n{screen()}'
             assert read['session']['cost_usd'] > 0, read
             limits = {limit['name']: limit for limit in read['limits']}
-            # Each window's highest reading: the cache's 5-hour, the headers' weekly.
-            assert shown(read) == {'5-hour': 50, 'weekly': 17}, read['limits']
+            # The headers are newer than the ten-minute-old cache: they hold, the
+            # 5-hour window's lower reading too.
+            assert shown(read) == {'5-hour': 42, 'weekly': 17}, read['limits']
             assert limits['5-hour']['resets_at_ms'] == RESET * 1000, read['limits']
             assert all(limit['as_of_ms'] >= sent for limit in read['limits']), (sent, read['limits'])
             # Named by its conversation, as the apps name a chat's, it reads the same
@@ -175,7 +176,7 @@ def main():
             assert shown(keyed) == shown(read), (keyed['limits'], read['limits'])
             assert all(limit['as_of_ms'] >= sent for limit in keyed['limits']), keyed['limits']
             wait(lambda: DONE in screen(), lambda: f'The turn did not end:\n{screen()}', timeout=40)
-        print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s highest reading, by handle or conversation')
+        print('PASS a live Claude session\'s usage reads the cache before a response, then its cost mid-turn and each window\'s newest reading, by handle or conversation')
     finally:
         if control is not None:
             control.close()
