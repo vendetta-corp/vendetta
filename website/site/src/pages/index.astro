@@ -16,6 +16,7 @@ import { TESTFLIGHT_URL, docs } from "../lib/site";
 import { faq } from "../data/faq";
 
 const page = Astro.url.pathname;
+const tourFilm = hasMedia("tour", page);
 
 const audiences = [
   { id: "developers", tab: "Developers", film: "hero", line: "Eight agents across four projects. See which one is waiting and answer it from the train." },
@@ -34,8 +35,8 @@ const states = [
 ] as const;
 
 const screens = [
-  { slug: "screen-terminal", name: "Terminal", text: "One key opens the chooser. One more jumps to the agent." },
-  { slug: "screen-browser", name: "Browser", text: "Every agent is a chat, with the overview board beside it." },
+  { slug: "screen-terminal", name: "Terminal", text: "A key you bind opens the chooser. One more jumps to the agent." },
+  { slug: "screen-browser", name: "Browser", text: "Every agent is a chat, with the overview beside it." },
   { slug: "screen-iphone", name: "iPhone", text: "The same chats, with voice notes and the share sheet." },
   { slug: "screen-lock", name: "Lock screen", text: "How many agents need you, and the question that has waited longest." },
   { slug: "screen-telegram", name: "Telegram and Discord", text: "A topic or channel per conversation, with questions as buttons." },
@@ -53,7 +54,7 @@ const cards = [
   { slug: "change-diff", span: 4, title: "Read the diff", text: "Committed work shows as a change. Mark a line and the agent gets your comment." },
   { slug: "schedule-history", span: 3, title: "Prompts on a schedule", text: "Every night, once on Friday, or when a webhook calls. Each run is recorded, and a failed one stops until you look." },
   { slug: "restore", span: 4, title: "Pick up where it ended", text: "Ended conversations stay listed. Enter, or a message in the chat, restores the exact one." },
-  { slug: "alert-timer", span: 5, title: "Alerts and timers", text: "An agent can ring your phone in 20 minutes or count down a break, heard even with notifications muted." },
+  { slug: "alert-timer", span: 5, title: "Alerts and timers", text: "An agent on your computer can ring your phone in 20 minutes or count down a break. You hear it even with notifications muted." },
   { slug: "share-sheet", span: 3, title: "Share from any app", text: "Send a photo, a file, or a link from the iPhone share sheet into a chat." },
   { slug: "dictation", span: 5, title: "Dictate at your desk", text: "Press a shortcut and talk. The words go to the agent in the window you're in." },
   { slug: "container-project", span: 7, title: "Agents in containers", text: "Run a project's agents in a container on a private clone of the repository." },
@@ -86,7 +87,7 @@ call("ui_set_page", {
           <p class="lead rise" style="--i:1">Vendetta finds every Claude Code, Codex, and OpenCode session on your machine and gives each one a chat on your phone. Answer its question, approve a command, or start new work from wherever you are.</p>
           <div class="actions rise" style="--i:2">
             <a class="btn" href="/install">Install Vendetta</a>
-            <a class="link" href="/tour">Watch the tour, 90 seconds</a>
+            <a class="link" href="/tour">{tourFilm ? "Watch the tour, 90 seconds" : "Watch the clips"}</a>
           </div>
           <p class="small muted hero-note rise" style="--i:3">
             Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
@@ -136,7 +137,7 @@ call("ui_set_page", {
   </Split>
 
   <Split rev label="Questions and approvals" glyph="ask" title="Its question arrives as buttons" slugs={["question-buttons", "approval"]}>
-    <p>When Claude Code, omp, or OpenCode asks you something, the question shows on your phone as a card with its options. Tap one or type your own answer. It goes to that exact process and nowhere else.</p>
+    <p>When Claude Code, omp, or OpenCode asks you something, the question shows on your phone as a card with its options. Tap one or type your own answer. It goes to that exact process.</p>
     <p>Claude Code's permission prompts arrive the same way. You see the command and why Claude wants to run it, then choose Allow once or Deny.</p>
   </Split>
 
@@ -176,12 +177,12 @@ call("ui_set_page", {
   </Split>
 
   <Split rev label="Running" glyph="run" title="Your agents stay where they are" slugs={["still-agent-terminal"]}>
-    <p>Vendetta doesn't wrap your agents or stand in for their interface. They run in your terminal, in tmux or outside it, with their own logins and their own settings. Vendetta finds them in the process list and reads what they report.</p>
+    <p>Your agents run in your own terminal, in tmux or outside it, with their own logins and settings. Vendetta finds them in the process list and reads what they report. It never wraps them or replaces their interface.</p>
   </Split>
 
   <section class="section">
     <div class="wrap">
-      <h2>On every screen you own</h2>
+      <h2>Six places your agents show up</h2>
       {screensShown && (
         <ul class="screens block">
           {screens.map((screen) => (
@@ -233,7 +234,7 @@ call("ui_set_page", {
       <div class:list={["split", "plugins", pluginPage && "pair"]}>
         <div class="split-text">
           <h2>Most of Vendetta is plugins, and you can write your own</h2>
-          <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview board are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
+          <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
           <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. The example in the docs is one short Python file.</p>
           <p><a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
         </div>
@@ -253,7 +254,7 @@ call("ui_set_page", {
 
   <Split title="It runs on your computer">
     <p>Nothing listens on the network until you publish it, and then only paired devices connect. The history Vendetta keeps holds states and times. It never stores your prompts, the agents' messages, or tool arguments.</p>
-    <p>What leaves your machine is what you turn on: a Telegram bot, a transcription provider, push notifications. <a class="link" href="/security">What goes where</a></p>
+    <p>Data leaves your machine only through what you turn on, such as a Telegram bot or a transcription provider. <a class="link" href="/security">What goes where</a></p>
     <Architecture slot="visual" />
   </Split>
 
@@ -268,8 +269,8 @@ call("ui_set_page", {
     <div class="wrap">
       <div class="band">
         <div>
-          <h2>Free now. A hosted version later.</h2>
-          <p>Vendetta is open source under AGPL-3.0, and you run it yourself. A hosted version is planned for people who would rather not keep a computer on.</p>
+          <h2>Free to run yourself, with a hosted version planned</h2>
+          <p>Vendetta is open source under AGPL-3.0, and you run it on your own computer. The hosted version is for people who would rather not keep one on.</p>
         </div>
         <Waitlist />
       </div>

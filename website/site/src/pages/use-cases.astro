@@ -12,7 +12,7 @@ const page = Astro.url.pathname;
 >
   <section class="page-head">
     <div class="wrap">
-      <h1 class="rise">Use cases</h1>
+      <h1 class="rise">What people do with Vendetta</h1>
       <p class="lead rise" style="--i:1">One person installs Vendetta on a computer that stays on. What happens next depends on who they add and what they ask the agents to do.</p>
     </div>
   </section>
@@ -36,7 +36,7 @@ const page = Astro.url.pathname;
 
   <section class="section">
     <div class="wrap">
-      <h2>Smaller jobs it does well</h2>
+      <h2>Five smaller jobs</h2>
       <ul class="more block">
         {more.map((item) => {
           const shown = hasMedia(item.slug, page);

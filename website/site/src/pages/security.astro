@@ -30,12 +30,12 @@ const outbound: [string, string, string][] = [
     <li><b>Input goes to one exact process.</b> Each is pinned and revalidated, so a stale button can't reach a replacement agent. Terminal output is treated as untrusted.</li>
     <li><b>Nothing listens on the network by default.</b> The app port is on loopback until you publish it, every connection needs a paired device, and only the owner you configure can talk to the bots.</li>
     <li><b>History holds no conversations.</b> Journals keep states and metadata, never prompts, messages, or tool arguments.</li>
-    <li><b>It is not a sandbox.</b> Agents on the host run with your privileges. Agents you start by hand keep their own settings.</li>
+    <li><b>It is not a sandbox.</b> Agents on your computer, outside a container, run with your privileges. Agents you start by hand keep their own settings.</li>
   </ul>
 
   <h2><span class="with-glyph"><Glyph kind="appr" />Approvals</span></h2>
-  <p>Agents that Vendetta starts on the host ask before they run a command or edit a file, as their provider's own settings decide. You can change the arguments they launch with, per provider, in the configuration. <a class="link" href={docs("using/agents")}>Launch arguments</a></p>
-  <p>Agents in a container don't ask. The container is the boundary: it holds a private clone of the repository, and your logins reach it through a proxy and are never copied in.</p>
+  <p>Agents Vendetta starts on your computer ask before running commands by default. You can change the arguments they launch with, per provider, in the configuration. <a class="link" href={docs("using/agents")}>Launch arguments</a></p>
+  <p>Agents in containers don't ask. The container is the boundary. It holds a private clone of the repository, and your logins reach it through a proxy and are never copied in.</p>
 
   <h2>What leaves the computer</h2>
   <p>Nothing, until you turn something on. Each row is off until you set what the last column names.</p>
@@ -55,7 +55,7 @@ const outbound: [string, string, string][] = [
   <h2>What a person you add can reach</h2>
   <ul>
     <li>A person is a Vendetta of their own on your computer: their own worker, schedules, app endpoint, and paired devices, running under your account.</li>
-    <li>Their agents run only in their container projects, in rootless Podman, never on the host. A container sees its own clone and its own sockets.</li>
+    <li>Their agents run only in their container projects, in rootless Podman, and never directly on your computer. A container sees its own clone and its own sockets.</li>
     <li>Their Vendetta never sees your agents, and yours never sees theirs, apart from a project one of you shares.</li>
     <li>In a shared project they can prompt agents, answer questions, and start new ones. Stopping and deleting stay with the person who shared it.</li>
     <li>None of your skills or MCP servers reach them until you pick each one. A shared MCP server runs on your side, as you.</li>
@@ -64,10 +64,12 @@ const outbound: [string, string, string][] = [
   </ul>
   <p><a class="link" href={docs("running/people")}>People</a> and <a class="link" href={docs("running/security")}>the security page in the docs</a> have the details.</p>
 
-  <h2>Reporting a vulnerability</h2>
-  {CONTACT_EMAIL
-    ? <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Please don't open a public issue for it.</p>
-    : <p>Please don't open a public issue for it. A private address for reports is coming.</p>}
+  {CONTACT_EMAIL && (
+    <Fragment>
+      <h2>Reporting a vulnerability</h2>
+      <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Please don't open a public issue for it.</p>
+    </Fragment>
+  )}
 </Text>
 
 <style>

@@ -16,9 +16,10 @@ const shots = ["screen-iphone", "still-question"].filter((slug) => hasMedia(slug
       <h1 class="rise">You've been invited to Vendetta</h1>
       <div class="big rise" style="--i:1">
         <p>Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in.</p>
+        <p>Their computer is private. If they sent you a Tailscale invitation, install the Tailscale app and accept it first, so your phone can reach it.</p>
         <p>You'll see your chats, grouped by project. Type, or hold the mic and talk, and an agent on their computer does the work. Anything they have shared with you is there too.</p>
-        <p>You don't install anything on a computer. The link opens in your browser, and there is an iPhone app on TestFlight{TESTFLIGHT_URL ? <Fragment>: <a class="link" href={TESTFLIGHT_URL}>get it here</a>.</Fragment> : " (TestFlight link coming)."}</p>
-        <p>If the code doesn't work, ask for a new one. Each code works once.</p>
+        <p>You don't install anything on a computer. The link opens in your browser, and there is an iPhone app on TestFlight{TESTFLIGHT_URL ? <Fragment>: <a class="link" href={TESTFLIGHT_URL}>get the app</a>.</Fragment> : "."}</p>
+        <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes.</p>
       </div>
       {shots.length > 0 && <div class="shots">{shots.map((slug) => <Media slug={slug} />)}</div>}
     </div>
