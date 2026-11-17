@@ -1,0 +1,13 @@
+{
+  "slug": "film-video",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/film-video.mp4",
+  "poster": "/media/film-video.jpg",
+  "width": 1920,
+  "height": 1080,
+  "seconds": 43,
+  "alt": "Reviewing an agent's video from a phone: a voice note asks for the cut, the working line shows its step, a frame is boxed, a stretch is marked, a narration line is rewritten, and a sound is marked on its waveform",
+  "frame": "none",
+  "captions": "/media/film-video.onscreen.srt"
+}
