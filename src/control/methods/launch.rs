@@ -219,6 +219,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         _ => chosen,
     };
     crate::agents::harnesses::arguments(provider, &choice)?;
+    if args.check_only {
+        ensure!(
+            args.placement == Placement::Terminal
+                || (!args.project.is_empty() && !args.project.chars().any(char::is_control)),
+            "Invalid project label"
+        );
+        return Ok(json!({"checked": true}));
+    }
     if args.placement == Placement::Terminal {
         // Outside tmux, the project is the directory's git root.
         ensure!(

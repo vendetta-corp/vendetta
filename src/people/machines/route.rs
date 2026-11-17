@@ -1103,6 +1103,9 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
             unwrap_key(&name, member.as_str().unwrap_or_default())?;
         }
     }
+    if args["check_only"] == true {
+        return Ok(Some(json!({"checked": true})));
+    }
     let link = links.start_machine(&name)?;
     let provider = args["provider"].as_str().unwrap_or("claude");
     ensure!(
