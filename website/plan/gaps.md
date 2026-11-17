@@ -32,3 +32,17 @@ product before launch or the copy, guide, and film say what really happens.
 - Manual server entry on iPhone rejects an `https://` address.
 - Version: code says 0.1.0, no tags; the plan says 0.9.
 - No contact address for the commercial licence anywhere in the repo.
+
+## Found by the Using it and Running it pages
+
+| Finding | Effect |
+| --- | --- |
+| "View terminal" in the apps is a snapshot of the last 200 lines with Refresh | No "live terminal on your phone" claim; the skill's wording is wrong |
+| The usage strip is web-only (wide screens, the Master's provider). iPhone has usage on the lock screen activity and per chat | Usage clip is shot on web |
+| The Progress redesign (strip, card, short updates) is on unmerged branches; `main` has the working line with the live tool call | `using/progress` and the "See the step it's on" clip are redone when it merges |
+| Voice notes default to 15 minutes, not five | Fixed in features.md |
+| Voice mode stays on "The agent needs you on screen" after a question until restarted | Voice mode page says so; worth fixing |
+| Search across chats opens the chat at its end, not at the hit | No "jump to the message" claim |
+| The web client has no manifest, so iPhone web push after "Add to Home Screen" is unconfirmed | Left out of the docs |
+| `docs/apps.md`: says audio marks are web-only (iPhone has them); omits two web shortcuts | Product docs fix |
+| Simple mode differs between web and iPhone (Make Ephemeral, "Running" vs "Working") | Product fix or doc note |
