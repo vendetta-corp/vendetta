@@ -22,8 +22,9 @@ build checks out the product repo at a tag and renders it. See [docs.md](docs.md
 /founders             use case
 /friends              use case
 /families             use case
+/video                use case: edit a video with an agent
 /use-cases            index, with the five page-only cases
-/features             every capability, grouped, each with a clip
+/features             every capability from plan/features.md, grouped, each with a clip
 /tour                 the launch film and the capability clips in one place
 /install              install, pair, first agent (the docs quickstart, designed)
 /pricing              free and self-hosted now, hosted later, commercial licence
@@ -95,6 +96,9 @@ fits the page, it goes back.
 | The waiting agent | Name the problem with a scene | Overview board, one agent in the "needs you" lane |
 | Questions as buttons | The core capability | Clip: question card, tap, agent continues |
 | One conversation | Move between terminal, phone, and browser | Three frames in a row showing the same turn: terminal, phone, browser |
+| Talk and listen | Voice notes, Listen, voice mode | Phone: a voice note with its transcript, then the Listen bar on the reply |
+| Point at the frame | Marks on video, photos, audio | The video viewer with a boxed frame, the filmstrip, and the narration cue list |
+| See what it's doing | The working line, the plan, the lock screen | The working line open to the plan, beside a lock screen |
 | Your agents stay where they are | "Doesn't get in the way", proven | The agent's own terminal, untouched |
 | Every screen | Breadth of surfaces | One row: chooser, web, iPhone, Telegram, HUD, lock screen, each a still that plays on hover |
 | What else it does | Capabilities | Uneven grid of eight clips, linking to /features |

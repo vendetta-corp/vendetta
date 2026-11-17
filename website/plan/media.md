@@ -108,7 +108,7 @@ Built from the developer world, with one beat each from the other three.
 | 0–8 | A desk, six panes, one agent waiting unseen | An agent has been waiting for forty minutes |
 | 8–18 | Alt+s, the chooser, jump | One key shows every agent |
 | 18–30 | Phone: question card, then an approval | Answer from anywhere |
-| 30–40 | Voice note, then marks on a video | Say it, or point at it |
+| 30–40 | Voice note with its transcript, Listen, then a boxed frame on a video | Say it, hear it, point at it |
 | 40–52 | Overview with a manager's team; Monday report | Agents that lead agents |
 | 52–64 | A page with a checklist, ticked on two phones | Share a project with someone |
 | 64–76 | Lock screen, Telegram, HUD in quick cuts | On every screen you own |
@@ -117,7 +117,7 @@ Built from the developer world, with one beat each from the other three.
 
 ### Use case films: 45–60 s each
 
-Four films following the beat tables in [use-cases.md](use-cases.md), one caption per
+Five films (the four audiences and the video review) following the beat tables in [use-cases.md](use-cases.md), one caption per
 beat, the same grammar: where the person is, what arrives, what they do, what the agent
 does next.
 
@@ -140,8 +140,19 @@ matching docs page.
 | Approval: Allow once | iPhone |
 | Voice note to prompt | iPhone |
 | Read aloud and voice mode | iPhone |
+| Voice note: hold, lock, transcript under the waveform | iPhone |
+| Listen: the player bar reading a reply | iPhone |
+| Voice mode with the Master | iPhone |
+| The working line opening to the plan | iPhone |
+| Usage: weekly and 5-hour limits | Web |
+| Simple mode beside Advanced, same account | Two iPhones |
 | Marks on a photo | Web |
-| Marks on a video, caption suggestion | iPhone |
+| Marks on a video: a boxed frame, an In and Out segment | iPhone |
+| Narration cue sheet: change one line | iPhone |
+| Marks on an audio waveform | Web |
+| The queue: three messages waiting, reordered | Web |
+| The chooser's preview, typed into | Terminal |
+| A custom HUD section from a script | Desktop |
 | Page in the chat, pinned | iPhone |
 | Change: read the diff, mark a line | Web |
 | Schedule with run history, a stopped run | Web |

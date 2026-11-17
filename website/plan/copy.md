@@ -81,6 +81,39 @@ Link under each: "See how it goes".
 >
 > Open whichever screen is nearest and keep going.
 
+### Talk and listen
+
+> ## Talk to it, and have it read the answer back
+>
+> Hold the mic and say what you want. The agent gets your words as a prompt, and the
+> transcript sits under your voice note. Tap Listen on any reply to hear it read aloud,
+> with code and tables skipped.
+>
+> Voice mode makes it a conversation: it sends when you pause, reads the reply, and
+> listens again. Start it with the Master and ask what's blocked while you drive.
+
+### Point at the frame
+
+> ## Mark the frame that's wrong
+>
+> When an agent sends a video, scrub to the frame, draw a box on it, and say what's
+> off. Mark an In and an Out to name a stretch. Open the narration and change a line
+> to your exact words. The agent gets every mark numbered, fixes them, and sends the
+> next cut.
+>
+> Photos, audio files, and diffs take marks the same way.
+
+### See what it's doing
+
+> ## See the step it's on
+>
+> Above the message box, a line shows how long the agent has been working, the command
+> it is running, and where it is in its own list: "3 of 7, writing the migration".
+> Open it for the whole plan.
+>
+> Your lock screen keeps count of the agents that need you and shows the question that
+> has waited longest.
+
 ### Your agents stay where they are
 
 > ## Your agents stay where they are
@@ -106,16 +139,17 @@ Link under each: "See how it goes".
 
 ### What else it does
 
-Heading: "What else it does". Eight cards, each a clip, a title, and one sentence.
+Heading: "What else it does". Eight cards, each a clip, a title, and one sentence. Voice
+and marks have their own sections above. The full list is in [features.md](features.md).
 
 | Title | Sentence |
 | --- | --- |
-| Talk to it | Send a voice note and the agent gets it as a prompt. It can read its reply back to you. |
-| Point at the problem | Draw a box on the agent's screenshot or mark the second in its video that's wrong, and add a note. |
 | Pages in the chat | An agent can answer with a checklist, a comparison, or a form that opens in the chat and sends your choices back. |
 | Read the diff | Committed work shows as a change. Mark a line and the agent gets your comment. |
 | Prompts on a schedule | Every night, once on Friday, or when a webhook calls. Each run is recorded, and a failed one stops until you look. |
-| Pick up where it ended | Ended conversations stay listed. Enter restores the exact one. |
+| Pick up where it ended | Ended conversations stay listed. Enter, or a message in the chat, restores the exact one. |
+| Alerts and timers | An agent can ring your phone in 20 minutes or count down a break, heard even with notifications muted. |
+| Share from any app | Send a photo, a file, or a link from the iPhone share sheet into a chat. |
 | Dictate at your desk | Press a shortcut and talk. The words go to the agent in the window you're in. |
 | Agents in containers | Run a project's agents in a container on a private clone of the repository. |
 
@@ -157,6 +191,9 @@ Link: "All features".
 > The people you add get a Vendetta of their own on your computer, with their own
 > chats and their own Master. You don't see their chats and they don't see yours,
 > apart from what you share.
+>
+> Their app starts in Simple mode: their chats, by project, and nothing about models
+> or providers. One switch in Settings shows everything.
 
 ### Yours
 
@@ -251,6 +288,16 @@ shared project. Everyone prompts the same agents, and every message says who sen
 same chat · Keep stop and delete to yourself.
 **What it needs:** one computer that stays on, a way for your friends to reach it
 `[NEED: the exact steps, from the played run]`, a provider account for each person.
+
+### /video (new use case page)
+
+**H1:** Edit a video with an agent, and review every cut from your phone
+**Sub:** The agent renders. You scrub, mark the frames that are wrong, and rewrite the
+narration line by line. It sends the next cut.
+**Path beats:** Ask for the cut · Watch it in the chat · Mark a frame · Mark a stretch ·
+Change a narration line · Get the next cut.
+**Proof on the page:** "The films on this site were reviewed this way."
+`[VERIFY: true once the films are made]`
 
 ### /families
 
