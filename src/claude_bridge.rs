@@ -137,13 +137,12 @@ impl Approval {
         Ok(())
     }
 }
-/// The account's rate-limit windows as Claude's last response reported them,
-/// when the Mod read them as the newest, and what the session has cost so far.
+/// The account's rate-limit windows as Claude's responses reported them, each
+/// as of when its value last changed, and what the session has cost so far.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Usage {
     pub(crate) limits: Vec<RateLimit>,
-    pub(crate) limits_at_ms: Option<i64>,
     pub(crate) cost_usd: Option<f64>,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -155,6 +154,9 @@ pub(crate) struct RateLimit {
     pub(crate) used_percent: f64,
     /// ISO 8601.
     pub(crate) resets_at: Option<String>,
+    /// When its value last changed; unknown for one Claude had before the
+    /// Mod loaded.
+    pub(crate) at_ms: Option<i64>,
 }
 impl Usage {
     pub(crate) fn valid(&self) -> bool {
@@ -165,8 +167,8 @@ impl Usage {
                     && limit.used_percent.is_finite()
                     && (0.0..=1000.0).contains(&limit.used_percent)
                     && limit.resets_at.as_ref().is_none_or(|at| at.len() <= 64)
+                    && limit.at_ms.is_none_or(|at| at >= 0)
             })
-            && self.limits_at_ms.is_none_or(|at| at >= 0)
             && self
                 .cost_usd
                 .is_none_or(|cost| cost.is_finite() && cost >= 0.0)

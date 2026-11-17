@@ -403,16 +403,16 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
     // Before the Mod's first reading there is none.
     host.control("/state", &state(2, Value::Null)).unwrap();
     assert_eq!(usage(&host), Value::Null);
-    let read = json!({"limits":[{"kind":"five_hour","used_percent":12.5,"resets_at":"2026-11-01T22:00:00Z"},{"kind":"seven_day","used_percent":60.0,"resets_at":null}],"limits_at_ms":1793556969290_i64,"cost_usd":4.25});
+    let read = json!({"limits":[{"kind":"five_hour","used_percent":12.5,"resets_at":"2026-11-01T22:00:00Z","at_ms":1793556969290_i64},{"kind":"seven_day","used_percent":60.0,"resets_at":null,"at_ms":null}],"cost_usd":4.25});
     host.control("/state", &state(3, read.clone())).unwrap();
     assert_eq!(usage(&host), read);
     // Bounded and finite; a refused update keeps the last reading.
     for bad in [
-        json!({"limits":[{"kind":"","used_percent":1.0,"resets_at":null}],"limits_at_ms":null,"cost_usd":null}),
-        json!({"limits":[{"kind":"five_hour","used_percent":1001.0,"resets_at":null}],"limits_at_ms":null,"cost_usd":null}),
-        json!({"limits":[],"limits_at_ms":-1,"cost_usd":null}),
-        json!({"limits":[],"limits_at_ms":null,"cost_usd":-0.5}),
-        json!({"limits":(0..9).map(|_| json!({"kind":"five_hour","used_percent":1.0,"resets_at":null})).collect::<Vec<_>>(),"limits_at_ms":null,"cost_usd":null}),
+        json!({"limits":[{"kind":"","used_percent":1.0,"resets_at":null,"at_ms":null}],"cost_usd":null}),
+        json!({"limits":[{"kind":"five_hour","used_percent":1001.0,"resets_at":null,"at_ms":null}],"cost_usd":null}),
+        json!({"limits":[{"kind":"five_hour","used_percent":1.0,"resets_at":null,"at_ms":-1}],"cost_usd":null}),
+        json!({"limits":[],"cost_usd":-0.5}),
+        json!({"limits":(0..9).map(|_| json!({"kind":"five_hour","used_percent":1.0,"resets_at":null,"at_ms":null})).collect::<Vec<_>>(),"cost_usd":null}),
     ] {
         assert!(host.control("/state", &state(4, bad)).is_err());
     }
