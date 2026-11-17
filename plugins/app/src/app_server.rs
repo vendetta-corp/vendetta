@@ -39,6 +39,8 @@ const SLICE: Duration = Duration::from_millis(1);
 /// The longest a session waits on its socket and waker before it checks its
 /// ping, idleness, and device again; output wakes it at once.
 const WAIT: Duration = Duration::from_millis(250);
+/// How long a session woken by events waits for more of the same burst.
+const COALESCE: Duration = Duration::from_millis(5);
 #[cfg(not(test))]
 const PING: Duration = Duration::from_secs(20);
 #[cfg(test)]

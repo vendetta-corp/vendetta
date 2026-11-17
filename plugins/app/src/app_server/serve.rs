@@ -108,9 +108,6 @@ pub(super) fn media_lookup(shared: &Shared, token: &str) -> crate::app_media::Fo
 
 /// Frames at least this long go deflated.
 pub(super) const DEFLATE_FROM: usize = 2048;
-/// Frames at least this long, such as a snapshot, deflate at the fast level:
-/// the default's few percent smaller cost several times the time.
-const DEFLATE_FAST_FROM: usize = 256 * 1024;
 
 /// The most content keys a client lists as already held.
 pub(super) const MAX_KNOWN: usize = 10_000;
@@ -125,12 +122,8 @@ pub(super) fn send_text(socket: &mut WebSocket<TcpStream>, text: String) -> Resu
     if text.len() >= DEFLATE_FROM {
         use flate2::{Compression, write::DeflateEncoder};
         use std::io::Write;
-        let level = if text.len() >= DEFLATE_FAST_FROM {
-            Compression::fast()
-        } else {
-            Compression::default()
-        };
-        let mut encoder = DeflateEncoder::new(Vec::with_capacity(text.len() / 4), level);
+        let mut encoder =
+            DeflateEncoder::new(Vec::with_capacity(text.len() / 4), Compression::default());
         encoder.write_all(text.as_bytes())?;
         socket.send(Message::binary(encoder.finish()?))?;
     } else {
