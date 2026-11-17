@@ -123,58 +123,27 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
   await expect(page.locator(".message").last()).toContainText("three training sessions");
 });
 
-test("starts a new agent in a project without agents", async ({ page }) => {
+test("starts a new agent in a project without agents, its chat open and its row there at once", async ({ page }) => {
   await open(page);
   await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
   await startNewChat(page, { provider: "Codex", project: "dot" });
-  await expect(page.locator(".toast")).toContainText("Started an agent in dot");
-  await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible();
-});
-
-test("shows a new agent starting in its project until its chat appears", async ({ page }) => {
-  await open(page, "#/", {}, { launch: 2500 });
-  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
-  await startNewChat(page, { provider: "Codex", project: "dot" });
-  // It may close while the agent starts.
-  await newChatScreen(page).getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("main", { name: "New codex" })).toBeVisible();
+  expect(new URL(page.url()).hash).toMatch(/^#\/topic\/t\d+$/);
+  // Its row, starting as its chat says, with no placeholder before it.
   const dot = page.locator(".sidebar").getByRole("region", { name: "dot", exact: true });
-  const placeholder = dot.locator(".row--launch");
-  await expect(placeholder.locator(".row__title")).toHaveText("New Codex");
-  await expect(placeholder.locator(".row__subtitle")).toHaveText("Starting…");
-  await expect(placeholder.locator(".state-dot.is-starting")).toBeVisible();
-  // Its own chat takes its place, still starting at first.
-  const started = dot.locator(".row:not(.row--launch)", { hasText: "New codex" });
-  await expect(started).toBeVisible({ timeout: 8000 });
-  await expect(placeholder).toHaveCount(0);
+  await expect(dot.locator(".row")).toHaveCount(1);
+  await expect(dot.locator(".row .row__status")).toHaveText(/Starting the agent…|Waiting for the agent to take input…/);
+  await expect(dot.locator(".row .row__status")).toHaveCount(0, { timeout: 10_000 });
   await expect(dot.locator(".row")).toHaveCount(1);
 });
 
-test("opens a new agent's chat once it appears", async ({ page }) => {
-  await open(page, "#/topic/t4");
-  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
-  await startNewChat(page, { provider: "Codex", project: "dot" });
-  await expect(page.getByRole("main", { name: "New codex" })).toBeVisible({ timeout: 8000 });
-  expect(new URL(page.url()).hash).toMatch(/^#\/topic\/t\d+$/);
-});
-
-test("leaves the owner where they are when they opened another chat while it started", async ({ page }) => {
-  await open(page, "#/topic/t4", {}, { launch: 2500 });
-  await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();
-  await startNewChat(page, { provider: "Codex", project: "dot" });
-  await newChatScreen(page).getByRole("button", { name: "Close" }).click();
-  await row(page, "Product photos").click();
-  await expect(page.locator(".sidebar .row:not(.row--launch)", { hasText: "New codex" })).toBeVisible({ timeout: 8000 });
-  await page.waitForTimeout(500);
-  await expect(page.getByRole("main", { name: "Product photos" })).toBeVisible();
-});
-
-test("opens a new manager's chat once it appears", async ({ page }) => {
+test("opens a new manager's chat at once", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Select agents" }).click();
   await page.getByRole("checkbox", { name: "Select Checkout copy" }).click();
   await selectionBar(page).getByRole("button", { name: "New Manager" }).click();
   await page.getByRole("dialog", { name: "New manager" }).getByRole("button", { name: "Start manager" }).click();
-  await expect(page.getByRole("main", { name: "New manager" })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole("main", { name: "New manager" })).toBeVisible();
 });
 
 test("pins projects and chats, and reorders pins", async ({ page }) => {
