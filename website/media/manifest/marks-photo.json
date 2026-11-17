@@ -1,0 +1,12 @@
+{
+  "slug": "marks-photo",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/marks-photo.mp4",
+  "poster": "/media/marks-photo.jpg",
+  "width": 1840,
+  "height": 1240,
+  "seconds": 14.2,
+  "alt": "On an agent's screenshot of a checkout page, a box is drawn around two prices that disagree, a note is typed, and the marked picture is sent back",
+  "frame": "browser"
+}

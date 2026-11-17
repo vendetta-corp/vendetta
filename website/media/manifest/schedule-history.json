@@ -1,0 +1,12 @@
+{
+  "slug": "schedule-history",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/schedule-history.mp4",
+  "poster": "/media/schedule-history.jpg",
+  "width": 1838,
+  "height": 1280,
+  "seconds": 14.6,
+  "alt": "A schedule that failed this morning is paused; its run history is read, the failure acknowledged, and it is due again",
+  "frame": "browser"
+}

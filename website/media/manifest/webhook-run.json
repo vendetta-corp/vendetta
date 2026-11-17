@@ -1,0 +1,12 @@
+{
+  "slug": "webhook-run",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/webhook-run.mp4",
+  "poster": "/media/webhook-run.jpg",
+  "width": 1840,
+  "height": 1240,
+  "seconds": 10,
+  "alt": "A webhook from the support inbox runs an on-demand schedule: a new run appears in its history and a new agent shows up working on the ticket",
+  "frame": "browser"
+}

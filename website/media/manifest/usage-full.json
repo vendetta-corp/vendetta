@@ -1,0 +1,12 @@
+{
+  "slug": "usage-full",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/usage-full.mp4",
+  "poster": "/media/usage-full.jpg",
+  "width": 2160,
+  "height": 1350,
+  "seconds": 10.7,
+  "alt": "The usage strip at the foot of the overview opens a dialog with the model, how full its context is, and the 5-hour and weekly limits with their reset times",
+  "frame": "browser"
+}

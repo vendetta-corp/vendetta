@@ -1,0 +1,12 @@
+{
+  "slug": "marks-video-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/marks-video-web.mp4",
+  "poster": "/media/marks-video-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 15.7,
+  "alt": "On a video an agent sent, a box is drawn on one frame with a note, then an In and Out segment is marked further on with a second note",
+  "frame": "phone"
+}

@@ -1,0 +1,12 @@
+{
+  "slug": "search",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/search.mp4",
+  "poster": "/media/search.jpg",
+  "width": 1840,
+  "height": 1240,
+  "seconds": 12.8,
+  "alt": "Typing a word in the sidebar's search finds it in chat titles, then in messages, and opens the conversation that says it",
+  "frame": "browser"
+}

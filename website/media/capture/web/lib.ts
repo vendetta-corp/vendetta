@@ -2,7 +2,7 @@
 // media/worlds, and its dev server), a paired page, a visible pointer, stepped time
 // for frame-exact clips, encoding, manifests, and the leak check.
 import { createRequire } from "node:module";
-import { mkdirSync, rmSync, writeFileSync, existsSync, statSync, readFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync, existsSync, statSync, readFileSync, readlinkSync } from "node:fs";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
@@ -63,7 +63,14 @@ export async function up(world: string, env: Record<string, string> = {}) {
   if (mock) {
     mock.kill("SIGTERM");
     await until(MOCK_PORT, false);
-  } else if (await listening(MOCK_PORT)) throw new Error(`port ${MOCK_PORT} is taken; set MEDIA_MOCK_PORT`);
+  } else if (await listening(MOCK_PORT)) {
+    // A mock an earlier run of these scripts left behind is stopped; anyone else's is left alone.
+    const pid = /pid=(\d+)/.exec(execFileSync("ss", ["-ltnpH", `sport = :${MOCK_PORT}`]).toString())?.[1];
+    const ours = pid && readlinkSync(`/proc/${pid}/cwd`) === WEB && readFileSync(`/proc/${pid}/environ`, "utf8").includes("MOCK_WORLD=");
+    if (!ours) throw new Error(`port ${MOCK_PORT} is taken; set MEDIA_MOCK_PORT`);
+    process.kill(Number(pid), "SIGTERM");
+    await until(MOCK_PORT, false);
+  }
   mock = nice("bun", ["mock/server.ts", "--port", String(MOCK_PORT)], { TZ: "Europe/Berlin", MOCK_DEMO: "1", MOCK_QUIET: "1", MOCK_WORLD: join(WORLDS, `${world}.ts`), ...env });
   await until(MOCK_PORT, true);
   if (!(await listening(WEB_PORT))) {
@@ -312,6 +319,10 @@ export class Clip {
   /** Shows or hides the pointer where it is. */
   async pointer(shown: boolean) {
     await this.page.evaluate(([x, y, s]: any[]) => (window as any).__pointer(x, y, s), [this.x, this.y, shown ? "show" : "hide"]);
+  }
+  /** Shows the pointer pressed or released where it is, without a click. */
+  async pointerState(state: "down" | "up") {
+    await this.page.evaluate(([x, y, s]: any[]) => (window as any).__pointer(x, y, s), [this.x, this.y, state]);
   }
   private async point(target: any): Promise<{ x: number; y: number }> {
     if (typeof target === "object" && "x" in target) return target;

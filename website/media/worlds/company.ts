@@ -82,7 +82,7 @@ export default function company(m: Mock) {
   const runs: J[] = [
     { n: 2291, ago: 21 }, { n: 2290, ago: 95 }, { n: 2289, ago: 230 }, { n: 2288, ago: 19 * 60 }, { n: 2287, ago: 26 * 60 },
   ].map((r) => ({ id: "support-inbox", occurrence: `webhook:support-inbox:tkt-${r.n}`, status: "submitted", started_ms: now - r.ago * minute, finished_ms: now - r.ago * minute + 2000, receipt: { action: "prompted", tmux_session: "northwind" } }));
-  m.custom.scheduleHistory = (id: string) => (id === "support-inbox" ? runs : [1, 8, 15].map((d) => ({ id, occurrence: `minute:${30 - d}`, status: "submitted", started_ms: now - (d - 1) * 24 * hour - 10 * hour, finished_ms: now - (d - 1) * 24 * hour - 10 * hour + 3000, receipt: { action: "prompted", tmux_session: "northwind" } })));
+  const runsOf = (id: string) => (id === "support-inbox" ? runs : [1, 8, 15].map((d) => ({ id, occurrence: `minute:${30 - d}`, status: "submitted", started_ms: now - (d - 1) * 24 * hour - 10 * hour, finished_ms: now - (d - 1) * 24 * hour - 10 * hour + 3000, receipt: { action: "prompted", tmux_session: "northwind" } })));
 
   // A webhook from the support inbox runs the schedule: a new run, and triage takes the ticket.
   m.custom.beats.webhook = () => {
@@ -95,4 +95,6 @@ export default function company(m: Mock) {
     m.engine.emit({ type: "topic", topic: w.topics.s3 });
     t.live({ topic: "s3", from: "owner", text: "A new ticket arrived in the support inbox. Triage it.", format: "plain", outcome: "accepted", origin: { kind: "schedule", name: "support-inbox" } });
   };
+  // The scheduler lists runs oldest first.
+  m.custom.scheduleHistory = (id: string) => [...runsOf(id)].reverse();
 }
