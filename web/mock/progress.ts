@@ -1,10 +1,11 @@
-// Agents' Progress, from `fixtures/progress`: each chat's plan for the strip,
-// the card and updates its steps post, and owner replies to an item.
-// `/progress?topic=T&step=N` plays step N of frames.json in chat T;
-// `/progress?topic=T&plan=1` gives T plan.json's plan (`&id=` another plan's ID); `&clear=1` clears it.
+// Agents' Progress, from `fixtures/app/progress-plan.json`, which the server builds:
+// each chat's plan for the strip, the card and updates its steps post, and owner replies to an item.
+// `/progress?topic=T&step=N` plays the fixture's step N in chat T;
+// `/progress?topic=T&plan=1` gives T the fixture's plan (`&id=` another plan's ID); `&clear=1` clears it.
 
-import planFixture from "../../fixtures/progress/plan.json";
-import framesFixture from "../../fixtures/progress/frames.json";
+import framesFixture from "../../fixtures/app/progress-plan.json";
+
+const planFixture = framesFixture.plan;
 import type { J } from "./base";
 import { emit } from "./engine";
 import { add, messages, progress, topics } from "./world";

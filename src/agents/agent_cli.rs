@@ -1290,11 +1290,12 @@ mod tests {
         ));
     }
 
-    /// `fixtures/progress/plan.json`'s command sets its snapshot.
+    /// `fixtures/app/progress-plan.json`'s command sets its snapshot.
     #[test]
     fn the_progress_fixture_command_sets_its_snapshot() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../../fixtures/progress/plan.json")).unwrap();
+            serde_json::from_str(include_str!("../../fixtures/app/progress-plan.json")).unwrap();
+        let fixture = &fixture["plan"];
         let words: Vec<String> = serde_json::from_value(fixture["cli"].clone()).unwrap();
         assert_eq!(
             words[..6],

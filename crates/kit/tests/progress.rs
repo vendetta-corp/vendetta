@@ -1,13 +1,16 @@
-//! Replays `fixtures/progress`: a chat's Progress as the engine holds it, the
-//! card and updates in its messages, and an owner reply to an item.
+//! Replays `fixtures/app/progress-plan.json`: a chat's Progress as the engine
+//! holds it, the card and updates in its messages, and an owner reply to an item.
 use serde_json::{Value, json};
 use std::path::Path;
 use vendetta_kit::chat::{self, Chat};
 
-fn fixture(name: &str) -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/progress/{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+fn fixture(part: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app/progress-plan.json");
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    match part {
+        "plan" => fixture["plan"].clone(),
+        _ => fixture,
+    }
 }
 
 fn snapshot(progress: Value) -> Value {
@@ -83,15 +86,19 @@ fn frames_leave_the_strip_card_updates_and_item_reply() {
     let card = by_id("201");
     assert_eq!(json!(card.format), json!("progress_card"));
     assert_eq!(card.progress.as_ref().unwrap().phases[0].items.len(), 5);
-    let first = by_id("205");
+    let first = by_id("202");
     assert_eq!(json!(first.format), json!("progress_update"));
     assert_eq!(first.progress_update.as_ref().unwrap().changes.len(), 2);
-    // The newest update, edited in place: done, added, removed.
-    let edited = by_id("206").progress_update.as_ref().unwrap();
+    // The newest update, edited in place while newest, its changes counted
+    // from the list before it.
+    let edited = by_id("204").progress_update.as_ref().unwrap();
     let kinds: Vec<Value> = edited.changes.iter().map(|c| json!(c.kind)).collect();
-    assert_eq!(kinds, [json!("done"), json!("added"), json!("removed")]);
-    assert_eq!((edited.done, edited.total), (2, 5));
-    let reply = by_id("210").progress_item.as_ref().unwrap();
+    assert_eq!(
+        kinds,
+        ["done", "added", "done", "done", "removed"].map(|kind| json!(kind))
+    );
+    assert_eq!((edited.done, edited.total), (5, 5));
+    let reply = by_id("205").progress_item.as_ref().unwrap();
     assert_eq!((reply.plan.as_str(), reply.item.as_str()), ("p-7f3a", "1"));
     assert_eq!(reply.text, "Fix login token refresh");
 }

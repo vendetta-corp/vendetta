@@ -518,12 +518,13 @@ mod tests {
         assert_eq!(changes[0].kind, ChangeKind::Done);
     }
 
-    /// `fixtures/progress/plan.json`, which the apps build against, holds
-    /// what the worker takes and derives.
+    /// `fixtures/app/progress-plan.json`'s `plan`, which the server builds
+    /// and the apps replay, holds what the worker takes and derives.
     #[test]
     fn the_progress_fixture_is_what_the_worker_derives() {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../../fixtures/progress/plan.json")).unwrap();
+            serde_json::from_str(include_str!("../../../fixtures/app/progress-plan.json")).unwrap();
+        let fixture = &fixture["plan"];
         for (list, wire) in [
             (&fixture["snapshot"], &fixture["progress"]),
             (

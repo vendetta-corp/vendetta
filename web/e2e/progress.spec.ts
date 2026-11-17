@@ -1,5 +1,5 @@
 // An agent's Progress: the strip above the composer, the card and updates in the chat,
-// and replying to an item, played from fixtures/progress through the mock.
+// and replying to an item, played from fixtures/app/progress-plan.json through the mock.
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open, sentFrames } from "./helpers";
 

@@ -15,7 +15,11 @@
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
 use std::path::Path;
+use vendetta_chat_router::router::harness::mutations;
 use vendetta_chat_router::testing::*;
+
+#[path = "fixtures/progress_plan.rs"]
+mod progress_plan;
 
 fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
     let (state, name) = parse_name(name);
@@ -1311,6 +1315,7 @@ fn client_fixtures_are_current() {
         ("receipts", receipts()),
         ("progress", progress()),
         ("progress-catch-up", progress_catch_up()),
+        ("progress-plan", progress_plan::progress_plan()),
         ("question", question()),
         ("approval", approval()),
     ] {
