@@ -99,12 +99,12 @@ const developers: Shot[] = [
   clip("chooser-jump", 5.5, 4, "Jump to the one that is asking"),
   still("screen-terminal-full", 3.5, "The overview sorts them by what they need"),
   ph(PHONE, askedPhone - 1, 6.5, "Away from the desk, its question arrives", 0.05),
-  ph("approval", 1.5, 6.5, "Read the command, allow it once", 0.3),
+  ph("approval", 1.5, 6.5, "Read the command, allow it once", 0.12),
   clip("change-diff", 2.2, 7, "Read the diff and mark a line", {}, 1.5),
   clip("marks-photo", 4.0, 6, "Box what looks wrong in a screenshot", {}, 1.4),
   ph("new-agent", 2.6, 6, "Start a new agent from the phone", 0, 1.6),
   clip("restore", 1.0, 6, "Enter reopens an ended conversation"),
-  clip("schedule-history", 2.0, 6, "A failed nightly run waits for you", {}, 1.6),
+  clip("schedule-history", 2.0, 6, "A failed run pauses until you look", {}, 1.6),
   clip(PANE, marks(PANE).answered - 1, 4, "At the desk, the answer is in its terminal"),
 ];
 
@@ -114,8 +114,8 @@ const tour: Shot[] = [
   { ...clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent"), vertical: [{ slug: "chooser-compact", from: 0.5 }] },
   { ...clip("chooser-jump", 5.5, 4.5, "Jump to the one that is asking"), vertical: [{ slug: "chooser-compact", from: 5 }] },
   ph(PHONE, askedPhone - 1, 6, "Its question arrives as buttons", 0.05),
-  ph("approval", 1.5, 6, "Approve a command from anywhere", 0.3),
-  ph("voice-note", 0.8, 4.5, "Send a voice note", 0.95, 1.6),
+  ph("approval", 1.5, 6, "Approve a command from anywhere", 0.12),
+  ph("voice-note", 2.6, 4.5, "Send a voice note", 0.95, 1.8),
   ph("listen", 3.5, 4, "Hear the reply read aloud", 0.8, 1.3),
   ph("marks-video", 2.0, 5, "Box the frame that's wrong", 0.4, 1.3, 1.2),
   clip("team-tree", 2.5, 7, "A manager agent leads a team"),
@@ -166,14 +166,14 @@ const families: Shot[] = [
   ph("simple-advanced", 4.2, 7, "Advanced adds the overview and schedules", 0.3, 1.25),
 ];
 
-const film = (id: string, shots: Shot[], alt: string, posterAt: number, maxBytes = 14 * MB): Film => ({ id, width: 1920, height: 1080, shots, alt, posterAt, maxBytes });
+const film = (id: string, shots: Shot[], alt: string, posterAt: number, maxBytes = 10 * MB): Film => ({ id, width: 1920, height: 1080, shots, alt, posterAt, maxBytes });
 const tall = (of: Film, shots = of.shots): Film => ({ ...of, id: `${of.id}-vertical`, width: 1080, height: 1920, shots });
 
 const HERO: Film = {
   id: "hero", width: 1920, height: 1200, shots: hero, loop: true, posterAt: 8, maxBytes: 4 * MB,
   alt: "A terminal lists eight coding agents; one turns to a question mark. On the phone beside it the question arrives as a card with three options, Redis is tapped, and in the terminal the agent is working again",
 };
-const TOUR = film("tour", tour, "The tour of Vendetta in ninety seconds: an agent waits unseen in a terminal tab, the chooser finds it, its question and an approval are answered on a phone, then voice notes, marks on a video, a team of agents, a shared project, and one conversation on a terminal, a phone, and a browser", 3.5, 24 * MB);
+const TOUR = film("tour", tour, "The tour of Vendetta in ninety seconds: an agent waits unseen in a terminal tab, the chooser finds it, its question and an approval are answered on a phone, then voice notes, marks on a video, a team of agents, a shared project, and one conversation on a terminal, a phone, and a browser", 3.5, 16 * MB);
 
 export const films: Record<string, Film> = {
   hero: HERO,
@@ -181,7 +181,7 @@ export const films: Record<string, Film> = {
     id: "one-conversation", width: 1920, height: 760, shots: one, loop: true, posterAt: 2, maxBytes: 3 * MB,
     alt: "One agent's question on three screens side by side: its terminal pane, a phone, and a browser. Redis is tapped on the phone, and the terminal and the browser show the answer and the agent working on",
   },
-  "film-developers": film("film-developers", developers, "A developer's day with several agents: the chooser in the terminal, a question and an approval answered on a phone, a diff and a screenshot marked, a new agent started, an ended conversation reopened, and a failed nightly run acknowledged", 14),
+  "film-developers": film("film-developers", developers, "A developer's day with several agents: the chooser in the terminal, a question and an approval answered on a phone, a diff and a screenshot marked, a new agent started, an ended conversation reopened, and a failed scheduled run acknowledged", 14),
   tour: TOUR,
   "film-video": film("film-video", video, "Reviewing an agent's video from a phone: a voice note asks for the cut, the working line shows its step, a frame is boxed, a stretch is marked, a narration line is rewritten, and a sound is marked on its waveform", 17),
   "film-founders": film("film-founders", founders, "A small company's agents: the overview of a chief of staff, leads, and members, the team as a tree, a webhook starting a triage run, the weekly report read aloud, and a pricing choice on a page", 8),
