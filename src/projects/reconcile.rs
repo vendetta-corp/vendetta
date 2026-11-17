@@ -40,6 +40,8 @@ const STARTS_PER_MINUTE: usize = 4;
 /// How long a started agent has to appear and take its brief.
 const STARTUP: Duration = Duration::from_secs(30);
 const MAX_ROOTS: usize = 512;
+/// A machine is told its declared agents again at least this often.
+const TELL_AGAIN: Duration = Duration::from_secs(30);
 /// A machine's agent starts in its container and is listed through its link.
 const MACHINE_STARTUP: Duration = Duration::from_secs(60);
 
@@ -162,6 +164,8 @@ struct Reconciler {
     routed: Option<Control>,
     /// The machines as this pass sees them.
     view: crate::people::machines::project_file::View,
+    /// What each machine was last told its declared agents are, and when.
+    told: HashMap<String, (Vec<String>, Instant)>,
     live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
@@ -188,6 +192,7 @@ impl Reconciler {
             control: None,
             routed: None,
             view: Default::default(),
+            told: HashMap::new(),
             live: None,
             roots: BTreeSet::new(),
             known_as: HashMap::new(),
@@ -299,6 +304,7 @@ impl Reconciler {
         if self.live.is_some() {
             self.agents(&trust, heartbeat)?;
         }
+        self.tell_machines();
         self.publish(&trust);
         Ok(())
     }
@@ -1152,12 +1158,9 @@ impl Reconciler {
                 && self.runs.get(&run_key).and_then(|run| run.named.as_ref())
                     != Some(&(key.clone(), name.clone()))
                 && if in_machine {
-                    self.routed()?
-                        .call(
-                            "rename_agent",
-                            json!({"conversation_key": key, "name": name}),
-                        )
-                        .is_ok()
+                    // Straight to its machine: the routing refuses renaming
+                    // a declared agent to everyone else.
+                    crate::people::machines::project_file::rename(&key, name).is_ok()
                 } else {
                     crate::agents::names::set(&key, name).is_ok()
                 }
@@ -1257,6 +1260,39 @@ impl Reconciler {
             None => declared
                 .recorded()
                 .map(|(agent, project)| (agent, project, false)),
+        }
+    }
+
+    /// Tells each running machine which of its agents its project file
+    /// declares, when that changed and every [`TELL_AGAIN`], as its worker
+    /// keeps that in memory only.
+    fn tell_machines(&mut self) {
+        let Ok(store) = file::current() else {
+            return;
+        };
+        let now = Instant::now();
+        let running: Vec<(String, String)> = self
+            .view
+            .machines()
+            .filter(|(_, _, up)| *up)
+            .map(|(folder, name, _)| (folder.to_owned(), name.to_owned()))
+            .collect();
+        for (folder, name) in running {
+            let keys = declared_in(&store, &folder, &name);
+            let due = match self.told.get(&name) {
+                Some((sent, at)) => *sent != keys || now.duration_since(*at) >= TELL_AGAIN,
+                None => !keys.is_empty(),
+            };
+            if !due {
+                continue;
+            }
+            if let Some(link) = crate::people::machines::link::links().and_then(|links| links.get(&name))
+                && let Err(error) = crate::people::machines::project_file::tell_declared(&link, &keys)
+            {
+                eprintln!("Project files: {name}: declared agents not told: {error:#}");
+            }
+            // Tried: again once due, whatever came of it.
+            self.told.insert(name, (keys, now));
         }
     }
 
@@ -1581,6 +1617,23 @@ pub(super) fn place_in_team(control: &mut Control, manager: &str, member: &str) 
         })?;
     }
     Ok(())
+}
+
+/// The machine's own keys of what a folder's file declares in machine `name`.
+fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
+    let mut keys: Vec<String> = store
+        .agents
+        .iter()
+        .filter(|agent| agent.active() && agent.folder == folder)
+        .flat_map(|agent| [agent.conversation_key.as_deref(), agent.process_key.as_deref()])
+        .flatten()
+        .filter_map(vendetta_protocol::machine_identity)
+        .filter(|(machine, _)| *machine == name)
+        .map(|(_, inner)| inner.to_owned())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
 }
 
 /// What a declared agent runs with: its file's choice, else a member's

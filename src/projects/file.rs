@@ -1004,21 +1004,45 @@ pub(super) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<
     })
 }
 
-/// The managed declared agent behind a conversation or process key.
-pub(crate) fn declared(key: &str) -> Option<Declared> {
-    if key.is_empty() {
-        return None;
-    }
-    current()
-        .ok()?
-        .agents
-        .iter()
-        .find(|agent| agent.active() && agent.names(key))
-        .cloned()
+/// Inside a machine: its own keys of the agents its host's project file
+/// declares here, as the host last told it. In memory only: the host tells
+/// it again often.
+static MACHINE_DECLARED: Mutex<Option<BTreeSet<String>>> = Mutex::new(None);
+/// The most keys a machine is told: two for each agent a file may declare.
+const MAX_MACHINE_DECLARED: usize = 2 * MAX_DECLARED;
+
+/// Inside a machine, its host's word of which agents are declared, so this
+/// worker refuses its agents what the host refuses them.
+pub(crate) fn set_machine_declared(keys: Vec<String>) -> Result<()> {
+    ensure!(
+        crate::people::machines::inside::inside(),
+        "set_declared is only answered inside a machine"
+    );
+    ensure!(
+        keys.len() <= MAX_MACHINE_DECLARED && keys.iter().all(|key| key.len() <= 1024),
+        "set_declared: at most {MAX_MACHINE_DECLARED} keys"
+    );
+    *MACHINE_DECLARED.lock().unwrap() = Some(keys.into_iter().collect());
+    Ok(())
 }
 
-/// Whether either key of an agent is a managed declared agent's.
+fn machine_declares(keys: &[&str]) -> bool {
+    MACHINE_DECLARED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|declared| {
+            keys.iter()
+                .any(|key| !key.is_empty() && declared.contains(*key))
+        })
+}
+
+/// Whether either key of an agent is a managed declared agent's: inside a
+/// machine, one its host declares.
 pub(crate) fn is_declared(conversation: &str, process: &str) -> bool {
+    if machine_declares(&[conversation, process]) {
+        return true;
+    }
     let Ok(store) = current() else {
         return false;
     };
@@ -1539,6 +1563,17 @@ prompt = "Deps"
         assert_eq!(in_machine(None, "shop").unwrap(), "shop");
         assert_eq!(in_machine(Some("shop"), "shop").unwrap(), "shop");
         assert!(in_machine(Some("Shop Company"), "shop").is_err());
+    }
+
+    #[test]
+    fn a_machine_knows_only_what_its_host_declares() {
+        assert!(!machine_declares(&["claude:abc"]));
+        // Only inside a machine.
+        assert!(set_machine_declared(vec!["claude:abc".into()]).is_err());
+        *MACHINE_DECLARED.lock().unwrap() = Some(["claude:abc".to_owned()].into());
+        assert!(machine_declares(&["", "claude:abc"]));
+        assert!(!machine_declares(&["claude:other", ""]));
+        *MACHINE_DECLARED.lock().unwrap() = None;
     }
 
     #[test]

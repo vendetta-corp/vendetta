@@ -154,6 +154,9 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 && let Some(key) = deleted["agent"].as_str()
             {
                 crate::people::peers::notes::forget(key);
+                // A declared agent the owner deleted is paused, and starts
+                // fresh when they start it again.
+                let _ = crate::projects::file::forget_conversations(&[key.to_owned()]);
             }
             return result;
         }
@@ -269,6 +272,10 @@ fn by_id(
         && let Some(key) = args["conversation_key"].as_str()
         && let Some((name, inner)) = machine_identity(key)
     {
+        ensure!(
+            method != "rename_agent" || !crate::projects::file::is_declared(key, ""),
+            "named_in_file: its project's vendetta.toml names it; rename it there"
+        );
         let mut args = args.clone();
         args["conversation_key"] = json!(inner);
         let link = link(links, name)?;
@@ -292,6 +299,9 @@ fn by_id(
             ),
         "Unknown agent handle; call list_agents first"
     );
+    if let Some(answer) = declared_guard(control, links, method, &target, args)? {
+        return Ok(Some(answer));
+    }
     if method == "resume_agent" {
         return resume(control, links, &target, args).map(Some);
     }
@@ -315,6 +325,100 @@ fn by_id(
         return forward(links, &target, method, args).map(Some);
     }
     forward(links, &target, method, args.clone()).map(Some)
+}
+
+/// The keys of the agent or conversation a handle names, wrapped: a live
+/// agent's process key and, from the link's listing, its conversation's.
+fn target_keys(links: &Links, target: &Target) -> Vec<String> {
+    let mut keys: Vec<String> = machine_key(&target.machine, &target.key).into_iter().collect();
+    if !target.history
+        && let Some(link) = links.get(&target.machine)
+        && let Some(entry) = link
+            .snapshot()
+            .agents
+            .iter()
+            .find(|entry| text(entry, "process_key") == target.key)
+        && let Some(key) = machine_key(&target.machine, text(entry, "conversation_key"))
+    {
+        keys.push(key);
+    }
+    keys
+}
+
+/// A project file's agents in a machine are kept as the host's are: only
+/// the owner stops, quits, or resumes one, idle closing and renaming never
+/// do, and an owner's stop pauses it. `Some` answers the call here.
+fn declared_guard(
+    control: &mut Control,
+    links: &Arc<Links>,
+    method: &str,
+    target: &Target,
+    args: &Value,
+) -> Result<Option<Value>> {
+    if !matches!(
+        method,
+        "close_agent" | "close_idle_agent" | "send_message" | "rename_agent" | "resume_agent"
+    ) {
+        return Ok(None);
+    }
+    let keys = target_keys(links, target);
+    let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+    if !keys
+        .iter()
+        .any(|key| crate::projects::file::is_declared(key, ""))
+    {
+        return Ok(None);
+    }
+    const KEPT: &str = "declared: its project's vendetta.toml keeps it running; only the owner stops it";
+    let id = args["id"].clone();
+    let owner = control.owner_caller();
+    match method {
+        "close_idle_agent" => Ok(Some(
+            json!({"id": id, "terminated": false, "rejected": true}),
+        )),
+        "close_agent" if !owner => Ok(Some(
+            json!({"id": id, "terminated": false, "rejected": true, "reason": KEPT}),
+        )),
+        "close_agent" => {
+            let paused = crate::projects::file::pause(&refs)?;
+            let result = forward(links, target, method, args.clone());
+            // Not stopped after all: not paused either.
+            if !result
+                .as_ref()
+                .is_ok_and(|result| result["terminated"] == true)
+            {
+                let _ = crate::projects::file::unpause(&paused, &keys);
+            }
+            result.map(Some)
+        }
+        "send_message"
+            if !owner && crate::control::methods::quits(text(args, "text")) =>
+        {
+            Ok(Some(
+                json!({"id": id, "submitted": false, "rejected": true, "reason": KEPT}),
+            ))
+        }
+        "rename_agent" => {
+            bail!("named_in_file: its project's vendetta.toml names it; rename it there")
+        }
+        "resume_agent" => {
+            ensure!(
+                owner,
+                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)"
+            );
+            let claim = crate::projects::file::claim_owner_resume(&refs)?;
+            let result = resume(control, links, target, args);
+            if let Some(claim) = &claim {
+                let failed = result
+                    .as_ref()
+                    .err()
+                    .map(|error| format!("the owner's resume may have started it ({error:#})"));
+                let _ = crate::projects::file::settle_owner_resume(claim, failed);
+            }
+            result.map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// A prompt for a machine agent as the agent gets it: no line of its own text

@@ -453,7 +453,11 @@ machines register them inside one though no such plugin runs there.
 `vendetta.toml` as a local file is read (a regular file of at most 64 KiB, no symbolic
 link), or `null` without one. The host checks it as untrusted text; trusting and running
 it are the host's alone, so inside a machine `trust_project`, `approve_project_item`, and
-`start_declared` are refused and the reconciler never runs.
+`start_declared` are refused and the reconciler never runs. `set_declared {keys}` (only for
+the host's link) tells the machine's worker which of its own process and conversation keys
+the host's project file declares, at most 2048, kept in memory and sent again every 30 s;
+its guards then refuse its agents stopping, quitting, renaming, idle-closing, resuming, or
+deleting one, as the host's do. The host applies its own guards to routed calls first.
 
 ### Keys
 
