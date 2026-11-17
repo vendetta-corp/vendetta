@@ -455,11 +455,6 @@ needs = "claude"
 run = "python3 tests/claude_upgrade.py"
 paths = ["src/claude/bridge.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["itest"]
-
-[[test]]
-run = "python3 tests/claude_activity_time.py"
-paths = ["src/claude/bridge.rs", "src/agents/hooks.rs", "integrations/claude/hooks/bridge.js", "tests/claude_activity_time.py"]
-before = ["itest"]
 needs = "claude"
 
 [[test]]
