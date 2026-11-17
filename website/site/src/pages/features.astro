@@ -37,14 +37,14 @@ import { groups, rest, plugins } from "../data/features";
       </ul>
     </nav>
     <div class="groups">
-      {ordered.map((group) => (
+      {ordered.map((group, g) => (
         <section class="group" id={group.id}>
           <h2>{group.title}</h2>
           <p class="group-intro">{group.intro}</p>
           <ul class="feature-grid">
             {group.features.map((feature, i) => (
               <li class:list={[i === group.across && "across"]}>
-                {feature.slug && <Media slug={feature.slug} />}
+                {feature.slug && <Media slug={feature.slug} eager={g === 0 && i === 0} />}
                 <div>
                   <h3>{feature.title}</h3>
                   <p set:html={feature.text} />
@@ -240,6 +240,9 @@ import { groups, rest, plugins } from "../data/features";
     }
     .toc a {
       padding: 12px 0;
+    }
+    .toc a:focus-visible {
+      outline-offset: -2px;
     }
     .groups {
       grid-column: 1 / -1;

@@ -8,7 +8,7 @@ interface Props { steps: Step[]; compact?: boolean }
 const { steps, compact = false } = Astro.props;
 ---
 <ol class:list={["path", compact && "compact"]}>
-  {steps.map((step) => {
+  {steps.map((step, i) => {
     const shown = step.slug ? hasMedia(step.slug, Astro.url.pathname) : false;
     return (
       <li class:list={["path-step", !shown && "bare"]}>
@@ -17,7 +17,7 @@ const { steps, compact = false } = Astro.props;
           <p set:html={step.text} />
           {step.code && <Code code={step.code} lang={step.lang ?? "sh"} file={step.file} />}
         </div>
-        {shown && <div class="path-visual"><Media slug={step.slug!} /></div>}
+        {shown && <div class="path-visual"><Media slug={step.slug!} eager={i === 0} /></div>}
       </li>
     );
   })}

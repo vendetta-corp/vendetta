@@ -355,6 +355,9 @@ main {
   gap: 16px 20px;
   font-size: var(--s-ui);
 }
+.actions .link {
+  padding: 8px 0;
+}
 
 /* Section label and state glyphs */
 .label {
@@ -765,7 +768,7 @@ main {
   }
   .media.pan .media-box,
   .media.pan .frame-bar {
-    width: 760px;
+    width: 728px;
   }
 }
 .media-play {
@@ -1036,6 +1039,10 @@ table.pairs td:first-child {
 }
 .tabs::-webkit-scrollbar {
   display: none;
+}
+/* A row that scrolls would clip a ring drawn outside its items. */
+.tabs :focus-visible {
+  outline-offset: -2px;
 }
 .tabs a,
 .tabs button {
