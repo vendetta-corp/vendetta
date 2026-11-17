@@ -260,7 +260,18 @@ impl Reconciler {
             self.first = false;
         }
         let trust = file::trust()?;
-        self.view = crate::people::machines::project_file::View::now();
+        let bound: HashSet<String> = file::current()
+            .map(|store| {
+                store
+                    .agents
+                    .iter()
+                    .map(|agent| agent.folder.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.view = crate::people::machines::project_file::View::now(|clone| {
+            trust.trusts(clone) || bound.contains(clone)
+        });
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
         self.last_trust = Some(trust.clone());
         // Soon after the worker starts its hosts may still be coming up.
@@ -1090,7 +1101,7 @@ impl Reconciler {
         // Only a history the machine has reported says what is gone.
         let read = crate::people::machines::link::links()
             .and_then(|links| links.get(machine))
-            .is_some_and(|link| link.snapshot().history.is_some());
+            .is_some_and(|link| link.history_read());
         if !read {
             return Err(Failed::Certain(anyhow::anyhow!(
                 "{machine}'s history has not been read yet"
