@@ -165,6 +165,29 @@ pub fn terminal(pid: u32) -> bool {
     bsd(pid).is_some_and(|info| has_terminal(&info))
 }
 
+pub fn controlling_terminal(pid: u32) -> Option<u64> {
+    bsd(pid)
+        .filter(has_terminal)
+        .map(|info| u64::from(info.e_tdev))
+}
+
+/// macOS names no pseudo-terminal's master holder; the process that made
+/// the terminal's session, the session leader's parent, is the one that
+/// opened it.
+pub fn terminal_holders(pid: u32) -> Vec<u32> {
+    controlling_terminal(pid)
+        .and_then(|_| {
+            let pid = libc::pid_t::try_from(pid).ok()?;
+            // SAFETY: getsid only reads the kernel's process table.
+            let leader = unsafe { libc::getsid(pid) };
+            let leader = u32::try_from(leader).ok().filter(|leader| *leader > 0)?;
+            info(leader).map(|(parent, _)| parent)
+        })
+        .filter(|parent| *parent > 1)
+        .into_iter()
+        .collect()
+}
+
 /// In its terminal's foreground process group.
 pub fn foreground(pid: u32) -> Option<bool> {
     let info = bsd(pid)?;
