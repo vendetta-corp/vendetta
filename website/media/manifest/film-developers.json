@@ -1,0 +1,13 @@
+{
+  "slug": "film-developers",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/film-developers.mp4",
+  "poster": "/media/film-developers.jpg",
+  "width": 1920,
+  "height": 1080,
+  "seconds": 60,
+  "alt": "A developer's day with several agents: the chooser in the terminal, a question and an approval answered on a phone, a diff and a screenshot marked, a new agent started, an ended conversation reopened, and a failed scheduled run acknowledged",
+  "frame": "none",
+  "captions": "/media/film-developers.onscreen.srt"
+}
