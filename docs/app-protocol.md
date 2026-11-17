@@ -130,8 +130,9 @@ Events (`type`):
   `shared` `{by,state}`, only for a chat of a project another person shares (see
   [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
   last state reported, and no input). A shared project is full access: the chat works as
-  one's own, but stopping and deleting it stay with the sharer. Clients show "Shared by
-  NAME" on its rows and header and offer no Stop or Delete. History entries and overview
+  one's own, but stopping and deleting it stay with the sharer, as does resuming one
+  the sharer's project file declares; its `declared` shows with `folder` empty. Clients
+  show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
 - `topic_deleted` `{topic}`.
@@ -719,7 +720,7 @@ the sentence to show. A prompt sent in a chat that the worker refuses this way i
 `rejected`, with a `reason` saying why.
 
 Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
-or runs that command), `share_revoked`, `machine_busy`,
+resumes a declared agent, or runs that command), `share_revoked`, `machine_busy`,
 `peer_unreachable` (the sharer's Vendetta cannot be reached), `peer_unsupported`,
 `not_container`, `not_git` (offer "Make it a git repository", which sends the same
 request with `make_git: true`), and `admin_only`.

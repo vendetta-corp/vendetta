@@ -520,6 +520,10 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
     if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
         machine.insert("host_pane".into(), Value::Null);
     }
+    // That a project file declares it shows; where the sharer keeps it does not.
+    if let Some(declared) = map.get_mut("declared").and_then(Value::as_object_mut) {
+        declared.insert("folder".into(), json!(""));
+    }
     map.insert("share".into(), share_json(share));
     Some(entry)
 }
@@ -867,6 +871,16 @@ impl Session {
         let _slot = SLOTS.take(&machine, &self.person.name).context(
             "machine_busy: you have as many calls into this machine as one person may at once; try again",
         )?;
+        // A project file's agent is started and resumed by its sharer's file
+        // and the sharer alone.
+        ensure!(
+            method != "resume_agent"
+                || !shown
+                    .keys
+                    .iter()
+                    .any(|key| crate::projects::file::is_declared(key, "")),
+            "sharer_only: its project's vendetta.toml runs it; only the person who shares it starts it"
+        );
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
@@ -1224,9 +1238,15 @@ mod tests {
             .unwrap();
         let entry = json!({"id": "x", "conversation_key": a, "process_key": "",
             "managers": [host], "cwd": "/secret", "shares": [{"person": "bob"}],
-            "machine": {"name": "groceries", "host_pane": "%4"}});
+            "machine": {"name": "groceries", "host_pane": "%4"},
+            "declared": {"folder": "/secret/clone", "id": "lead", "paused": true}});
         let seen = shared_entry(&shares, "ana", &entry).unwrap();
         assert_eq!(seen["share"], json!({"id": "s1"}));
+        assert_eq!(
+            seen["declared"],
+            json!({"folder": "", "id": "lead", "paused": true}),
+            "declared shows, not where the sharer keeps it"
+        );
         assert!(seen.get("shares").is_none());
         assert!(seen.get("cwd").is_none());
         assert_eq!(seen["managers"], json!([]), "its manager is not shared");
