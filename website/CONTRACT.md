@@ -94,7 +94,7 @@ Slugs (clips unless noted):
 `share-project`, `end-share`, `container-project`, `search`,
 stills: `screen-terminal`, `screen-browser`, `screen-iphone`, `screen-lock`,
 `screen-telegram`, `screen-desktop`, `still-chooser`, `still-overview`, `still-chat`,
-`still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-settings-people`.
+`still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-settings-people`, `still-agent-terminal`, `still-chooser-full`, `screen-terminal-full`.
 
 A capture agent may add slugs; it adds them to this list.
 

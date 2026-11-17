@@ -231,7 +231,7 @@ def settle(w, quiet=1.2):
 
 # ---------------------------------------------------------------- stills
 
-def still_chooser(cols=172, rows=46):
+def still_chooser(slug='still-chooser', cols=118, rows=36):
     w = W.World(relay=True)
     try:
         bring_up(w, (80, 39), ended=True, schedules=True)
@@ -242,7 +242,7 @@ def still_chooser(cols=172, rows=46):
         select_agent(w, 'Fix flaky auth tests')
         w.wait_for(lambda: 'Looping the auth suite' in w.screen(), 'preview did not show the running agent')
         text = w.settled_capture()
-        still('still-chooser', text, cols, rows,
+        still(slug, text, cols, rows,
               'The chooser in a terminal: four projects with their agents\' states, the atlas-api agents with jump '
               'hints, activity history, and a live preview of a Claude Code agent looping a test suite')
         w.close_chooser()
@@ -250,18 +250,36 @@ def still_chooser(cols=172, rows=46):
         w.close()
 
 
-def screen_terminal(cols=140, rows=22):
+def screen_terminal(slug='screen-terminal', cols=116, rows=22):
     w = W.World(relay=True)
     try:
         bring_up(w, (80, 39), ended=True, schedules=True)
         w.open_chooser(cols, rows, '--overview')
         w.wait_for(lambda: 'Needs you' in w.screen() and 'Working' in w.screen(), 'overview did not render')
-        time.sleep(4)  # Every agent has reported its state.
+        cards = ('Add rate', 'Checkout', 'Fix flaky', 'Postgres 17', 'Upgrade to', 'Nightly dep', 'Review open', 'Bump base')
+        w.wait_for(lambda: all(card in w.screen() for card in cards) and 'Today' in w.screen(), 'a card is missing', timeout=40)
+        time.sleep(2)
         text = w.settled_capture(quiet=1.5)
-        still('screen-terminal', text, cols, rows,
+        assert all(card in plain(text) for card in cards) and 'Tasks are off' not in plain(text), plain(text)
+        still(slug, text, cols, rows,
               'The overview in a terminal: agents as cards in four lanes, Needs you, Working, Ready and Ended today, '
-              'with the next scheduled runs along the bottom')
+              'with the next scheduled runs and today\'s tasks along the bottom')
         w.close_chooser()
+    finally:
+        w.close()
+
+
+def still_agent_terminal(cols=104, rows=38):
+    """An agent's own screen in its pane, as its terminal shows it."""
+    w = W.World()
+    try:
+        bring_up(w, (cols, rows))
+        pane = w.panes['auth']
+        w.wait_for(lambda: 'Looping the auth suite' in w.tmux('capture-pane', '-p', '-t', pane), 'the agent did not draw')
+        text = w.settled_capture(pane, server=w.server)
+        still('still-agent-terminal', text, cols, rows,
+              'A Claude Code agent in its own terminal pane, partway through a turn: the prompt, its tool calls and '
+              'their results, a test loop in progress, and the prompt box')
     finally:
         w.close()
 
@@ -466,7 +484,10 @@ def restore(cols=CLIP_COLS, rows=34):
         w.close()
 
 
-ASSETS = {'still-chooser': still_chooser, 'screen-terminal': screen_terminal, 'chooser-jump': chooser_jump,
+ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_chooser('still-chooser-full', 172, 46),
+          'screen-terminal': screen_terminal,
+          'screen-terminal-full': lambda: screen_terminal('screen-terminal-full', 140, 22),
+          'still-agent-terminal': still_agent_terminal, 'chooser-jump': chooser_jump,
           'chooser-compact': chooser_compact, 'chooser-preview': chooser_preview, 'tab-labels': tab_labels,
           'restore': restore}
 
