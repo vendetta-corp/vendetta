@@ -28,7 +28,6 @@ struct ProjectView: View {
         let section = model.projectFiles.placing(listed, project: project, history: model.history)
             .map { $0.matching(query) }
         let files = model.projectFiles.files(in: project)
-        let pending = model.startingAgents(in: project)
         let topics = section?.topics ?? []
         // A team with anyone still running is live, as is one its file keeps running.
         let (live, exited) = section?.liveAndEnded ?? ([], [])
@@ -55,17 +54,16 @@ struct ProjectView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
                 .quietListRows()
             if model.simple {
-                simpleChats(pending: pending)
+                simpleChats()
             } else {
             ForEach(files) { ProjectFileSection(file: $0) }
                 .listRowBackground(Color.clear)
             Group {
-                if !live.isEmpty || !pending.isEmpty {
+                if !live.isEmpty {
                     Section {
                         ForEach(live) { team($0) }
-                        ForEach(pending) { PendingAgentRow(agent: $0) }
                     } header: {
-                        label("Agents", rows: live, extra: pending.count, counts: true)
+                        label("Agents", rows: live, counts: true)
                     }
                 }
                 if !exited.isEmpty {
@@ -101,7 +99,7 @@ struct ProjectView: View {
             }
             if topics.isEmpty && (resumable.isEmpty || model.simple) && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
-            } else if topics.isEmpty && (resumable.isEmpty || model.simple) && pending.isEmpty {
+            } else if topics.isEmpty && (resumable.isEmpty || model.simple) {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "terminal")
                 } description: {
@@ -276,15 +274,15 @@ struct ProjectView: View {
     }
 
     /// A quiet section label: the section's name, its agents by state, and how many.
-    private func label(_ title: String, rows: [TreeRow], extra: Int = 0, counts: Bool = false) -> some View {
+    private func label(_ title: String, rows: [TreeRow], counts: Bool = false) -> some View {
         let agents = rows.flatMap { [$0.topic] + $0.members }.once
         let byState = counts
             ? AgentState.allCases.filter { $0 != .exited }.map { state in
-                StateCount(state: state, count: agents.filter { $0.state == state }.count + (state == .starting ? extra : 0))
+                StateCount(state: state, count: agents.filter { $0.state == state }.count)
             }
             : []
         return SectionLabel(title: title, counts: byState) {
-            Text("\(agents.count + extra)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
+            Text("\(agents.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
         }
         .modifier(QuietHeader())
     }
@@ -293,15 +291,14 @@ struct ProjectView: View {
     /// whether their agents run or not; the newest six and every one working
     /// or needing the person until Show more.
     @ViewBuilder
-    private func simpleChats(pending: [AppModel.PendingAgent]) -> some View {
+    private func simpleChats() -> some View {
         let filter = query.trimmingCharacters(in: .whitespaces)
         let tree = model.listing.tree(filter: filter, exited: true, starting: model.resumingTopics, project: project)
         let section = SimpleHome.sections(tree, activity: model.listing.lastActive).first { $0.title == project }
         let expanded = allChats || !filter.isEmpty
         Group {
-            if let section, !section.chats.isEmpty || !pending.isEmpty {
+            if let section, !section.chats.isEmpty {
                 Section {
-                    ForEach(pending) { PendingAgentRow(agent: $0) }
                     ForEach(section.shown(expanded: expanded)) { topic in
                         ChatListRow(topic: topic, title: topic.title) { stopping = $0 }
                     }
@@ -323,7 +320,7 @@ struct ProjectView: View {
                     }
                 } header: {
                     SectionLabel(title: "Chats") {
-                        Text("\(section.chats.count + pending.count)").font(Quiet.Fonts.count).monospacedDigit()
+                        Text("\(section.chats.count)").font(Quiet.Fonts.count).monospacedDigit()
                             .foregroundStyle(Quiet.muted)
                     }
                     .modifier(QuietHeader())

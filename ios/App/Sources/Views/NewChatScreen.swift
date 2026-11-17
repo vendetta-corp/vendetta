@@ -24,8 +24,6 @@ struct NewChatScreen: View {
     @State private var typedModel = ""
     @State private var starting = false
     @State private var failure: String?
-    /// The agent started without its first message: Send sends it to this chat instead.
-    @State private var startedChat: String?
     @State private var pickingProject = false
     @State private var makingProject = false
     /// How far the first message's videos and large files have uploaded, while they do.
@@ -126,19 +124,11 @@ struct NewChatScreen: View {
             if !model.simple { choices.padding(.bottom, 4) }
         } actions: { canSend in
             HStack(spacing: 6) {
-                if let startedChat {
-                    SendArrow(enabled: canSend, label: "Send to its chat", id: "send-to-started") {
-                        model.send(text: text, topic: startedChat, attachments: attachments)
-                        dismiss()
-                        model.push(.topic(startedChat))
-                    }
-                } else {
-                    SendArrow(
-                        enabled: canSend && session != nil, busy: starting,
-                        label: session.map { "Start \(managing ? "a manager" : "an agent") in \($0.name)" } ?? "Start",
-                        id: managing ? "start-manager" : "start-agent"
-                    ) { start(with: []) }
-                }
+                SendArrow(
+                    enabled: canSend && session != nil, busy: starting,
+                    label: session.map { "Start \(managing ? "a manager" : "an agent") in \($0.name)" } ?? "Start",
+                    id: managing ? "start-manager" : "start-agent"
+                ) { start(with: []) }
             }
         }
         .frame(maxWidth: 760)
@@ -367,40 +357,16 @@ struct NewChatScreen: View {
                     return
                 }
             }
-            // A first message or a manager's brief takes a while: the list shows it starting meanwhile.
-            Task {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard starting else { return }
-                starting = false
-                started()
-                dismiss()
-            }
-            var missed: (topic: String, reason: String)?
-            var replied = false
+            // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
                 in: session, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
-                attachments: manager ? [] : sent
-            ) { reply in
-                replied = true
-                // The chat shows how its start goes, and a failure with Retry.
-                _ = reply.topic
-            }
-            // Vendetta answered: what it was given it no longer needs held.
-            if ok || replied {
-                model.cancelUploads(files.compactMap(\.upload))
-                if missed == nil { files.forEach { Staging.remove($0.file) } }
-            }
-            // Closed already: the list shows how it went.
-            guard starting else { return }
+                attachments: manager ? [] : sent)
             starting = false
-            if let missed {
-                // It runs without the message: say so here, and Send sends it to its chat.
-                attachments = sent
-                failure = "The agent started in \(session.name) without your message: \(missed.reason)"
-                startedChat = missed.topic
-                started()
-            } else if ok {
+            if ok {
+                // Vendetta holds what it was given now.
+                model.cancelUploads(files.compactMap(\.upload))
+                files.forEach { Staging.remove($0.file) }
                 started()
                 dismiss()
             } else if let toast = model.toast, toast.isError {

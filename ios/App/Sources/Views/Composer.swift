@@ -31,6 +31,9 @@ struct Composer: View {
     @State private var editing: EditingPhoto?
     /// The agent's turn runs: Stop ends it, and Queue keeps what is typed for after it.
     var running = false
+    /// The agent is starting: what is typed goes to the chat's queue, which
+    /// goes on after its first turn; photos, files, and voice wait until it is ready.
+    var queues = false
     /// The modes row shows above the field unless the working line carries it.
     var showsModes = true
     /// A rule above it, unless the working line sits on it as part of it.
@@ -45,6 +48,7 @@ struct Composer: View {
         if let note {
             return note.blocked == nil && !model.notesSending.contains(topic ?? "")
         }
+        if queues { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty }
         // A video still preparing goes with the message, so it waits for it.
         return drafted && model.preparing == 0
     }
@@ -133,7 +137,7 @@ struct Composer: View {
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
-                    AttachButton(attachments: $attachments)
+                    if !queues { AttachButton(attachments: $attachments) }
                     ComposerField(
                         text: $text, focused: $focused, placeholder: placeholder, chips: peopleNames,
                         multiline: { lines in withAnimation(.quietMotion) { multiline = lines } }, pasted: attach
@@ -193,7 +197,7 @@ struct Composer: View {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
                 title: topic.map { model.state.displayName($0) } ?? "Vendetta", send: send,
-                voice: model.listing.transcription ? { note in
+                voice: model.listing.transcription && !queues ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
                     replyTo = nil
                     replyItem = nil
@@ -272,10 +276,10 @@ struct Composer: View {
             .transition(.scale.combined(with: .opacity))
         }
         // The voice button stays in one branch, so a recording's hold survives.
-        if !recorder.active && (drafted || (!model.listing.transcription && !(running && topic != nil))) {
+        if !recorder.active && (drafted || queues || (!model.listing.transcription && !(running && topic != nil))) {
             // Where Vendetta transcribes nothing, Send stands in for the voice button.
             Button(action: send) {
-                Image(systemName: "arrow.up")
+                Image(systemName: queues ? "text.badge.plus" : "arrow.up")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(canSend ? Color.onApp : Quiet.muted)
                     .frame(width: 44, height: 44)
@@ -284,8 +288,8 @@ struct Composer: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel(note == nil ? "Send" : "Send Note")
-            .accessibilityHint(note == nil ? "" : "Only the people it names see it")
+            .accessibilityLabel(queues ? "Queue" : note == nil ? "Send" : "Send Note")
+            .accessibilityHint(queues ? "Sends it once the agent is ready" : note == nil ? "" : "Only the people it names see it")
             .accessibilityIdentifier("send")
             .transition(.scale.combined(with: .opacity))
         } else if model.listing.transcription || recorder.active {
@@ -304,6 +308,7 @@ struct Composer: View {
 
     private var placeholder: String {
         if replyTo?.replyPrompt == true { return "Your answer" }
+        if queues { return "Queue a message" }
         return topic == nil ? "Message Vendetta" : "Message"
     }
 
@@ -343,6 +348,10 @@ struct Composer: View {
     }
 
     private func send() {
+        if queues {
+            enqueue()
+            return
+        }
         if let note {
             sendNote(note)
             return

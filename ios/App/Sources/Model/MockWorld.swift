@@ -241,9 +241,10 @@ extension MockSocket {
         // A project whose only conversation ended.
         topics.append(Self.topic("t-legacy", "Old migration", "exited", group: "g-legacy"))
         for agent in Self.created {
-            var topic = Self.topic(agent.id, agent.title, "idle", group: agent.group)
+            var topic = Self.topic(agent.id, agent.title, Self.startStates[agent.id] ?? "idle", group: agent.group)
             if case .object(var object) = topic {
                 object["created_ms"] = .number(Double(agent.id.split(separator: "-").last ?? "") ?? 0)
+                Self.startFields(agent.id, into: &object)
                 topic = .object(object)
             }
             topics.append(topic)
@@ -483,6 +484,7 @@ extension MockSocket {
             (topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics())
                 .filter { !Self.deletedTopics.contains($0["id"].string ?? "") })
         var all = messages + sharing.messages(message) + Self.extraMessages()
+            + Self.firstMessages.filter { !Self.deletedTopics.contains($0.key) }.map(\.value)
         // As the plugin: an interrupted turn's chat keeps the mark on its newest message.
         for topic in Self.interrupted {
             let newest = all.indices.filter { all[$0]["topic"].string == topic }

@@ -237,20 +237,14 @@ final class AppModel {
     private(set) var server: URL?
     private(set) var hasCredentials = false
     /// The phone's navigation stack.
-    var path: [Route] = [] {
-        didSet { countOpen(path.last, over: oldValue.last) }
-    }
+    var path: [Route] = []
     /// The detail shown beside the list on wide screens.
-    var selection: Route? {
-        didSet { countOpen(selection, over: oldValue) }
-    }
+    var selection: Route?
     /// The list and detail sit side by side; the root view keeps this in step with the size class.
     var wide = false {
         didSet {
             guard wide != oldValue else { return }
             // Carry the open screen across the layout change.
-            relayout = true
-            defer { relayout = false }
             if wide {
                 selection = path.last
                 path = []
@@ -258,15 +252,6 @@ final class AppModel {
                 path = selection.map { [$0] } ?? []
             }
         }
-    }
-    /// How many times a chat was opened, so a launch knows whether the
-    /// owner went to another chat since it started.
-    @ObservationIgnored private(set) var chatsOpened = 0
-    @ObservationIgnored private var relayout = false
-
-    private func countOpen(_ route: Route?, over old: Route?) {
-        guard !relayout, case .topic = route, route != old else { return }
-        chatsOpened += 1
     }
     /// What the owner is looking at, in the active layout.
     var current: Route? { wide ? selection : path.last }
@@ -375,10 +360,11 @@ final class AppModel {
     var resumingTopics: Set<String> = []
     /// Agents being deleted, by chat or history entry ID.
     var deletingAgents: Set<String> = []
-    /// Agents started from this device, until their chats appear.
-    var launches = Launches()
-    /// Agents started from this device whose chats have yet to appear.
-    var pendingAgents: [PendingAgent] { launches.waiting }
+    /// The chat Create answered with, opened once it is listed: the server
+    /// sends it before its answer, so this is only for a frame that lags.
+    @ObservationIgnored var opening: String?
+    /// Chats whose failed start is being retried, until the server answers.
+    var retryingStarts: Set<String> = []
     /// Chats being renamed, until the server answers.
     var renaming: Set<String> = []
     /// Chats whose agent is being stopped, until the server answers.
@@ -511,8 +497,6 @@ final class AppModel {
         /// It worked, with something the owner should know; shown longer.
         var isWarning = false
     }
-
-    typealias PendingAgent = Launches.Launch
 
     init(
         factory: SocketFactory, keychain: CredentialStore, persistence: StatePersistence, blobs: BlobCache,
@@ -837,7 +821,7 @@ final class AppModel {
             if turnedOn { ensureLiveStatus() }
             sendLiveActivities()
         }
-        if !launches.isEmpty && (!changes.topics.isEmpty || changes.groups) { arriveLaunches() }
+        if opening != nil && !changes.topics.isEmpty { openCreated() }
         if !markSends.isEmpty, !changes.isEmpty { settleAcceptedMarks() }
         if !uploadSends.isEmpty, !changes.isEmpty { settleAcceptedUploads() }
         for event in events {

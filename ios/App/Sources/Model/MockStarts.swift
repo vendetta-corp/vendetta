@@ -1,0 +1,199 @@
+import Foundation
+import VendettaKit
+
+#if DEBUG
+
+// MARK: A new agent's start, as fixtures/kit/fast_create.json scripts it
+
+/// What `agents create` and `agents retry` play in the mock. `MUX_START` (or
+/// `-UITestStart NAME`) picks the scenario; `MUX_START_SCALE` stretches or
+/// shrinks its times (tests set `MockSocket.startScale`):
+///   ready      launching, waiting, a trust dialog in its terminal, waiting, then ready (the default)
+///   starting   launching until the owner gives up: after 20 s it says it is slow
+///   needs_you  stays on the trust dialog
+///   failed     exits before it takes input, with Retry; Retry plays `retried`
+///   unknown    fails as a launch whose outcome is unknown, with Retry
+/// A manager's start is launching, then ready once briefed.
+extension MockSocket {
+    struct StartStep {
+        var after: Double
+        var phase: String
+        var reason: String? = nil
+        var retry = false
+    }
+
+    /// The first message's trust dialog, and why a start failed, as the fixture words them.
+    static let trustReason = "Claude asks whether to trust this folder."
+    static let exitedReason = "The agent exited before it took input."
+    static let unknownReason = "Vendetta could not tell whether the agent started. Check its terminal before you retry."
+
+    /// Each new chat's start, by chat, while it starts.
+    nonisolated(unsafe) static var starts: [String: JSON] = [:]
+    /// Each new chat's state, by chat, from its start on.
+    nonisolated(unsafe) static var startStates: [String: String] = [:]
+    /// Each new chat's first message as the server keeps it.
+    nonisolated(unsafe) static var firstMessages: [String: JSON] = [:]
+    /// Each new chat's run of its start: a retry or delete ends the steps of the run before.
+    nonisolated(unsafe) static var startRuns: [String: Int] = [:]
+    /// Tests pick the scenario and its pace without launch arguments.
+    nonisolated(unsafe) static var startScenario: String?
+    nonisolated(unsafe) static var startScale: Double?
+
+    static var scenario: String {
+        if let startScenario { return startScenario }
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-UITestStart"), index + 1 < arguments.count { return arguments[index + 1] }
+        return ProcessInfo.processInfo.environment["MUX_START"] ?? "ready"
+    }
+
+    static var scale: Double {
+        startScale ?? Double(ProcessInfo.processInfo.environment["MUX_START_SCALE"] ?? "") ?? 1
+    }
+
+    /// The steps after `launching`, the last `ready` unless the start stops short.
+    static func steps(_ name: String, manager: Bool) -> [StartStep] {
+        if manager { return [StartStep(after: 3, phase: "ready")] }
+        switch name {
+        case "starting": return []
+        case "needs_you":
+            return [StartStep(after: 2, phase: "waiting"), StartStep(after: 4, phase: "needs_you", reason: trustReason)]
+        case "failed":
+            return [StartStep(after: 2, phase: "waiting"), StartStep(after: 4, phase: "failed", reason: exitedReason, retry: true)]
+        case "unknown": return [StartStep(after: 4, phase: "failed", reason: unknownReason, retry: true)]
+        case "retried": return [StartStep(after: 2, phase: "waiting"), StartStep(after: 4, phase: "ready")]
+        default:
+            return [
+                StartStep(after: 2, phase: "waiting"), StartStep(after: 6, phase: "needs_you", reason: trustReason),
+                StartStep(after: 15, phase: "waiting"), StartStep(after: 20, phase: "ready"),
+            ]
+        }
+    }
+
+    static func nowMs() -> Double { (Date().timeIntervalSince1970 * 1000).rounded() }
+
+    /// A new chat as the snapshot lists it: its state and start.
+    static func startFields(_ id: String, into topic: inout [String: JSON]) {
+        if let state = startStates[id] { topic["state"] = .string(state) }
+        if let start = starts[id] { topic["start"] = start }
+    }
+
+    /// The chat's first message, shown at once as the owner's with `receipt: waiting`:
+    /// the caption, its photos and files, or the voice note with its transcript.
+    func firstMessage(_ id: String, args: JSON) -> JSON? {
+        let prompt = args["prompt"].string ?? ""
+        let attachments = args["attachments"].array ?? []
+        guard !prompt.isEmpty || !attachments.isEmpty else { return nil }
+        let message = next()
+        var value: [String: JSON] = [
+            "id": .string(message), "topic": .string(id), "from": "owner", "ts": .number(Self.nowMs()), "kind": "text",
+            "format": "plain", "text": .string(prompt), "receipt": "waiting",
+        ]
+        if !attachments.isEmpty {
+            value["blobs"] = .array(attachments.enumerated().map { index, attachment in
+                if let upload = attachment["upload"].string, let blob = Self.uploads.blob(upload, attachment) { return blob }
+                return ["id": .string("b\(message)x\(index)"), "mime": attachment["mime"], "size": 1, "duration": attachment["duration"]]
+            })
+            let kind = attachments.first?["kind"].string
+            value["kind"] = attachments.count > 1
+                ? "album" : kind == "voice" ? "voice" : kind == "photo" ? "image" : kind == "video" ? "video" : "document"
+            if kind == "voice" {
+                value["transcript"] = "Please check why the scheduler retries twice"
+                value["same"] = ["owner:Please check why the scheduler retries twice"]
+            }
+        }
+        return .object(value)
+    }
+
+    /// Starts a new chat's start: launching, its first message waiting, then the scenario's steps.
+    func beginStart(_ id: String, manager: Bool, args: JSON) {
+        Self.starts[id] = ["phase": "launching", "since_ms": .number(Self.nowMs()), "manager": .bool(manager)]
+        Self.startStates[id] = "starting"
+        if !manager, let first = firstMessage(id, args: args) { Self.firstMessages[id] = first }
+    }
+
+    /// Plays a start's steps, each after its time from now.
+    func playStart(_ id: String, _ steps: [StartStep]) {
+        let run = (Self.startRuns[id] ?? 0) + 1
+        Self.startRuns[id] = run
+        let scale = Self.scale
+        for step in steps {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(step.after * scale * 1_000_000_000))
+                guard Self.startRuns[id] == run, !Self.deletedTopics.contains(id) else { return }
+                if step.phase == "ready" { self.startReady(id) } else { self.startPhase(id, step) }
+            }
+        }
+    }
+
+    func startPhase(_ id: String, _ step: StartStep) {
+        var start: [String: JSON] = ["phase": .string(step.phase), "since_ms": .number(Self.nowMs())]
+        if let reason = step.reason { start["reason"] = .string(reason) }
+        if step.retry { start["retry"] = true }
+        Self.starts[id] = .object(start)
+        Self.startStates[id] = step.phase == "failed" ? "exited" : "starting"
+        if let topic = topicJSON(id) { event(["type": "topic", "topic": topic]) }
+    }
+
+    /// Ready: the first message accepted and read, the agent running its turn, then
+    /// idle with a reply; the queue goes on after that first turn.
+    func startReady(_ id: String) {
+        let manager = Self.starts[id]?["manager"] == true
+        Self.starts[id] = nil
+        Self.startStates[id] = manager ? "idle" : "running"
+        if case .object(var first)? = Self.firstMessages[id] {
+            event(["type": "outcome", "topic": .string(id), "id": first["id"] ?? .null, "outcome": "accepted"])
+            first["outcome"] = "accepted"
+            first["receipt"] = "read"
+            Self.firstMessages[id] = .object(first)
+            event(["type": "edit", "message": .object(first)])
+        }
+        if let topic = topicJSON(id) { event(["type": "topic", "topic": topic]) }
+        guard !manager else { return }
+        let run = Self.startRuns[id]
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(3 * Self.scale * 1_000_000_000))
+            guard Self.startRuns[id] == run, !Self.deletedTopics.contains(id) else { return }
+            self.emitMessage(topic: id, from: "agent", text: "On it. I'll start with the failing test and report back.")
+            for item in Self.queues.removeValue(forKey: id) ?? [] {
+                self.emitMessage(topic: id, from: "owner", text: item["text"]?.string ?? "", extra: ["receipt": "read"])
+            }
+            self.event(["type": "queue", "topic": .string(id), "items": [], "paused": false])
+            Self.startStates[id] = "idle"
+            if let topic = self.topicJSON(id) { self.event(["type": "topic", "topic": topic]) }
+        }
+    }
+
+    /// `agents retry {topic}`: refused unless the start failed with Retry; then it runs again.
+    func retryStart(_ frame: JSON) {
+        let topic = frame["args"]["topic"].string ?? ""
+        guard Self.starts[topic]?["phase"] == "failed", Self.starts[topic]?["retry"] == true else {
+            push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": false,
+                  "message": "Only a failed start can be retried"])
+            return
+        }
+        Self.starts[topic] = ["phase": "launching", "since_ms": .number(Self.nowMs())]
+        Self.startStates[topic] = "starting"
+        if let changed = topicJSON(topic) { event(["type": "topic", "topic": changed]) }
+        push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
+              "value": ["topic": .string(topic)]])
+        playStart(topic, Self.steps("retried", manager: false))
+    }
+
+    /// A send to a starting chat is refused: the composer queues instead.
+    func refusesWhileStarting(_ frame: JSON) -> Bool {
+        guard let topic = frame["topic"].string, Self.starts[topic] != nil else { return false }
+        push(["type": "send_failed", "client_id": frame["client_id"], "reason": "starting",
+              "message": "The agent is still starting. Queue it, and it goes after the agent's first turn."])
+        return true
+    }
+
+    /// Deleting a starting chat ends its start; its first message is never sent.
+    static func endStart(_ id: String) {
+        starts[id] = nil
+        startStates[id] = nil
+        firstMessages[id] = nil
+        startRuns[id] = (startRuns[id] ?? 0) + 1
+    }
+}
+
+#endif
