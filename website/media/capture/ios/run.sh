@@ -9,4 +9,7 @@ if pgrep -u "$USER" -f "isim-runtime" > /dev/null && pgrep -u "$USER" -af "isim 
 fi
 if [ -n "${WORLD:-}" ]; then export MUX_WORLD=$HERE/worlds/$WORLD.json; fi
 script=$1; shift
-ISIM_SHOT_SCALE=${ISIM_SHOT_SCALE:-3} ISIM_TIMEOUT=${ISIM_TIMEOUT:-240} capped "$TOOLS/isim_run.sh" "$script" --device "${DEVICE:-iphone17pro}" "$@"
+# As the owner's isim_run.sh, keeping the simulator's lines about symbols it cannot draw.
+cd "$S/isim-app" && ISIM_DATA=$S/isim-mock-data ISIM_SHOT_SCALE=${ISIM_SHOT_SCALE:-3} ISIM_ANIMATIONS=${ISIM_ANIMATIONS:-0} ISIM_SKIP_LAUNCH_SCREEN=1 \
+  capped timeout "${ISIM_TIMEOUT:-240}" ~/.local/bin/isim run build/Vendetta.app --headless --device "${DEVICE:-iphone17pro}" "$@" \
+  --script "$script" -UITestScenario paired 2>&1 | grep -v -E 'ontconfig|badge|launch screen|scenes:|UserNotifications|remote notifications|SpringBoard|isim shell|warning'

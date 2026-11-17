@@ -44,6 +44,9 @@ def run(name, theme):
     result = subprocess.run(args, env=env, capture_output=True, text=True)
     saved = re.findall(r"screenshot (\S+) \((\d+x\d+) px\)", result.stdout + result.stderr)
     bad = [l for l in (result.stdout + result.stderr).splitlines() if "bad script" in l or "FATAL" in l or "MOCK world" in l]
+    missing = sorted(set(re.findall(r"SF Symbol '([^']+)' has no substitute", result.stdout + result.stderr)))
+    with open(os.path.join(S, "placeholders.log"), "a") as f:
+        f.write(f"{name} {theme}: {' '.join(missing)}\n")
     print(f"{name} {theme}: " + (", ".join(os.path.basename(p) for p, _ in saved) or "nothing saved"), *bad, sep="\n  " if bad else "", flush=True)
 
 
@@ -63,7 +66,7 @@ tapid working-bar
 wait 2
 shot still-ios-chat
 openurl vendetta://topic/t-question
-wait 4
+wait 10
 shot question-buttons
 openurl vendetta://topic/t-approval
 wait 4
@@ -83,9 +86,10 @@ shot voice-mode
 shot("listen", "dev", """
 wait 4
 openurl vendetta://topic/t-review
-wait 4
+wait 6
 holdid message-{id 9 2.5} 1
-wait 2
+wait 3
+shot listen-menu
 tap 60 416
 wait 6
 shot listen
@@ -103,9 +107,6 @@ shot advanced-mode
 shot("family", "family", """
 wait 4
 shot family-list
-openurl vendetta://topic/t-dinner
-wait 4
-shot alert-timer
 openurl vendetta://topic/t-grocery
 wait 5
 shot family-chat
@@ -172,7 +173,7 @@ wait 3
 tapid mark-row-2
 wait 4
 shot marks-video
-""", env=MEDIA, themes=("dark",))
+""", env=dict(MEDIA, CAPTURE_NOTES="Wrong logo here|Cut this in half"), themes=("dark",))
 
 # --- Starting agents ---------------------------------------------------------------
 shot("new-agent", "dev", """
@@ -220,6 +221,38 @@ wait 2
 tap 188 268
 wait 2
 shot share-project
+""", env=SHARING)
+
+shot("alert-timer", "dev", """
+wait 4
+openurl vendetta://topic/t-postgres
+wait 5
+shot alert-timer
+""")
+shot("marks-photo", "friends", """
+wait 4
+openurl vendetta://topic/t-routes
+wait 5
+tap 150 368
+wait 4
+tapid viewer-mark
+wait 4
+shot marks-photo-editor
+drag 150 300 330 360 1
+wait 3
+shot marks-photo-ios
+""", env=dict(SHARING, CAPTURE_NOTES="Is this the fork before the hut?"), themes=("dark",))
+shot("end-share", "friends", """
+wait 4
+openurl vendetta://project/trail-maps
+wait 4
+tapid project-actions
+wait 2
+tap 183 168
+wait 4
+tap 319 347
+wait 3
+shot end-share
 """, env=SHARING)
 
 
