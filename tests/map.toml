@@ -65,7 +65,7 @@ note = "Also an owned real `aider-chat==0.86.2` smoke run, with model traffic on
 
 [[test]]
 run = "python3 tests/tmux_smoke.py"
-paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/chooser/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/chooser/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/host.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/chooser/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/chooser/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/hosts/host.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
 before = ["release"]
 
 [[test]]
@@ -92,7 +92,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_session_ui.py"
-paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/host.rs", "crates/tmux/**"]
+paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/hosts/host.rs", "crates/tmux/**"]
 before = ["release"]
 
 [[test]]
@@ -120,12 +120,12 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["release"]
 
 [[test]]
@@ -493,22 +493,22 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/no_tmux.py"
-paths = ["src/host.rs", "crates/host/**", "crates/tmux/**", "plugins/host-tmux/**"]
+paths = ["src/hosts/host.rs", "crates/host/**", "crates/tmux/**", "plugins/host-tmux/**"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
-paths = ["plugins/shortcuts/**", "src/shortcut.rs", "src/desktop.rs", "src/control/methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
+paths = ["plugins/shortcuts/**", "src/hosts/shortcut.rs", "src/hosts/desktop.rs", "src/control/methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_keys.py"
-paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/shortcut.rs"]
+paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/kitty_host.py"
-paths = ["crates/host/**", "src/host.rs", "src/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "apps/tui/src/ui.rs"]
+paths = ["crates/host/**", "src/hosts/host.rs", "src/hosts/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "apps/tui/src/ui.rs"]
 before = ["release"]
 needs = "a Wayland or X11 display, not a lit monitor"
 

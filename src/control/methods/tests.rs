@@ -141,7 +141,7 @@ fn scan_at(at: std::time::Instant, server: &str) -> Arc<Scan> {
 #[test]
 fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host = crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap();
     let shared = SharedScan::default();
     let mut reader = Control::new(host.clone()).sharing_scans(shared.clone());
     let mut watcher = Control::new(host).publishing_scans(shared.clone());
@@ -163,15 +163,16 @@ fn reads_reuse_the_workers_newest_scan_while_it_is_recent() {
     assert!(reader.recent_scan(RECENT_SCAN).is_none());
     // Too old to reuse.
     let old = now - RECENT_SCAN - std::time::Duration::from_millis(10);
-    let mut late = Control::new(crate::host::open(Some(dir.path().join("no-tmux"))).unwrap())
-        .sharing_scans(SharedScan::default());
+    let mut late =
+        Control::new(crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap())
+            .sharing_scans(SharedScan::default());
     late.shared.as_ref().unwrap().offer(&scan_at(old, "stale"));
     assert!(late.recent_scan(RECENT_SCAN).is_none());
 }
 
 fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host = crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap();
     (dir, Control::new(host).supervised(move || supervised))
 }
 
@@ -286,7 +287,7 @@ fn plugin_state_methods_require_a_supervised_caller() {
 #[test]
 fn history_deletion_is_for_owners_and_one_exited_conversation() {
     let dir = crate::test_support::tempdir().unwrap();
-    let host = crate::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let host = crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap();
     let mut stranger = Control::new(host);
     let empty = crate::agents::deletion::Deletion {
         targets: Vec::new(),

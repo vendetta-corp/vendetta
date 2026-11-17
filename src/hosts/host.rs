@@ -66,7 +66,7 @@ impl Hosts {
             client::Settings {
                 default_kind: Box::new(|| crate::agents::terminal::default_host().to_owned()),
                 raise: Box::new(|pid| {
-                    let _ = crate::desktop::focus_window(pid);
+                    let _ = crate::hosts::desktop::focus_window(pid);
                 }),
                 discover: !cfg!(test),
                 local,

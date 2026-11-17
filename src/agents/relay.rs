@@ -394,7 +394,7 @@ fn deliver(
         return taken;
     }
     if control.is_none() {
-        *control = crate::host::open(Some(tmux_socket.to_path_buf()))
+        *control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
                 crate::control::methods::Control::new(host)
@@ -448,7 +448,7 @@ fn remind(
         return;
     }
     if control.is_none() {
-        *control = crate::host::open(Some(tmux_socket.to_path_buf()))
+        *control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
                 crate::control::methods::Control::new(host)

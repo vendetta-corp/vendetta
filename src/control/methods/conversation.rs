@@ -477,7 +477,7 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
         control
             .host
             .pin(&pane)?
-            .key(crate::host::KeyPress::ctrl('c'))?;
+            .key(crate::hosts::host::KeyPress::ctrl('c'))?;
     }
     Ok(json!({"id":args.id,"interrupt_sent":true}))
 }

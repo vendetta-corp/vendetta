@@ -21,7 +21,7 @@ struct Style {
 
 /// `{cols, rows, lines, hash}`: each row as runs `{t, fg?, bg?, b?, d?, i?,
 /// u?, v?}`, without trailing blanks.
-pub(crate) fn runs(screen: &crate::host::Screen) -> Value {
+pub(crate) fn runs(screen: &crate::hosts::host::Screen) -> Value {
     let parser = parse(screen);
     let parsed = parser.screen();
     let (rows, cols) = parsed.size();
@@ -101,7 +101,7 @@ pub(crate) fn runs(screen: &crate::host::Screen) -> Value {
 /// The captured screen in a terminal emulator. A capture holds physical
 /// rows: each is placed on its own, so a full last row never wraps and
 /// scrolls the screen up.
-fn parse(screen: &crate::host::Screen) -> vt100::Parser {
+fn parse(screen: &crate::hosts::host::Screen) -> vt100::Parser {
     let height = screen.height.max(1);
     let mut parser = vt100::Parser::new(height, screen.width.max(1), 0);
     for (row, line) in screen
@@ -144,8 +144,8 @@ fn xterm(index: u8) -> (u8, u8, u8) {
 mod tests {
     use super::*;
 
-    fn screen(text: &str, width: u16, height: u16) -> crate::host::Screen {
-        crate::host::Screen {
+    fn screen(text: &str, width: u16, height: u16) -> crate::hosts::host::Screen {
+        crate::hosts::host::Screen {
             text: text.into(),
             width,
             height,

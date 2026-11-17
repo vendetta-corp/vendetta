@@ -3,7 +3,7 @@
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
 use crate::agents::providers::{resume_arguments, safe_session_id, session_metadata};
-use crate::host::{Host, LaunchDestination, LaunchReceipt, Pane};
+use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -908,7 +908,7 @@ pub(crate) fn ensure_master_panes_absent<'a>(
             .get(&pane.pid)
             .context("Master pane process identity unavailable; inspect it before retrying")?;
         ensure!(
-            crate::host::is_shell(command)
+            crate::hosts::host::is_shell(command)
                 && !processes.values().any(|(parent, _)| *parent == pane.pid),
             "Master project {project} has a live or unidentified process in {}; inspect the current Master before launching or restoring another conversation",
             pane.id

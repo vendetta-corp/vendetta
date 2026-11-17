@@ -493,7 +493,7 @@ fn list_machines(links: &Links) -> Result<Value> {
 
 /// The host panes attached to a machine's tmux, each with its attach tag:
 /// panes whose process is the runtime's attach for that container.
-fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::host::Pane, String)> {
+fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::hosts::host::Pane, String)> {
     let container = link.machine.container.as_bytes();
     let marker = format!("--env={}=", super::ATTACH_ENV);
     let Ok(panes) = control.host_panes() else {
@@ -515,7 +515,7 @@ fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::host::Pane, S
         .collect()
 }
 
-fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::host::Pane> {
+fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::hosts::host::Pane> {
     attach_panes(control, link)
         .into_iter()
         .next()
@@ -536,7 +536,7 @@ fn ensure_attach(
     control: &mut Control,
     links: &Links,
     link: &Link,
-) -> Result<(crate::host::Pane, bool)> {
+) -> Result<(crate::hosts::host::Pane, bool)> {
     if let Some(pane) = attach_pane(control, link) {
         return Ok((pane, false));
     }

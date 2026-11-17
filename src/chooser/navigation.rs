@@ -1,7 +1,7 @@
 //! Navigation that needs agents, for the CLI and the keys the hosts bind:
 //! the worker names the Master's pane, an agent's, the previously focused
 //! agent's, or a project header's session, and the command shows it here.
-use crate::host::{Hosts, Pane, TerminalRef};
+use crate::hosts::host::{Hosts, Pane, TerminalRef};
 use anyhow::{Context, Result, ensure};
 use vendetta_host::keys::{ChooserView, chooser_args};
 use vendetta_protocol::rpc::desktop::{
@@ -265,7 +265,7 @@ pub(crate) fn chooser_command(
 mod tests {
     use super::*;
     use crate::agents::discovery::Agent;
-    use crate::host::tests::master_pane;
+    use crate::hosts::host::tests::master_pane;
     use vendetta_protocol::Provider;
 
     #[test]
