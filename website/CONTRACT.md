@@ -126,6 +126,10 @@ Added by the iPhone capture (`media/capture/ios/README.md`), `"surface": "iphone
   `simple-advanced`), `marks-photo-ios`, `family-list`, `company-report`, and one key beat
   of each other world: `beat-family`, `beat-friends`, `beat-company`.
 - The hero film's take of the question on iPhone, with `marks`: `question-arrives`.
+- Where a plain slug is now an iPhone clip, its still is `<slug>-still`: for `screen-iphone`,
+  `question-buttons`, `approval`, `working-line`, `voice-note`, `listen`, `marks-video`,
+  `cue-sheet`, `new-agent`, `share-project`. The still's files keep the plain name
+  (`<slug>-dark.png`, `<slug>-light.png`).
 
 A capture agent may add slugs; it adds them to this list.
 
