@@ -193,9 +193,10 @@ pub(super) fn inside_by_path(folder: &str, cwd: &str) -> Result<()> {
     let path = Path::new(cwd);
     ensure!(
         path.starts_with(folder)
-            && path
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::RootDir)),
+            && path.components().all(|c| matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::RootDir
+            )),
         "{cwd} is not inside the project folder {folder}"
     );
     Ok(())
@@ -517,8 +518,8 @@ pub(crate) fn read_in_machine() -> Result<Option<String>> {
         crate::people::machines::inside::inside(),
         "read_project_file is only answered inside a machine"
     );
-    let clone = std::env::var_os("VENDETTA_PROJECT_DIR")
-        .context("This machine names no project folder")?;
+    let clone =
+        std::env::var_os("VENDETTA_PROJECT_DIR").context("This machine names no project folder")?;
     read(Path::new(&clone))
 }
 

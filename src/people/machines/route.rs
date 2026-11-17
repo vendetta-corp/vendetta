@@ -330,7 +330,9 @@ fn by_id(
 /// The keys of the agent or conversation a handle names, wrapped: a live
 /// agent's process key and, from the link's listing, its conversation's.
 fn target_keys(links: &Links, target: &Target) -> Vec<String> {
-    let mut keys: Vec<String> = machine_key(&target.machine, &target.key).into_iter().collect();
+    let mut keys: Vec<String> = machine_key(&target.machine, &target.key)
+        .into_iter()
+        .collect();
     if !target.history
         && let Some(link) = links.get(&target.machine)
         && let Some(entry) = link
@@ -369,7 +371,8 @@ fn declared_guard(
     {
         return Ok(None);
     }
-    const KEPT: &str = "declared: its project's vendetta.toml keeps it running; only the owner stops it";
+    const KEPT: &str =
+        "declared: its project's vendetta.toml keeps it running; only the owner stops it";
     let id = args["id"].clone();
     let owner = control.owner_caller();
     match method {
@@ -391,13 +394,9 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message"
-            if !owner && crate::control::methods::quits(text(args, "text")) =>
-        {
-            Ok(Some(
-                json!({"id": id, "submitted": false, "rejected": true, "reason": KEPT}),
-            ))
-        }
+        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => Ok(Some(
+            json!({"id": id, "submitted": false, "rejected": true, "reason": KEPT}),
+        )),
         "rename_agent" => {
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
