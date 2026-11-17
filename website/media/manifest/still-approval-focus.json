@@ -1,0 +1,11 @@
+{
+  "slug": "still-approval-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-approval-focus-dark.png",
+  "srcLight": "/media/still-approval-focus-light.png",
+  "width": 1838,
+  "height": 1280,
+  "alt": "An approval card with the command the agent wants to run, the reason it needs approval, and Allow once and Deny buttons",
+  "frame": "browser"
+}

@@ -47,7 +47,7 @@ async function until(port: number, open: boolean) {
   throw new Error(`port ${port} did not ${open ? "open" : "close"}`);
 }
 const nice = (cmd: string, args: string[], env: Record<string, string>) => {
-  const child = spawn("nice", ["-n", "15", cmd, ...args], { cwd: WEB, env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "inherit"] });
+  const child = spawn("nice", ["-n", "15", cmd, ...args], { cwd: WEB, env: { ...process.env, ...env }, stdio: ["ignore", "ignore", cmd === "bun" ? "inherit" : "ignore"] });
   children.push(child);
   return child;
 };
@@ -112,7 +112,15 @@ export interface OpenOptions {
   phone?: boolean;
   /** Stepped time, for clips. */
   clock?: boolean;
+  /** The part of the viewport that is published, in CSS pixels. */
+  crop?: { x: number; y: number; w: number; h: number };
 }
+const clipOf = (o: OpenOptions) => (o.crop ? { clip: { x: o.crop.x, y: o.crop.y, width: o.crop.w, height: o.crop.h } } : {});
+/** The full window, for /press and the docs: published as SLUG-full. */
+export const FULL: OpenOptions = { w: 1440, h: 900, scale: 1.5 };
+/** Focused views, whose text reads at the width the site shows them: the window without its sidebar, or a small window. */
+export const MAIN: OpenOptions = { w: 1200, h: 640, scale: 2, crop: { x: 281, y: 0, w: 919, h: 640 } };
+export const SMALL: OpenOptions = { w: 920, h: 620, scale: 2 };
 export const DESKTOP = { w: 1440, h: 900, scale: 2 };
 export const PHONE = { w: 390, h: 844, scale: 3, phone: true };
 
@@ -175,7 +183,7 @@ export async function still(browser: any, slug: string, meta: Meta, o: OpenOptio
     if (arrange) await arrange(page);
     await page.waitForTimeout(400);
     const file = join(PUBLIC, themes.length > 1 ? `${slug}-${scheme}.png` : `${slug}.png`);
-    await page.screenshot({ path: file });
+    await page.screenshot({ path: file, ...clipOf(o) });
     await note(slug, page);
     await page.context().close();
   }
@@ -245,8 +253,8 @@ export class Clip {
     mkdirSync(clip.dir, { recursive: true });
     clip.cdp = await page.context().newCDPSession(page);
     await page.evaluate(POINTER.replace("__TOUCH__", String(!!o.phone)));
-    clip.x = (o.w ?? 1440) * 0.62;
-    clip.y = (o.h ?? 900) * 0.6;
+    clip.x = o.crop ? o.crop.x + o.crop.w * 0.62 : (o.w ?? 1440) * 0.62;
+    clip.y = o.crop ? o.crop.y + o.crop.h * 0.66 : (o.h ?? 900) * 0.6;
     await page.mouse.move(clip.x, clip.y);
     await page.evaluate(([x, y]: number[]) => (window as any).__pointer(x, y), [clip.x, clip.y]);
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 20));
@@ -271,7 +279,7 @@ export class Clip {
       }
     }, dt);
     const file = join(this.dir, `f${String(this.n++).padStart(5, "0")}.png`);
-    await this.page.screenshot({ path: file, animations: "allow", caret: "initial", scale: "device" });
+    await this.page.screenshot({ path: file, animations: "allow", caret: "initial", scale: "device", ...clipOf(this.o) });
     this.frames.push(file);
   }
   /** Lets time run, a frame at a time. */
@@ -355,6 +363,17 @@ export class Clip {
     await this.page.evaluate(([x, y]: number[]) => (window as any).__pointer(x, y, "up"), [this.x, this.y]);
     await this.frame();
   }
+  /** Scrolls under the pointer by `dy` pixels over `seconds`, eased. */
+  async scroll(dy: number, seconds = 0.8) {
+    const steps = Math.max(1, Math.round(seconds * this.fps));
+    let done = 0;
+    for (let i = 1; i <= steps; i++) {
+      const to = Math.round(dy * ease(i / steps));
+      await this.page.mouse.wheel(0, to - done);
+      done = to;
+      await this.frame();
+    }
+  }
   /** Types into the focused field, a few frames a key. */
   async type(text: string, framesPerKey = 2) {
     for (const ch of text) {
@@ -387,6 +406,12 @@ export class Clip {
     const poster = this.frames[Math.min(this.frames.length - 1, Math.round((o.poster ?? 0) * this.fps))];
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", poster, "-q:v", "3", join(PUBLIC, `${this.slug}.jpg`)]);
     writeManifest(this.slug, { kind: "clip", surface: meta.surface, src: `/media/${this.slug}.mp4`, poster: `/media/${this.slug}.jpg`, ...size(mp4), seconds: Math.round(seconds * 10) / 10, alt: meta.alt, frame: meta.frame });
+    // A contact sheet of eight frames, for the look before publishing.
+    mkdirSync(join(WORK, "sheets"), { recursive: true });
+    const picks = Array.from({ length: 8 }, (_, i) => this.frames[Math.min(this.frames.length - 1, Math.round(((i + 0.5) * this.frames.length) / 8))]);
+    const phone = !!this.o.phone;
+    execFileSync("ffmpeg", ["-y", "-v", "error", ...picks.flatMap((f) => ["-i", f]), "-filter_complex", `${picks.map((_, i) => `[${i}:v]scale=${phone ? 480 : 960}:-1[s${i}]`).join(";")};${picks.map((_, i) => `[s${i}]`).join("")}xstack=inputs=8:layout=${phone ? "0_0|w0_0|w0+w1_0|w0+w1+w2_0|0_h0|w0_h0|w0+w1_h0|w0+w1+w2_h0" : "0_0|w0_0|0_h0|w0_h0|0_h0+h1|w0_h0+h1|0_h0+h1+h2|w0_h0+h1+h2"}`, "-frames:v", "1", join(WORK, "sheets", `${this.slug}.png`)]);
+    if (!phone) execFileSync("ffmpeg", ["-y", "-v", "error", "-i", poster, "-vf", "scale=690:-1", join(WORK, "sheets", `${this.slug}-690.png`)]);
     console.log("clip", this.slug, `${seconds.toFixed(1)}s`, `${(statSync(mp4).size / 1e6).toFixed(2)} MB`);
   }
 }

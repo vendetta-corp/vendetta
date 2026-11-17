@@ -1,6 +1,8 @@
 // The developer world: Mara, a backend developer, with eight agents in atlas-api,
 // atlas-web, and infra, and a Master. It starts from the mock's own demo world
 // (MOCK_DEMO=1) and replaces what that leaves from the test fixtures.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type J, type Mock, connections, hour, minute, tools, usage } from "./lib";
 
 export default function dev(m: Mock) {
@@ -56,8 +58,8 @@ export default function dev(m: Mock) {
     { thinking: [1] },
   );
 
-  said("t2", 21, "owner", "Rate limit the public API. Per key, with sensible defaults.");
-  said("t2", 20, "agent", "The router is ready for a limiter layer in `src/http/middleware.rs`. Where the counters live decides how it behaves with several instances, so I'd like your call before I write it.");
+  said("t2", 21, "owner", "Rate limit the public API, per key.");
+  said("t2", 20, "agent", "The limiter layer is ready to write in `src/http/middleware.rs`. One call is yours first.");
   m.questions.ask(
     "t2", "rate",
     [{
@@ -77,7 +79,7 @@ export default function dev(m: Mock) {
   said("t4", 89, "agent", "#412 and #415 are safe to merge. I left comments on #418 and #421.");
 
   said("t3", 16, "owner", "Ship the new checkout behind the flag.");
-  said("t3", 12, "agent", "The redesign is ready behind `checkout_v2`, and the suite passes. Staging needs the new `checkout_sessions` table before I can try it there.");
+  said("t3", 12, "agent", "The redesign is ready behind `checkout_v2`. Staging needs one new table first.");
   w.add({
     topic: "t3", from: "agent", ts: ago(11), text: "Approval needed\n\nBash: pnpm db:migrate --env staging\nApply the checkout_sessions migration to staging", format: "plain",
     approval: { tool: "Bash", title: "Apply the checkout_sessions migration to staging", code: "pnpm db:migrate --env staging", reason: "Commands that change a database need approval." },
@@ -150,5 +152,121 @@ export default function dev(m: Mock) {
         run(id, "webhook:deploy:run-39", now - 51 * hour, "submitted", { receipt: { action: "new", tmux_session: session } }),
       ];
     return [];
+  };
+
+  // MARK: What the clips need
+
+  // Three messages wait for the end of the auth agent's turn.
+  w.queues.t1 = { items: [{ id: "q1", text: "Then run clippy and fix what it finds." }, { id: "q2", text: "Open a PR when the suite is green." }, { id: "q3", text: "Add a line to the changelog." }], paused: false };
+
+  // The checkout agent's screenshot of the page it built, to mark.
+  const shot = w.blob("image/png", readFileSync(join(import.meta.dir, "assets/checkout.png")).toString("base64"), { width: 1680, height: 1050, file_name: "checkout-v2.png" });
+  m.custom.beats.screenshot = () => {
+    t.live({ topic: "t5", from: "agent", kind: "image", text: "", format: "plain", blob: shot });
+    t.live({ topic: "t5", from: "agent", text: "The new checkout on staging, at 1120 wide. Mark anything that looks off." });
+  };
+
+  // The auth fix as a change with one revision, to read and comment on.
+  const h = m.diff.hunk;
+  const sha = (seed: string) => (seed + w.sha(seed)).slice(0, 40);
+  m.diff.arrangeChanges([
+    {
+      id: "c2a91", title: "Stop session_expires racing the lease timer", project: "atlas-api", branch: "fix/auth-flake", base: "main", behind: 0, topic: "t1", state: "open", updated: ago(3),
+      remote: "https://git.atlas.example/atlas/atlas-api", pr: 431,
+      revisions: [{
+        n: 1,
+        commits: [{ sha: sha("9be41c2"), subject: "auth: read the lease before sleeping in session_expires", author: "Claude", time: ago(3) }],
+        files: [
+          { path: "tests/auth/session.rs", status: "modified", hunks: [h("@@ -41,13 +41,16 @@ async fn session_expires() {", 41, 41, `
+ async fn session_expires() {
+     let app = TestApp::spawn().await;
+     let session = app.login("mara").await;
+-    // The lease is 2 s; wait it out.
+-    tokio::time::sleep(Duration::from_secs(2)).await;
++    // Wait until the lease itself says it is over, then one tick more.
++    let lease = app.leases().get(session.id).await.unwrap();
++    tokio::time::sleep_until(lease.expires_at()).await;
++    tokio::time::sleep(app.leases().tick()).await;
+     let reply = app.get("/me").bearer(&session.token).send().await;
+-    assert_eq!(reply.status(), 401);
++    assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
++    assert!(app.leases().get(session.id).await.is_none());
+ }
+`)] },
+          { path: "src/auth/lease.rs", status: "modified", hunks: [h("@@ -72,6 +72,16 @@ impl Leases {", 72, 72, `
+         self.sweep(now).await;
+     }
+ 
++    /// When the lease ends, as the sweeper sees it.
++    pub fn expires_at(&self) -> Instant {
++        self.started + self.length
++    }
++
++    /// How often the sweeper runs.
++    pub fn tick(&self) -> Duration {
++        self.every
++    }
++
+     async fn sweep(&self, now: Instant) {
+         let mut held = self.held.lock().await;
+         held.retain(|_, lease| lease.expires_at() > now);
+`)] },
+        ],
+      }],
+      threads: [],
+      work: { path: "/home/me/projects/atlas-api", read: ago(1), files: [], threads: [] },
+    },
+    {
+      id: "c77d0", title: "Move Field and Select off forwardRef", project: "atlas-web", branch: "chore/react-19", base: "main", behind: 2, topic: "t5", state: "open", updated: ago(9),
+      remote: "https://git.atlas.example/atlas/atlas-web",
+      revisions: [{ n: 1, commits: [{ sha: sha("41aa0e7"), subject: "ui: ref as a prop in Field and Select", author: "Codex", time: ago(9) }], files: [{ path: "src/ui/Field.tsx", status: "modified", hunks: [h("@@ -8,9 +8,7 @@ import { cx } from \"../cx\";", 8, 8, `
+-export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ label, ...rest }, ref) {
++export function Field({ label, ref, ...rest }: FieldProps & { ref?: Ref<HTMLInputElement> }) {
+   return (
+     <label className={cx("field")}>
+       <span>{label}</span>
+       <input ref={ref} {...rest} />
+     </label>
+   );
+-});
++}
+`)] }] }],
+      threads: [],
+      work: { path: "/home/me/projects/atlas-web", read: ago(2), files: [], threads: [] },
+    },
+    {
+      id: "c5e13", title: "Bump tar to 7.4.3", project: "infra", branch: "deps/tar-7.4.3", base: "main", behind: 0, topic: "t7", state: "merged", updated: ago(280),
+      remote: "https://git.atlas.example/atlas/infra", pr: 427,
+      revisions: [{ n: 1, commits: [{ sha: sha("0c9d7f1"), subject: "deps: tar 7.4.3", author: "Claude", time: ago(290) }], files: [{ path: "package.json", status: "modified", hunks: [h("@@ -21,7 +21,7 @@", 21, 21, `
+     "semver": "^7.6.3",
+-    "tar": "^7.4.0",
++    "tar": "^7.4.3",
+     "undici": "^6.21.0"
+`)] }] }],
+      threads: [],
+      work: { path: "/home/me/projects/infra", read: ago(200), files: [], threads: [] },
+    },
+  ]);
+
+  // A plugin of Mara's own: one short program that lists deploys, and its page in every app.
+  let deploys = false;
+  const deploy = (n: number, what: string, minutes: number, ok = true) => ({ kind: "row", title: `#${n} ${what}`, project: { name: "atlas-api" }, spans: [ok ? { text: "Live", tone: "ok" } : { text: "Rolled back", tone: "alarm" }, { text: `${40 + (n % 7) * 6}s`, mono: true }, { time: ago(minutes), style: "age" }] });
+  m.custom.contributions = () => (deploys ? [{ plugin: "deploys", id: "deploys", slot: "nav", label: "Deploys", icon: { symbol: "server" }, order: 6, on: { page: "deploys" } }] : []);
+  m.custom.page = (plugin: string, page: string) =>
+    deploys && plugin === "deploys" && page === "deploys"
+      ? {
+          title: "Deploys", root: "top",
+          nodes: {
+            top: { kind: "stack", children: ["head", "rows"] },
+            head: { kind: "header", title: "Deploys", subtitle: "atlas-api · production · 5 this week" },
+            rows: { kind: "list", children: ["d41", "d40", "d39", "d38", "d37"] },
+            d41: deploy(41, "Retry budget for outbound calls", 180), d40: deploy(40, "Tracing spans on the queue workers", 27 * 60), d39: deploy(39, "Bulk import index", 51 * 60, false),
+            d38: deploy(38, "Token refresh window", 3 * 24 * 60), d37: deploy(37, "Postgres pool size from config", 4 * 24 * 60),
+          },
+        }
+      : undefined;
+  m.custom.beats.plugin = () => {
+    deploys = true;
+    m.engine.emit({ type: "topic", topic: w.topics.master });
   };
 }
