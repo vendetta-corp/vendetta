@@ -1,6 +1,6 @@
 # Chooser
 
-Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and the core pieces it relies on: `src/chooser/navigation.rs`, `src/chooser/history.rs`, `src/chooser/choosers.rs`. `vendetta` with no command prints its help; the hosts' chooser, history, and overview keys run `vendetta tui`, their navigation keys other `vendetta` commands.
+Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and the core pieces it relies on, in `src/chooser/`: navigation, history, the choosers that show, titles, and `vendetta open`. `vendetta` with no command prints its help; the hosts' chooser, history, and overview keys run `vendetta tui`, their navigation keys other `vendetta` commands.
 
 ## Files
 

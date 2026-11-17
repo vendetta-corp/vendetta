@@ -1,6 +1,6 @@
 # Agents, launches, and teams
 
-Rules for discovering, launching, and controlling agents (`src/agents/discovery.rs`, `src/agents/providers/`, `src/agents/launch.rs`, `src/control/methods.rs`, `src/agents/agent_cli.rs`, `src/agents/interactive.rs`, `src/agents/hooks.rs`, `integrations/`), teams and mutes, auto-delete, schedules, and webhooks.
+Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods.rs` and `src/control/methods/`, `integrations/`), teams and mutes, auto-delete, project files (`src/projects/`), schedules (`src/scheduling.rs`, `src/scheduling/`), and webhooks.
 
 ## Files
 
