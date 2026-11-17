@@ -71,12 +71,6 @@
     --sl-mobile-toc-height: 44px;
   }
 }
-@media (min-width: 72rem) {
-  :root,
-  :root[data-theme="light"] {
-    --sl-mobile-toc-height: 0px;
-  }
-}
 
 body {
   font-feature-settings: "tnum";
@@ -120,6 +114,15 @@ body {
   color: var(--color-ink);
   text-decoration: none;
   font-weight: 500;
+}
+.vt-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.vt-version {
+  color: var(--color-muted);
+  font: 400 12px/1 var(--font-mono);
 }
 .vt-search {
   flex: 1 1 auto;
@@ -366,11 +369,62 @@ main {
 
 /* ── On this page ──────────────────────────────────────────────────────────── */
 
+/* Sidebar 264, content up to 720, "On this page" 200, which goes under 1100px.
+   Starlight shows the column from 1152px at the sidebar's width; these rules are its
+   two-column layout again with both numbers changed. */
 .right-sidebar {
   border-inline-start: 0;
 }
 .right-sidebar-panel {
   padding: 44px 16px 24px;
+}
+@media (min-width: 1100px) {
+  :root,
+  :root[data-theme="light"] {
+    --sl-mobile-toc-height: 0px;
+    --vt-toc-width: 200px;
+    /* What is left of the row once the content column and "On this page" have their widths. */
+    --vt-row-spare: calc(100% - var(--sl-content-width) - 2 * var(--sl-content-pad-x) - var(--vt-toc-width));
+  }
+  .lg\:sl-flex {
+    display: flex;
+  }
+  .lg\:sl-hidden {
+    display: none;
+  }
+  .lg\:sl-block {
+    display: block;
+  }
+  .right-sidebar-container {
+    order: 2;
+    position: relative;
+    margin-inline-start: auto;
+    width: max(var(--vt-toc-width), calc(var(--vt-toc-width) + var(--vt-row-spare) / 2));
+  }
+  .right-sidebar {
+    position: fixed;
+    top: 0;
+    padding-top: var(--sl-nav-height);
+    width: 100%;
+    height: 100vh;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .main-pane {
+    width: 100%;
+  }
+  [data-has-sidebar][data-has-toc] .main-pane {
+    --sl-content-margin-inline: auto 0;
+    order: 1;
+    width: min(calc(100% - var(--vt-toc-width)), calc(100% - var(--vt-toc-width) - var(--vt-row-spare) / 2));
+  }
+  .content-panel > .sl-container {
+    margin-inline: var(--sl-content-margin-inline, auto);
+  }
+  .right-sidebar-panel > .sl-container {
+    width: calc(var(--vt-toc-width) - 32px);
+    max-width: none;
+  }
 }
 .right-sidebar-panel h2 {
   margin-bottom: 8px;
@@ -390,7 +444,7 @@ starlight-toc a[aria-current="true"] {
   color: var(--color-ink);
 }
 
-/* The bar that stands in for "On this page" below 1152px. */
+/* The bar that stands in for "On this page" below 1100px. */
 mobile-starlight-toc nav {
   border-top: 0;
   border-bottom: 1px solid var(--color-rule);
