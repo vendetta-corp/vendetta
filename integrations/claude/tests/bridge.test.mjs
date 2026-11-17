@@ -769,7 +769,7 @@ test('Claude\'s own forks never keep a turn that ended running', { timeout: 2000
   }
 });
 
-test('usage: a measurement reads the limits as of now; a heartbeat the cost, and limits only once they moved', async () => {
+test('usage: each window is as of when its value last changed; the cost is read on heartbeats', async () => {
   const bridge = new NativeBridge();
   let now = 1000;
   let usage = { rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-11-01T22:00:00Z' }, { kind: 'bad', percentUsed: NaN }],
@@ -777,28 +777,74 @@ test('usage: a measurement reads the limits as of now; a heartbeat the cost, and
   const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
   // Read before any measurement, the windows may be an old response's: no time.
   await bridge.readUsage(api);
-  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 12, resets_at: '2026-11-01T22:00:00Z' }],
-    limits_at_ms: null, cost_usd: 1.5 });
+  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 12, resets_at: '2026-11-01T22:00:00Z', at_ms: null }],
+    cost_usd: 1.5 });
+  // A measurement of the same value does not date it.
   now = 2000;
   assert.equal(await bridge.measured(api, { ...usage, cost: { usd: 2 } }, true), true);
-  assert.deepEqual([bridge.usage.limits_at_ms, bridge.usage.cost_usd], [2000, 2]);
-  // Heartbeats read the cost every few seconds; unchanged windows keep their time.
+  assert.deepEqual([bridge.usage.limits[0].at_ms, bridge.usage.cost_usd], [null, 2]);
+  // Heartbeats read the cost every few seconds.
   now = 3000;
   usage = { ...usage, cost: { usd: 2.5 } };
   for (let tick = 0; tick < 9; tick++) await bridge.readUsage(api);
   assert.equal(bridge.usage.cost_usd, 2);
   await bridge.readUsage(api);
-  assert.deepEqual([bridge.usage.limits_at_ms, bridge.usage.cost_usd], [2000, 2.5]);
-  // Windows that moved are a newer response's.
+  assert.equal(bridge.usage.cost_usd, 2.5);
+  // A window that moved is as of then; one a later read leaves unchanged keeps that time.
   now = 4000;
   usage = { ...usage, rateLimits: [{ kind: 'five_hour', percentUsed: 13 }] };
   for (let tick = 0; tick < 10; tick++) await bridge.readUsage(api);
-  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 13, resets_at: null }], limits_at_ms: 4000, cost_usd: 2.5 });
-  // Off a subscription: no windows, so no time.
+  assert.deepEqual(bridge.usage, { limits: [{ kind: 'five_hour', used_percent: 13, resets_at: null, at_ms: 4000 }], cost_usd: 2.5 });
+  now = 5000;
+  assert.equal(await bridge.measured(api, usage, true), false);
+  assert.equal(bridge.usage.limits[0].at_ms, 4000);
+  // Off a subscription: no windows.
   assert.equal(await bridge.measured(api, { rateLimits: [], cost: { usd: 3 } }, true), true);
-  assert.deepEqual(bridge.usage, { limits: [], limits_at_ms: null, cost_usd: 3 });
+  assert.deepEqual(bridge.usage, { limits: [], cost_usd: 3 });
   assert.deepEqual(shownUsage({ rateLimits: [{ kind: 'x'.repeat(65), percentUsed: 1 }, { kind: 'spend_limit', percentUsed: 1001 }],
     cost: { usd: -1 } }), { limits: [], cost_usd: null });
+});
+
+test('usage: a weekly window Claude kept from before a reset stays undated while the 5-hour one moves', async () => {
+  const bridge = new NativeBridge();
+  let now = 1000;
+  let usage = { rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: '2026-11-16T10:40:00Z' },
+    { kind: 'seven_day', percentUsed: 97, resetsAt: '2026-11-18T14:00:00Z' }], cost: { usd: 1 } };
+  const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
+  // Loaded after earlier responses: both windows are of an unknown time.
+  await bridge.readUsage(api);
+  assert.deepEqual(bridge.usage.limits.map(limit => limit.at_ms), [null, null]);
+  // Responses move the 5-hour window and leave the weekly one as Claude kept it.
+  now = 2000;
+  usage = { ...usage, rateLimits: [{ ...usage.rateLimits[0], percentUsed: 5 }, usage.rateLimits[1]] };
+  await bridge.responded(api);
+  assert.deepEqual(bridge.usage.limits.map(limit => [limit.kind, limit.at_ms]), [['five_hour', 2000], ['seven_day', null]]);
+  // Once the weekly one moves, it is as of then.
+  now = 3000;
+  usage = { ...usage, rateLimits: [usage.rateLimits[0], { ...usage.rateLimits[1], percentUsed: 13 }] };
+  assert.equal(await bridge.measured(api, usage, true), true);
+  assert.deepEqual(bridge.usage.limits.map(limit => [limit.kind, limit.used_percent, limit.at_ms]),
+    [['five_hour', 5, 2000], ['seven_day', 13, 3000]]);
+});
+
+test('usage: windows first seen after a response or a first read are as of then', async () => {
+  let now = 1000;
+  const usage = { rateLimits: [{ kind: 'seven_day', percentUsed: 63 }], cost: { usd: 1 } };
+  const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
+  // A new session: the first response comes before the first read.
+  const responded = new NativeBridge();
+  await responded.responded(api);
+  assert.equal(responded.usage.limits[0].at_ms, 1000);
+  // A first read with no windows yet: the ones that appear later are new.
+  const fresh = new NativeBridge();
+  await fresh.measured(api, { rateLimits: [], cost: { usd: 0 } }, false);
+  now = 2000;
+  await fresh.measured(api, usage, false);
+  assert.equal(fresh.usage.limits[0].at_ms, 2000);
+  // A clock that fails leaves the time unknown, never breaks the read.
+  const broken = new NativeBridge();
+  await broken.measured({ clock: { now: async () => { throw new Error('no clock'); } } }, usage, true);
+  assert.equal(broken.usage.limits[0].at_ms, null);
 });
 
 test('Escape in the terminal stands until the person types; Vendetta\'s own abort is not one', () => {
@@ -822,27 +868,6 @@ test('Escape in the terminal stands until the person types; Vendetta\'s own abor
   assert.equal(bridge.stopped, false);
 });
 
-test('usage: limits Claude had before the Mod loaded are as of the next response, not unknown', async () => {
-  const bridge = new NativeBridge();
-  let now = 1000;
-  const usage = { rateLimits: [{ kind: 'seven_day', percentUsed: 63 }], cost: { usd: 1 } };
-  const api = { clock: { now: async () => now }, session: { usage: async () => usage } };
-  // Loaded after earlier responses: the windows are of an unknown time.
-  await bridge.readUsage(api);
-  assert.equal(bridge.usage.limits_at_ms, null);
-  // A response arrives, the windows unchanged: they are as of it.
-  now = 2000;
-  await bridge.responded(api);
-  assert.equal(bridge.usage.limits_at_ms, 2000);
-  // Later reads keep that time until the next response.
-  now = 3000;
-  for (let tick = 0; tick < 10; tick++) await bridge.readUsage(api);
-  assert.equal(bridge.usage.limits_at_ms, 2000);
-  now = 4000;
-  await bridge.responded(api);
-  assert.equal(bridge.usage.limits_at_ms, 4000);
-});
-
 test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   harness.$.clock.now = async () => 5000;
@@ -851,7 +876,7 @@ test('a measurement reaches the helper with the snapshot', { timeout: 2000 }, as
       cost: { usd: 4.25 }, changed: ['rateLimits', 'cost'] };
     assert.deepEqual(await harness.invoke('session.measure', measured, async e => ({ changed: e.changed })), { changed: ['rateLimits', 'cost'] });
     assert.deepEqual((await harness.stateWhere(state => state.usage)).usage,
-      { limits: [{ kind: 'seven_day', used_percent: 60, resets_at: '2026-11-03T08:00:00Z' }], limits_at_ms: 5000, cost_usd: 4.25 });
+      { limits: [{ kind: 'seven_day', used_percent: 60, resets_at: '2026-11-03T08:00:00Z', at_ms: 5000 }], cost_usd: 4.25 });
   } finally {
     await harness.close();
   }

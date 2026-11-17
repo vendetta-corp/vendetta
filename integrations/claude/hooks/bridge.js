@@ -370,21 +370,34 @@ export class NativeBridge {
     const last = this.lastCall;
     return last && this.working.has(last.agent) ? [{ tool: last.tool, input: last.input, done: true }] : [];
   }
-  // Claude reads the limits from each response. A measurement follows each
-  // main-loop turn and any limit's move, so its windows are as of now; other
-  // reads are as of the last response seen, or now when they moved since an
-  // earlier read. True when the reading changed.
+  // Claude reads the limits from each response, and keeps a window a response
+  // leaves out. Each window is as of when its value last changed; one the Mod
+  // first sees after a response or a measurement, or after its first read, is
+  // as of now; one Claude had before the Mod loaded is of an unknown time until
+  // it changes. True when the reading changed.
   async measured(api, usage, fresh) {
-    const { limits, cost_usd } = shownUsage(usage);
+    const { limits: read, cost_usd } = shownUsage(usage);
     const before = this.usage;
-    const moved = JSON.stringify(limits) !== JSON.stringify(before?.limits ?? []);
-    let at = limits.length ? before?.limits_at_ms ?? null : null;
-    if (limits.length && (fresh || (moved && before))) {
-      try { at = Math.floor(await api.clock.now()); } catch { at = null; }
+    const seen = new Map((before?.limits ?? []).map(limit => [limit.kind, limit]));
+    let now;
+    const clock = async () => {
+      if (now === undefined) {
+        try { now = Math.floor(await api.clock.now()); } catch { now = null; }
+        if (!(Number.isFinite(now) && now >= 0)) now = null;
+      }
+      return now;
+    };
+    const limits = [];
+    for (const limit of read) {
+      const prior = seen.get(limit.kind);
+      let at;
+      if (prior && prior.used_percent === limit.used_percent && prior.resets_at === limit.resets_at) at = prior.at_ms;
+      else if (prior || before || fresh || this.respondedAt !== null) at = await clock();
+      else at = null;
+      limits.push({ ...limit, at_ms: at });
     }
-    if (limits.length && this.respondedAt !== null && !(at >= this.respondedAt)) at = this.respondedAt;
-    this.usage = { limits, limits_at_ms: Number.isFinite(at) && at >= 0 ? at : null, cost_usd };
-    return moved || this.usage.limits_at_ms !== (before?.limits_at_ms ?? null) || cost_usd !== (before?.cost_usd ?? null);
+    this.usage = { limits, cost_usd };
+    return JSON.stringify(limits) !== JSON.stringify(before?.limits ?? []) || cost_usd !== (before?.cost_usd ?? null);
   }
   // A response arrived: its limits are the newest, read at once.
   async responded(api) {

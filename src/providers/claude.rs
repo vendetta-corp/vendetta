@@ -841,8 +841,9 @@ pub(crate) fn cached_account(config: &Path) -> Option<(Option<String>, Vec<Limit
     account(config).map(|account| (account.plan, account.limits))
 }
 
-/// The limits a live session's Mod read as Claude's last response reported
-/// them, as the cached ones read: a window already reset is left out.
+/// The limits a live session's Mod read as Claude's responses reported them,
+/// each as of when it last changed, as the cached ones read: a window already
+/// reset is left out.
 pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
     let now = chrono::Utc::now().timestamp_millis();
     usage
@@ -868,7 +869,7 @@ pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
                 used_percent: limit.used_percent,
                 window_minutes: minutes,
                 resets_at_ms: resets,
-                as_of_ms: usage.limits_at_ms,
+                as_of_ms: limit.at_ms,
             })
         })
         .collect()
@@ -878,9 +879,9 @@ pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
 /// readings of the same window the newer holds, as of its time, unless it is
 /// at most `SLACK` lower: a response's headers round down to whole percents,
 /// Claude Code's cache comes from the usage endpoint `/usage` reads. A limit
-/// can reset before its window ends, so a larger drop is the newer use. An
-/// undated reading bounds the use from below. Of two windows of a kind, the
-/// later one's.
+/// can reset before its window ends, so a larger drop is the newer use. A
+/// dated reading beats an undated one, which may predate a reset; of two
+/// undated, the higher. Of two windows of a kind, the later one's.
 pub(crate) fn merge_limits(limits: &mut Vec<Limit>, readings: Vec<Limit>) {
     // Resets stamped a fraction of a second apart are the same window's.
     const SAME: i64 = 60_000;
@@ -900,7 +901,9 @@ pub(crate) fn merge_limits(limits: &mut Vec<Limit>, readings: Vec<Limit>) {
                 let (older, newer) = match (known.as_of_ms, reading.as_of_ms) {
                     (Some(a), Some(b)) if b >= a => (known.used_percent, reading.used_percent),
                     (Some(_), Some(_)) => (reading.used_percent, known.used_percent),
-                    _ => (
+                    (Some(_), None) => (f64::NEG_INFINITY, known.used_percent),
+                    (None, Some(_)) => (f64::NEG_INFINITY, reading.used_percent),
+                    (None, None) => (
                         f64::NEG_INFINITY,
                         known.used_percent.max(reading.used_percent),
                     ),
@@ -942,11 +945,11 @@ mod tests {
         let later = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
         let usage: crate::claude_bridge::Usage = serde_json::from_value(serde_json::json!({
             "limits":[
-                {"kind":"five_hour","used_percent":12.5,"resets_at":later},
-                {"kind":"seven_day","used_percent":60.0,"resets_at":"2020-01-01T00:00:00Z"},
-                {"kind":"spend_limit","used_percent":101.0,"resets_at":null},
+                {"kind":"five_hour","used_percent":12.5,"resets_at":later,"at_ms":1793556969290_i64},
+                {"kind":"seven_day","used_percent":60.0,"resets_at":"2020-01-01T00:00:00Z","at_ms":null},
+                {"kind":"spend_limit","used_percent":101.0,"resets_at":null,"at_ms":null},
             ],
-            "limits_at_ms":1793556969290_i64,"cost_usd":null,
+            "cost_usd":null,
         }))
         .unwrap();
         let limits = live_limits(&usage);
@@ -965,7 +968,7 @@ mod tests {
             shown,
             [
                 ("5-hour", 12.5, Some(300), Some(1793556969290)),
-                ("spend limit", 101.0, None, Some(1793556969290)),
+                ("spend limit", 101.0, None, None),
             ]
         );
         assert!(limits[0].resets_at_ms.is_some() && limits[1].resets_at_ms.is_none());
@@ -994,8 +997,8 @@ mod tests {
                 limit("weekly", 62.0, 9_000_182, Some(400)),
             ],
         );
-        // An undated reading still bounds the use from below.
-        merge_limits(&mut limits, vec![limit("weekly", 64.0, 9_000_000, None)]);
+        // An undated reading, which may predate a reset, loses to a dated one.
+        merge_limits(&mut limits, vec![limit("weekly", 97.0, 9_000_000, None)]);
         // The 5-hour window reset: the new one's reading replaces the old's.
         merge_limits(
             &mut limits,
@@ -1019,7 +1022,7 @@ mod tests {
             shown,
             [
                 ("5-hour", 1.0, Some(500)),
-                ("weekly", 64.0, Some(400)),
+                ("weekly", 63.0, Some(400)),
                 ("spend limit", 5.0, Some(400)),
             ]
         );
@@ -1048,6 +1051,23 @@ mod tests {
             (limits[0].used_percent, limits[0].as_of_ms),
             (3.0, Some(400))
         );
+        // An idle session's undated 97% loses to a dated 3%, in either order.
+        let undated = Limit {
+            as_of_ms: None,
+            ..limit(97.0, 0)
+        };
+        for mut limits in [vec![limit(3.0, 400)], vec![undated.clone()]] {
+            let other = if limits[0].as_of_ms.is_some() {
+                undated.clone()
+            } else {
+                limit(3.0, 400)
+            };
+            merge_limits(&mut limits, vec![other]);
+            assert_eq!(
+                (limits[0].used_percent, limits[0].as_of_ms),
+                (3.0, Some(400))
+            );
+        }
     }
     #[test]
     fn plans_read_as_claude_code_names_them() {
