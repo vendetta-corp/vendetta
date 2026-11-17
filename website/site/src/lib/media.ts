@@ -20,7 +20,21 @@ export interface Manifest {
 const root = process.cwd();
 const manifestDir = process.env.MEDIA_MANIFEST_DIR ?? path.resolve(root, "../media/manifest");
 const filesDir = process.env.MEDIA_FILES_DIR ?? path.resolve(root, "public/media");
+const sizedDir = path.resolve(root, "public/m");
 const reportFile = path.resolve(root, ".media-report.json");
+
+/** The WebP copies scripts/media-sizes.mjs made of a poster or still, as a srcset. */
+export function srcset(url: string | undefined): string | undefined {
+  if (!url || !fs.existsSync(sizedDir)) return undefined;
+  const base = path.basename(url).replace(/\.\w+$/, "");
+  const sized = fs
+    .readdirSync(sizedDir)
+    .map((file) => file.match(/^(.+)-(\d+)\.webp$/))
+    .filter((match) => match?.[1] === base)
+    .map((match) => Number(match![2]))
+    .sort((a, b) => a - b);
+  return sized.length ? sized.map((w) => `/m/${base}-${w}.webp ${w}w`).join(", ") : undefined;
+}
 
 function fileExists(url: string | undefined): boolean {
   if (!url) return true;

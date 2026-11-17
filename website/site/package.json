@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": {
     "sync": "node scripts/sync-shared.mjs",
-    "dev": "node scripts/sync-shared.mjs && astro dev --port 4400",
-    "build": "node scripts/sync-shared.mjs && astro build",
+    "dev": "node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro dev --port 4400",
+    "build": "node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build",
     "preview": "astro preview --port 4401",
-    "check:media": "node scripts/sync-shared.mjs && astro build && node scripts/check-media.mjs",
+    "check:media": "node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build && node scripts/check-media.mjs",
     "og": "node scripts/og.mjs"
   },
   "dependencies": {
@@ -16,6 +16,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "playwright-core": "^1.65.1",
+    "sharp": "0.35.5",
     "typescript": "^7.0.2",
     "wrangler": "^4.164.0"
   }
