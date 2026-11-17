@@ -115,6 +115,23 @@ and you are told; it waits for you to start it again.
   names one manager; managers added from a client stay alongside it, and changing or
   removing `manager` takes it out of only the declared one's team.
 
+## Container projects
+
+A [container project](machines.md)'s file is the one in its machine's clone, which its
+agents work on and may change. It is trusted from the chooser or the app as any other,
+and what it declares runs in the machine:
+
+- Its agents start, resume, and restart in the machine, and its teams are the
+  machine's. `project` may be left out or name the machine; nothing else.
+- A stopped or unreachable machine's agents wait for it: nothing starts the machine,
+  and nothing in it counts as exited until it runs again.
+- An agent whose conversation is gone from the machine fails (`conversation_gone`);
+  starting it again starts a fresh one with its brief.
+- `model` and `effort` apply when an agent starts fresh, not when it resumes.
+- The host reads the file through the machine, never from the clone itself, at least
+  every 30 seconds while the machine runs.
+- A person's container projects declare nothing yet.
+
 ## Schedules
 
 Each `[schedules.ID]` is a schedule like any other, kept in step with the file:
@@ -138,7 +155,7 @@ it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
 agent, with no cycles. A file in the Master's project is refused (the Master runs
-alone there), as is one in a project machine's clone.
+alone there).
 
 ## Wire and state
 

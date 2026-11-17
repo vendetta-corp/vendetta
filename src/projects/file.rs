@@ -164,6 +164,56 @@ fn inside(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
         .context("cwd must be UTF-8")
 }
 
+/// A folder inside a machine's clone, given relative to it: checked by its
+/// path alone, as the host never resolves one there; the machine's own
+/// worker refuses one that is no folder when it starts an agent there.
+fn inside_clone(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
+    let relative = Path::new(cwd.unwrap_or("."));
+    ensure!(
+        !relative.is_absolute(),
+        "{what}: cwd is relative to the project folder"
+    );
+    let mut resolved = folder.to_path_buf();
+    for component in relative.components() {
+        match component {
+            std::path::Component::Normal(part) => resolved.push(part),
+            std::path::Component::CurDir => {}
+            _ => bail!("{what}: cwd {relative:?} leaves the project folder"),
+        }
+    }
+    resolved
+        .to_str()
+        .map(str::to_owned)
+        .context("cwd must be UTF-8")
+}
+
+/// That `cwd` is still in `folder` by its path, for a machine's clone, which
+/// the host never resolves: the folder or one beneath it, with no `..`.
+pub(super) fn inside_by_path(folder: &str, cwd: &str) -> Result<()> {
+    let path = Path::new(cwd);
+    ensure!(
+        path.starts_with(folder)
+            && path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::RootDir)),
+        "{cwd} is not inside the project folder {folder}"
+    );
+    Ok(())
+}
+
+/// The project a container project's agents run in: always its machine's.
+/// A `project` naming another is refused until the owner decides how one
+/// shared by a host checkout and a machine should read.
+fn in_machine(named: Option<&str>, machine: &str) -> Result<String> {
+    if let Some(named) = named {
+        ensure!(
+            named == machine,
+            "project = {named:?}: a container project's agents run in its machine, {machine}; leave project out or name {machine}"
+        );
+    }
+    Ok(machine.to_owned())
+}
+
 /// That `cwd` is still a folder inside `folder`, as it was checked: a link
 /// made since must not move a launch out of the project.
 pub(super) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
@@ -206,6 +256,7 @@ pub(super) fn check(
     let folder_text = folder
         .to_str()
         .context("The project folder must be UTF-8")?;
+    let raw_project = raw.project.clone();
     let project = match raw.project {
         Some(project) => {
             ensure!(
@@ -235,12 +286,26 @@ pub(super) fn check(
             })
             .context("Name the project with project = \"...\"; the folder's name will not do")?,
     };
+    crate::people::person::refuse_host("a project file's team")?;
+    // A container project's file is its machine's: what it declares runs there.
+    let machine = crate::people::machines::project_file::machine_of(folder_text)
+        .map(|link| link.machine.name.clone());
+    let project = match &machine {
+        Some(machine) => in_machine(raw_project.as_deref(), machine)?,
+        None => {
+            crate::people::machines::refuse_clone(folder_text)?;
+            project
+        }
+    };
     ensure!(
         master.is_none_or(|master| master != project),
         "This is the Master's project ({project}); the Master runs alone there, so it declares no agents or schedules"
     );
-    crate::people::person::refuse_host("a project file's team")?;
-    crate::people::machines::refuse_clone(folder_text)?;
+    // The host never resolves a path in a machine's clone.
+    let inside = |folder: &Path, cwd: Option<&str>, what: &str| match machine {
+        Some(_) => inside_clone(folder, cwd, what),
+        None => inside(folder, cwd, what),
+    };
     ensure!(
         raw.agents.len() <= MAX_AGENTS,
         "At most {MAX_AGENTS} agents"
@@ -434,6 +499,15 @@ pub(super) fn read(folder: &Path) -> Result<Option<String>> {
     file.take(MAX_FILE + 1).read_to_string(&mut text)?;
     ensure!(text.len() as u64 <= MAX_FILE, "{FILE_NAME} is over 64 KiB");
     Ok(Some(text))
+}
+
+/// A project folder's file: a container project's through its machine,
+/// whose clone the host never opens.
+pub(super) fn read_folder(folder: &str) -> Result<Option<String>> {
+    match crate::people::machines::project_file::machine_of(folder) {
+        Some(link) => crate::people::machines::project_file::read(&link),
+        None => read(Path::new(folder)),
+    }
 }
 
 /// Inside a machine, its clone's file, for the host's `read_project_file`:
@@ -645,7 +719,7 @@ pub(super) fn content_hash(text: Option<&str>) -> String {
 /// the owner was shown, and one about a file that does not check, whose
 /// listing could not show what it runs; returns its text.
 fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<String>> {
-    let text = read(Path::new(folder))?;
+    let text = read_folder(folder)?;
     ensure!(
         content_hash(text.as_deref()) == shown,
         "changed: {folder}'s vendetta.toml changed since it was shown; look at it again"
@@ -1008,6 +1082,30 @@ pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
                 agent.session_id = None;
                 agent.starting = None;
             }
+        }
+        Ok(())
+    })
+}
+
+/// A start found its conversation gone from its machine: it fails, and
+/// forgets that conversation, so the owner's next start is a fresh one with
+/// its brief. Only while the start's claim holds.
+pub(crate) fn conversation_gone(folder: &str, id: &str, claimed: i64, detail: &str) -> Result<()> {
+    update(|store| {
+        if let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.folder == folder
+                && agent.id == id
+                && !agent.superseded
+                && agent.starting == Some(claimed)
+        }) {
+            agent.starting = None;
+            agent.conversation_key = None;
+            agent.process_key = None;
+            agent.session_id = None;
+            agent.failed = Some(Failure::new(
+                "conversation_gone",
+                Some(format!("{detail}; starting it again starts a fresh one")),
+            ));
         }
         Ok(())
     })
@@ -1413,6 +1511,34 @@ prompt = "Deps"
             check(&folder, "", Some("shop"), None).err().unwrap()
         );
         assert!(error.contains("Master's project"), "{error}");
+    }
+
+    #[test]
+    fn a_machines_folders_are_checked_by_path_alone() {
+        let clone = Path::new("/state/machines/shop/shop");
+        assert_eq!(
+            inside_clone(clone, None, "agents.a").unwrap(),
+            "/state/machines/shop/shop"
+        );
+        assert_eq!(
+            inside_clone(clone, Some("./api/src"), "agents.a").unwrap(),
+            "/state/machines/shop/shop/api/src"
+        );
+        for bad in ["..", "api/../../x", "/etc"] {
+            assert!(inside_clone(clone, Some(bad), "agents.a").is_err(), "{bad}");
+        }
+        let folder = "/state/machines/shop/shop";
+        inside_by_path(folder, folder).unwrap();
+        inside_by_path(folder, "/state/machines/shop/shop/api").unwrap();
+        assert!(inside_by_path(folder, "/state/machines/shop/shop/../x").is_err());
+        assert!(inside_by_path(folder, "/state/machines/shop/shopping").is_err());
+    }
+
+    #[test]
+    fn a_container_projects_agents_run_in_its_machine() {
+        assert_eq!(in_machine(None, "shop").unwrap(), "shop");
+        assert_eq!(in_machine(Some("shop"), "shop").unwrap(), "shop");
+        assert!(in_machine(Some("Shop Company"), "shop").is_err());
     }
 
     #[test]

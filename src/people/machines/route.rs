@@ -675,8 +675,20 @@ fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resul
             }
         }
     }
+    marked(&mut added);
     crate::people::remote::extend(&mut listing, "agents", added);
     Ok(listing)
+}
+
+/// Which machine agents a project file declares is the host's to say: a
+/// machine's own claim is dropped.
+fn marked(entries: &mut [Value]) {
+    for entry in entries.iter_mut() {
+        if let Some(map) = entry.as_object_mut() {
+            map.remove("declared");
+        }
+    }
+    crate::projects::file::mark(entries);
 }
 
 /// A machine's history: the link's snapshot, or the host's last copy before
@@ -801,6 +813,7 @@ fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resu
             }
         }
     }
+    marked(&mut added);
     crate::people::remote::extend(&mut listing, "entries", added);
     Ok(listing)
 }
@@ -911,6 +924,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
                     };
                     entry = converted;
                 }
+                marked(std::slice::from_mut(&mut entry));
                 if let Some(list) = board[section].as_array_mut() {
                     list.push(entry);
                 }

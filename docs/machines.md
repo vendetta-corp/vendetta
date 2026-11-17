@@ -221,6 +221,8 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - **Teams stay on one side.** A manager inside a machine leads members in that machine. A
   host manager cannot have machine members, nor the other way.
 - No Master, no session profiles, and only providers the image has (Claude).
+- A [project file](project-file.md#container-projects) in the clone runs its agents and
+  teams in the machine, trusted from the host.
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.

@@ -40,6 +40,8 @@ const STARTS_PER_MINUTE: usize = 4;
 /// How long a started agent has to appear and take its brief.
 const STARTUP: Duration = Duration::from_secs(30);
 const MAX_ROOTS: usize = 512;
+/// A machine's agent starts in its container and is listed through its link.
+const MACHINE_STARTUP: Duration = Duration::from_secs(60);
 
 /// Tests pace restarts a second apart and lift the start limit.
 fn fast() -> bool {
@@ -142,12 +144,24 @@ struct Run {
     note: Option<String>,
     team_tried: Option<(String, String)>,
     named: Option<(String, String)>,
+    /// When a running machine's listing first lacked it: a listing can
+    /// trail a start, so only a while gone counts as an exit.
+    missing_since: Option<Instant>,
 }
+
+/// How long a machine agent must be missing from its running machine's
+/// listing before it counts as exited.
+const MACHINE_GONE: Duration = Duration::from_secs(5);
 
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
     control: Option<(Control, Arc<crate::hosts::host::Hosts>)>,
+    /// The worker's own calls that reach machines: their agents are
+    /// started, resumed, and placed in teams there.
+    routed: Option<Control>,
+    /// The machines as this pass sees them.
+    view: crate::people::machines::project_file::View,
     live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
@@ -172,6 +186,8 @@ impl Reconciler {
             socket,
             alert,
             control: None,
+            routed: None,
+            view: Default::default(),
             live: None,
             roots: BTreeSet::new(),
             known_as: HashMap::new(),
@@ -194,6 +210,16 @@ impl Reconciler {
             self.control = Some((Control::new(host.clone()).local_only(), host));
         }
         Ok(self.control.as_mut().expect("just opened"))
+    }
+
+    /// A control whose calls about machine agents go to their machine, as
+    /// the worker's own: no owner, no agent.
+    fn routed(&mut self) -> Result<&mut Control> {
+        if self.routed.is_none() {
+            let host = self.control()?.1.clone();
+            self.routed = Some(Control::new(host).without_peers());
+        }
+        Ok(self.routed.as_mut().expect("just made"))
     }
 
     /// Whether a trusted folder has an agent to keep running.
@@ -229,6 +255,7 @@ impl Reconciler {
             self.first = false;
         }
         let trust = file::trust()?;
+        self.view = crate::people::machines::project_file::View::now();
         let trust_changed = self.last_trust.as_ref() != Some(&trust);
         self.last_trust = Some(trust.clone());
         // Soon after the worker starts its hosts may still be coming up.
@@ -260,6 +287,8 @@ impl Reconciler {
             .roots
             .iter()
             .filter(|root| trust.trusts(root))
+            // A machine's clone is never watched: its file is read through it.
+            .filter(|root| self.view.of(root).is_none())
             .map(PathBuf::from)
             .collect();
         self.wake.watch(&watched);
@@ -332,6 +361,12 @@ impl Reconciler {
             }
         }
         roots.extend(store.agents.iter().map(|agent| agent.folder.clone()));
+        // Each container project's clone, read through its machine and known
+        // as it: its agents run there.
+        for (clone, machine) in crate::people::machines::project_file::roots() {
+            names.entry(clone.clone()).or_default().push((0, machine));
+            roots.insert(clone);
+        }
         self.known_as = roots
             .iter()
             .filter_map(|root| {
@@ -362,7 +397,16 @@ impl Reconciler {
     fn read_files(&mut self) {
         let master = self.master();
         for root in self.roots.clone() {
-            let text = match file::read(Path::new(&root)) {
+            let read = match crate::people::machines::project_file::machine_of(&root) {
+                // A machine that is stopped or does not answer: its file is
+                // unknown, not missing, so nothing changes.
+                Some(link) => match crate::people::machines::project_file::read(&link) {
+                    Ok(text) => Ok(text),
+                    Err(_) => continue,
+                },
+                None => file::read(Path::new(&root)),
+            };
+            let text = match read {
                 Ok(text) => text,
                 Err(error) => {
                     let seen = self.files.entry(root.clone()).or_default();
@@ -509,7 +553,7 @@ impl Reconciler {
         trust: &file::Trust,
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
-        let live = self.live.clone().unwrap_or_default();
+        let live = self.everyone();
         let store = file::store()?;
         let now = Instant::now();
         while self
@@ -544,10 +588,12 @@ impl Reconciler {
             if !from_file && declared.session_id.is_none() {
                 continue;
             }
+            let machine = self.view.of(&declared.folder);
             let run = self.runs.entry(key.clone()).or_default();
             if let Some(agent) = found {
                 run.exited = None;
                 run.next = None;
+                run.missing_since = None;
                 if run.started.is_none() {
                     run.started = Some(now);
                 }
@@ -560,7 +606,20 @@ impl Reconciler {
                 record_live(declared, agent)?;
                 continue;
             }
-            if process_alive(declared.process_key.as_deref()) {
+            if let Some((_, up)) = machine {
+                // A stopped or unreachable machine's agents wait for it: nothing
+                // there exits or starts, and nothing starts the machine.
+                if !up {
+                    run.missing_since = None;
+                    continue;
+                }
+                if declared.process_key.is_some() && declared.starting.is_none() {
+                    let since = *run.missing_since.get_or_insert(now);
+                    if now.duration_since(since) < MACHINE_GONE {
+                        continue;
+                    }
+                }
+            } else if process_alive(declared.process_key.as_deref()) {
                 // Not listed yet, or its host is restarting: not an exit.
                 if declared.conversation_key.is_none()
                     && run
@@ -643,8 +702,17 @@ impl Reconciler {
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
-        // Its folder is checked at every launch, not only when the file changes.
-        if let Err(error) = file::still_inside(&declared.folder, &declared.cwd) {
+        let machine = self
+            .view
+            .of(&declared.folder)
+            .map(|(name, _)| name.to_owned());
+        // Its folder is checked at every launch, not only when the file
+        // changes; a machine's clone only by its path, never opened here.
+        let inside = match &machine {
+            Some(_) => file::inside_by_path(&declared.folder, &declared.cwd),
+            None => file::still_inside(&declared.folder, &declared.cwd),
+        };
+        if let Err(error) = inside {
             let run = self.runs.entry(key).or_default();
             run.note = Some(format!("{error:#}"));
             run.quick += 1;
@@ -669,9 +737,15 @@ impl Reconciler {
         let declared = &declared;
         let claimed = declared.starting.expect("claimed");
         let choice = choice_for(spec, store, &declared.folder);
-        let result = match &declared.session_id {
-            Some(session) => self.resume(declared, spec, project, &choice, session, heartbeat),
-            None => {
+        let result = match (&declared.session_id, &machine) {
+            (Some(_), Some(machine)) => self.resume_in_machine(declared, spec, machine, heartbeat),
+            (None, Some(machine)) => {
+                self.fresh_in_machine(spec, machine, &choice, heartbeat, &(folder.clone(), id.clone(), claimed))
+            }
+            (Some(session), None) => {
+                self.resume(declared, spec, project, &choice, session, heartbeat)
+            }
+            (None, None) => {
                 let manager = manager_key(spec, store, &declared.folder);
                 self.fresh(
                     spec,
@@ -692,6 +766,7 @@ impl Reconciler {
                 note,
             }) => {
                 run.started = Some(Instant::now());
+                run.missing_since = None;
                 run.note = note;
                 record_found(
                     &(folder.clone(), id.clone(), claimed),
@@ -715,6 +790,17 @@ impl Reconciler {
                     "Vendetta",
                     &format!(
                         "{} in {project} may have started; check it, then start it again",
+                        spec.name.as_deref().unwrap_or(&spec.id)
+                    ),
+                );
+            }
+            Err(Failed::Gone(error)) => {
+                eprintln!("Project files: {folder} {id}: conversation gone: {error:#}");
+                file::conversation_gone(&folder, &id, claimed, &format!("{error:#}"))?;
+                (self.alert)(
+                    "Vendetta",
+                    &format!(
+                        "{}'s conversation in {project} is gone from its machine; start it again for a fresh one",
                         spec.name.as_deref().unwrap_or(&spec.id)
                     ),
                 );
@@ -888,6 +974,158 @@ impl Reconciler {
         })
     }
 
+    /// A first start in a container project's machine, through its routing:
+    /// as [`Self::fresh`], its team placed after it shows.
+    fn fresh_in_machine(
+        &mut self,
+        spec: &file::Agent,
+        machine: &str,
+        choice: &crate::agents::harnesses::Choice,
+        heartbeat: &vendetta_protocol::Heartbeat,
+        claim: &(String, String, i64),
+    ) -> std::result::Result<Started, Failed> {
+        let control = self.routed().map_err(Failed::Certain)?;
+        let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": machine});
+        if let Some(name) = spec
+            .name
+            .as_ref()
+            .filter(|_| spec.provider.names_at_launch())
+        {
+            args["name"] = json!(name);
+        }
+        if let Some(model) = &choice.model {
+            args["model"] = json!(model);
+        }
+        if let Some(effort) = &choice.effort {
+            args["effort"] = json!(effort);
+        }
+        if spec.manager {
+            args["manager"] = json!(true);
+            if let Some(brief) = &spec.brief {
+                args["task"] = json!(brief);
+            }
+        }
+        let receipt = control
+            .call("create_agent", args)
+            .map_err(machine_failure)?;
+        heartbeat.beat();
+        let pane = receipt["machine"]["pane"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if pane.is_empty() {
+            return Err(Failed::Uncertain(anyhow::anyhow!(
+                "The machine's launch named no pane"
+            )));
+        }
+        let provider = spec.provider;
+        let ours = |agent: &Value| {
+            agent["machine"]["name"] == machine
+                && agent["machine"]["pane"] == pane.as_str()
+                && agent["provider"] == provider.as_str()
+        };
+        let found = await_listed(control, &ours, false, false, MACHINE_STARTUP, heartbeat)
+            .map_err(|error| never_showed(false, error))?;
+        let _ = record_found(
+            claim,
+            &found.process_key,
+            &found.conversation_key,
+            found.session_id.as_deref(),
+            false,
+        );
+        let mut note = None;
+        if spec.manager {
+            if receipt["briefed"] == false {
+                note = receipt["brief_error"].as_str().map(str::to_owned);
+            }
+        } else if let Some(brief) = &spec.brief {
+            match await_listed(control, &ours, true, false, MACHINE_STARTUP, heartbeat) {
+                Ok(ready) => {
+                    heartbeat.beat();
+                    note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
+                    heartbeat.beat();
+                    return Ok(Started {
+                        process_key: ready.process_key,
+                        conversation_key: ready.conversation_key,
+                        session_id: ready.session_id,
+                        note,
+                    });
+                }
+                Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
+            }
+        }
+        Ok(Started {
+            process_key: found.process_key,
+            conversation_key: found.conversation_key,
+            session_id: found.session_id,
+            note,
+        })
+    }
+
+    /// Resumes a declared agent's conversation in its machine, whose own
+    /// resume journal refuses while anything there runs it. One no longer in
+    /// the machine's history is gone: the owner decides on a fresh one.
+    fn resume_in_machine(
+        &mut self,
+        declared: &Declared,
+        spec: &file::Agent,
+        machine: &str,
+        heartbeat: &vendetta_protocol::Heartbeat,
+    ) -> std::result::Result<Started, Failed> {
+        let conversation = declared
+            .conversation_key
+            .clone()
+            .context("No conversation recorded to resume")
+            .map_err(Failed::Certain)?;
+        // Only a history the machine has reported says what is gone.
+        let read = crate::people::machines::link::links()
+            .and_then(|links| links.get(machine))
+            .is_some_and(|link| link.snapshot().history.is_some());
+        if !read {
+            return Err(Failed::Certain(anyhow::anyhow!(
+                "{machine}'s history has not been read yet"
+            )));
+        }
+        let control = self.routed().map_err(Failed::Certain)?;
+        let history = control
+            .call("list_history", json!({"limit": 2000}))
+            .map_err(Failed::Certain)?;
+        let Some(entry) = history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["conversation_key"] == conversation.as_str())
+        else {
+            return Err(Failed::Gone(anyhow::anyhow!(
+                "its conversation is no longer in {machine}'s history"
+            )));
+        };
+        let id = entry["id"].as_str().unwrap_or_default().to_owned();
+        control
+            .call("resume_agent", json!({"id": id}))
+            .map_err(machine_failure)?;
+        heartbeat.beat();
+        let provider = spec.provider;
+        let found = await_listed(
+            control,
+            &|agent| {
+                agent["conversation_key"] == conversation.as_str()
+                    && agent["provider"] == provider.as_str()
+            },
+            false,
+            false,
+            MACHINE_STARTUP,
+            heartbeat,
+        )
+        .map_err(|error| never_showed(true, error))?;
+        Ok(Started {
+            process_key: found.process_key,
+            conversation_key: found.conversation_key,
+            session_id: found.session_id.or_else(|| declared.session_id.clone()),
+            note: None,
+        })
+    }
+
     /// Members in their declared managers' teams, and names as the file gives them.
     fn teams_and_names(&mut self, heartbeat: &vendetta_protocol::Heartbeat) -> Result<()> {
         let store = file::store()?;
@@ -900,6 +1138,10 @@ impl Reconciler {
             let Some((spec, _, _)) = self.spec_of(declared) else {
                 continue;
             };
+            // A machine's teams are its own worker's.
+            if self.view.of(&declared.folder).is_some() {
+                continue;
+            }
             let run_key = (declared.folder.clone(), declared.id.clone());
             // Its name, from the file.
             if let Some(name) = &spec.name
@@ -994,9 +1236,20 @@ impl Reconciler {
         }
     }
 
+    /// The host's agents and the running machines'.
+    fn everyone(&self) -> Vec<Value> {
+        let mut live: Vec<Value> = self
+            .live
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
+        live.extend(self.view.live.iter().cloned());
+        live
+    }
+
     fn publish(&self, trust: &file::Trust) {
         let store = file::store().unwrap_or_default();
-        let live = self.live.clone().unwrap_or_default();
+        let live = self.everyone();
         let mut files = Vec::new();
         for (folder, seen) in &self.files {
             let bound = store.agents.iter().any(|agent| agent.folder == *folder);
@@ -1141,6 +1394,31 @@ enum Failed {
     Certain(anyhow::Error),
     /// Something may have: never started again on its own.
     Uncertain(anyhow::Error),
+    /// Its conversation is gone from its machine: only the owner starts a
+    /// fresh one.
+    Gone(anyhow::Error),
+}
+
+/// A machine's answer as a start's outcome: refused is certain; an ended
+/// link may have started it.
+fn machine_failure(error: anyhow::Error) -> Failed {
+    if vendetta_protocol::uncertain(&error) {
+        Failed::Uncertain(error)
+    } else {
+        Failed::Certain(error)
+    }
+}
+
+/// What became of a brief sent: nothing to note when it was taken.
+fn brief_note(sent: Result<Value>) -> Option<String> {
+    match sent {
+        Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => None,
+        Ok(sent) => Some(format!(
+            "its brief was not taken: {}",
+            sent["reason"].as_str().unwrap_or("refused")
+        )),
+        Err(error) => Some(format!("its brief may not have been sent: {error:#}")),
+    }
 }
 
 /// A launched agent that never showed. A fresh start's outcome stays
@@ -1181,22 +1459,46 @@ fn await_agent(
     ready: bool,
     heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<Found> {
-    let mut seen: Option<String> = None;
     let pane = receipt["pane"].as_str().unwrap_or_default().to_owned();
     let server = receipt["server_key"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
     anyhow::ensure!(!pane.is_empty(), "The launch named no pane");
-    let deadline = Instant::now() + STARTUP;
-    loop {
-        heartbeat.beat();
-        let agent = listed(control).into_iter().find(|agent| {
+    await_listed(
+        control,
+        &|agent| {
             agent["pane"] == pane.as_str()
                 && agent["server_key"] == server.as_str()
                 && agent["provider"] == provider.as_str()
-        });
-        if agent.is_none() && seen.as_deref().is_some_and(|key| !process_alive(Some(key))) {
+        },
+        ready,
+        true,
+        STARTUP,
+        heartbeat,
+    )
+}
+
+/// The listed agent `matches` picks: as [`await_agent`]. `here` says its
+/// process is on this computer, so one seen and gone has exited; a machine's
+/// is only known by its listing.
+fn await_listed(
+    control: &mut Control,
+    matches: &dyn Fn(&Value) -> bool,
+    ready: bool,
+    here: bool,
+    within: Duration,
+    heartbeat: &vendetta_protocol::Heartbeat,
+) -> Result<Found> {
+    let mut seen: Option<String> = None;
+    let deadline = Instant::now() + within;
+    loop {
+        heartbeat.beat();
+        let agent = listed(control).into_iter().find(|agent| matches(agent));
+        if here
+            && agent.is_none()
+            && seen.as_deref().is_some_and(|key| !process_alive(Some(key)))
+        {
             anyhow::bail!(
                 "The started agent exited before it {}",
                 if ready { "took input" } else { "settled" }
