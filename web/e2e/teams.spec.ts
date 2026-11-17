@@ -292,10 +292,11 @@ test("selects agents and starts a manager for them with a request", async ({ pag
   await dialog.getByLabel("Request").fill("Ship the spring sale.\nKeep the copy short.");
   await dialog.getByRole("button", { name: "Start manager" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator(".toast")).toContainText("Started a manager in acme-art.shop");
+  // Its chat opens at once, starting.
+  await expect(page.getByRole("main", { name: "New manager" })).toBeVisible();
   await expect(bar).toHaveCount(0);
   const shop = projectGroup(page, "acme-art.shop");
-  const manager = shop.locator(".row:not(.row--launch)", { hasText: "New manager" });
+  const manager = shop.locator(".row", { hasText: "New manager" });
   await expect(manager.locator(".team-tag--manager")).toBeVisible();
   await expect(titled(shop, "Checkout copy")).toHaveClass(/row--member/);
   await expect(titled(shop, "Product photos")).toHaveClass(/row--member/);
@@ -409,12 +410,13 @@ test("chooses an agent or a manager in the new-agent flow, a manager starting on
   await screen.getByRole("option", { name: /^dot/ }).click();
   await expect(page.locator(".toast")).toHaveCount(0);
   await request.fill("Set up the dotfiles repo.");
-  // Started, but without its brief: a warning, not an error.
-  await fetch(`${MOCK}/fail?request=brief&message=${encodeURIComponent("It did not take input in time")}`);
+  // Its start fails: its chat says so, with Retry, and its row stays.
+  await fetch(`${MOCK}/start?scenario=failed&step=200`);
   await screen.getByRole("button", { name: "Start in dot" }).click();
-  await expect(page.locator(".toast--warning")).toContainText("without its brief: It did not take input in time");
   await expect(screen).toHaveCount(0);
-  const manager = projectGroup(page, "dot").locator(".row:not(.row--launch)", { hasText: "New manager" });
+  await expect(page.locator(".chat .start .start__title")).toHaveText("The manager didn't start");
+  await expect(page.locator(".chat .start").getByRole("button", { name: "Retry" })).toBeVisible();
+  const manager = projectGroup(page, "dot").locator(".row", { hasText: "New manager" });
   await expect(manager.locator(`.team-tag--manager[title="Manager of 0 agents"]`)).toBeVisible();
 });
 
@@ -545,7 +547,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await pickProject(page, "dot");
   await screen.getByRole("textbox", { name: "Request" }).fill("Tidy the dotfiles");
   await screen.getByRole("button", { name: "Start in dot" }).click();
-  await expect(page.locator(".toast")).toContainText("Started a manager in dot");
+  await expect(page.getByRole("main", { name: "New claude manager" })).toBeVisible();
   expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "haiku", effort: "low", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
   // Its chat shows what its team runs on.
   await row(page, "New claude manager").click();
