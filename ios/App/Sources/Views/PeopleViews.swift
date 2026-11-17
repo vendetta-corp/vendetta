@@ -112,7 +112,7 @@ struct PeopleView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with vendetta messaging app revoke.")
+                Text("A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once with vendetta app revoke.")
             }
         }
         .navigationTitle("People")

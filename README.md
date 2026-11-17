@@ -209,14 +209,14 @@ device:
 
 ```toml
 # ~/.config/vendetta/config.toml
-[plugins.messaging.app]
+[plugins.app]
 public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 ```
 
 ```sh
 vendetta notify stop && vendetta notify start
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-vendetta messaging app pair
+vendetta app pair
 ```
 
 Then open `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code.
@@ -344,7 +344,7 @@ python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
 (cd web && bun install && bun run check && bun run test && bun run e2e)
 ios/scripts/kit-test.sh           # VendettaKit on Linux
 UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types    # regenerate client types
-UPDATE_WIRE=1 cargo test -p vendetta-messaging fixtures     # and fixtures
+UPDATE_WIRE=1 cargo test -p vendetta-app fixtures     # and fixtures
 ```
 
 The terminal tests run on isolated tmux servers and state directories with synthetic

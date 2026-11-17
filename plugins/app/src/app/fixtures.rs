@@ -1367,7 +1367,7 @@ fn client_fixtures_are_current() {
             let current = fs::read_to_string(&path).unwrap_or_default();
             assert!(
                 current == expected,
-                "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-messaging fixtures",
+                "{} is stale; run UPDATE_WIRE=1 cargo test -p vendetta-app fixtures",
                 path.display()
             );
         }

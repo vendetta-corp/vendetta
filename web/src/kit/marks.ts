@@ -1,6 +1,6 @@
 // The owner's marks on an agent's photos, videos, and audio files: drafts,
 // their numbering across one reply, the pictures that show them, and every
-// check Vendetta makes before it takes them (plugins/messaging/src/marks.rs).
+// check Vendetta makes before it takes them (crates/chat-router/src/marks.rs).
 import type { Blob, Message } from "./models";
 import { isGone } from "./media";
 import * as kit from "./rust";

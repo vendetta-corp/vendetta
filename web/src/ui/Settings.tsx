@@ -65,7 +65,7 @@ export function Pairing() {
         {/* The command is for whoever runs Vendetta themselves, not the person they pair. */}
         <details className="pairing__self small muted">
           <summary>Set it up yourself</summary>
-          On the computer Vendetta runs on, run <code>vendetta messaging app pair</code> and paste the link it prints.
+          On the computer Vendetta runs on, run <code>vendetta app pair</code> and paste the link it prints.
         </details>
         <form
           className="form"
@@ -97,7 +97,7 @@ export function Pairing() {
             {error}
           </p>
         )}
-        <p className="muted small">The token is kept in this browser only. Revoke it on the server with <code>vendetta messaging app revoke</code>.</p>
+        <p className="muted small">The token is kept in this browser only. Revoke it on the server with <code>vendetta app revoke</code>.</p>
       </div>
     </main>
   );
@@ -400,7 +400,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
               <Unlink size={18} aria-hidden />
               <div className="setting__text">
                 <strong>Unpair</strong>
-                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>vendetta messaging app revoke</code>.</span>
+                <span className="small muted">Removes the token and local history. Revoke it on the server with <code>vendetta app revoke</code>.</span>
               </div>
               <Button
                 variant="danger"

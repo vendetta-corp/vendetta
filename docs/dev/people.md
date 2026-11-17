@@ -78,7 +78,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   crosses, never a command. The speech plugin declares these bounds (`people`) and keeps those
   of its readings; the core keeps the person checks and the counts it was given, and names no
   service. Neither side keeps or logs audio or text, and nothing is retried.
-  A person's voice follows the link: their messaging plugin asks again every 10 s and tells
+  A person's voice follows the link: their chat plugins ask again every 10 s and tells
   connected devices with a `features` event, so it comes whichever worker started first and goes
   when the admin stops giving it, with no restart. The speech plugin, which holds the
   credentials, serves the calls.

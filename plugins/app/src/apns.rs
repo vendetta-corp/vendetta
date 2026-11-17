@@ -55,12 +55,12 @@ pub(crate) fn validate(settings: &ApnsSettings) -> Result<()> {
     ] {
         ensure!(
             value.len() == len && value.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-            "plugins.messaging.app.apns.{field} must be a {len}-character Apple identifier"
+            "plugins.app.apns.{field} must be a {len}-character Apple identifier"
         );
     }
     ensure!(
         !settings.topics.is_empty() && settings.topics.iter().all(|topic| valid_bundle(topic)),
-        "plugins.messaging.app.apns.topics must list the apps' bundle identifiers"
+        "plugins.app.apns.topics must list the apps' bundle identifiers"
     );
     settings.key.validate()
 }

@@ -32,7 +32,7 @@ export function serverUrl(text: string): string | undefined {
   return url.toString();
 }
 
-/** `vendetta://pair?url=wss://…&code=…`, as printed by `vendetta messaging app pair`. */
+/** `vendetta://pair?url=wss://…&code=…`, as printed by `vendetta app pair`. */
 export function parsePairingLink(text: string): PairingLink | undefined {
   const trimmed = text.trim();
   const match = /^vendetta:\/\/pair\?(.*)$/.exec(trimmed);

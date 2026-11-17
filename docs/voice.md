@@ -39,7 +39,7 @@ never leave your account. That is on unless you turn it off for them (`vendetta 
 update NAME --services own`, or the switch on the apps' People screen); their own
 `[plugins.speech]` transcription or narration, if they set one, wins. Their voice notes
 are transcribed by your service, and replies are read aloud in your narration voice,
-piece by piece. A [rewrite for listening](#reading-aloud) is their messaging plugin's own
+piece by piece. A [rewrite for listening](#reading-aloud) is their app plugin's own
 setting.
 
 Your worker serves only people your registry gives voice: one transcription at a time
@@ -88,12 +88,12 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 ```
 
 A small model can first rewrite each reply for listening, as the reading starts. The
-messaging plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
+app plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
 MCP servers, rules, or sessions; a `command` reads the instructions and reply on stdin
 and prints the text to read.
 
 ```toml
-[plugins.messaging.narration.rewrite]
+[plugins.app.narration.rewrite]
 provider = "claude"   # claude | codex | omp; or command = [...] instead
 model = "haiku"
 effort = "low"        # minimal | low | medium | high

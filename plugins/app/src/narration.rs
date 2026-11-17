@@ -1,7 +1,7 @@
 //! Reading agent replies aloud for the app with the speech service's voice
 //! (`vendetta-speech`, through the worker; for a person without one, the
 //! admin's), piece by piece, so playback starts after the first sentences,
-//! after `[plugins.messaging.narration.rewrite]` rewrote them for listening.
+//! after `[plugins.app.narration.rewrite]` rewrote them for listening.
 use anyhow::{Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{

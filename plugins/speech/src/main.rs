@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn its_table_is_checked_whole() {
         assert!(parse("").is_ok());
-        assert!(parse("[plugins.speech]\nenabled = true\n[plugins.messaging]\nx = 1\n").is_ok());
+        assert!(parse("[plugins.speech]\nenabled = true\n[plugins.app]\nx = 1\n").is_ok());
         let both = "[plugins.speech.transcription]\nprovider = 'command'\ncommand = ['/bin/cat']\n\
             [plugins.speech.narration]\nprovider = 'elevenlabs'\ntoken = { env = 'KEY' }\nvoice = 'abc'\n";
         let speech = parse(both).unwrap();

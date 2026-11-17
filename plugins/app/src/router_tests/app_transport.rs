@@ -1049,7 +1049,7 @@ fn app_progress(hub: &crate::app::Hub) -> Vec<Value> {
 #[test]
 fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary() {
     let (directory, harness, hub, mut router) = app_fixture("running");
-    // What lib.rs gives the app with `[plugins.messaging.progress] reasoning = false`.
+    // What lib.rs gives the app with `[plugins.app.progress] reasoning = false`.
     let content = vendetta_protocol::ProgressContent {
         commentary: true,
         reasoning: true,

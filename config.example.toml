@@ -119,16 +119,16 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # See docs/changes.md.
 # nudge = true # Tell an agent ending its turn with commits in no change, once per tip.
 
-# Optional agent messaging: the vendetta-messaging plugin, supervised by the existing
-# `vendetta notify start` worker. The core owns [master]; the plugin owns
-# [plugins.messaging]. `command` (argv; default: vendetta-messaging beside vendetta)
-# and `enabled` (default true when the table exists) are read by the worker; the
-# plugin parses everything else and rejects unknown keys. Plugins follow the tmux
-# server in [plugins.host-tmux] socket, or tmux's default. Restart notify after config edits.
-# See docs/plugins.md, also for writing your own.
-# [plugins.messaging]
-# command = ["/home/you/.local/bin/vendetta-messaging"]
-# enabled = true
+# Optional agent messaging: the vendetta-telegram, vendetta-discord, and vendetta-app
+# plugins, each supervised on its own by the existing `vendetta notify start` worker.
+# The core owns [master]; each plugin owns its table: [plugins.telegram],
+# [plugins.discord], [plugins.app]. `command` (argv; default: the plugin's binary
+# beside vendetta) and `enabled` (default true when the table exists) are read by the
+# worker; the plugin parses everything else and rejects unknown keys. Plugins follow
+# the tmux server in [plugins.host-tmux] socket, or tmux's default. Restart notify
+# after config edits. See docs/plugins.md, also for writing your own.
+# Each of the three takes its own idle_timeout, voice, and progress tables, shown
+# here for Telegram.
 # Enable private-chat Topics for your Telegram bot in BotFather first.
 # OMP/Codex selected progress creates then edits one message; no running placeholder. Finals stay separate.
 # Topic titles start with ▶ running / ✓ ready / ■ exited; no automatic ready notices.
@@ -182,16 +182,16 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Provider-managed MCP policy can still override native CLI settings. No trust,
 # permission or authentication is granted. The Master controls agents with `vendetta agent`.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.
-# [plugins.messaging.idle_timeout]
+# [plugins.telegram.idle_timeout]
 # enabled = true
 # timeout_secs = 21600 # Six hours of inactivity, not process age.
 # Telegram- and app-bound managed OMP/Codex/Claude only; requires saved immutable launch metadata.
 # Manual/older launches, Master, work and dialogs are protected.
 # Pausing is silent; a normal topic message resumes the same conversation.
-# [plugins.messaging.voice]
+# [plugins.telegram.voice]
 # max_seconds = 900 # 60–1800: the most of one voice note, or of one app send's voice, transcribed.
 # Apps stop recording there and send; a longer Telegram or Discord note is cut there, with a notice.
-# [plugins.messaging.progress]
+# [plugins.telegram.progress]
 # commentary = true # Include provider commentary in edited progress messages.
 # reasoning = true # Forward provider-recorded reasoning; may contain sensitive context. The app always gets it, marked as thinking.
 # tool_calls = false # One line per tool call, like Claude Code: "⏺ Bash(cargo test)". Never output.
@@ -226,7 +226,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Profiles preserve launch flags on restore, not mutable inherited native settings.
 # Tool filtering is not an OS sandbox and never grants permission.
 # Uses per-run flags, not an OMP account profile.
-# [plugins.messaging.telegram]
+# [plugins.telegram]
+# command = ["/home/you/.local/bin/vendetta-telegram"]
+# enabled = true
 # owner_id = 123456789
 # token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.
 # Or choose one credential command; explicitly select its item and field:
@@ -240,7 +242,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Sync control-channel permissions to the category. Enable Message Content Intent.
 # Grant bot Manage Channels, View Channel, Read Message History, Send Messages,
 # Attach Files, Embed Links, and Pin Messages. No Administrator permission is needed.
-# [plugins.messaging.discord]
+# [plugins.discord]
 # owner_id = "123456789012345678" # IDs are quoted decimal strings.
 # guild_id = "234567890123456789"
 # category_id = "456789012345678901" # Privacy template; project categories are created separately.
@@ -260,22 +262,22 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Discord progress/replies fit 2,000 UTF-16 units; mentions and previews suppressed.
 # Optional native iOS app, alone or alongside Telegram/Discord. Listens on loopback only;
 # publish it privately, e.g. `tailscale serve --bg --https=8743 http://127.0.0.1:8743`.
-# Pair with `vendetta messaging app pair`; manage with `app devices` and `app revoke ID`.
+# Pair with `vendetta app pair`; manage with `vendetta app devices` and `vendetta app revoke ID`.
 # Messages and media stay in memory; only topic names, read markers, and token digests persist.
-# [plugins.messaging.app]
+# [plugins.app]
 # listen = "127.0.0.1:8743"
 # public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 # The same port serves the web client; install.sh builds it into ~/.local/share/vendetta/web.
 # web = "~/.local/share/vendetta/web"
 # Optional push and Live Activities through APNs (requires curl with HTTP/2). The .p8 key is read on demand.
-# [plugins.messaging.app.apns]
+# [plugins.app.apns]
 # team_id = "ABCDE12345"
 # key_id = "KEY1234567"
 # topics = ["dev.example.vendetta"] # The apps' bundle identifiers; a device without one gets the first.
 # key = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/note"] }
 # preview = true # Include up to 150 characters of each message.
 # Web Push for browsers that turn it on in their Settings; on by default.
-# [plugins.messaging.app.web_push]
+# [plugins.app.web_push]
 # enabled = true
 # preview = true # Include up to 150 characters of each message.
 # subject = "mailto:you@example.com" # VAPID contact; default the public_url's origin.
@@ -285,7 +287,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # The app reads replies aloud with [plugins.speech.narration]'s voice. A small model
 # can first rewrite each reply for listening: presets run the provider's CLI without
 # user hooks, plugins, MCP servers, rules, or sessions; command = [...] reads stdin.
-# [plugins.messaging.narration.rewrite]
+# [plugins.app.narration.rewrite]
 # provider = "claude" # claude | codex | omp
 # model = "haiku"
 # effort = "low"

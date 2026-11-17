@@ -9,7 +9,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - `src/control/server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
 - `src/chooser/choosers.rs`: the full choosers that said they show (`chooser_shown`), until their connection ends, for `window_viewports` and the Master key (`chooser_focus_master`, then `focus_master` to the chooser).
 - `crates/ui-common`: what the worker, chooser, and plugins draw alike, tied to no terminal library: glyphs, ranking, team tags (worded by the kit), Hyprland access, runtime files, and the plugin feed.
-- `src/plugins/commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
+- `src/plugins/commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta app`, `vendetta telegram`, `vendetta discord`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, `live_keys`, which keeps a change to its `keys` table alone from restarting it, the `vendetta` commands it registers, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`, and `serves_apps`, whose `app` table holds a person's endpoint and whose command pairs their devices): `SHIPPED` for Vendetta's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
 - `crates/protocol`: wire types, blocking client, and data shared by the core, plugins, and the chooser (providers, questions, keys, process identity, state directory, the pane tree, pane agents, history entries, deletion plans, project file listings).
 - `crates/schedule`: schedules as the scheduler keeps them, and their timing (cron, one-time instants, next runs, cron in words), for the scheduler and the chooser.
@@ -66,8 +66,8 @@ worker run the real messaging and dashboard plugins and a scripted one, and a pa
 fixture agent's card between lanes by patch, run a chat menu action, and see a plugin's end close its page.
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
-supervises the real `vendetta-messaging` binary and the example in `docs/plugins.md` on
-owned state without credentials.
+supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in
+`docs/plugins.md` on owned state without credentials.
 
 Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and
 after, under `tests/slot --integration`: control methods, transcription through the speech service,
