@@ -98,10 +98,7 @@ mod tests {
         TodoSnapshot {
             phases: vec![TodoPhase {
                 name: "Plan".into(),
-                items: vec![TodoItem {
-                    text: text.into(),
-                    status: TodoStatus::InProgress,
-                }],
+                items: vec![TodoItem::new(text, TodoStatus::InProgress)],
             }],
         }
     }
