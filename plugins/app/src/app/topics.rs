@@ -48,6 +48,7 @@ impl State {
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
+            start: None,
         }
     }
 

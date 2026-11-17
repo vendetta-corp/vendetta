@@ -978,6 +978,22 @@ export interface Pin {
 	blob: string;
 }
 
+/** Where a new agent's start is. */
+export type StartPhase = "launching" | "waiting" | "needs_you" | "failed";
+
+/** A new agent's start, on its chat until the agent is ready. */
+export interface Start {
+	phase: StartPhase;
+	/** The sentence to show: what waits on the owner, or why it failed. */
+	reason?: string;
+	/** When this phase began. */
+	since_ms: number;
+	/** `agents retry {topic}` runs the start again; only while failed. */
+	retry?: boolean;
+	/** A manager's start, which reports no `waiting` or `needs_you`. */
+	manager?: boolean;
+}
+
 /** An agent chat. */
 export interface Topic {
 	id: string;
@@ -1030,6 +1046,11 @@ export interface Topic {
 	shared?: SharedFrom;
 	/** Who this chat is shared with. */
 	shares?: ShareTo[];
+	/**
+	 * A new agent's start, until it is ready: clients show it in place of
+	 * the agent's state, and queue what the owner writes meanwhile.
+	 */
+	start?: Start;
 }
 
 export interface QueueItem {
@@ -1229,20 +1250,17 @@ export interface UploadStatus {
 	message?: string;
 }
 
-/** `agents create`'s reply, as far as clients read it. */
+/**
+ * `agents create`'s reply, sent at once: the new agent's chat, which shows
+ * its start (`Topic::start`) until the agent is ready.
+ */
 export interface CreatedAgent {
-	/** Present once the agent's conversation is known. */
-	conversation_key?: string;
-	/**
-	 * The new agent's chat, when it already exists; else find it by
-	 * `conversation_key` once it appears.
-	 */
-	topic?: string;
-	ephemeral?: boolean;
-	/** The first message was sent; absent when there was none. */
-	prompted?: boolean;
-	/** Why the first message was not sent; the agent runs either way. */
-	prompt_error?: string;
+	topic: string;
+}
+
+/** `agents retry`'s reply: the chat whose start runs again. */
+export interface RetriedStart {
+	topic: string;
 }
 
 /**

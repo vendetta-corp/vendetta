@@ -383,11 +383,8 @@ struct NewChatScreen: View {
                 attachments: manager ? [] : sent
             ) { reply in
                 replied = true
-                // Only a chat that exists already can take the message from here; otherwise
-                // the list's warning says it started without it, and its chat opens once it shows.
-                if reply.prompted == false, let topic = reply.topic, model.state.topics[topic] != nil {
-                    missed = (topic, reply.prompt_error ?? "it did not take input in time")
-                }
+                // The chat shows how its start goes, and a failure with Retry.
+                _ = reply.topic
             }
             // Vendetta answered: what it was given it no longer needs held.
             if ok || replied {

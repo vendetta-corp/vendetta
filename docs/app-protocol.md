@@ -73,7 +73,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?,start?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -136,6 +136,8 @@ Events (`type`):
   show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
+  `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
+  agent is ready (see [A new agent's start](#a-new-agents-start)).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
 - `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
@@ -1036,36 +1038,69 @@ as the chooser ranks them), `options` (`launch_options`, replied as
 what `create` may take), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (`create_agent`; an optional
+with an app chat carries it as `topic`), `create` (an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
-project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral, and
-the reply carries `ephemeral`; `prompt`, its first message, is sent
-once it takes input, through the usual guards, and the reply waits for that, up to
-about 30 s, with `prompted` and `prompt_error`; see [below](#a-new-agents-first-message)
-for photos and voice), `resume`
+project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
+`prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`
+(below), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
-#### A new agent's first message
+#### A new agent's start
+
+`create` checks everything first: a refused create starts nothing and makes no chat. Then
+it makes the new agent's chat in the project's group and replies at once with
+`CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
+the chat's `topic` carries `start` until it is ready:
+
+- `phase` `launching`: the worker is starting its process. `state` is `starting`.
+- `waiting`: its process runs and does not take input yet. `state` is `starting`.
+- `needs_you`: a provider dialog in its terminal waits for the owner, such as trusting
+  the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
+- `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
+  is `exited`.
+
+`since_ms` is when the phase began. `manager: true` marks a manager's start, which goes
+from `launching` to ready, never `waiting` or `needs_you`. Once the agent takes input and
+its first message went, `start` is gone and the chat shows the agent's own state. Clients
+render `start` only as the kit's `start_view` words it, and show nothing else of the start.
+
+Its first message shows in the chat at once as the owner's (the caption, its photos and
+files, or the voice note with its `transcript`) with `receipt: waiting`; once the agent
+takes it, its `outcome` is `accepted` and its receipts follow as any send's. The
+transcript's copy shares its `same` key, so it shows once. If the agent starts and does
+not take it, the chat is ready and the message `dropped`, with Resend. Nothing is ever
+sent twice: a send whose outcome is unknown is `dropped` too.
+
+While `start` is present, a `send` to the chat is refused (`reason: "starting"`); clients
+put the composer in queue mode, and the [queue](#queue) goes on after the agent's first turn.
+
+`retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
+`{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
+runs: a process of the start that still runs is waited on again, else the agent is
+started again with the same choices. The first message goes with it. Failures that offer
+Retry: the launch was refused, the process exited before it took input, it took no input
+within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
+and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
+A plugin restart keeps the start's choices and the message's text; its attachments are
+lost, so the message then goes without them.
+
+Leaving the chat changes nothing: the start goes on. `delete {topic}` on a starting
+chat deletes the chat at once and never sends its first message; a process of the start
+is deleted as the worker's `delete_agent` deletes, and one that refuses keeps running and
+gets a chat of its own. `stop` and `interrupt` are refused while `start` is present.
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
 `send` takes them (photos, documents, and uploaded videos together, or one voice note; the
 same formats and limits; no `marks`), with `prompt` as their caption. They are checked,
-documents and videos saved and a
-voice note transcribed, before anything starts; a refused one starts nothing. The server
-starts the agent and, once it takes input, sends the first message through the worker's
-guards as a chat's send would reach it: photos natively where the provider takes images
-(OMP, OpenCode), else as private local files the prompt names (Codex, Claude); each
-document and video as a private local file the prompt names with its quoted metadata; a voice note as
-its transcript, its first `features.voice_max_seconds` heard. The reply (`CreatedAgent`)
-carries `prompted: true`, or `prompt_error` when the message was not sent (the agent runs
-either way), and `topic` when the new chat already exists: a transcript provider's chat
-comes once it names its conversation, for OMP after its first turn, so find it by
-`conversation_key`. When the chat appears, it shows the first message as the owner's, as
-a sent message looks (the caption, its photos and files, or the voice note with its
-`transcript`); the transcript's copy of the prompt shares its `same` key, so it shows once.
+documents and videos saved and a voice note transcribed, before anything starts; a refused
+one starts nothing. The first message reaches the agent through the worker's guards as a
+chat's send would: photos natively where the provider takes images (OMP, OpenCode), else
+as private local files the prompt names (Codex, Claude); each document and video as a
+private local file the prompt names with its quoted metadata; a voice note as its
+transcript, its first `features.voice_max_seconds` heard.
 Refused with `manager: true` (a manager's first message is its `task`), a terminal
 placement, and documents or videos for a [project machine](machines.md)'s agent, as `send` refuses
 them; nothing starts then.
@@ -1087,9 +1122,10 @@ conversation ephemeral stops keeping it, and keeping it ends ephemeral.
 
 Teams (see [the protocol](protocol.md#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
-that team and replies once it was briefed, up to about a minute later: the receipt's
-`briefed: false` with `brief_error` says why it was not, the manager and its team
-standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
+that team, and replies at once with its chat as any `create` does, its `start` marked
+`manager`. The start ends once the manager was briefed; when it started but was not
+briefed, the start ends all the same and a notice in its chat says why, the manager and
+its team standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
 which keep the managers they had; `release {topics, manager?}` takes them out of
 `manager`'s team, or, without it, out of every team, dismissing managers among them in
 none; `managers {topic, managers}` (`set_managers`) sets a chat's managers to exactly

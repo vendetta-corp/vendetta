@@ -309,6 +309,8 @@ pub struct KitTopic {
     pub declared: Option<String>,
     pub shared: Option<String>,
     pub shares: Option<String>,
+    /// The wire `Start`, as JSON; `start_view` words it.
+    pub start: Option<String>,
 }
 
 fn topic(t: &Topic) -> KitTopic {
@@ -355,6 +357,7 @@ fn topic(t: &Topic) -> KitTopic {
         declared: some_json(&t.declared),
         shared: some_json(&t.shared),
         shares: (!t.shares.is_empty()).then(|| json(&t.shares)),
+        start: some_json(&t.start),
     }
 }
 

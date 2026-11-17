@@ -29,6 +29,7 @@ pub mod rows;
 pub mod schedules;
 pub mod sharing;
 pub mod speakable;
+pub mod start;
 pub mod subtitles;
 pub mod tasks;
 pub mod team;

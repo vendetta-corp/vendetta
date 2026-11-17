@@ -319,10 +319,10 @@ fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
     );
     let reply = next_of(&mut socket, "agents_result");
     assert_eq!(reply["ok"], true, "{reply}");
-    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
-    assert_eq!(created.topic, None, "no chat yet");
-    assert_eq!(created.prompted, Some(true));
-    assert!(created.ephemeral);
+    let created = &reply["value"];
+    assert_eq!(created["topic"], Value::Null, "no chat yet");
+    assert_eq!(created["prompted"], true);
+    assert_eq!(created["ephemeral"], true);
     // The worker sends the photo with the first message; the document is a
     // private file the prompt names, as a chat's send gives it.
     let recorded = calls.lock().unwrap().clone();

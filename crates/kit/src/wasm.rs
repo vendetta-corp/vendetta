@@ -23,6 +23,14 @@ pub fn kit_constants() -> String {
 }
 
 /// A project colour's name, as both apps show it.
+/// A topic's `start` as the chat shows it, as JSON (`start::start_view`);
+/// none when it cannot be read.
+#[wasm_bindgen(js_name = startView)]
+pub fn start_view(start: &str, now_ms: f64) -> Option<String> {
+    let start = serde_json::from_str(start).ok()?;
+    serde_json::to_string(&crate::start::start_view(&start, now_ms as i64)).ok()
+}
+
 #[wasm_bindgen(js_name = projectColorName)]
 pub fn project_color_name(color: u32) -> String {
     crate::colors::project_color_name(color).to_owned()

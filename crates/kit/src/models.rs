@@ -141,6 +141,9 @@ pub struct Topic {
     pub declared: Option<wire::Declared>,
     pub shared: Option<wire::SharedFrom>,
     pub shares: Vec<wire::ShareTo>,
+    /// A new agent's start, until it is ready.
+    #[serde(default)]
+    pub start: Option<wire::Start>,
 }
 
 impl Topic {
@@ -177,6 +180,7 @@ impl Topic {
             declared: topic.declared,
             shared: topic.shared,
             shares: topic.shares,
+            start: topic.start,
         }
     }
 

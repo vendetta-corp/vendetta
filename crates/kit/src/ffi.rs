@@ -34,6 +34,34 @@ pub fn kit_constants() -> KitConstants {
 }
 
 /// A project colour's name, as both apps show it.
+/// A new agent's start as the chat shows it (`start::start_view`).
+#[derive(uniffi::Record)]
+pub struct KitStartView {
+    pub phase: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub tone: String,
+    pub spinner: bool,
+    pub retry: bool,
+    pub queues: bool,
+}
+
+/// `start` is a topic's `start` JSON; none when it cannot be read.
+#[uniffi::export]
+pub fn start_view(start: String, now_ms: i64) -> Option<KitStartView> {
+    let start = serde_json::from_str(&start).ok()?;
+    let view = crate::start::start_view(&start, now_ms);
+    Some(KitStartView {
+        phase: view.phase,
+        title: view.title,
+        detail: view.detail,
+        tone: view.tone,
+        spinner: view.spinner,
+        retry: view.retry,
+        queues: view.queues,
+    })
+}
+
 #[uniffi::export]
 pub fn project_color_name(color: u32) -> String {
     crate::colors::project_color_name(color).to_owned()
