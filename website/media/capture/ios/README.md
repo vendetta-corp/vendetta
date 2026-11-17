@@ -1,6 +1,6 @@
 # iPhone captures
 
-Stills and clips of the iPhone app, shot on the Linux simulator (`isim`) against the app's
+Stills of the iPhone app, shot on the Linux simulator (`isim`) against the app's
 in-process mock showing a demo world. They are rehearsal captures: the simulator draws its own
 font and its own glyphs in place of SF Symbols. The Mac runner's Simulator is the place for the
 final set; the scripts' worlds and shot lists carry over.
@@ -12,11 +12,11 @@ final set; the scripts' worlds and shot lists carry over.
 python3 worlds.py              # writes worlds/*.json
 ./build.sh --kit               # Rust kit, then the shimmed app copy; plain ./build.sh after app changes
 python3 shots.py --all         # every still, dark and light, into ~/.cache/vendetta-site-ios/shots
-python3 clip.py question-buttons approval working-line marks-video
 python3 publish.py --all       # copies into site/public/media and writes media/manifest/<slug>.json
 ```
 
-`shots.py NAME --theme dark` shoots one. `shots.py --list` and `clip.py --list` name them.
+`shots.py NAME --theme dark` shoots one; `shots.py --list` names them. `commit.sh "message" SLUG...` commits
+this folder and those slugs' files, nothing else.
 Look at every capture before publishing it; `publish.py` holds the alt text.
 
 ## What it needs
@@ -51,3 +51,12 @@ under a `MemoryMax=8G` scope, one simulator at a time.
   `scratch_patch.py` swaps it for `shippingbox.fill` in the scratch copy.
 - Symbols with no substitute draw as dashed boxes: `checkmark.message`, `checklist`,
   `calendar.badge.clock`, and others the simulator's log names.
+- Pages do not draw: this install has no web engine (`isim-webkit`), and the notice it shows in
+  their place names a home path. No still of an open page is published.
+- A typed note on a mark cannot be shown: the keyboard lies over the editor and nothing dismisses it.
+  `scratch_patch.py` leaves a new mark's note unfocused; `CAPTURE_NO_KEYBOARD=1` does the same for
+  the new chat composer.
+- Recordings: `clip.py` saves screenshots in a loop and joins them at their real times. At 3x the
+  simulator takes 3 to 5 a second, too few for motion, and `tapid` on a question's option or an
+  approval's button did nothing in those runs. No clip is published; `publish.py` can take one
+  (`CLIPS`) once the Mac runner records them.
