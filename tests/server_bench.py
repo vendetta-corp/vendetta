@@ -14,7 +14,7 @@ Usage, after cargo build --release --locked:
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
-                                  [--strace THREAD]
+                                  [--strace THREAD] [--perf THREAD]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -26,6 +26,8 @@ bench's worker, so it serves a peer while the windows run. --scan-ms sets the wo
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
+--perf THREAD samples where those threads spend their time while agents run; give it
+the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
 """
 import argparse
 import base64
@@ -327,6 +329,9 @@ def main():
     parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
     parser.add_argument('--scan-ms', type=int, metavar='MS', help="the worker's agent discovery cadence")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
+    parser.add_argument('--perf', metavar='THREAD',
+                        help="sample the worker's threads so named while agents run, with perf; "
+                             "needs binaries with symbols, such as the itest build")
     args = parser.parse_args()
     binary = (args.bin / 'vendetta').resolve(strict=True)
     plugin = (args.bin / 'vendetta-app').resolve(strict=True)
@@ -509,10 +514,10 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         print(f'app {label}: {frame["type"]} median {statistics.median(times):.1f} ms '
               f'min {min(times):.1f} max {max(times):.1f}')
 
-    def window(label, strace=None):
+    def window(label, strace=None, perf=None):
         """The worker tree's CPU, memory, and process launches over args.seconds;
         with `strace`, the syscalls of the worker's threads so named instead of
-        comparable CPU."""
+        comparable CPU; with `perf`, where those threads spend their time."""
         before, names = tree_cpu(worker.pid)
         parents = [pid for pid in before if names[pid].startswith('vendetta')]
         threads_before = thread_cpu(parents, names)
@@ -526,6 +531,15 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                 except OSError:
                     pass
             assert tracers, f'no worker thread named {strace}'
+        sampled = None
+        if perf:
+            tids = [task.name for task in Path(f'/proc/{worker.pid}/task').iterdir()
+                    if (task / 'comm').read_text().strip() == perf]
+            assert tids, f'no worker thread named {perf}'
+            sampled = Path(tempfile.mkdtemp(prefix='mxperf-perf-')) / 'perf.data'
+            sampler = subprocess.Popen(['sudo', '-n', 'perf', 'record', '-q', '-F', '499', '-e', 'cpu-clock:u', '-g',
+                                        '-o', str(sampled), '-t', ','.join(tids)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         seen = {}
 
         def children():
@@ -559,6 +573,14 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             print(f'strace {strace} {label}:\n{err}')
         if tracers:
             label += ' (under strace: CPU not comparable)'
+        if sampled:
+            subprocess.run(['sudo', '-n', 'kill', '-INT', str(sampler.pid)], capture_output=True)
+            _, err = sampler.communicate(timeout=60)
+            report = subprocess.run(['sudo', '-n', 'perf', 'report', '-q', '-i', str(sampled), '--stdio', '--no-children',
+                                     '--sort', 'symbol', '-g', 'none', '--percent-limit', '0.7'],
+                                    capture_output=True, text=True, timeout=300)
+            print(f'perf {perf} {label}:\n{report.stdout[:6000]}{err[-500:]}')
+            label += ' (under perf)'
         after, names = tree_cpu(worker.pid)
         threads_after = thread_cpu(parents, names)
         launches = collections.Counter(seen.values())
@@ -638,7 +660,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     windowed = threading.Event()
     timer = threading.Thread(target=replies, daemon=True)
     timer.start()
-    window(f'{args.running} running')
+    window(f'{args.running} running', perf=args.perf)
     windowed.set()
     timer.join()
     print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
