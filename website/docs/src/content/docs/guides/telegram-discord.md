@@ -23,7 +23,7 @@ token = { env = "VENDETTA_TELEGRAM_TOKEN" }
 ```
 
 A token command runs as a literal argv, with no shell, and must finish within
-8 seconds, so unlock your password manager first. The token is kept only in memory.
+8 seconds, so have your password manager open first. The token is kept only in memory.
 Stop any other program that polls the same bot.
 
 ## Connect Discord
