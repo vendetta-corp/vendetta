@@ -183,15 +183,15 @@ mod tests {
     }
 
     #[test]
-    fn the_tui_is_on_until_turned_off_and_messaging_with_its_plugin() {
+    fn the_tui_is_on_until_turned_off_and_app_with_its_plugin() {
         let none = resolve(&config(""), &builtins()).unwrap();
         assert_eq!(names(&none), ["tui"]);
         let tui = none.find("tui").unwrap();
         assert_eq!(tui.plugin, "tui");
         assert!(tui.argv[0].ends_with("/vendetta-tui"), "{:?}", tui.argv);
-        let both = resolve(&config("[plugins.messaging]\n"), &builtins()).unwrap();
-        assert_eq!(names(&both), ["messaging", "tui"]);
-        assert!(both.find("messaging").unwrap().argv[0].ends_with("/vendetta-messaging"));
+        let both = resolve(&config("[plugins.app]\n"), &builtins()).unwrap();
+        assert_eq!(names(&both), ["app", "tui"]);
+        assert!(both.find("app").unwrap().argv[0].ends_with("/vendetta-app"));
         let diff = resolve(&config("[plugins.diff]\n"), &builtins()).unwrap();
         let command = diff.find("diff").unwrap();
         assert!(
@@ -201,7 +201,7 @@ mod tests {
         );
         assert_eq!(command.argv[1..], ["cli"]);
         let off = resolve(
-            &config("[plugins.tui]\nenabled = false\n[plugins.messaging]\nenabled = false\n"),
+            &config("[plugins.tui]\nenabled = false\n[plugins.app]\nenabled = false\n"),
             &builtins(),
         )
         .unwrap();
@@ -262,7 +262,7 @@ mod tests {
         let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml"));
         // Vendetta's own plugins declare theirs; a config cannot.
         assert!(
-            parse("[plugins.messaging]\n[[plugins.messaging.commands]]\nname = 'm'\ndescription = 'x'\n")
+            parse("[plugins.app]\n[[plugins.app.commands]]\nname = 'm'\ndescription = 'x'\n")
                 .is_err()
         );
         assert!(

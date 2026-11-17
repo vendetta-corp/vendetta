@@ -27,7 +27,8 @@ pub(crate) struct Person<'a> {
     /// Settings their copies of the admin's plugins take, by plugin, as
     /// those plugins declare them (`inherit`, docs/protocol.md "Providers").
     pub(crate) inherited: &'a toml::Table,
-    /// The plugin serving the apps (`serves_apps`): its `app` table is their endpoint.
+    /// The plugin serving the apps (`serves_apps`): its table's `listen` and
+    /// `public_url` are their endpoint.
     pub(crate) apps: &'a str,
     /// They have a Master; without, `[master] project` is empty.
     pub(crate) master: bool,
@@ -76,7 +77,7 @@ impl Person<'_> {
         }
         let text = format!(
             "[master]\nproject = \"{}\"\n{}\n\
-             [plugins.{}.app]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
+             [plugins.{}]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.dashboard]\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
             if self.master { MASTER } else { "" },
@@ -117,7 +118,7 @@ impl Person<'_> {
 }
 
 /// `current` with Vendetta's tables set: each one it owns replaced whole,
-/// the apps' plugin's `app` table's two fields set and the rest of that table kept,
+/// the apps' plugin's `listen` and `public_url` set and the rest of its table kept,
 /// every other table kept.
 pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
     let mut config: toml::Table = match current {
@@ -286,7 +287,7 @@ mod tests {
         assert!(!config.plugins["host-tmux"].enabled);
         assert!(config.plugins["dashboard"].enabled);
         let app = config.plugins["chats"].settings::<toml::Table>().unwrap();
-        assert_eq!(app["app"]["listen"].as_str(), Some("127.0.0.1:8744"));
+        assert_eq!(app["listen"].as_str(), Some("127.0.0.1:8744"));
         assert_eq!(
             config.plugins["github"].settings::<toml::Table>().unwrap()["client_id"].as_str(),
             Some("Iv1.abc")
