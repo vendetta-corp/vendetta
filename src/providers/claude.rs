@@ -874,14 +874,17 @@ pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
         .collect()
 }
 
-/// Adds readings of the account's limits to those already read. Within one
-/// window, until it resets, use only grows, so of two readings of the same
-/// window the higher is the nearer, as of the newer one's time: a response's
-/// headers round down to whole percents, Claude Code's cache comes from the
-/// usage endpoint `/usage` reads. Of two windows of a kind, the later one's.
+/// Adds readings of the account's limits to those already read. Of two
+/// readings of the same window the newer holds, as of its time, unless it is
+/// at most `SLACK` lower: a response's headers round down to whole percents,
+/// Claude Code's cache comes from the usage endpoint `/usage` reads. A limit
+/// can reset before its window ends, so a larger drop is the newer use. An
+/// undated reading bounds the use from below. Of two windows of a kind, the
+/// later one's.
 pub(crate) fn merge_limits(limits: &mut Vec<Limit>, readings: Vec<Limit>) {
     // Resets stamped a fraction of a second apart are the same window's.
     const SAME: i64 = 60_000;
+    const SLACK: f64 = 2.0;
     for reading in readings {
         let Some(known) = limits
             .iter_mut()
@@ -894,7 +897,19 @@ pub(crate) fn merge_limits(limits: &mut Vec<Limit>, readings: Vec<Limit>) {
             (Some(a), Some(b)) if b > a + SAME => *known = reading,
             (Some(a), Some(b)) if a > b + SAME => {}
             _ => {
-                known.used_percent = known.used_percent.max(reading.used_percent);
+                let (older, newer) = match (known.as_of_ms, reading.as_of_ms) {
+                    (Some(a), Some(b)) if b >= a => (known.used_percent, reading.used_percent),
+                    (Some(_), Some(_)) => (reading.used_percent, known.used_percent),
+                    _ => (
+                        f64::NEG_INFINITY,
+                        known.used_percent.max(reading.used_percent),
+                    ),
+                };
+                known.used_percent = if older - newer > SLACK {
+                    newer
+                } else {
+                    older.max(newer)
+                };
                 known.as_of_ms = known.as_of_ms.max(reading.as_of_ms);
                 known.resets_at_ms = known.resets_at_ms.or(reading.resets_at_ms);
             }
@@ -956,7 +971,7 @@ mod tests {
         assert!(limits[0].resets_at_ms.is_some() && limits[1].resets_at_ms.is_none());
     }
     #[test]
-    fn limits_merge_by_window_keeping_the_higher_reading_as_of_the_newer() {
+    fn limits_merge_by_window_keeping_the_newer_reading_but_for_rounding() {
         let limit = |name: &str, used: f64, resets: i64, at: Option<i64>| Limit {
             name: name.into(),
             scope: None,
@@ -1007,6 +1022,31 @@ mod tests {
                 ("weekly", 64.0, Some(400)),
                 ("spend limit", 5.0, Some(400)),
             ]
+        );
+    }
+    #[test]
+    fn a_newer_lower_reading_of_the_same_window_replaces_an_early_reset_one() {
+        let limit = |used: f64, at: i64| Limit {
+            name: "weekly".into(),
+            scope: None,
+            used_percent: used,
+            window_minutes: Some(10080),
+            resets_at_ms: Some(9_000_000),
+            as_of_ms: Some(at),
+        };
+        // An idle session's headers from before the reset, then the cache after.
+        let mut limits = vec![limit(97.0, 100)];
+        merge_limits(&mut limits, vec![limit(3.0, 400)]);
+        assert_eq!(
+            (limits[0].used_percent, limits[0].as_of_ms),
+            (3.0, Some(400))
+        );
+        // Read the other way round, the newer still holds.
+        let mut limits = vec![limit(3.0, 400)];
+        merge_limits(&mut limits, vec![limit(97.0, 100)]);
+        assert_eq!(
+            (limits[0].used_percent, limits[0].as_of_ms),
+            (3.0, Some(400))
         );
     }
     #[test]
