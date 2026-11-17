@@ -7,7 +7,7 @@ No credentials, real Telegram calls, or user tmux servers are used.
 Image-content checks require ImageMagick's magick when OMP re-encodes images.
 The native todo scenario executes view/init/done/block plus a rejected mutation
 using synthetic tool-call responses; each continuation waits for the observed
-Telegram edit. It also checks /todo is read-only and task text stays off Vendetta
+Progress card or update. It also checks /progress is read-only and task text stays off Vendetta
 state files. Pass --binary and --test-binary to use already-built artifacts.
 """
 import argparse
@@ -797,56 +797,36 @@ def main():
                     start = entity['offset'] * 2
                     return encoded[start:start + entity['length'] * 2].decode('utf-16-le')
 
-                def assert_todo_entities(payload, full=False):
+                def bold(payload):
+                    return [entity_text(payload, entity) for entity in payload.get('entities', [])
+                            if entity['type'] == 'bold']
+
+                def assert_card(payload, done):
+                    # Bold count and phase names, the rest literal text: nothing an
+                    # item says becomes formatting.
                     text = plain(payload)
-                    assert 'parse_mode' not in payload, 'Todo must use explicit Telegram entities'
+                    assert 'parse_mode' not in payload, 'Progress must use explicit Telegram entities'
                     assert units(text) <= 4000, 'Rendered Telegram message exceeds budget'
-                    entities = payload.get('entities', [])
-                    for entity in entities:
-                        assert 0 <= entity['offset'] < units(text)
-                        assert 0 < entity['length'] <= units(text) - entity['offset']
+                    for entity in payload.get('entities', []):
+                        assert entity['type'] == 'bold', ('Item text became formatting', entity)
                         entity_text(payload, entity)  # Also rejects split UTF-16 surrogate pairs.
-                    headings = [entity for entity in entities if entity['type'] == 'bold'
-                                and entity_text(payload, entity).startswith('Todo')]
-                    assert len(headings) == 1, 'Expected one bold Todo heading'
-                    heading = headings[0]
-                    start = heading['offset']
-                    footer = text.encode('utf-16-le')[start * 2:].decode('utf-16-le')
-                    for entity in entities:
-                        if entity['offset'] + entity['length'] > start:
-                            assert entity['type'] in ('bold', 'bot_command'), (
-                                'Task text inherited or injected formatting', entity)
-                            assert entity['offset'] >= start, 'Commentary entity crosses into Todo'
-                    phase_labels = [entity_text(payload, entity) for entity in entities
-                                    if entity['type'] == 'bold' and entity['offset'] > start]
-                    assert any('Owned phase' in label for label in phase_labels), phase_labels
-                    assert phase_labels == ['Owned phase', TODO_LONG_PHASE], phase_labels
-                    assert '\n\n' in footer, 'Full plan needs clearly separated phases'
-                    if full:
-                        return footer
-                    assert re.search(r'\d+\s*/\s*5', footer.splitlines()[0]), footer
-                    prefix = text.encode('utf-16-le')[:start * 2].decode('utf-16-le')
-                    divider = prefix.rstrip().splitlines()[-1]
-                    assert divider.strip() and not any(char.isalnum() for char in divider), (
-                        'Missing distinct divider after commentary', prefix)
-                    rows = [line for line in footer.splitlines()
+                    assert bold(payload) == [f'Progress {done}/5', 'Owned phase', TODO_LONG_PHASE], bold(payload)
+                    rows = [line for line in text.splitlines()
                             if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
                     assert len(rows) == len(TODO_TASKS), rows
-                    assert all(row.endswith(task) for row, task in zip(rows, TODO_TASKS)), (
-                        'Todo task text or order changed', rows)
-                    for comment in TODO_COMMENTS:
-                        if comment in text:
-                            assert comment in prefix, 'Commentary appeared below Todo'
-                    return footer
+                    assert all(row[2:] == task for row, task in zip(rows, TODO_TASKS)), (
+                        'Item text or order changed', rows)
+                    assert not any(comment in text for comment in TODO_COMMENTS)
+                    return rows
 
-                receipt = None
-
-                def progress_edits():
+                def posted():
+                    """Every send or edit of this turn, in order."""
                     with lock:
-                        return [p.copy() for m, p in api_requests[todo_api_start:]
-                                if m == 'editMessageText'
-                                and (p.get('message_id') == receipt
-                                     or any(marker in p.get('text', '') for marker in TODO_COMMENTS + TODO_TASKS))]
+                        return [(m, p.copy()) for m, p in api_requests[todo_api_start:]
+                                if m in ('sendMessage', 'editMessageText')]
+
+                def progress_posts():
+                    return [(m, p) for m, p in posted() if plain(p).startswith('Progress ')]
 
                 def initial_progress():
                     with lock:
@@ -854,34 +834,20 @@ def main():
                                      if TODO_COMMENTS[0] in message.get('text', '')), None)
 
                 first = wait_for(initial_progress, 'Initial commentary message was not delivered')
-                receipt = first['message_id']
                 assert not any(task in plain(first) for task in TODO_TASKS)
                 assert str(first['chat']['id']) == '42'
-                assert messages[receipt]['message_thread_id'] == thread_id
+                assert first['message_thread_id'] == thread_id
                 todo_gates[1].set()
 
-                def rendered(statuses, comment):
-                    icons = {'done': '✓', 'in_progress': '▶', 'pending': '○', 'blocked': '⚠'}
-                    selected = range(len(statuses))
-                    for payload in reversed(progress_edits()):
+                def shown(stage):
+                    for method, payload in reversed(progress_posts()):
                         text = plain(payload)
-                        if comment not in text or 'Todo' not in text:
-                            continue
-                        rows = [line for line in text.splitlines()
-                                if line.startswith(('✓ ', '▶ ', '○ ', '⚠ ', '⊘ '))]
-                        if len(rows) != len(TODO_TASKS) or any(
-                                not row.startswith(icons[statuses[i]] + ' ')
-                                or TODO_TASKS[i].split(' 🧪')[0] not in row
-                                for row, i in zip(rows, selected)):
-                            continue
-                        assert payload['message_id'] == receipt, 'Progress switched Telegram receipt'
-                        footer = assert_todo_entities(payload)
-                        assert re.search(rf'\b{statuses.count("done")}\s*/\s*5\b',
-                                         footer.splitlines()[0]), footer
-                        for row, i in zip(rows, selected):
-                            assert row.endswith(TODO_TASKS[i]), 'Task text was shortened or rewritten'
-                        assert '<b>literal</b>' in footer, 'Task HTML was interpreted'
-                        return payload
+                        if stage == 1 and method == 'sendMessage' and text.startswith('Progress 0/5\n'):
+                            return method, payload
+                        if stage == 2 and text == f'Progress 1/5 · ✓ {TODO_TASKS[0]} · ▶ {TODO_TASKS[1]}':
+                            return method, payload
+                        if stage == 3 and text.startswith('Progress 1/5 · ') and f'⚠ {TODO_TASKS[2]}' in text:
+                            return method, payload
                     return None
 
                 expected_states = [
@@ -894,15 +860,28 @@ def main():
                              f'Native todo operation {stage} did not execute')
                     wait_for(lambda: status().get('todos', {}).get('statuses') == expected,
                              f'Native todo state mismatch after operation {stage}')
-                    wait_for(lambda: rendered(expected, TODO_COMMENTS[stage - 1]),
-                             f'Live Todo missing or not below commentary after operation {stage}')
+                    method, payload = wait_for(lambda: shown(stage),
+                                               f'Progress card or update missing after operation {stage}')
+                    if method == 'sendMessage':
+                        assert payload['message_thread_id'] == thread_id, payload
+                        assert payload.get('disable_notification') is True, 'Progress notified'
+                    if stage == 1:
+                        rows = assert_card(payload, 0)
+                        assert rows[0].startswith('▶ ') and all(r.startswith('○ ') for r in rows[1:])
                     if stage == 3:
                         before_rejection = status()['todos']
+                        progress_count = len(progress_posts())
                     todo_gates[stage + 1].set()
                 wait_for(lambda: len(todo_requests) == 6, 'Rejected native mutation did not return')
-                wait_for(lambda: rendered(expected_states[-1], TODO_COMMENTS[3]),
-                         'Later commentary displaced or rewrote the authoritative Todo')
+                wait_for(lambda: any(TODO_COMMENTS[3] in plain(p) for _, p in posted()),
+                         'Later commentary was not shown')
                 assert status()['todos'] == before_rejection, 'Rejected mutation changed native plan'
+                assert len(progress_posts()) == progress_count, 'An unchanged plan posted Progress'
+                # The running turn's messages hold its commentary alone.
+                for _, payload in posted():
+                    text = plain(payload)
+                    if any(comment in text for comment in TODO_COMMENTS):
+                        assert not any(task in text for task in TODO_TASKS), 'Progress message holds the list'
 
                 def native_todo_results():
                     found = {}
@@ -933,36 +912,25 @@ def main():
                                      if TODO_FINAL in m.get('text', '')), None)
 
                 final = wait_for(final_message, 'Separate native final was not sent')
-                assert final['message_id'] != receipt
                 assert final['message_thread_id'] == thread_id
                 assert not any(task in final['text'] for task in TODO_TASKS)
                 wait_for(lambda: ready(resumed['pane'], resumed['server_key']), 'Native todo turn did not finish')
 
-                # /todo reads the native plan without a model turn or transcript mutation.
+                # /progress reads the native plan without a model turn or transcript mutation.
                 before_read = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 request_count = len(model_requests)
                 read_start = len(api_requests)
-                inject('/todo')
-                todo_reply = wait_for(lambda: next((p for m, p in api_requests[read_start:]
-                                                   if m == 'sendMessage'
-                                                   and all(task in p.get('text', '') for task in TODO_TASKS)), None),
-                                      '/todo did not retrieve the current native plan')
-                assert todo_reply['message_thread_id'] == thread_id
-                full_todo = assert_todo_entities(todo_reply, full=True)
-                for icon, task in zip(('✓', '▶', '⚠', '○', '○'), TODO_TASKS):
-                    assert f'{icon} {task}' in full_todo, 'Full plan changed original task text'
-                assert len(model_requests) == request_count, '/todo submitted a model request'
+                inject('/progress')
+                card = wait_for(lambda: next((p for m, p in api_requests[read_start:]
+                                              if m == 'sendMessage'
+                                              and all(task in p.get('text', '') for task in TODO_TASKS)), None),
+                                '/progress did not retrieve the current native plan')
+                assert card['message_thread_id'] == thread_id
+                rows = assert_card(card, 1)
+                assert [row[0] for row in rows] == ['✓', '▶', '⚠', '○', '○'], rows
+                assert len(model_requests) == request_count, '/progress submitted a model request'
                 assert {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')} == before_read
                 assert status()['todos'] == before_rejection
-                edits = progress_edits()
-                assert all(p['message_id'] == receipt and str(p['chat_id']) == '42' for p in edits)
-                has_todo = False
-                for payload in edits:
-                    text = plain(payload)
-                    assert units(text) <= 4000
-                    has_todo = has_todo or any(task in text for task in TODO_TASKS)
-                    if has_todo:
-                        assert_todo_entities(payload)
                 for method, payload in api_requests[todo_api_start:]:
                     if method in ('sendMessage', 'editMessageText'):
                         assert not any(secret in payload.get('text', '') for secret in (
@@ -971,8 +939,8 @@ def main():
                     if path.is_file():
                         assert not any(task.encode() in path.read_bytes() for task in TODO_TASKS), path
                 probe.unlink()
-                print('PASS native todo success/rejection, rich isolated bottom footer on exact receipt, '
-                      'all full Unicode tasks in phase order, literal read-only /todo, separate final and private state')
+                print('PASS native todo success/rejection: a silent literal card, short updates, commentary '
+                      'without the list, read-only /progress, separate final and private state')
 
                 # Documents remain inert bytes. All Telegram getFile and file
                 # requests terminate on the owned loopback fixture above.
