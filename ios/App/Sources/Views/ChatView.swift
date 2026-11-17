@@ -8,6 +8,7 @@ struct ChatView: View {
     @State private var replyTo: Message?
     /// A Progress item replied to instead of a message: one reference at a time.
     @State private var replyItem: ProgressReply?
+    @State private var chatWidth: CGFloat = 0
     /// How many of the newest rows are laid out, a folded run one of them;
     /// earlier ones load on request.
     @State private var shown = ChatView.opening
@@ -405,6 +406,8 @@ struct ChatView: View {
                     }
                 }
             }
+            // The chat's width, which the bars below never change: the Progress line fits itself to it.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chatWidth = $0 }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if let voice = model.voiceMode, voice.topic != topic {
@@ -422,7 +425,7 @@ struct ChatView: View {
                     // Working, and the agent's Progress while it has one, all done included.
                     if running || resuming || feed.progress != nil {
                         WorkingBar(
-                            working: running || resuming, progress: feed.progress,
+                            working: running || resuming, progress: feed.progress, width: chatWidth,
                             queued: feed.queued && (running || resuming) ? topic : nil, turn: { feed.messages },
                             label: running ? "Working" : AgentState.starting.label
                         ) {
@@ -1339,6 +1342,8 @@ struct WorkingBar<Accessory: View>: View {
     var working = true
     /// The agent's Progress, while it has one.
     var progress: WireProgress?
+    /// The width the bar spans, its padding included; 0 before it is known.
+    var width: CGFloat = 0
     /// The chat whose queue the line counts, when anything is queued.
     var queued: String? = nil
     /// The chat's messages, read as the elapsed time is drawn: the owner's prompt starts the turn.
@@ -1351,12 +1356,29 @@ struct WorkingBar<Accessory: View>: View {
     /// When this device first saw the turn running, the bar appearing with it.
     @State private var seen = Date()
     @State private var queueOpen = false
+    /// What the accessory, the queue count, and the lead (working, time, or
+    /// the word) take of the bar: none depends on the item's text, so
+    /// measuring them never feeds back into how much text shows.
+    @State private var aside: CGFloat = 0
+    @State private var queueWidth: CGFloat = 0
+    @State private var lead: CGFloat = 0
+
+    /// What the summary has: the bar less the accessory, the queue count, the lead, and the chevron.
+    private var summaryRoom: CGFloat? {
+        guard width > 0 else { return nil }
+        let whole = width - 28
+        let others = (aside > 0 ? aside + 8 : 0) + (queued != nil ? queueWidth + 8 : 0)
+        return max(0, whole - others - lead - 6 - 6 - chevron)
+    }
+    @ScaledMetric(relativeTo: .caption2) private var chevron: CGFloat = 12
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 line.frame(maxWidth: .infinity, alignment: .leading)
-                accessory
+                HStack(spacing: 0) { accessory }
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { aside = $0 }
             }
             if expanded, let progress {
                 ScrollView {
@@ -1385,30 +1407,36 @@ struct WorkingBar<Accessory: View>: View {
                 withAnimation(.quietMotion) { expanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    if working {
-                        StateGlyph(state: .running, size: 8)
-                        // The words never break; the item gives way first.
-                        Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
-                            .fixedSize()
-                        separator
-                        // How long the turn has taken, each second.
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
-                                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                    HStack(spacing: 6) {
+                        if working {
+                            StateGlyph(state: .running, size: 8)
+                            // The words never break; the item gives way first.
+                            Text(label).font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
+                                .fixedSize()
+                            separator
+                            // How long the turn has taken, each second.
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                Text(Elapsed.text(context.date.timeIntervalSince(Elapsed.turnStart(turn(), seen: seen))))
+                                    .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                                    .fixedSize()
+                            }
+                            .accessibilityIdentifier("working-elapsed")
+                            if progress != nil { separator }
+                        } else if progress != nil {
+                            Text("Progress").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
                                 .fixedSize()
                         }
-                        .accessibilityIdentifier("working-elapsed")
-                        if progress != nil { separator }
-                    } else if progress != nil {
-                        Text("Progress").font(.subheadline.weight(.medium)).foregroundStyle(Quiet.ink)
-                            .fixedSize()
                     }
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lead = $0 }
                     if let progress {
-                        ProgressSummaryLine(progress: progress)
+                        // What the label leaves beside its lead and the chevron, measured.
+                        ProgressSummaryLine(progress: progress, room: summaryRoom)
                     }
                     if progress != nil {
                         Image(systemName: expanded ? "chevron.down" : "chevron.up")
                             .font(.caption2.weight(.semibold)).foregroundStyle(Quiet.faint)
+                            .frame(width: chevron)
                     }
                 }
                 // Its words and a little room above and below: the 44 points a tap needs.
@@ -1427,6 +1455,8 @@ struct WorkingBar<Accessory: View>: View {
                 } label: {
                     QueueCount(topic: queued, short: progress != nil)
                 }
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { queueWidth = $0 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("queue-bar")
             }
