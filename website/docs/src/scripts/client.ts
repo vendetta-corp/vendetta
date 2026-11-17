@@ -1,5 +1,6 @@
 // The docs' small behaviours: "/" opens search, Copy on code blocks, tabs that remember
-// the reader's choice, and clips that play only while in view.
+// the reader's choice, clips that play only while in view, and glossary cards that stay
+// inside the page.
 
 function typing(target: EventTarget | null): boolean {
   return (
@@ -97,3 +98,28 @@ if (clips.length > 0) {
     clips.forEach((clip) => watcher.observe(clip));
   }
 }
+
+// A glossary card opens under its word; shift it left when it would leave the column,
+// and let Escape close it.
+function placeCard(wrap: HTMLElement) {
+  const card = wrap.querySelector<HTMLElement>(".vt-term-card");
+  if (!card) return;
+  delete wrap.dataset.closed;
+  card.style.removeProperty("--vt-card-shift");
+  const column = wrap.closest(".sl-markdown-content")?.getBoundingClientRect();
+  const limit = Math.min(column?.right ?? Infinity, document.documentElement.clientWidth - 16);
+  const over = card.getBoundingClientRect().right - limit;
+  if (over > 0) card.style.setProperty("--vt-card-shift", `${-Math.ceil(over)}px`);
+}
+for (const kind of ["pointerover", "focusin"] as const) {
+  document.addEventListener(kind, (event) => {
+    const wrap = (event.target as HTMLElement).closest?.<HTMLElement>(".vt-term-wrap");
+    if (wrap && !wrap.contains((event as MouseEvent).relatedTarget as Node | null)) placeCard(wrap);
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  document
+    .querySelectorAll<HTMLElement>(".vt-term-wrap:is(:hover, :focus-within)")
+    .forEach((wrap) => (wrap.dataset.closed = ""));
+});
