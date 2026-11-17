@@ -902,6 +902,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_slash_source_label(RustBuffer source, Rus
 RustBuffer uniffi_vendetta_kit_fn_func_slash_typing(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_START_VIEW
+RustBuffer uniffi_vendetta_kit_fn_func_start_view(RustBuffer start, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SUBTITLE_ADDED_HINT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SUBTITLE_ADDED_HINT
 RustBuffer uniffi_vendetta_kit_fn_func_subtitle_added_hint(RustBuffer text, RustBuffer cues, RustCallStatus *_Nonnull out_status
@@ -2060,6 +2065,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_slash_source_label(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SLASH_TYPING
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SLASH_TYPING
 uint16_t uniffi_vendetta_kit_checksum_func_slash_typing(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_START_VIEW
+uint16_t uniffi_vendetta_kit_checksum_func_start_view(void
     
 );
 #endif

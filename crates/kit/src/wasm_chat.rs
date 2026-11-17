@@ -265,6 +265,7 @@ fn topic(t: &Topic) -> Value {
     set("machine", json!(t.machine));
     set("declared", json!(t.declared));
     set("shared", json!(t.shared));
+    set("start", json!(t.start));
     set(
         "avatar",
         match &t.picture {

@@ -9,7 +9,6 @@ import { LAUNCHABLE_PROVIDERS } from "../kit/support";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
-import type * as Wire from "../kit/wire";
 import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { PhotoEditor } from "./PhotoEditor";
@@ -53,8 +52,6 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   const [making, setMaking] = useState(false);
   const [busy, setBusy] = useState<"start" | "master" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  /** The agent started but its first message did not go: the screen says why and starts nothing more. */
-  const [started, setStarted] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const field = useRef<RichFieldHandle>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -100,7 +97,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   const uploading = useApp((s) => s.creatingUpload);
   const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
-  const canStart = filled && !!project && !problem && busy === null && !started && !filesRefused;
+  const canStart = filled && !!project && !problem && busy === null && !filesRefused;
 
   const changeProvider = (value: string) => {
     const next = providerChoices(options, value);
@@ -116,7 +113,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   };
 
   const start = async (voice?: VoiceNote) => {
-    if (!project || busy !== null || problem || started) return;
+    if (!project || busy !== null || problem) return;
     if (!voice && !filled) return;
     setBusy("start");
     setError(null);
@@ -134,13 +131,6 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
     if (outcome.kind === "failed") {
       writeLocal(DRAFT, text);
       return setError(outcome.message);
-    }
-    const receipt = (outcome.kind === "done" ? outcome.value : undefined) as Wire.CreatedAgent | undefined;
-    if (receipt?.prompt_error) {
-      // It runs either way; what was written stays here to send in its chat.
-      writeLocal(DRAFT, text);
-      setStarted(true);
-      return setError(`The agent started, but its first message wasn’t sent: ${receipt.prompt_error}`);
     }
     finish();
   };
@@ -196,7 +186,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
         <header className="new-chat__bar">
           {/* While it starts, the screen may close: the agent still gets its message once ready. */}
           <Button variant="ghost" onClick={onClose} disabled={recording}>
-            {busy === "start" || started ? "Close" : "Cancel"}
+            {busy === "start" ? "Close" : "Cancel"}
           </Button>
           <span className="new-chat__spacer" />
           <button

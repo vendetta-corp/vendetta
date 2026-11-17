@@ -1659,6 +1659,10 @@ pub struct Topic {
     /// Who this chat is shared with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shares: Vec<ShareTo>,
+    /// A new agent's start, until it is ready: clients show it in place of
+    /// the agent's state, and queue what the owner writes meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Start>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -1938,25 +1942,53 @@ pub struct UploadStatus {
     pub message: Option<String>,
 }
 
-/// `agents create`'s reply, as far as clients read it.
+/// `agents create`'s reply, sent at once: the new agent's chat, which shows
+/// its start (`Topic::start`) until the agent is ready.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreatedAgent {
-    /// Present once the agent's conversation is known.
+    pub topic: String,
+}
+
+/// `agents retry`'s reply: the chat whose start runs again.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetriedStart {
+    pub topic: String,
+}
+
+/// Where a new agent's start is.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartPhase {
+    /// The worker is starting its process.
+    Launching,
+    /// Its process runs and does not take input yet.
+    Waiting,
+    /// A provider dialog in its terminal waits for the owner, such as
+    /// trusting the folder; `reason` says which.
+    NeedsYou,
+    /// It did not start; `reason` says why, and `retry` whether Retry is offered.
+    Failed,
+}
+
+/// A new agent's start, on its chat until the agent is ready.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Start {
+    pub phase: StartPhase,
+    /// The sentence to show: what waits on the owner, or why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
-    /// The new agent's chat, when it already exists; else find it by
-    /// `conversation_key` once it appears.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
-    #[serde(default)]
-    pub ephemeral: bool,
-    /// The first message was sent; absent when there was none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompted: Option<bool>,
-    /// Why the first message was not sent; the agent runs either way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_error: Option<String>,
+    pub reason: Option<String>,
+    /// When this phase began.
+    pub since_ms: Millis,
+    /// `agents retry {topic}` runs the start again; only while failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry: bool,
+    /// A manager's start, which reports no `waiting` or `needs_you`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manager: bool,
 }
 
 /// `agents options`: the provider preselected for a new agent, and each

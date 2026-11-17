@@ -1,0 +1,870 @@
+{
+ "description": "A new agent's chat from the moment Create replies (docs/app-protocol.md, A new agent's start). Each scenario: `reply` is create's answer, `frames` what the server sends after, `retry` the Retry request and answer; `expect` the chat's topic state, start, and first message after the frames. `views` are what `start_view` shows of a start at `now_ms`. The web and iOS mocks replay these.",
+ "scenarios": [
+  {
+   "description": "Create replies with the chat at once: launching, with the first message waiting.",
+   "expect": {
+    "first": {
+     "receipt": "waiting"
+    },
+    "start": {
+     "phase": "launching",
+     "since_ms": 1700000000000
+    },
+    "state": "starting"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    }
+   ],
+   "name": "starting",
+   "now_ms": 1700000003000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "Launching, waiting, a trust dialog, waiting again, then ready: the first message accepted and read, the agent running.",
+   "expect": {
+    "first": {
+     "delivery": "accepted",
+     "receipt": "read"
+    },
+    "start": null,
+    "state": "running"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "needs_you",
+       "reason": "Claude asks whether to trust this folder.",
+       "since_ms": 1700000006000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000015000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "id": "701",
+     "outcome": "accepted",
+     "seq": 16,
+     "topic": "t7",
+     "type": "outcome"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "read",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 17,
+     "type": "message"
+    },
+    {
+     "seq": 18,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "running",
+      "title": "Fix the failing test"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "ready",
+   "now_ms": 1700000020000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "The process exits before it takes input: failed with Retry; the first message stays waiting for the retry.",
+   "expect": {
+    "first": {
+     "receipt": "waiting"
+    },
+    "start": {
+     "phase": "failed",
+     "reason": "The agent exited before it took input.",
+     "retry": true,
+     "since_ms": 1700000004000
+    },
+    "state": "exited"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "failed",
+       "reason": "The agent exited before it took input.",
+       "retry": true,
+       "since_ms": 1700000004000
+      },
+      "state": "exited",
+      "title": "Claude"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "failed",
+   "now_ms": 1700000005000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  },
+  {
+   "description": "The failed chat's Retry: launching again in the same chat, then ready with the first message delivered.",
+   "expect": {
+    "first": {
+     "delivery": "accepted",
+     "receipt": "read"
+    },
+    "start": null,
+    "state": "running"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "waiting",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 12,
+     "type": "message"
+    },
+    {
+     "seq": 13,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000002000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 14,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "failed",
+       "reason": "The agent exited before it took input.",
+       "retry": true,
+       "since_ms": 1700000004000
+      },
+      "state": "exited",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 15,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "launching",
+       "since_ms": 1700000030000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 16,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "phase": "waiting",
+       "since_ms": 1700000032000
+      },
+      "state": "starting",
+      "title": "Claude"
+     },
+     "type": "topic"
+    },
+    {
+     "id": "701",
+     "outcome": "accepted",
+     "seq": 17,
+     "topic": "t7",
+     "type": "outcome"
+    },
+    {
+     "message": {
+      "format": "plain",
+      "from": "owner",
+      "id": "701",
+      "kind": "text",
+      "receipt": "read",
+      "same": [
+       "9c1d2e3f4a5b6c7d"
+      ],
+      "text": "Fix the failing test",
+      "topic": "t7",
+      "ts": 1700000000005
+     },
+     "seq": 18,
+     "type": "message"
+    },
+    {
+     "seq": 19,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": false,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "running",
+      "title": "Fix the failing test"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "retried",
+   "now_ms": 1700000040000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   },
+   "retry": {
+    "reply": {
+     "action": "retry",
+     "ok": true,
+     "request": "r2",
+     "type": "agents_result",
+     "value": {
+      "topic": "t7"
+     }
+    },
+    "request": {
+     "action": "retry",
+     "args": {
+      "topic": "t7"
+     },
+     "request": "r2",
+     "type": "agents"
+    }
+   }
+  },
+  {
+   "description": "A manager's start: launching only, then ready once briefed.",
+   "expect": {
+    "start": null,
+    "state": "idle"
+   },
+   "frames": [
+    {
+     "device": "d1",
+     "epoch": "a",
+     "features": {
+      "admin": false,
+      "narration": false,
+      "narration_rewrite": false,
+      "personal_hub": false,
+      "transcription": false,
+      "voice_max_seconds": 0
+     },
+     "groups": [
+      {
+       "id": "g1",
+       "name": "vendetta"
+      }
+     ],
+     "messages": [],
+     "queues": [],
+     "root_read": "0",
+     "seq": 10,
+     "topics": [],
+     "type": "snapshot"
+    },
+    {
+     "seq": 11,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": true,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "start": {
+       "manager": true,
+       "phase": "launching",
+       "since_ms": 1700000000000
+      },
+      "state": "starting",
+      "title": "Manager"
+     },
+     "type": "topic"
+    },
+    {
+     "seq": 12,
+     "topic": {
+      "created_ms": 1700000000000,
+      "ephemeral": false,
+      "group": "g1",
+      "id": "t7",
+      "kept": false,
+      "manager": true,
+      "master": false,
+      "muted": false,
+      "read": "0",
+      "reload_pending": false,
+      "state": "idle",
+      "title": "Manager"
+     },
+     "type": "topic"
+    }
+   ],
+   "name": "manager",
+   "now_ms": 1700000003000,
+   "reply": {
+    "action": "create",
+    "ok": true,
+    "request": "r1",
+    "type": "agents_result",
+    "value": {
+     "topic": "t7"
+    }
+   }
+  }
+ ],
+ "views": [
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000025000,
+   "start": {
+    "phase": "launching",
+    "since_ms": 1700000000000
+   },
+   "view": {
+    "detail": "This is taking longer than usual.",
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the agent…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000005000,
+   "start": {
+    "phase": "waiting",
+    "since_ms": 1700000002000
+   },
+   "view": {
+    "detail": null,
+    "phase": "waiting",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Waiting for the agent to take input…",
+    "tone": "quiet"
+   }
+  },
+  {
+   "now_ms": 1700000007000,
+   "start": {
+    "phase": "needs_you",
+    "reason": "Claude asks whether to trust this folder.",
+    "since_ms": 1700000006000
+   },
+   "view": {
+    "detail": "Claude asks whether to trust this folder.",
+    "phase": "needs_you",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Answer the prompt in its terminal",
+    "tone": "attention"
+   }
+  },
+  {
+   "now_ms": 1700000005000,
+   "start": {
+    "phase": "failed",
+    "reason": "The agent exited before it took input.",
+    "retry": true,
+    "since_ms": 1700000004000
+   },
+   "view": {
+    "detail": "The agent exited before it took input.",
+    "phase": "failed",
+    "queues": true,
+    "retry": true,
+    "spinner": false,
+    "title": "The agent didn't start",
+    "tone": "error"
+   }
+  },
+  {
+   "now_ms": 1700000005000,
+   "start": {
+    "phase": "failed",
+    "reason": "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
+    "retry": true,
+    "since_ms": 1700000004000
+   },
+   "view": {
+    "detail": "Vendetta could not tell whether the agent started. Check its terminal before you retry.",
+    "phase": "failed",
+    "queues": true,
+    "retry": true,
+    "spinner": false,
+    "title": "The agent didn't start",
+    "tone": "error"
+   }
+  },
+  {
+   "now_ms": 1700000003000,
+   "start": {
+    "manager": true,
+    "phase": "launching",
+    "since_ms": 1700000000000
+   },
+   "view": {
+    "detail": null,
+    "phase": "launching",
+    "queues": true,
+    "retry": false,
+    "spinner": true,
+    "title": "Starting the manager…",
+    "tone": "quiet"
+   }
+  }
+ ]
+}

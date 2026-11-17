@@ -5403,6 +5403,120 @@ public func FfiConverterTypeKitSimpleChats_lower(_ value: KitSimpleChats) -> Rus
 
 
 /**
+ * A project colour's name, as both apps show it.
+ * A new agent's start as the chat shows it (`start::start_view`).
+ */
+public struct KitStartView {
+    public var phase: String
+    public var title: String
+    public var detail: String?
+    public var tone: String
+    public var spinner: Bool
+    public var retry: Bool
+    public var queues: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(phase: String, title: String, detail: String?, tone: String, spinner: Bool, retry: Bool, queues: Bool) {
+        self.phase = phase
+        self.title = title
+        self.detail = detail
+        self.tone = tone
+        self.spinner = spinner
+        self.retry = retry
+        self.queues = queues
+    }
+}
+
+#if compiler(>=6)
+extension KitStartView: Sendable {}
+#endif
+
+
+extension KitStartView: Equatable, Hashable {
+    public static func ==(lhs: KitStartView, rhs: KitStartView) -> Bool {
+        if lhs.phase != rhs.phase {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.detail != rhs.detail {
+            return false
+        }
+        if lhs.tone != rhs.tone {
+            return false
+        }
+        if lhs.spinner != rhs.spinner {
+            return false
+        }
+        if lhs.retry != rhs.retry {
+            return false
+        }
+        if lhs.queues != rhs.queues {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(phase)
+        hasher.combine(title)
+        hasher.combine(detail)
+        hasher.combine(tone)
+        hasher.combine(spinner)
+        hasher.combine(retry)
+        hasher.combine(queues)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitStartView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitStartView {
+        return
+            try KitStartView(
+                phase: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterOptionString.read(from: &buf), 
+                tone: FfiConverterString.read(from: &buf), 
+                spinner: FfiConverterBool.read(from: &buf), 
+                retry: FfiConverterBool.read(from: &buf), 
+                queues: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitStartView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.phase, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.detail, into: &buf)
+        FfiConverterString.write(value.tone, into: &buf)
+        FfiConverterBool.write(value.spinner, into: &buf)
+        FfiConverterBool.write(value.retry, into: &buf)
+        FfiConverterBool.write(value.queues, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartView_lift(_ buf: RustBuffer) throws -> KitStartView {
+    return try FfiConverterTypeKitStartView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitStartView_lower(_ value: KitStartView) -> RustBuffer {
+    return FfiConverterTypeKitStartView.lower(value)
+}
+
+
+/**
  * What ordering reads of a task.
  */
 public struct KitTaskKey {
@@ -5673,10 +5787,17 @@ public struct KitTopic {
     public var declared: String?
     public var shared: String?
     public var shares: String?
+    /**
+     * The wire `Start`, as JSON; `start_view` words it.
+     */
+    public var start: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?) {
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?, 
+        /**
+         * The wire `Start`, as JSON; `start_view` words it.
+         */start: String?) {
         self.id = id
         self.title = title
         self.state = state
@@ -5698,6 +5819,7 @@ public struct KitTopic {
         self.declared = declared
         self.shared = shared
         self.shares = shares
+        self.start = start
     }
 }
 
@@ -5771,6 +5893,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.shares != rhs.shares {
             return false
         }
+        if lhs.start != rhs.start {
+            return false
+        }
         return true
     }
 
@@ -5796,6 +5921,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(declared)
         hasher.combine(shared)
         hasher.combine(shares)
+        hasher.combine(start)
     }
 }
 
@@ -5828,7 +5954,8 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 machine: FfiConverterOptionString.read(from: &buf), 
                 declared: FfiConverterOptionString.read(from: &buf), 
                 shared: FfiConverterOptionString.read(from: &buf), 
-                shares: FfiConverterOptionString.read(from: &buf)
+                shares: FfiConverterOptionString.read(from: &buf), 
+                start: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5854,6 +5981,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.declared, into: &buf)
         FfiConverterOptionString.write(value.shared, into: &buf)
         FfiConverterOptionString.write(value.shares, into: &buf)
+        FfiConverterOptionString.write(value.start, into: &buf)
     }
 }
 
@@ -7051,6 +7179,30 @@ fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeKitRange.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKitStartView: FfiConverterRustBuffer {
+    typealias SwiftType = KitStartView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitStartView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitStartView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -8925,9 +9077,6 @@ public func photoRemoved(text: String, removed: UInt32) -> String  {
     )
 })
 }
-/**
- * A project colour's name, as both apps show it.
- */
 public func projectColorName(color: UInt32) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_project_color_name(
@@ -9154,6 +9303,17 @@ public func slashTyping(text: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_slash_typing(
         FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
+ * `start` is a topic's `start` JSON; none when it cannot be read.
+ */
+public func startView(start: String, nowMs: Int64) -> KitStartView?  {
+    return try!  FfiConverterOptionTypeKitStartView.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_start_view(
+        FfiConverterString.lower(start),
+        FfiConverterInt64.lower(nowMs),$0
     )
 })
 }
@@ -9890,7 +10050,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_photo_removed() != 5733) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_project_color_name() != 4485) {
+    if (uniffi_vendetta_kit_checksum_func_project_color_name() != 33809) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_provider_buttons() != 46412) {
@@ -9969,6 +10129,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_slash_typing() != 63512) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_start_view() != 24329) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_subtitle_added_hint() != 64159) {

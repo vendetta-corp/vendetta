@@ -1614,6 +1614,40 @@ public struct WirePin: Codable, Equatable, Sendable {
 	}
 }
 
+/// Where a new agent's start is.
+public enum WireStartPhase: String, Codable, Equatable, Sendable {
+	/// The worker is starting its process.
+	case launching
+	/// Its process runs and does not take input yet.
+	case waiting
+	/// A provider dialog in its terminal waits for the owner, such as
+	/// trusting the folder; `reason` says which.
+	case needsYou = "needs_you"
+	/// It did not start; `reason` says why, and `retry` whether Retry is offered.
+	case failed
+}
+
+/// A new agent's start, on its chat until the agent is ready.
+public struct WireStart: Codable, Equatable, Sendable {
+	public let phase: WireStartPhase
+	/// The sentence to show: what waits on the owner, or why it failed.
+	public let reason: String?
+	/// When this phase began.
+	public let since_ms: Int64
+	/// `agents retry {topic}` runs the start again; only while failed.
+	public let retry: Bool?
+	/// A manager's start, which reports no `waiting` or `needs_you`.
+	public let manager: Bool?
+
+	public init(phase: WireStartPhase, reason: String?, since_ms: Int64, retry: Bool?, manager: Bool?) {
+		self.phase = phase
+		self.reason = reason
+		self.since_ms = since_ms
+		self.retry = retry
+		self.manager = manager
+	}
+}
+
 /// An agent chat.
 public struct WireTopic: Codable, Equatable, Sendable {
 	public let id: String
@@ -1658,8 +1692,11 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let shared: WireSharedFrom?
 	/// Who this chat is shared with.
 	public let shares: [WireShareTo]?
+	/// A new agent's start, until it is ready: clients show it in place of
+	/// the agent's state, and queue what the owner writes meanwhile.
+	public let start: WireStart?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1681,6 +1718,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.declared = declared
 		self.shared = shared
 		self.shares = shares
+		self.start = start
 	}
 }
 
@@ -1985,25 +2023,22 @@ public struct WireUploadStatus: Codable, Equatable, Sendable {
 	}
 }
 
-/// `agents create`'s reply, as far as clients read it.
+/// `agents create`'s reply, sent at once: the new agent's chat, which shows
+/// its start (`Topic::start`) until the agent is ready.
 public struct WireCreatedAgent: Codable, Equatable, Sendable {
-	/// Present once the agent's conversation is known.
-	public let conversation_key: String?
-	/// The new agent's chat, when it already exists; else find it by
-	/// `conversation_key` once it appears.
-	public let topic: String?
-	public let ephemeral: Bool?
-	/// The first message was sent; absent when there was none.
-	public let prompted: Bool?
-	/// Why the first message was not sent; the agent runs either way.
-	public let prompt_error: String?
+	public let topic: String
 
-	public init(conversation_key: String?, topic: String?, ephemeral: Bool?, prompted: Bool?, prompt_error: String?) {
-		self.conversation_key = conversation_key
+	public init(topic: String) {
 		self.topic = topic
-		self.ephemeral = ephemeral
-		self.prompted = prompted
-		self.prompt_error = prompt_error
+	}
+}
+
+/// `agents retry`'s reply: the chat whose start runs again.
+public struct WireRetriedStart: Codable, Equatable, Sendable {
+	public let topic: String
+
+	public init(topic: String) {
+		self.topic = topic
 	}
 }
 
