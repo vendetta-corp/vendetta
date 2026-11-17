@@ -161,7 +161,7 @@ def clip(slug, rec, cols, rows, alt, poster_at, pad=CLIP_PAD):
     for crf in (18, 22, 26, 30, 34):
         subprocess.run(['nice', '-n', '15', 'ffmpeg', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(listing),
                         '-vf', f'fps={FPS},format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', str(crf),
-                        '-movflags', '+faststart', '-an', str(mp4)], check=True, timeout=900)
+                        '-t', f'{total / FPS:.5f}', '-movflags', '+faststart', '-an', str(mp4)], check=True, timeout=900)
         if mp4.stat().st_size < LIMIT:
             break
     else:
@@ -268,7 +268,7 @@ def screen_terminal(cols=140, rows=22):
 
 # ---------------------------------------------------------------- clips
 
-def chooser_jump(cols=CLIP_COLS, rows=30):
+def chooser_jump(cols=CLIP_COLS, rows=34):
     w = W.World(extra_config=KEYS, preview_fps=10)
     try:
         bring_up(w, (cols, rows))
@@ -289,7 +289,7 @@ def chooser_jump(cols=CLIP_COLS, rows=30):
             w.wait_for(lambda: selected(w, 'Fix flaky auth tests') and 'Preview' in w.screen(), 'the agents did not open')
             time.sleep(1.3)
             w.key(hint(w, 'Add rate limiting', cols // 3 + 6), pause=0)
-            w.wait_for(lambda: selected(w, 'Add rate limiting') and 'Redis' in w.screen(), 'the hint did not select the agent')
+            w.wait_for(lambda: selected(w, 'Add rate limiting') and 'Preview · %3' in w.screen(), 'the hint did not select the agent')
             time.sleep(1.7)
             poster = time.monotonic() - rec.start - .5
             w.key('Enter', pause=0)
@@ -437,7 +437,7 @@ def tab_labels(cols=CLIP_COLS, rows=16):
         w.close()
 
 
-def restore(cols=CLIP_COLS, rows=30):
+def restore(cols=CLIP_COLS, rows=34):
     w = W.World(relay=True, extra_config=KEYS, preview_fps=10)
     try:
         bring_up(w, (cols, rows), ended=True)

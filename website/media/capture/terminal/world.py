@@ -311,11 +311,17 @@ time.sleep(3600)
     def attach_view(self, session, cols, rows):
         """A terminal attached to the world's tmux server, as the owner's would be."""
         self.tmux('set-option', '-g', 'terminal-features', ',*:RGB:extkeys')
-        self.view = self.tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'holding:', '-n', 'view', 'env', '-u', 'TMUX',
-                              '-u', 'TMUX_PANE', 'tmux', '-L', self.server, 'attach-session', '-t', session, server=self.outer)
-        self.tmux('resize-window', '-t', self.view, '-x', str(cols), '-y', str(rows), server=self.outer)
+        for _ in range(5):
+            self.view = self.tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'holding:', '-n', 'view', 'env', '-u', 'TMUX',
+                                  '-u', 'TMUX_PANE', 'tmux', '-L', self.server, 'attach-session', '-t', session, server=self.outer)
+            self.tmux('resize-window', '-t', self.view, '-x', str(cols), '-y', str(rows), server=self.outer)
+            time.sleep(1)
+            alive = self.view in self.tmux('list-panes', '-a', '-F', '#{pane_id}', server=self.outer).split()
+            if alive and self.tmux('list-clients', '-F', '#{client_name}'):
+                break
+        else:
+            raise AssertionError('the view did not attach')
         self.chooser = self.view
-        self.wait_for(lambda: self.tmux('list-clients', '-F', '#{client_name}'), 'the view did not attach')
         time.sleep(.5)
 
     def call(self, method, params=None):
