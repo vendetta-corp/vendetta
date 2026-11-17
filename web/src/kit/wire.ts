@@ -8,12 +8,6 @@ export interface Button {
 	role?: ButtonRole;
 }
 
-/** Literal text with bold UTF-16 ranges. */
-export interface Styled {
-	text: string;
-	bold?: [number, number][];
-}
-
 /** What a track's text is, which says what a change to it means. */
 export type SubtitleRole = "narration" | "onscreen" | "subtitles";
 
@@ -180,18 +174,6 @@ export interface Answered {
 	items: AnsweredItem[];
 }
 
-export type PlanStatus = "pending" | "active" | "done" | "blocked" | "abandoned";
-
-export interface PlanItem {
-	text: string;
-	status: PlanStatus;
-}
-
-export interface PlanPhase {
-	name: string;
-	items: PlanItem[];
-}
-
 /** How the owner's answer to a permission dialog ended. */
 export type ApprovalDecision = "allowed" | "denied" | "closed";
 
@@ -218,13 +200,7 @@ export interface Approval {
 	decision?: ApprovalDecision;
 }
 
-/** The agent's todo list during a turn. */
-export interface Plan {
-	title: string;
-	done: number;
-	total: number;
-	phases: PlanPhase[];
-}
+export type PlanStatus = "pending" | "active" | "done" | "blocked" | "abandoned";
 
 /** A link to another agent's chat, or to one final reply in it. */
 export interface Ref {
@@ -418,8 +394,6 @@ export interface Message {
 	responses?: string[];
 	/** Which `responses` are the agent's thinking, by index, ascending. */
 	thinking?: number[];
-	plan?: Plan;
-	footer?: Styled;
 	/** A `progress_card`'s plan. */
 	progress?: Progress;
 	/** A `progress_update`'s change. */
@@ -534,13 +508,6 @@ export interface ProgressDelta {
 	same: string[];
 	/** Every response that is thinking, by index, ascending. */
 	thinking?: number[];
-	/**
-	 * The plan and footer stay as they were; otherwise they are as given,
-	 * absent being none.
-	 */
-	plan_unchanged?: boolean;
-	plan?: Plan;
-	footer?: Styled;
 	/** The message's web links and references after the change, in full. */
 	links?: string[];
 	refs?: Ref[];
@@ -1124,6 +1091,8 @@ export interface Snapshot {
 	messages: Message[];
 	root_read: string;
 	queues: Queue[];
+	/** The Progress of each chat that has one. */
+	progress?: AgentProgress[];
 }
 
 /** A resumed connection; missed events follow. */

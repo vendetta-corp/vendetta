@@ -25,7 +25,7 @@ const MAX_VOICE_DOWNLOAD: usize = 20 * 1024 * 1024;
 const MAX_VOICE_REFERENCE: usize = 2 * 1024 * 1024 * 1024;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashSet, hash_map::RandomState},
+    collections::{HashMap, HashSet, hash_map::RandomState},
     hash::BuildHasher,
     io::Read,
     sync::{
@@ -86,6 +86,9 @@ pub(crate) struct Telegram {
     muted: HashSet<String>,
     /// What is sent now belongs to a quiet turn.
     quiet: bool,
+    /// The newest message seen in each topic, sent or received: IDs grow
+    /// across the owner's chat.
+    newest: std::sync::Mutex<HashMap<Option<String>, i64>>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -125,6 +128,7 @@ impl Telegram {
             inflight: None,
             muted: HashSet::new(),
             quiet: false,
+            newest: Default::default(),
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]
@@ -367,8 +371,31 @@ impl Telegram {
                 .ok_or_else(|| {
                     anyhow!("Telegram {method} invalid success response; outcome may be uncertain")
                 })?;
+            if method.starts_with("send") {
+                for message in result
+                    .as_array()
+                    .map_or(std::slice::from_ref(&result), Vec::as_slice)
+                {
+                    if let Some(id) = message["message_id"].as_i64() {
+                        let thread = message["message_thread_id"]
+                            .as_i64()
+                            .map(|id| id.to_string());
+                        self.note_newest(thread, id);
+                    }
+                }
+            }
             return Ok(result);
         }
+    }
+
+    /// Notes a message in a topic, so a newer one there is known to follow.
+    fn note_newest(&self, thread: Option<String>, id: i64) {
+        let mut newest = self
+            .newest
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let held = newest.entry(thread).or_insert(id);
+        *held = (*held).max(id);
     }
 
     fn destination(&self, destination: &Destination, require_thread: bool) -> Result<Value> {
@@ -523,6 +550,11 @@ impl Telegram {
             .map(|update| decode_update(update, self.owner_id, &self.account))
             .collect::<Result<Vec<_>>>()?;
         incoming.sort_by_key(|update| update.sequence);
+        for update in &incoming {
+            if let Some(id) = update.message_id.as_deref().and_then(|id| id.parse().ok()) {
+                self.note_newest(update.destination.thread.clone(), id);
+            }
+        }
         Ok(incoming)
     }
 
@@ -752,6 +784,19 @@ impl Transport for Telegram {
 
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {
         self.send_tracked(destination, message).map(|_| ())
+    }
+
+    fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {
+        let id: i64 = id.parse().ok()?;
+        let newest = self
+            .newest
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Some(
+            newest
+                .get(&destination.thread)
+                .is_none_or(|newest| *newest <= id),
+        )
     }
 
     fn send_tracked(&mut self, destination: &Destination, message: &Rendered) -> Result<String> {

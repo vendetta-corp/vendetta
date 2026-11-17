@@ -236,9 +236,40 @@ impl State {
     /// Points each reference at the app chat of its conversation.
     pub(super) fn link_refs(&self, message: &mut wire::Message) {
         for reference in &mut message.refs {
-            reference.topic = vendetta_protocol::reference::parse(&reference.link)
-                .and_then(|parsed| self.chats.get(&parsed.hash))
-                .cloned();
+            self.link_ref(reference);
+        }
+        if let Some(progress) = &mut message.progress {
+            self.link_progress(progress);
+        }
+        if let Some(update) = &mut message.progress_update {
+            for change in &mut update.changes {
+                if let Some(link) = &mut change.item.link {
+                    self.link_ref(link);
+                }
+            }
+        }
+    }
+
+    fn link_ref(&self, reference: &mut wire::Ref) {
+        reference.topic = vendetta_protocol::reference::parse(&reference.link)
+            .and_then(|parsed| self.chats.get(&parsed.hash))
+            .cloned();
+    }
+
+    /// Points each item's link at the app chat of its conversation.
+    pub(super) fn link_progress(&self, progress: &mut wire::Progress) {
+        let summary = &mut progress.summary;
+        let items = progress
+            .phases
+            .iter_mut()
+            .flat_map(|phase| &mut phase.items)
+            .chain(summary.now.as_mut())
+            .chain(summary.next.as_mut())
+            .chain(summary.last_done.as_mut());
+        for item in items {
+            if let Some(link) = &mut item.link {
+                self.link_ref(link);
+            }
         }
     }
 
@@ -354,19 +385,12 @@ impl State {
         }
     }
 
-    /// The todo list of the chat's newest turn: the newest message with a
-    /// plan since the owner's last message.
+    /// How far the chat's agent is through its Progress, as its summary counts.
     pub(crate) fn todo(&self, topic: &str) -> Option<wire::TodoProgress> {
-        self.messages
-            .get(&Some(topic.to_owned()))?
-            .iter()
-            .rev()
-            .take_while(|message| message.from != Sender::Owner)
-            .find_map(|message| message.plan.as_ref())
-            .map(|plan| wire::TodoProgress {
-                done: plan.done,
-                total: plan.total,
-            })
+        self.progress.get(topic).map(|progress| wire::TodoProgress {
+            done: progress.summary.done,
+            total: progress.summary.total,
+        })
     }
 }
 

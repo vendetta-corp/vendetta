@@ -100,7 +100,7 @@ pub(crate) fn batch(
 
 /// The `progress` event taking a running turn from `before`, the copy
 /// clients hold, to `after`: when only its responses from some index on, its
-/// thinking, plan, footer, links, and references changed, and a response
+/// thinking, links, and references changed, and a response
 /// before that index is kept.
 pub(super) fn progress_delta(
     before: &wire::Message,
@@ -117,8 +117,6 @@ pub(super) fn progress_delta(
         message.responses.clear();
         message.same.clear();
         message.thinking.clear();
-        message.plan = None;
-        message.footer = None;
         message.links.clear();
         message.refs.clear();
         message.edited = None;
@@ -137,7 +135,6 @@ pub(super) fn progress_delta(
     if from == 0 && !before.responses.is_empty() {
         return None;
     }
-    let plan_unchanged = before.plan == after.plan && before.footer == after.footer;
     Some(wire::ProgressDelta {
         topic: after.topic.clone(),
         id: after.id.clone(),
@@ -147,9 +144,6 @@ pub(super) fn progress_delta(
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
         thinking: after.thinking.clone(),
-        plan_unchanged,
-        plan: (!plan_unchanged).then(|| after.plan.clone()).flatten(),
-        footer: (!plan_unchanged).then(|| after.footer.clone()).flatten(),
         links: after.links.clone(),
         refs: after.refs.clone(),
         edited: after.edited.unwrap_or_default(),
@@ -164,6 +158,7 @@ pub(super) fn subject(event: &Value) -> Option<String> {
         "topic" => ("topic", &event["topic"]["id"]),
         "group" => ("group", &event["group"]["id"]),
         "queue" => ("queue", &event["topic"]),
+        "agent_progress" => ("agent_progress", &event["topic"]),
         "read" => ("read", &event["topic"]),
         "tasks" => return Some("tasks".into()),
         "project_files" => return Some("project_files".into()),
@@ -324,6 +319,20 @@ impl State {
                 .collect(),
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+            progress: self
+                .progress
+                .iter()
+                .filter(|(topic, _)| {
+                    self.persisted
+                        .topics
+                        .get(*topic)
+                        .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
+                })
+                .map(|(topic, progress)| wire::AgentProgress {
+                    topic: topic.clone(),
+                    progress: Some(progress.clone()),
+                })
+                .collect(),
         }
     }
 

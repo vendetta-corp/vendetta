@@ -223,6 +223,7 @@ impl Hub {
             topic: Some(topic.clone()),
             text: Some(item.text.clone()),
             reply_to: None,
+            progress_item: None,
             page: None,
             attachments: Vec::new(),
             marks: Vec::new(),

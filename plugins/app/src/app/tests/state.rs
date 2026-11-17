@@ -207,20 +207,12 @@ fn a_running_turn_reaches_devices_as_deltas_that_rebuild_it() {
         (state.epoch.clone(), state.seq)
     };
     let mut copy = hub.lock().message_json(&topic, &id).unwrap();
-    let plan = json!({"title": "Fix it", "done": 1, "total": 2, "phases": [{"name": "Work", "items": [
-        {"text": "Find it", "status": "done"}, {"text": "Fix it", "status": "active"}]}]});
     let edits = [
-        // Appended, the newest replaced, a plan, then the plan unchanged.
+        // Appended, the newest replaced, then appended twice.
         progress("\u{2029}Looking\u{2029}Found it"),
         progress("\u{2029}Looking\u{2029}Found it in app.rs"),
-        rendered(
-            json!({"text": "\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing",
-            "format": "progress", "plan": plan}),
-        ),
-        rendered(
-            json!({"text": "\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing\u{2029}Testing",
-            "format": "progress", "plan": plan}),
-        ),
+        progress("\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing"),
+        progress("\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing\u{2029}Testing"),
     ];
     for edit in &edits {
         app.edit(&destination, &id, edit).unwrap();
@@ -245,9 +237,6 @@ fn a_running_turn_reaches_devices_as_deltas_that_rebuild_it() {
         ],
         [json!(1), json!(1), json!(3)]
     );
-    assert_eq!(events[2]["plan"], plan);
-    assert_eq!(events[3]["plan_unchanged"], true);
-    assert!(events[3].get("plan").is_none());
     // Only the new response travels.
     assert_eq!(events[3]["responses"], json!(["Testing"]));
     let held = hub.lock().message_json(&topic, &id).unwrap();

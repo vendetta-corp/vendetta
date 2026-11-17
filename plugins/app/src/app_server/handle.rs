@@ -56,6 +56,13 @@ pub(super) fn handle(
                             .map(|text| with_references(shared, text, &value["mentions"], &kinds))
                             .transpose()?,
                         reply_to: value["reply_to"].as_str().map(str::to_owned),
+                        progress_item: match &value["progress_item"] {
+                            Value::Null => None,
+                            item => Some(
+                                serde_json::from_value(item.clone())
+                                    .context("Invalid Progress item")?,
+                            ),
+                        },
                         attachments,
                         page: match &value["page"] {
                             Value::Null => None,

@@ -8,6 +8,8 @@ pub(crate) struct OwnerInput {
     pub topic: Option<String>,
     pub text: Option<String>,
     pub reply_to: Option<String>,
+    /// The item of the chat's Progress the message replies to.
+    pub progress_item: Option<wire::ProgressItemTarget>,
     pub attachments: Vec<Attachment>,
     /// A blob ID of the page the text was sent from.
     pub page: Option<String>,
@@ -429,6 +431,33 @@ impl Hub {
             }
             None => None,
         };
+        // A reply to an item resolves against the plan the chat shows now.
+        let progress_item = match &input.progress_item {
+            Some(target) => {
+                ensure!(
+                    input.reply_to.is_none() && marked.is_none() && input.page_marks.is_none(),
+                    "Reply to one message or Progress item at a time"
+                );
+                const GONE: &str = "That Progress item is no longer in the plan";
+                let progress = input
+                    .topic
+                    .as_ref()
+                    .and_then(|topic| state.progress.get(topic))
+                    .filter(|progress| progress.id == target.plan)
+                    .context(GONE)?;
+                let reply =
+                    crate::router::progress::reply_item(progress, &target.item).context(GONE)?;
+                Some((
+                    wire::ProgressItemRef {
+                        plan: target.plan.clone(),
+                        item: target.item.clone(),
+                        text: reply.text.clone(),
+                    },
+                    reply,
+                ))
+            }
+            None => None,
+        };
         // Replies resolve to exact messages in the same topic: a question
         // prompt takes the reply as its answer, a single attachment goes with it,
         // and a text message is quoted. Clients show each response of a running
@@ -653,6 +682,7 @@ impl Hub {
         first.reply_document = reply_document;
         first.reply_voice = reply_voice;
         first.reply_text = reply_text;
+        first.reply_item = progress_item.as_ref().map(|(_, reply)| reply.clone());
         first.marks = marked.as_ref().map(|marked| marked.pending.clone());
         let kind = match blobs.as_slice() {
             // Marked pictures go to the agent; the message shows the marks.
@@ -691,6 +721,7 @@ impl Hub {
         }
         message.client_id = Some(input.client_id);
         message.reply_to = input.reply_to;
+        message.progress_item = progress_item.map(|(shown, _)| shown);
         message.page = page.map(|(title, _)| title);
         state.push_message(message);
         state.incoming.extend(updates);

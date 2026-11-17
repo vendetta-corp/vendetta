@@ -89,6 +89,8 @@ mod input;
 pub use input::{document_entry, with_documents};
 #[path = "machines.rs"]
 mod machines;
+#[path = "progress.rs"]
+pub mod progress;
 #[path = "recovery.rs"]
 pub mod recovery;
 #[path = "reset.rs"]
@@ -341,9 +343,6 @@ struct LiveText {
     /// Progress deliveries failed in a row, for the backoff and one journal line.
     failures: u32,
     fresh_start: bool,
-    todos: Option<TodoPlan>,
-    todos_baselined: bool,
-    todo_dirty: bool,
     schedule_run: Option<String>,
     /// How much of `text` the running message shows, as last sent.
     shown: usize,
@@ -363,122 +362,11 @@ struct Commentary {
     tools: Vec<crate::app_wire::ToolCall>,
 }
 
-#[derive(Clone, Deserialize, PartialEq, Eq)]
-struct TodoPlan {
-    phases: Vec<TodoPhase>,
-}
-
-#[derive(Clone, Deserialize, PartialEq, Eq)]
-struct TodoPhase {
-    name: String,
-    items: Vec<TodoItem>,
-}
-
-#[derive(Clone, Deserialize, PartialEq, Eq)]
-struct TodoItem {
-    text: String,
-    status: TodoStatus,
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum TodoStatus {
-    Pending,
-    InProgress,
-    Done,
-    Blocked,
-    Abandoned,
-}
-
-impl TodoStatus {
-    fn plan(self) -> crate::app_wire::PlanStatus {
-        use crate::app_wire::PlanStatus;
-        match self {
-            Self::Pending => PlanStatus::Pending,
-            Self::InProgress => PlanStatus::Active,
-            Self::Done => PlanStatus::Done,
-            Self::Blocked => PlanStatus::Blocked,
-            Self::Abandoned => PlanStatus::Abandoned,
-        }
-    }
-
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Pending => "○",
-            Self::InProgress => "▶",
-            Self::Done => "✓",
-            Self::Blocked => "⚠",
-            Self::Abandoned => "⊘",
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct Todos {
     id: String,
     supported: bool,
-    todos: Option<TodoPlan>,
-}
-
-impl TodoPlan {
-    fn full(&self) -> super::StyledText {
-        let mut text = super::StyledText::default();
-        text.push_bold("Todo");
-        self.append_phases(&mut text);
-        text
-    }
-
-    fn append_phases(&self, text: &mut super::StyledText) {
-        for phase in &self.phases {
-            text.push("\n\n");
-            text.push_bold(&phase.name);
-            for item in &phase.items {
-                text.push("\n");
-                text.push(item.status.icon());
-                text.push(" ");
-                text.push(&item.text);
-            }
-        }
-    }
-
-    fn footer(&self) -> super::StyledText {
-        let count = self
-            .phases
-            .iter()
-            .map(|phase| phase.items.len())
-            .sum::<usize>();
-        let done = self
-            .phases
-            .iter()
-            .flat_map(|phase| &phase.items)
-            .filter(|item| item.status == TodoStatus::Done)
-            .count();
-        let mut text = super::StyledText::default();
-        text.push("────────\n");
-        text.push_bold(&format!("Todo — {done}/{count} done"));
-        self.append_phases(&mut text);
-        text.plan = Some(crate::app_wire::Plan {
-            title: "Todo".into(),
-            done: done as u32,
-            total: count as u32,
-            phases: self
-                .phases
-                .iter()
-                .map(|phase| crate::app_wire::PlanPhase {
-                    name: phase.name.clone(),
-                    items: phase
-                        .items
-                        .iter()
-                        .map(|item| crate::app_wire::PlanItem {
-                            text: item.text.clone(),
-                            status: item.status.plan(),
-                        })
-                        .collect(),
-                })
-                .collect(),
-        });
-        text
-    }
+    todos: Option<vendetta_protocol::plan::TodoSnapshot>,
 }
 
 /// The Allow/Deny buttons shown for one permission dialog of one process.
@@ -1482,6 +1370,13 @@ pub struct Router {
     /// first, as owner input does: their chat has yet to show its card.
     unannounced: HashSet<String>,
     live_text: HashMap<String, LiveText>,
+    /// Each conversation's Progress as its chat shows it; memory only.
+    progress: HashMap<String, progress::Shown>,
+    /// Conversations whose list this router has read: a list first seen on
+    /// one is shown on the strip without a card.
+    progress_seen: HashSet<String>,
+    /// The last plan id or revision given; they follow the clock.
+    progress_number: u64,
     progress_content: vendetta_protocol::ProgressContent,
     media: Cache,
     next_media_cleanup: Instant,
@@ -1638,6 +1533,9 @@ impl Router {
             unannounced: HashSet::new(),
             refused: None,
             live_text: HashMap::new(),
+            progress: HashMap::new(),
+            progress_seen: HashSet::new(),
+            progress_number: 0,
             progress_content: vendetta_protocol::ProgressContent::default(),
             media,
             next_media_cleanup: Instant::now() + Duration::from_secs(60),

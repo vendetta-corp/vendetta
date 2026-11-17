@@ -122,26 +122,6 @@
             "from": "agent",
             "id": "102",
             "kind": "text",
-            "plan": {
-              "done": 1,
-              "phases": [
-                {
-                  "items": [
-                    {
-                      "status": "done",
-                      "text": "Find it"
-                    },
-                    {
-                      "status": "active",
-                      "text": "Fix it"
-                    }
-                  ],
-                  "name": "Work"
-                }
-              ],
-              "title": "Fix it",
-              "total": 2
-            },
             "responses": [
               "Looking",
               "Found it",
@@ -169,7 +149,6 @@
       "edited": 1700000001015,
       "from": 3,
       "id": "102",
-      "plan_unchanged": true,
       "responses": [
         "Testing"
       ],

@@ -49,10 +49,10 @@ const COMMANDS: &[Command] = &[
         app: App::Same,
     },
     Command {
-        name: "todo",
+        name: "progress",
         aliases: &[],
         argument: None,
-        description: "read the full authoritative plan in this exact agent topic",
+        description: "show the agent's Progress",
         app: App::Same,
     },
     Command {
@@ -284,10 +284,10 @@ mod tests {
                 ("mute", "vendetta"),
                 ("new", "builtin"),
                 ("photo", "vendetta"),
+                ("progress", "vendetta"),
                 ("read", "vendetta"),
                 ("status", "vendetta"),
                 ("stop", "vendetta"),
-                ("todo", "vendetta"),
                 ("unkeep", "vendetta"),
                 ("unmute", "vendetta"),
             ]

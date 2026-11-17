@@ -351,10 +351,6 @@ fn applied(delta: &wire::ProgressDelta, held: &Message) -> Option<Message> {
     next.thinking = (!delta.thinking.is_empty()).then(|| delta.thinking.clone());
     next.links = (!delta.links.is_empty()).then(|| delta.links.clone());
     next.refs = (!delta.refs.is_empty()).then(|| delta.refs.clone());
-    if !delta.plan_unchanged {
-        next.plan = delta.plan.clone();
-        next.footer = delta.footer.clone();
-    }
     next.rev = delta.rev;
     next.edited = Some(delta.edited);
     Some(next)
@@ -1265,7 +1261,15 @@ impl Chat {
             if id > 0 && id <= read {
                 break;
             }
-            if message.from == Sender::Agent && !message.history && id > read {
+            // A Progress card or update counts as read.
+            if message.from == Sender::Agent
+                && !message.history
+                && !matches!(
+                    message.format,
+                    crate::models::Format::ProgressCard | crate::models::Format::ProgressUpdate
+                )
+                && id > read
+            {
                 count += 1;
             }
         }

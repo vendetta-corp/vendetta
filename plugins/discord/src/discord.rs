@@ -130,6 +130,9 @@ pub(crate) struct Discord {
     muted: HashSet<String>,
     /// What is sent now belongs to a quiet turn.
     quiet: bool,
+    /// The newest message seen in each channel, sent or received: snowflakes
+    /// grow with time.
+    newest: std::cell::RefCell<HashMap<String, u64>>,
     #[cfg(test)]
     endpoint: Option<String>,
     #[cfg(test)]
@@ -203,6 +206,7 @@ impl Discord {
             status_mode: Cell::new(false),
             status_after: Cell::new(None),
             status_suspended: Cell::new(false),
+            newest: Default::default(),
             muted: HashSet::new(),
             quiet: false,
             #[cfg(test)]

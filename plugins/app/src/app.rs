@@ -169,6 +169,8 @@ pub(crate) struct State {
     idle_since: HashMap<String, Instant>,
     /// Each running chat's tool calls in flight; never persisted.
     tools: HashMap<String, Vec<wire::ToolCall>>,
+    /// Each chat's Progress, as the router last showed it; never persisted.
+    progress: HashMap<String, wire::Progress>,
     /// Where agents write pages.
     pub pages: PathBuf,
     /// Pinned pages as their files last read, by page name.
@@ -298,6 +300,7 @@ impl Hub {
                 paused: Default::default(),
                 idle_since: HashMap::new(),
                 tools: HashMap::new(),
+                progress: HashMap::new(),
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
                 devices: HashMap::new(),

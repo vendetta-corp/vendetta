@@ -552,7 +552,9 @@ export function unread(state: ChatState, topic?: string): number {
     const m = list[i];
     const id = numericId(m);
     if (id > 0 && id <= read) break;
-    if (m.from === "agent" && !m.history && id > read) count++;
+    // A Progress card or update counts as read.
+    const progress = m.format === "progress_card" || m.format === "progress_update";
+    if (m.from === "agent" && !m.history && !progress && id > read) count++;
   }
   return count;
 }

@@ -9,6 +9,7 @@ fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
         topic: Some(topic.into()),
         text: Some(text.into()),
         reply_to: None,
+        progress_item: None,
         page: None,
         attachments: Vec::new(),
         marks: Vec::new(),
@@ -469,6 +470,7 @@ fn app_voice_notes_show_their_transcription() {
         topic: Some(topic),
         text: None,
         reply_to: None,
+        progress_item: None,
         page: None,
         attachments: vec![crate::app::Attachment {
             kind: crate::app::AttachmentKind::Voice,
@@ -540,6 +542,7 @@ fn app_photos_reach_native_image_providers() {
         topic: Some(topic),
         text: Some("what is this?".into()),
         reply_to: None,
+        progress_item: None,
         page: None,
         attachments: vec![crate::app::Attachment {
             kind: crate::app::AttachmentKind::Photo,
@@ -643,6 +646,7 @@ fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
             topic: Some(topic.clone()),
             text: Some("look at these".into()),
             reply_to: None,
+            progress_item: None,
             page: None,
             attachments,
             marks: Vec::new(),
@@ -729,6 +733,7 @@ fn app_root_commands_reply_in_the_root_chat() {
             topic: None,
             text: Some(text.into()),
             reply_to: None,
+            progress_item: None,
             page: None,
             attachments: Vec::new(),
             marks: Vec::new(),
@@ -1197,7 +1202,6 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
     };
     thinking(&harness, "turn-1", "");
     router.tick().unwrap();
-    harness.lock().todos = Some(todo_plan("Survey the data", "in_progress"));
     for name in ["first", "second"] {
         thinking(&harness, "turn-1", &block(name));
         allow_progress_edit(&mut router);
@@ -1206,9 +1210,8 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
     let full = app_progress(&hub);
     assert_eq!(full.len(), 1);
     assert_eq!(responses(&full[0]), ["first", "second"]);
-    assert!(full[0].get("plan").is_some());
-    // The third outgrows the message: it continues below with the plan, and
-    // the full one keeps its responses.
+    // The third outgrows the message: it continues below, and the full one
+    // keeps its responses.
     thinking(&harness, "turn-1", &block("third"));
     allow_progress_edit(&mut router);
     router.tick().unwrap();
@@ -1217,8 +1220,6 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
     assert_eq!(pages[0]["id"], full[0]["id"]);
     assert_eq!(pages[0]["responses"], full[0]["responses"]);
     assert_eq!(pages[0]["thinking"], full[0]["thinking"]);
-    assert!(pages[0].get("plan").is_none(), "the plan moves on");
-    assert_eq!(pages[1]["plan"], full[0]["plan"]);
     assert_eq!(responses(&pages[1]), ["third"]);
     assert_eq!(pages[1]["thinking"], json!([0]));
     // Responses that arrive between throttled edits all reach the next page.
@@ -1469,6 +1470,7 @@ fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> 
         topic: Some(topic.into()),
         text: Some(text.into()),
         reply_to: Some(reply_to.into()),
+        progress_item: None,
         page: None,
         attachments: Vec::new(),
         marks: Vec::new(),
@@ -1596,6 +1598,7 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
                 topic: Some(topic.clone()),
                 text: Some("Did you see this?".into()),
                 reply_to: Some(target.clone()),
+                progress_item: None,
                 page: None,
                 attachments: Vec::new(),
                 marks: Vec::new(),
@@ -1656,6 +1659,7 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
             topic: Some(topic.clone()),
             text: Some("EZ curl 32.5x12, 32.5x11".into()),
             reply_to: None,
+            progress_item: None,
             attachments: Vec::new(),
             page: Some(blob),
             marks: Vec::new(),
@@ -2102,6 +2106,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
             topic: Some(topic.clone()),
             text: Some("Fix these".into()),
             reply_to: Some("1700000000000500".into()),
+            progress_item: None,
             page: None,
             attachments: pictures,
             marks,
@@ -2239,6 +2244,7 @@ fn app_albums_go_without_waiting_for_more_members() {
         topic: Some(topic),
         text: Some("compare these".into()),
         reply_to: None,
+        progress_item: None,
         page: None,
         attachments: vec![photo(1), photo(2), photo(3)],
         marks: Vec::new(),
@@ -2444,6 +2450,7 @@ fn send_spoken(
         topic: Some(spoken.topic.clone()),
         text: text.map(str::to_owned),
         reply_to: Some("1700000000000500".into()),
+        progress_item: None,
         page: None,
         attachments,
         marks: spoken_marks(&spoken.video),
@@ -3288,6 +3295,7 @@ fn a_photo_refused_for_a_question_shows_its_card() {
             topic: Some(topic.clone()),
             text: None,
             reply_to: None,
+            progress_item: None,
             page: None,
             attachments: vec![crate::app::Attachment {
                 kind: crate::app::AttachmentKind::Photo,
@@ -3385,6 +3393,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
         topic: Some(topic.clone()),
         text: Some("Look".into()),
         reply_to: Some("1".into()),
+        progress_item: None,
         page: None,
         attachments: Vec::new(),
         marks: Vec::new(),
@@ -3396,6 +3405,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
         topic: Some(topic),
         text: Some("Look".into()),
         reply_to: None,
+        progress_item: None,
         page: None,
         attachments: Vec::new(),
         marks: Vec::new(),
