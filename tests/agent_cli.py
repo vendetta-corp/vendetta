@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -32,6 +33,33 @@ QUESTIONS = [
 
 def wait_for(predicate, description, timeout=30):
     return waiting.wait(predicate, description, timeout, every=.05)
+
+
+def session_members(sid):
+    """Live processes of terminal session `sid`: the pane's process and all it started."""
+    members = []
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            fields = stat.read_text().rsplit(')', 1)[1].split()
+        except OSError:
+            continue
+        if int(fields[3]) == sid and fields[0] != 'Z':
+            members.append(int(stat.parent.name))
+    return members
+
+
+def wait_session_exited(sid, timeout=15):
+    """Waits for OMP's pane session to end once tmux hung it up; kills what outlives `timeout`."""
+    deadline = time.monotonic() + timeout
+    while session_members(sid) and time.monotonic() < deadline:
+        time.sleep(.05)
+    for pid in session_members(sid):
+        print(f'OMP session process {pid} outlived its hangup; killing it')
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    wait_for(lambda: not session_members(sid), 'OMP\'s session did not end', timeout=10)
 
 
 def text_of(message):
@@ -89,9 +117,12 @@ def main():
                    '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
                    '-e', str(ROOT / 'integrations/omp.ts'),
                    '--provider', 'openai', '--model', 'fixture']
+        omp = None
         try:
             subprocess.run(tmux + ['new-session', '-d', '-s', target, '-x', '140', '-y', '40'] + command,
                            env=env, check=True)
+            omp = int(subprocess.check_output(tmux + ['display-message', '-p', '-t', target, '#{pane_pid}'],
+                                              env=env, text=True))
             tmux_control.ensure_tmux_host(socket, env)
 
             def cli(*arguments, code=0, stdin=None):
@@ -219,6 +250,11 @@ def main():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             subprocess.run(tmux + ['kill-server'], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # OMP and the owned worker write into the directory until they exit:
+            # both are gone before it is removed.
+            if omp is not None:
+                wait_session_exited(omp)
+            tmux_control.stop_tmux_host(env)
             server.shutdown()
             server.server_close()
             server.thread.join(timeout=5)
