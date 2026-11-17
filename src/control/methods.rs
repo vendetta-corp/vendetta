@@ -477,10 +477,6 @@ impl Control {
         self.person = person;
     }
 
-    pub(crate) fn owner_caller(&self) -> bool {
-        self.is_owner()
-    }
-
     /// The owner, or the worker itself on an in-process control: what a
     /// change the worker also makes on its own needs from a socket peer.
     pub(crate) fn require_owner_or_worker(&self, name: &str) -> Result<()> {
@@ -749,7 +745,7 @@ impl Control {
         self.owner_check().is_ok()
     }
 
-    fn require_owner(&self, name: &str) -> Result<()> {
+    pub(crate) fn require_owner(&self, name: &str) -> Result<()> {
         self.owner_check().map_err(|why| {
             anyhow::anyhow!(
                 "owner_only: {name} is only for the owner and plugins this worker supervises: {why}"
