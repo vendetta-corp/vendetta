@@ -744,7 +744,7 @@ Bun.serve({
             return ws.close();
           }
           ws.data.authed = true;
-          out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
+          out(ws, JSON.stringify({ type: "paired", device: custom.device ?? "mock-web", token: TOKEN }));
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
           tellLost(ws, out);
           return sendUi(ws);
@@ -753,7 +753,7 @@ Bun.serve({
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features, harnesses: HARNESSES, ...fleetFields(ws) }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: custom.device ?? "mock-web", features, harnesses: HARNESSES, ...fleetFields(ws) }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);
