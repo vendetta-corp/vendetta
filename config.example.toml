@@ -135,8 +135,8 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # New OMP/Codex topics wait for a confirmed conversation/session ID.
 # Text, voice, and photo prompts also reach running agents normally.
 # /queue <prompt> (/q alias) uses OMP's native follow-up queue in a live OMP topic.
-# OMP todos follow progress text in full, preserving every phase and task.
-# Long plans span editable messages. Telegram headings are bold; /todo is read-only.
+# An agent's Progress (its todo list) posts once in full, then one silent line per change;
+# /progress shows it.
 # Requires the updated OMP observer and restart/resume; task text is not checkpointed.
 # Unknown slash commands reach the provider literally, with normal input guards.
 # Own @bot suffix is stripped; commands addressed to another bot are ignored.
