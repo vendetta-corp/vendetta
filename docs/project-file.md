@@ -122,7 +122,8 @@ agents work on and may change. It is trusted from the chooser or the app as any 
 and what it declares runs in the machine:
 
 - Its agents start, resume, and restart in the machine, and its teams are the
-  machine's. `project` may be left out or name the machine; nothing else.
+  machine's. A `project` naming anything else is ignored, which `status` notes: the
+  same file may serve a host checkout.
 - A stopped or unreachable machine's agents wait for it: nothing starts the machine,
   and nothing in it counts as exited until it runs again.
 - Its agents are kept from the machine's other agents as the host keeps them: the
@@ -135,7 +136,8 @@ and what it declares runs in the machine:
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.
 - The host reads the file through the machine, never from the clone itself, at least
   every 30 seconds while the machine runs.
-- A person's container projects declare nothing yet.
+- A person's container projects work the same for that person: their app or chooser
+  trusts and approves, as their owner; the admin is not asked. Nothing runs on the host.
 
 ## Schedules
 
