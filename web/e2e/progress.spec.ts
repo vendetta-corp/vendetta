@@ -230,11 +230,13 @@ test("a narrow strip keeps its counts and time, shortens blocked to its mark, an
   expect((await fetch(`${MOCK}/progress?topic=t1&set=${encodeURIComponent(JSON.stringify(plan))}`)).ok).toBe(true);
   const strip = page.getByRole("main", { name: "Web client parity" }).locator(".working");
   await expect(strip.locator(".working__blocked-full")).toHaveText("1 blocked");
+  expect(await strip.locator(".working__blocked").evaluate((el) => getComputedStyle(el, "::before").content)).toBe('"·"');
   await expect(strip.locator(".working__step")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   // Short of room: ⚠1, and the item's text still takes what is left.
   await expect(strip.locator(".working__blocked-full")).toBeHidden();
   await expect(strip.locator(".working__blocked-short")).toHaveText("1");
+  expect(await strip.locator(".working__blocked").evaluate((el) => getComputedStyle(el, "::before").content)).toBe("none");
   await expect(strip.locator(".working__step")).toBeVisible();
   await expect(strip.locator(".working__step")).toHaveCSS("text-overflow", "ellipsis");
   for (const part of [".working__elapsed", ".working__count"]) {
