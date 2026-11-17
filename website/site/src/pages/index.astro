@@ -1,0 +1,573 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import Split from "../components/Split.astro";
+import Label from "../components/Label.astro";
+import Glyph from "../components/Glyph.astro";
+import Code from "../components/Code.astro";
+import Install from "../components/Install.astro";
+import Waitlist from "../components/Waitlist.astro";
+import Faq from "../components/Faq.astro";
+import Providers from "../components/Providers.astro";
+import TeamTree from "../components/TeamTree.astro";
+import Architecture from "../components/Architecture.astro";
+import { hasMedia, getMedia } from "../lib/media";
+import { TESTFLIGHT_URL, docs } from "../lib/site";
+import { faq } from "../data/faq";
+
+const page = Astro.url.pathname;
+
+const audiences = [
+  { id: "developers", tab: "Developers", film: "hero", line: "Eight agents across four projects. See which one is waiting and answer it from the train." },
+  { id: "founders", tab: "Founders", film: "film-founders", line: "Give each part of the company a lead agent with a team under it, and get one report on Monday." },
+  { id: "friends", tab: "Friends", film: "film-friends", line: "Share a project with two friends. Each of you prompts the same agents from your own phone." },
+  { id: "families", tab: "Families", film: "film-families", line: "A grocery list that an agent keeps, on both your phones." },
+];
+const films = audiences.filter((audience) => hasMedia(audience.film, page));
+const heroFilm = films.some((audience) => audience.film === "hero");
+
+const states = [
+  { glyph: "run", name: "Working", text: "It is in a turn. A line shows the step it's on." },
+  { glyph: "ready", name: "Ready", text: "It finished and waits for your next prompt." },
+  { glyph: "ask", name: "Question", text: "It asked you something. The options arrive as buttons." },
+  { glyph: "appr", name: "Approval", text: "It wants to run a command. Only you can allow it." },
+] as const;
+
+const screens = [
+  { slug: "screen-terminal", name: "Terminal", text: "One key opens the chooser. One more jumps to the agent." },
+  { slug: "screen-browser", name: "Browser", text: "Every agent is a chat, with the overview board beside it." },
+  { slug: "screen-iphone", name: "iPhone", text: "The same chats, with voice notes and the share sheet." },
+  { slug: "screen-lock", name: "Lock screen", text: "How many agents need you, and the question that has waited longest." },
+  { slug: "screen-telegram", name: "Telegram and Discord", text: "A topic or channel per conversation, with questions as buttons." },
+  { slug: "screen-desktop", name: "Desktop", text: "Cards over your windows that never take the keyboard." },
+];
+const screensShown = screens.map((screen) => hasMedia(screen.slug, page)).every(Boolean);
+
+const ratio = (slug: string) => {
+  const m = getMedia(slug, page)!;
+  return (m.width / m.height).toFixed(3);
+};
+
+const cards = [
+  { slug: "page-pinned", span: 5, title: "Pages in the chat", text: "An agent can answer with a checklist, a comparison, or a form that opens in the chat and sends your choices back." },
+  { slug: "change-diff", span: 4, title: "Read the diff", text: "Committed work shows as a change. Mark a line and the agent gets your comment." },
+  { slug: "schedule-history", span: 3, title: "Prompts on a schedule", text: "Every night, once on Friday, or when a webhook calls. Each run is recorded, and a failed one stops until you look." },
+  { slug: "restore", span: 4, title: "Pick up where it ended", text: "Ended conversations stay listed. Enter, or a message in the chat, restores the exact one." },
+  { slug: "alert-timer", span: 5, title: "Alerts and timers", text: "An agent can ring your phone in 20 minutes or count down a break, heard even with notifications muted." },
+  { slug: "share-sheet", span: 3, title: "Share from any app", text: "Send a photo, a file, or a link from the iPhone share sheet into a chat." },
+  { slug: "dictation", span: 5, title: "Dictate at your desk", text: "Press a shortcut and talk. The words go to the agent in the window you're in." },
+  { slug: "container-project", span: 7, title: "Agents in containers", text: "Run a project's agents in a container on a private clone of the repository." },
+];
+
+const conversation = hasMedia("one-conversation", page);
+const pluginPage = hasMedia("plugin-page", page);
+
+const plugin = `call("hello", {"plugin": "notes", "protocol": 1})
+
+call("ui_set_contributions", {"contributions": [{
+    "id": "note", "slot": "chat_menu",
+    "label": "Add note", "on": {"action": "note"}}]})
+
+call("ui_set_page", {
+    "page": "notes", "title": "Notes", "root": "top",
+    "nodes": {
+        "top": {"kind": "list", "children": ["n1"]},
+        "n1": {"kind": "row", "title": "Ship it"}}})`;
+---
+<Base
+  title="Vendetta: remote control for the agents on your computer"
+  description="See every Claude Code, Codex, and OpenCode session running on your machine, and answer the one that needs you from your phone. Free, open source, self-hosted."
+>
+  <section class="hero">
+    <div class="wrap">
+      <div class:list={["hero-grid", heroFilm && "has-film"]}>
+        <div class="hero-text">
+          <h1 class="rise">Remote control for the agents on your computer<span class="cur" aria-hidden="true"></span></h1>
+          <p class="lead rise" style="--i:1">Vendetta finds every Claude Code, Codex, and OpenCode session on your machine and gives each one a chat on your phone. Answer its question, approve a command, or start new work from wherever you are.</p>
+          <div class="actions rise" style="--i:2">
+            <a class="btn" href="/install">Install Vendetta</a>
+            <a class="link" href="/tour">Watch the tour, 90 seconds</a>
+          </div>
+          <p class="small muted hero-note rise" style="--i:3">
+            Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
+          </p>
+        </div>
+        {heroFilm ? (
+          <div class="hero-film rise" style="--i:2">
+            {films.map((audience) => (
+              <div data-audience-film={audience.id} hidden={audience.film !== "hero"}>
+                <Media slug={audience.film} mode="loop" eager />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <dl class="hero-states rise" style="--i:2">
+            <dt class="hero-states-title">Every agent is in one of four states</dt>
+            {states.map((state) => (
+              <div>
+                <dt><Glyph kind={state.glyph} />{state.name}</dt>
+                <dd>{state.text}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    </div>
+    <div class="hero-tabs">
+      <div class="wrap hero-tabs-in">
+        <p class="sr" id="audience-label">Who's it for</p>
+        <nav class="tabs" aria-labelledby="audience-label">
+          {audiences.map((audience, i) => (
+            <a href={`/${audience.id}`} data-audience={audience.id} aria-current={i === 0 ? "true" : undefined}>{audience.tab}</a>
+          ))}
+        </nav>
+        {audiences.map((audience, i) => (
+          <p class="hero-line" data-audience-line={audience.id} hidden={i !== 0}>
+            <span>{audience.line}</span> <a class="link" href={`/${audience.id}`}>See how it goes</a>
+          </p>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <Split label="Needs you" glyph="ask" title="The agent that needs you is in a pane you aren't looking at" slugs={["overview-answer"]}>
+    <p>You start five agents and go make coffee. One finishes. One asks whether it may drop a table, and waits. Forty minutes later you find it.</p>
+    <p>Vendetta sorts every agent by what it needs from you. The one that is waiting is the first thing you see, on whichever screen is in front of you.</p>
+  </Split>
+
+  <Split rev label="Questions and approvals" glyph="ask" title="Its question arrives as buttons" slugs={["question-buttons", "approval"]}>
+    <p>When Claude Code, omp, or OpenCode asks you something, the question shows on your phone as a card with its options. Tap one or type your own answer. It goes to that exact process and nowhere else.</p>
+    <p>Claude Code's permission prompts arrive the same way. You see the command and why Claude wants to run it, then choose Allow once or Deny.</p>
+  </Split>
+
+  {conversation ? (
+    <section class="section">
+      <div class="wrap stack">
+        <Label glyph="run">One conversation</Label>
+        <h2 class="measure-h">Start at your desk and carry on from your phone</h2>
+        <div class="stack-cols">
+          <p>The agent runs on your computer the whole time, and the terminal, the browser, and the phone all show that one conversation. A prompt you type in the terminal appears in the chat. An answer you tap on the train is in the terminal when you sit back down.</p>
+          <p>Open whichever screen is nearest and keep going.</p>
+        </div>
+      </div>
+      <div class="wrap wide block"><Media slug="one-conversation" /></div>
+    </section>
+  ) : (
+    <Split label="One conversation" glyph="run" title="Start at your desk and carry on from your phone">
+      <p>The agent runs on your computer the whole time, and the terminal, the browser, and the phone all show that one conversation. A prompt you type in the terminal appears in the chat. An answer you tap on the train is in the terminal when you sit back down.</p>
+      <p>Open whichever screen is nearest and keep going.</p>
+    </Split>
+  )}
+
+  <Split label="Voice" title="Talk to it, and have it read the answer back" slugs={["voice-note", "voice-mode"]}>
+    <p>Hold the mic and say what you want. The agent gets your words as a prompt, and the transcript sits under your voice note. Tap Listen on any reply to hear it read aloud, with code and tables skipped.</p>
+    <p>Voice mode makes it a conversation: it sends when you pause, reads the reply, and listens again. Start it with the Master and ask what's blocked while you drive.</p>
+  </Split>
+
+  <Split rev label="Marks" title="Mark the frame that's wrong" slugs={["marks-video"]}>
+    <p>When an agent sends a video, scrub to the frame, draw a box on it, and say what's off. Mark an In and an Out to name a stretch. Open the narration and change a line to your exact words. The agent gets every mark numbered, fixes them, and sends the next cut.</p>
+    <p>Photos, audio files, and diffs take marks the same way.</p>
+    <p><a class="link" href="/video">Edit a video with an agent</a></p>
+  </Split>
+
+  <Split label="Working" glyph="run" title="See the step it's on" slugs={["working-line", "live-activity"]}>
+    <p>Above the message box, a line shows how long the agent has been working, the command it is running, and where it is in its own list: "3 of 7, writing the migration". Open it for the whole plan.</p>
+    <p>Your lock screen keeps count of the agents that need you and shows the question that has waited longest.</p>
+  </Split>
+
+  <Split rev label="Running" glyph="run" title="Your agents stay where they are" slugs={["still-agent-terminal"]}>
+    <p>Vendetta doesn't wrap your agents or stand in for their interface. They run in your terminal, in tmux or outside it, with their own logins and their own settings. Vendetta finds them in the process list and reads what they report.</p>
+  </Split>
+
+  <section class="section">
+    <div class="wrap">
+      <h2>On every screen you own</h2>
+      {screensShown && (
+        <ul class="screens block">
+          {screens.map((screen) => (
+            <li style={`--ar:${ratio(screen.slug)}`}>
+              <Media slug={screen.slug} caption={screen.name} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div class="block">
+        <dl class="screen-list">
+          {screens.map((screen) => (
+            <div>
+              <dt>{screen.name}</dt>
+              <dd>{screen.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="head-row">
+        <h2>What else it does</h2>
+        <a class="link" href="/features">All features</a>
+      </div>
+      <div class="cards block">
+        {cards.map((card) => (
+          <article class="card" style={`--span:${card.span}`}>
+            <Media slug={card.slug} />
+            <h3>{card.title}</h3>
+            <p>{card.text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <Split title="One agent to run the others">
+    <p>The Master is an agent you trust to list the others, read their replies, give them work, and answer their questions. Ask it what is blocked while you walk the dog.</p>
+    <p>A manager does the same for one project. Its team sits under it, and it tells you what you need to know. Approvals never go to either. Those stay with you.</p>
+    <TeamTree slot="visual" />
+  </Split>
+
+  <section class="section">
+    <div class="wrap">
+      <div class:list={["split", "plugins", pluginPage && "pair"]}>
+        <div class="split-text">
+          <h2>Most of Vendetta is plugins, and you can write your own</h2>
+          <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview board are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
+          <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. The example in the docs is one short Python file.</p>
+          <p><a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
+        </div>
+        <div class:list={["split-visual", "plugin-visual", pluginPage && "pair"]}>
+          <Code code={plugin} file="notes.py" />
+          <Media slug="plugin-page" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <Split rev title="Share a project and work in it together" slugs={["share-project", "simple-advanced"]}>
+    <p>Share a project with someone and you both prompt its agents, answer their questions, and start new ones, each from your own phone. Every message says who sent it, and the agent answers that person. Stopping and deleting stay with you, and you can end the share whenever you like.</p>
+    <p>The people you add get a Vendetta of their own on your computer, with their own chats and their own Master. You don't see their chats and they don't see yours, apart from what you share.</p>
+    <p>Their app starts in Simple mode: their chats, by project, and nothing about models or providers. One switch in Settings shows everything.</p>
+  </Split>
+
+  <Split title="It runs on your computer">
+    <p>Nothing listens on the network until you publish it, and then only paired devices connect. The history Vendetta keeps holds states and times. It never stores your prompts, the agents' messages, or tool arguments.</p>
+    <p>What leaves your machine is what you turn on: a Telegram bot, a transcription provider, push notifications. <a class="link" href="/security">What goes where</a></p>
+    <Architecture slot="visual" />
+  </Split>
+
+  <section class="section">
+    <div class="wrap">
+      <h2>Works with the agents you already run</h2>
+      <div class="block"><Providers /></div>
+    </div>
+  </section>
+
+  <section class="section" id="hosted">
+    <div class="wrap">
+      <div class="band">
+        <div>
+          <h2>Free now. A hosted version later.</h2>
+          <p>Vendetta is open source under AGPL-3.0, and you run it yourself. A hosted version is planned for people who would rather not keep a computer on.</p>
+        </div>
+        <Waitlist />
+      </div>
+    </div>
+  </section>
+
+  <Install />
+
+  <section class="section">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <div class="block"><Faq items={faq} /></div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  // The audience tabs swap the hero film and the line beside them. Without script the
+  // first tab shows and each tab is a link to its page.
+  const tabs = document.querySelectorAll<HTMLAnchorElement>("[data-audience]");
+  const lines = document.querySelectorAll<HTMLElement>("[data-audience-line]");
+  const films = document.querySelectorAll<HTMLElement>("[data-audience-film]");
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  for (const tab of tabs) {
+    tab.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (tab.getAttribute("aria-current") === "true") return;
+      event.preventDefault();
+      const id = tab.dataset.audience;
+      for (const other of tabs) other.toggleAttribute("aria-current", false);
+      tab.setAttribute("aria-current", "true");
+      for (const line of lines) line.hidden = line.dataset.audienceLine !== id;
+      // An audience whose film isn't made yet keeps the film that is showing.
+      if (![...films].some((film) => film.dataset.audienceFilm === id)) return;
+      for (const film of films) {
+        const video = film.querySelector("video");
+        film.hidden = film.dataset.audienceFilm !== id;
+        if (film.hidden) video?.pause();
+        else if (!still.matches) video?.play().catch(() => {});
+      }
+    });
+  }
+</script>
+
+<style>
+  .hero {
+    padding-top: 72px;
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: var(--s-gap);
+    align-items: end;
+    padding-bottom: 72px;
+  }
+  .hero-text {
+    grid-column: 1 / span 7;
+  }
+  .hero-grid.has-film {
+    padding-bottom: 0;
+  }
+  .hero-grid.has-film .hero-text {
+    grid-column: 1 / span 5;
+    padding-bottom: 64px;
+  }
+  h1 {
+    font-size: var(--s-hero);
+    line-height: 1.05;
+    max-width: 12em;
+  }
+  .cur {
+    display: inline-block;
+    width: 0.5em;
+    height: 0.09em;
+    margin-left: 0.08em;
+    background: var(--s-cursor);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .cur {
+      animation: blink 1.06s steps(1) 5;
+    }
+    @keyframes blink {
+      50% {
+        opacity: 0;
+      }
+    }
+  }
+  .hero .lead {
+    margin-top: 24px;
+  }
+  .hero .actions {
+    margin-top: 32px;
+  }
+  .hero-note {
+    margin-top: 20px;
+  }
+  .hero-film {
+    grid-column: 6 / span 7;
+    align-self: end;
+  }
+  .hero-film :global(.frame),
+  .hero-film :global(.phone) {
+    border-bottom: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .hero-states {
+    grid-column: 9 / span 4;
+    margin: 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .hero-states-title {
+    padding: 12px 0;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .hero-states > div {
+    border-top: 1px solid var(--color-rule);
+    padding: 12px 0;
+  }
+  .hero-states > div dt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 500;
+    font-size: var(--s-ui);
+  }
+  .hero-states dd {
+    margin: 2px 0 0 20px;
+    font-size: var(--s-small);
+    line-height: 1.5;
+    color: var(--color-ink-2);
+  }
+  .hero-tabs {
+    border-top: 1px solid var(--color-rule);
+    position: relative;
+    background: var(--color-paper);
+  }
+  .hero-tabs-in {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px 48px;
+  }
+  .hero-line {
+    font-size: var(--s-ui);
+    color: var(--color-ink-2);
+    padding: 14px 0;
+    text-align: right;
+  }
+  .hero-line .link {
+    margin-left: 8px;
+    white-space: nowrap;
+  }
+  @media (max-width: 1000px) {
+    .hero {
+      padding-top: 40px;
+    }
+    .hero-grid,
+    .hero-grid.has-film {
+      padding-bottom: 48px;
+    }
+    .hero-grid .hero-text,
+    .hero-grid.has-film .hero-text,
+    .hero-film,
+    .hero-states {
+      grid-column: 1 / -1;
+      padding-bottom: 0;
+    }
+    .hero-film,
+    .hero-states {
+      margin-top: 40px;
+    }
+    .hero-grid.has-film {
+      padding-bottom: 0;
+    }
+    .hero-tabs-in {
+      display: block;
+    }
+    .hero-line {
+      text-align: left;
+      padding: 0 0 16px;
+    }
+  }
+
+  .measure-h {
+    max-width: 16em;
+  }
+  .stack-cols {
+    max-width: 38em;
+  }
+
+  .screens {
+    display: flex;
+    gap: 12px;
+  }
+  .screens li {
+    flex: var(--ar) 1 0;
+    min-width: 0;
+  }
+  .screens :global(.phone) {
+    width: auto;
+    padding: 4px;
+    border-radius: 18px;
+  }
+  .screens :global(.phone .media-box) {
+    border-radius: 13px;
+  }
+  .screens :global(.frame-bar) {
+    display: none;
+  }
+  @media (max-width: 1000px) {
+    .screens {
+      overflow-x: auto;
+      margin-inline: calc(-1 * var(--s-gutter));
+      padding-inline: var(--s-gutter);
+      scrollbar-width: none;
+    }
+    .screens li {
+      flex: none;
+      width: calc(var(--ar) * 260px);
+      min-width: 150px;
+    }
+  }
+  .screen-list {
+    margin: 0;
+    border-top: 1px solid var(--color-rule);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--s-gap);
+  }
+  .screen-list > div {
+    display: grid;
+    grid-template-columns: 11em minmax(0, 1fr);
+    gap: 4px 16px;
+    padding: 16px 24px 16px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .screen-list dt {
+    font-weight: 500;
+  }
+  .screen-list dd {
+    margin: 0;
+    color: var(--color-ink-2);
+  }
+  @media (max-width: 900px) {
+    .screen-list {
+      grid-template-columns: 1fr;
+    }
+    .screen-list > div {
+      padding-right: 0;
+    }
+  }
+  @media (max-width: 520px) {
+    .screen-list > div {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .cards .card {
+    grid-column: span var(--span);
+  }
+  @media (max-width: 900px) {
+    .cards .card {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .plugin-visual {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .plugin-visual.pair {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  @media (min-width: 901px) {
+    .plugins.pair > .split-text {
+      grid-column: 1 / span 4;
+    }
+    .plugins.pair > .split-visual {
+      grid-column: 5 / span 8;
+    }
+  }
+  .plugin-visual :global(.code) {
+    flex: 1.5;
+  }
+  .plugin-visual :global(.media) {
+    flex: 1;
+  }
+  @media (max-width: 760px) {
+    .plugin-visual.pair {
+      flex-direction: column;
+    }
+  }
+</style>
