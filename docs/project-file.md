@@ -244,7 +244,9 @@ declares something.
   conversation turns `start_uncertain` instead of starting a fresh one beside it.
 - **Teams**: after each start it places members in their declared manager's team
   and mutes them on joining. It releases a pairing the file dropped, and never
-  touches team links of undeclared agents.
+  touches team links of undeclared agents. A container project's are placed in its
+  machine's teams through the worker's routing, as the worker's own calls, and read
+  from the machine's reported teams; names likewise.
 
 ### File schedules
 
