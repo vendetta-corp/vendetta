@@ -7,7 +7,8 @@
 // Each page gets front matter (the title from its first heading, the description from
 // its first sentence), links between product pages become links between slugs, links to
 // files that aren't published point at the repository, images are copied to
-// src/assets/product, and the owner's host names become example ones. The script prints
+// src/assets/product, the owner's host names become example ones, and the pages in EMBEDS
+// get one capture under the title. The script prints
 // what it wrote and which links it couldn't place; it never prints a host name.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -48,6 +49,18 @@ const PAGES: Record<string, string> = {
   "plugins.md": "running/plugins",
   "protocol.md": "building/protocol",
   "app-protocol.md": "building/app-protocol",
+};
+
+/**
+ * One capture under a page's title, by media slug (CONTRACT.md), for pages that don't
+ * open with a picture of their own. The page's own images stay where they are.
+ */
+const EMBEDS: Record<string, string> = {
+  "using/overview": "::still{slug=still-overview}",
+  "using/changes": "::clip{slug=change-diff}",
+  "using/webhooks": "::clip{slug=webhook-run}",
+  "running/people": "::still{slug=still-settings-people-focus}",
+  "running/machines": "::clip{slug=container-project}",
 };
 
 /** Every synced page carries this; a page without it was written by hand and is left alone. */
@@ -246,6 +259,7 @@ function render(file: string, parts: { title: string; body: string }, dropped: M
     "",
     `${MARK} from the product's docs/${file}. Don't edit: change the source, then \`bun run sync\`. -->`,
     "",
+    ...(EMBEDS[PAGES[file]!] ? [EMBEDS[PAGES[file]!]!, ""] : []),
     "",
   ].join("\n");
   return `${front}${body.replace(/\s+$/, "")}\n`;

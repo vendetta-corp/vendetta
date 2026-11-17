@@ -103,6 +103,8 @@ beneath that. In the overview, each card names its team: **Manages N**, or its
 manager. Fold a team under its manager to shorten the list; folded, it still marks a
 member that waits on a question or an approval.
 
+::clip{slug=team-tree}
+
 Members are muted. Their finished turns, questions, and errors reach their manager,
 and the manager tells you what matters, with links that open the member's exact
 reply.

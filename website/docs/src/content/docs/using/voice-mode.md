@@ -7,6 +7,8 @@ Two ways to hear your agents in the apps, for anyone using the web client or the
 
 For :term[voice notes]{id=voice-note}, transcription setup, and :term[dictation] at the desk, see [Voice](/using/voice/).
 
+::clip{slug=listen-web}
+
 ## Listen to a reply
 
 | | Where |

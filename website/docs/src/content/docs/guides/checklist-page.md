@@ -10,6 +10,8 @@ The examples follow Mara, who wants a release checklist for `atlas-web`. Pages s
 in the iPhone app and the web client; Telegram and Discord get a link that opens the
 web client.
 
+::clip{slug=page-pinned-web}
+
 ## Make and use it
 
 ::::path

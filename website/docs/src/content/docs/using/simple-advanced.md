@@ -5,6 +5,8 @@ description: What the apps show in Simple mode, what Advanced adds, and how to s
 
 The web client and the iPhone app have two modes: Simple for someone who wants to talk to their agents and nothing more, Advanced for someone who runs many of them. Every device starts in **Simple**. This page says what each shows and how to switch.
 
+::clip{slug=simple-advanced-web}
+
 ## Switch
 
 Open Settings. The first row is a switch, **Advanced**. Turn it on for Advanced, off for Simple.

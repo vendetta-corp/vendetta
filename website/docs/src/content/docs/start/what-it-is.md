@@ -6,6 +6,8 @@ description: What Vendetta does, who it suits, what it needs, and what it leaves
 Vendetta is remote control for the coding agents running on your own computer. This
 page says what it does and whether it fits you; to try it, go to [Install](/start/install/).
 
+::still{slug=screen-browser}
+
 ## What it does
 
 Vendetta finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on

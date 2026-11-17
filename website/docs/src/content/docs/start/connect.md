@@ -11,6 +11,8 @@ and the device, in the same :term[tailnet]. The examples use
 `workstation.example.ts.net`; put your computer's tailnet name in its place. For a
 reverse proxy of your own, see [Publish the apps privately](/running/publish/).
 
+::still{slug=still-chat-focus}
+
 ::::path
 ### Set the address
 
@@ -91,6 +93,8 @@ them. For the overview, history, schedules, tasks, models, and managers, open
 When an agent asks a question, its chat shows a card with the options; tap one. When
 Claude Code asks permission for a tool call, the card shows the command or the edit
 with **Allow once** and **Deny**.
+
+::still{slug=still-approval-focus}
 
 If the device can't reach the computer, a bar says **Reconnecting…** and then
 **Offline · tap to retry**. A message you send then reads **Offline. Not sent.** with

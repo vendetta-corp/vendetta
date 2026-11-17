@@ -13,5 +13,11 @@ export const INSTALL_URL = `${SITE_URL}/install`;
 /** Empty until there is a public TestFlight link. */
 export const TESTFLIGHT_URL = "";
 
-/** Where clips and stills are served from; point it at the site's dev server for previews. */
-export const MEDIA_BASE = (process.env.MEDIA_BASE ?? SITE_URL).replace(/\/$/, "");
+const mediaBase = process.env.MEDIA_BASE ?? SITE_URL;
+/** The folder that holds `media/`, when MEDIA_BASE names one on this computer instead of an address. */
+export const MEDIA_DIR = /^https?:\/\//.test(mediaBase) ? undefined : mediaBase;
+/** Where clips and stills are served from. With a local folder, this site serves them itself at /media/. */
+export const MEDIA_BASE = MEDIA_DIR === undefined ? mediaBase.replace(/\/$/, "") : "";
+
+/** Shown beside "Docs" in the header. */
+export const DOCS_VERSION = "0.9";

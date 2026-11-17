@@ -72,6 +72,8 @@ An action reaches the plugin as a `ui_call` event. `ui_take` returns the `action
 
 ## Pages
 
+::clip{slug=plugin-page}
+
 A page is a flat map of keyed nodes and the key of its root:
 
 ```json

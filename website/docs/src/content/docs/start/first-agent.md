@@ -9,6 +9,8 @@ and logged in. The examples use Claude Code.
 
 You need Vendetta [installed](/start/install/) first.
 
+::clip{slug=chooser-jump}
+
 ::::path
 ### Start the worker
 
@@ -96,6 +98,8 @@ agent's terminal live. <kbd>q</kbd> closes the chooser.
 Press :kbd[Alt+w] for the :term[overview]. Agents sit in four lanes: Needs you,
 Working, Ready, and Ended today. Yours is in **Needs you**, with its question and the
 options on its card.
+
+::still{slug=screen-terminal}
 
 Press the option's number, <kbd>1</kbd> or <kbd>2</kbd>. The answer goes to that exact
 agent, and its card moves to **Working**.

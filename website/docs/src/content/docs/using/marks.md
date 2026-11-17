@@ -7,6 +7,8 @@ How to tell an agent exactly where something should change in a photo, video, or
 
 Marks on code work differently: see [Changes](/using/changes/).
 
+::clip{slug=marks-photo}
+
 ## Mark something
 
 Open the editor from the agent's reply:
@@ -39,6 +41,8 @@ Two fingers pan and pinch to zoom; in the web client, <kbd>Ctrl</kbd> and the wh
 ## Video
 
 Marks go on an exact, paused frame. Scrub the filmstrip, or step with **Previous frame** and **Next frame** (held, they repeat).
+
+::clip{slug=marks-video-web}
 
 | Button | Marks |
 | --- | --- |
