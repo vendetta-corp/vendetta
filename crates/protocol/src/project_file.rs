@@ -19,6 +19,10 @@ pub struct FileStatus {
     pub trusted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// How the file reads that the owner should know, such as a container
+    /// project's `project` ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// The file's content hash, which trusting and approving take back.
     pub hash: String,
     pub agents: Vec<AgentStatus>,

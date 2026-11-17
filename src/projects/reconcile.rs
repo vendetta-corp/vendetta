@@ -1429,6 +1429,10 @@ impl Reconciler {
                 state,
                 trusted,
                 error: seen.error.clone(),
+                note: seen
+                    .checked
+                    .as_ref()
+                    .and_then(|checked| checked.note.clone()),
                 pending: {
                     if trusted && let Some(checked) = fresh {
                         pending.extend(checked.schedules.iter().filter_map(|schedule| {

@@ -40,7 +40,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `update` writes its tables again and keeps the rest), and nothing needs root. Their agents run
   only in their container projects, in the admin's rootless Podman as the image's user,
   `vendetta.NAME.PROJECT`, labelled theirs, within `[people]` limits; every host launch, session,
-  project-file team, and host plugin of theirs is refused (`contained`). Workers link over one
+  host project file, and host plugin of theirs is refused (`contained`). Workers link over one
   socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
   what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
   control socket or another person's. Their Master is an agent in their `master` container
@@ -87,7 +87,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A container project's `vendetta.toml` (owner, 2026-11-17): the host reads it only through
   its machine (`read_project_file`), never the clone; trust and starts are the host's, never a
   machine's. Declared machine agents get the host's guards and the machine's (`set_declared`).
-  A person's container projects declare nothing yet; a share never trusts or resumes one.
+  A person's own container projects get them too, trusted by that person; a share never
+  trusts or resumes one.
 
 - Notes between people (owner, 2026-11-15): a message in a shared chat that mentions a
   person of it is a note for the chat's people and never reaches the agent, its transcript,

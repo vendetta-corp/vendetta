@@ -86,6 +86,8 @@ struct RawSchedule {
 pub(super) struct Checked {
     pub(super) folder: String,
     pub(super) project: String,
+    /// What the owner should know of how it reads, such as an ignored `project`.
+    pub(super) note: Option<String>,
     /// Managers before their members.
     pub(super) agents: Vec<Agent>,
     pub(super) schedules: Vec<crate::scheduling::Schedule>,
@@ -203,16 +205,13 @@ pub(super) fn inside_by_path(folder: &str, cwd: &str) -> Result<()> {
 }
 
 /// The project a container project's agents run in: always its machine's.
-/// A `project` naming another is refused until the owner decides how one
-/// shared by a host checkout and a machine should read.
-fn in_machine(named: Option<&str>, machine: &str) -> Result<String> {
-    if let Some(named) = named {
-        ensure!(
-            named == machine,
-            "project = {named:?}: a container project's agents run in its machine, {machine}; leave project out or name {machine}"
-        );
-    }
-    Ok(machine.to_owned())
+/// A `project` naming another is ignored, and the note says so: the same
+/// file may also serve a host checkout.
+fn in_machine(named: Option<&str>, machine: &str) -> (String, Option<String>) {
+    let note = named.filter(|named| *named != machine).map(|named| {
+        format!("project = {named:?} is ignored: a container project's agents run in its machine, {machine}")
+    });
+    (machine.to_owned(), note)
 }
 
 /// That `cwd` is still a folder inside `folder`, as it was checked: a link
@@ -287,15 +286,16 @@ pub(super) fn check(
             })
             .context("Name the project with project = \"...\"; the folder's name will not do")?,
     };
-    crate::people::person::refuse_host("a project file's team")?;
-    // A container project's file is its machine's: what it declares runs there.
+    // A container project's file is its machine's: what it declares runs
+    // there. A person's are theirs, as their agents run only in machines.
     let machine = crate::people::machines::project_file::machine_of(folder_text)
         .map(|link| link.machine.name.clone());
-    let project = match &machine {
-        Some(machine) => in_machine(raw_project.as_deref(), machine)?,
+    let (project, note) = match &machine {
+        Some(machine) => in_machine(raw_project.as_deref(), machine),
         None => {
+            crate::people::person::refuse_host("a project file's team")?;
             crate::people::machines::refuse_clone(folder_text)?;
-            project
+            (project, None)
         }
     };
     ensure!(
@@ -459,6 +459,7 @@ pub(super) fn check(
     Ok(Checked {
         folder: folder_text.to_owned(),
         project,
+        note,
         agents,
         schedules,
     })
@@ -1379,6 +1380,9 @@ fn render(value: &Value) -> String {
         if let Some(error) = file["error"].as_str() {
             out.push_str(&format!("  error: {error}\n"));
         }
+        if let Some(note) = file["note"].as_str() {
+            out.push_str(&format!("  note: {note}\n"));
+        }
         for agent in file["agents"].as_array().into_iter().flatten() {
             let state = match agent["state"].as_str().unwrap_or_default() {
                 "untrusted" => "waiting for trust",
@@ -1570,9 +1574,11 @@ prompt = "Deps"
 
     #[test]
     fn a_container_projects_agents_run_in_its_machine() {
-        assert_eq!(in_machine(None, "shop").unwrap(), "shop");
-        assert_eq!(in_machine(Some("shop"), "shop").unwrap(), "shop");
-        assert!(in_machine(Some("Shop Company"), "shop").is_err());
+        assert_eq!(in_machine(None, "shop"), ("shop".into(), None));
+        assert_eq!(in_machine(Some("shop"), "shop"), ("shop".into(), None));
+        let (project, note) = in_machine(Some("Shop Company"), "shop");
+        assert_eq!(project, "shop");
+        assert!(note.unwrap().contains("\"Shop Company\" is ignored"));
     }
 
     #[test]
