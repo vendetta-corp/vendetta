@@ -3,6 +3,15 @@
 //! them or asks), and the status the plugin reports, read
 //! by the apps and `vendetta claude-proxy status`. Never a token: the plugin
 //! alone reads the admin's login.
+//!
+//! Beneath it, what the admin shares besides the login
+//! (plugins/claude-proxy/AGENTS.md): skills and MCP servers picked one by one
+//! (`shared_tools`), a person's or machine's side of them (`shared_reload`), and
+//! the MCP server a target's Claude starts for a shared server (`mcp_bridge`).
+
+pub(crate) mod mcp_bridge;
+pub(crate) mod shared_reload;
+pub(crate) mod shared_tools;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -75,7 +84,7 @@ pub struct Target {
     pub claude: bool,
     pub git: bool,
     /// The admin's skills and MCP servers picked for it.
-    pub shared: crate::shared_tools::Set,
+    pub shared: crate::claude_proxy::shared_tools::Set,
     /// The `vendetta` its processes run, for the MCP bridge.
     pub bridge: Option<PathBuf>,
 }
@@ -87,7 +96,7 @@ pub struct Served {
     pub name: String,
     pub claude: bool,
     pub git: bool,
-    pub shared: crate::shared_tools::Set,
+    pub shared: crate::claude_proxy::shared_tools::Set,
 }
 
 /// An admin machine's target folder: `<state>/machines/NAME/claude`.
@@ -231,7 +240,7 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf,
 /// shared has none.
 pub fn targets(
     machines: &[(String, PathBuf)],
-    machines_shared: &crate::shared_tools::Set,
+    machines_shared: &crate::claude_proxy::shared_tools::Set,
     people: &[Served],
     reported: &Reported,
 ) -> Vec<Target> {
@@ -291,7 +300,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
         .collect::<Vec<_>>();
     let people = served_people(&state)?;
     let reported = merged(&person_machines().lock().unwrap());
-    let machines_shared = crate::shared_tools::picked_for(crate::shared_tools::MACHINES);
+    let machines_shared =
+        crate::claude_proxy::shared_tools::picked_for(crate::claude_proxy::shared_tools::MACHINES);
     let mut targets = targets(&machines, &machines_shared, &people, &reported);
     // A machine's own skill or server of a name wins: a person has their own only there.
     for target in &mut targets {
@@ -299,9 +309,12 @@ pub fn current_targets() -> Result<Vec<Target>> {
             let person = target
                 .instance
                 .as_deref()
-                .unwrap_or(crate::shared_tools::MACHINES);
-            target.shared =
-                crate::shared_tools::without_machine_clashes(&target.shared, person, machine);
+                .unwrap_or(crate::claude_proxy::shared_tools::MACHINES);
+            target.shared = crate::claude_proxy::shared_tools::without_machine_clashes(
+                &target.shared,
+                person,
+                machine,
+            );
         }
     }
     Ok(targets)
@@ -317,7 +330,7 @@ fn served_people(state: &Path) -> Result<Vec<Served>> {
         .map(|instance| Served {
             claude: instance.claude == crate::people::instances::registry::Claude::Proxy,
             git: instance.git == crate::people::instances::registry::Git::Proxy,
-            shared: crate::shared_tools::picked_for(&instance.name),
+            shared: crate::claude_proxy::shared_tools::picked_for(&instance.name),
             name: instance.name,
         })
         .filter(|served| served.claude || served.git || !served.shared.is_empty())
@@ -395,7 +408,7 @@ pub fn forget() -> bool {
 
 /// How many Claude sessions use each shared server now, summed over a
 /// person's targets (their host and machines), or over the admin's own
-/// machines for [`crate::shared_tools::MACHINES`].
+/// machines for [`crate::claude_proxy::shared_tools::MACHINES`].
 pub fn mcp_in_use(person: &str) -> std::collections::BTreeMap<String, u64> {
     let report = reports().lock().unwrap();
     report
@@ -410,7 +423,7 @@ fn in_use_of(report: &Value, person: &str) -> std::collections::BTreeMap<String,
     for target in targets {
         let owner = target["instance"]
             .as_str()
-            .unwrap_or(crate::shared_tools::MACHINES);
+            .unwrap_or(crate::claude_proxy::shared_tools::MACHINES);
         if owner != person {
             continue;
         }
@@ -636,7 +649,10 @@ mod tests {
         assert!(valid(&report));
         let ana = in_use_of(&report, "ana");
         assert_eq!((ana["gate"], ana["web"]), (3, 0));
-        assert_eq!(in_use_of(&report, crate::shared_tools::MACHINES)["gate"], 1);
+        assert_eq!(
+            in_use_of(&report, crate::claude_proxy::shared_tools::MACHINES)["gate"],
+            1
+        );
         assert!(!valid(&json!({"source": {}, "targets": [
             {"id": "x", "mcp_in_use": {"gate": "/bin/gate"}},
         ]})));

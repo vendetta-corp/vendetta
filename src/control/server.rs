@@ -1042,7 +1042,7 @@ fn serve(
                 // MCP servers; never a definition.
                 "share_items_report" => (|| -> Result<Value> {
                     proxy_role(supervision, peer_pid, "share_items_report")?;
-                    let changed = crate::shared_tools::report(params)?;
+                    let changed = crate::claude_proxy::shared_tools::report(params)?;
                     shares_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
@@ -1054,25 +1054,27 @@ fn serve(
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
                 // One-line notes for agents' chats, such as a reload for new tools.
-                "agent_notes" => Ok(crate::shared_reload::notes()),
+                "agent_notes" => Ok(crate::claude_proxy::shared_reload::notes()),
                 // In a machine, from its host: its sessions reload for new tools.
                 "shared_reload" => {
                     ensure!(
                         std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
                         "shared_reload is a machine's, asked by its host"
                     );
-                    crate::shared_reload::request(params["from"].as_str())
+                    crate::claude_proxy::shared_reload::request(params["from"].as_str())
                 }
                 "shared_reload_status" => {
                     ensure!(
                         std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
                         "shared_reload_status is a machine's, asked by its host"
                     );
-                    let mut status =
-                        crate::shared_reload::notes_after(params["after"].as_u64().unwrap_or(0));
+                    let mut status = crate::claude_proxy::shared_reload::notes_after(
+                        params["after"].as_u64().unwrap_or(0),
+                    );
                     // The machine's own skills and servers win over the admin's.
                     if !params["names"].is_null() {
-                        status["clashes"] = crate::shared_reload::clashes(&params["names"]);
+                        status["clashes"] =
+                            crate::claude_proxy::shared_reload::clashes(&params["names"]);
                     }
                     Ok(status)
                 }
@@ -1192,7 +1194,7 @@ fn serve(
     if proxy_reported && crate::claude_proxy::forget() {
         hub.publish(&Event::ClaudeLogin);
     }
-    if shares_reported && crate::shared_tools::forget() {
+    if shares_reported && crate::claude_proxy::shared_tools::forget() {
         hub.publish(&Event::People);
     }
     if tailnet_reported {

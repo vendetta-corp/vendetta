@@ -630,16 +630,17 @@ impl Session {
                         || self.person.display_name.clone(),
                         |person| person.display_name,
                     );
-                crate::shared_reload::request(Some(&from))
+                crate::claude_proxy::shared_reload::request(Some(&from))
             }
             "shared_status" => {
                 ensure!(
                     self.person.admin,
                     "admin_only: only the admin asks what is shared with a person"
                 );
-                let mut status = crate::shared_reload::status();
-                status["clashes"] = crate::shared_reload::clashes(&params["names"]);
-                status["machines"] = crate::shared_reload::machine_clashes(&params["names"]);
+                let mut status = crate::claude_proxy::shared_reload::status();
+                status["clashes"] = crate::claude_proxy::shared_reload::clashes(&params["names"]);
+                status["machines"] =
+                    crate::claude_proxy::shared_reload::machine_clashes(&params["names"]);
                 Ok(status)
             }
             "admin_services" | "admin_service_call" => {

@@ -1613,7 +1613,7 @@ fn shared_command(command: Command) -> Result<()> {
         vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "instance-shared")?;
     let person = |name: Option<String>, machines: bool| -> Result<String> {
         match (name, machines) {
-            (_, true) => Ok(crate::shared_tools::MACHINES.to_owned()),
+            (_, true) => Ok(crate::claude_proxy::shared_tools::MACHINES.to_owned()),
             (Some(name), false) => Ok(name),
             (None, false) => anyhow::bail!("Name a person, or --machines"),
         }

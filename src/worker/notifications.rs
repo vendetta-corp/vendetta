@@ -483,11 +483,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 crate::people::admin::start(server.publisher());
                 // What the admin shares: each person's counts and own names.
                 if crate::people::admin::is_admin() {
-                    crate::shared_reload::start_admin(server.publisher());
+                    crate::claude_proxy::shared_reload::start_admin(server.publisher());
                 }
             }
             // This user's sessions kept in step with what the admin shares.
-            crate::shared_reload::start(server.publisher());
+            crate::claude_proxy::shared_reload::start(server.publisher());
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
             crate::people::capabilities::serve();
