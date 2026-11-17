@@ -19,15 +19,15 @@ const LOCK: &str = "mutes.lock";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
-pub type Mutes = BTreeSet<String>;
+pub(crate) type Mutes = BTreeSet<String>;
 
 /// Whether either key of an agent, its conversation's or its process's, is muted.
-pub fn muted(mutes: &Mutes, conversation: &str, process: &str) -> bool {
+pub(crate) fn muted(mutes: &Mutes, conversation: &str, process: &str) -> bool {
     mutes.contains(conversation) || mutes.contains(process)
 }
 
 /// Mutes or unmutes `keys`; whether anything changed.
-pub fn set(mutes: &mut Mutes, keys: &[String], muted: bool) -> Result<bool> {
+pub(crate) fn set(mutes: &mut Mutes, keys: &[String], muted: bool) -> Result<bool> {
     let before = mutes.len();
     for key in keys {
         ensure!(!key.is_empty(), "An agent to mute needs a conversation");
@@ -43,7 +43,7 @@ pub fn set(mutes: &mut Mutes, keys: &[String], muted: bool) -> Result<bool> {
 
 /// Renames each `(from, to)` key: a process key whose provider has since
 /// named its conversation. Whether anything changed.
-pub fn rename(mutes: &mut Mutes, pairs: &[(String, String)]) -> bool {
+pub(crate) fn rename(mutes: &mut Mutes, pairs: &[(String, String)]) -> bool {
     let mut changed = false;
     for (from, to) in pairs {
         if from != to && mutes.remove(from) {
@@ -55,7 +55,7 @@ pub fn rename(mutes: &mut Mutes, pairs: &[(String, String)]) -> bool {
 }
 
 /// Drops every key `gone` says is gone for good.
-pub fn forget(mutes: &mut Mutes, gone: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn forget(mutes: &mut Mutes, gone: impl Fn(&str) -> bool) -> bool {
     let before = mutes.len();
     mutes.retain(|key| !gone(key));
     mutes.len() != before
@@ -66,13 +66,13 @@ fn directory() -> PathBuf {
 }
 
 /// When the saved mutes last changed, as far as the file tells.
-pub fn stamp() -> Option<(SystemTime, u64)> {
+pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
     let meta = fs::metadata(directory().join(FILE)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
 /// Every muted key, reread only when the file changes. Unreadable is none.
-pub fn current() -> Arc<Mutes> {
+pub(crate) fn current() -> Arc<Mutes> {
     type Cache = Option<(Option<(SystemTime, u64)>, Arc<Mutes>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let stamp = stamp();
@@ -91,7 +91,7 @@ pub fn current() -> Arc<Mutes> {
 
 /// Changes the saved mutes under their lock; saves only what `change`
 /// accepted, and only when it changed something.
-pub fn update<T>(change: impl FnOnce(&mut Mutes) -> Result<T>) -> Result<T> {
+pub(crate) fn update<T>(change: impl FnOnce(&mut Mutes) -> Result<T>) -> Result<T> {
     update_in(&directory(), change)
 }
 

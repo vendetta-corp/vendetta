@@ -26,13 +26,13 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// Every manager by its key, with its members in the order they joined.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Teams {
+pub(crate) struct Teams {
     #[serde(default)]
-    pub managers: BTreeMap<String, Team>,
+    pub(crate) managers: BTreeMap<String, Team>,
     /// The order of the next member to join any team, so each member's
     /// managers list oldest first.
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub next: u64,
+    pub(super) next: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -41,47 +41,47 @@ fn is_zero(value: &u64) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Team {
+pub(crate) struct Team {
     #[serde(default)]
-    pub members: Vec<String>,
+    pub(crate) members: Vec<String>,
     /// When each member joined, in `Teams::next` order; absent is first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub joined: BTreeMap<String, u64>,
+    pub(super) joined: BTreeMap<String, u64>,
     /// The manager took its brief: it knows it is one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub briefed: bool,
+    pub(crate) briefed: bool,
     /// The manager started with no request: the first prompt someone sends
     /// it after its brief names it, as an ordinary agent's first prompt does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unnamed: bool,
+    pub(super) unnamed: bool,
     /// What the agents it creates run with, by provider, unless its create
     /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub choices: BTreeMap<String, crate::agents::harnesses::Choice>,
+    pub(crate) choices: BTreeMap<String, crate::agents::harnesses::Choice>,
 }
 
 /// What changed for one call: who joined or left which team.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Change {
+pub(crate) struct Change {
     /// Members that joined the manager's team.
-    pub joined: Vec<String>,
+    pub(crate) joined: Vec<String>,
     /// Members that left, with the manager they left.
-    pub left: Vec<(String, String)>,
+    pub(crate) left: Vec<(String, String)>,
     /// Managers that stopped managing.
-    pub dismissed: Vec<String>,
+    pub(crate) dismissed: Vec<String>,
     /// Whether the manager became one in this call.
-    pub new_manager: bool,
+    pub(super) new_manager: bool,
     /// Whether the manager had taken its brief before this call.
-    pub briefed: bool,
+    pub(crate) briefed: bool,
 }
 
 impl Teams {
-    pub fn is_manager(&self, key: &str) -> bool {
+    pub(crate) fn is_manager(&self, key: &str) -> bool {
         self.managers.contains_key(key)
     }
 
     /// The managers of `key`, oldest first; empty when it is in no team.
-    pub fn managers_of(&self, key: &str) -> Vec<&str> {
+    pub(crate) fn managers_of(&self, key: &str) -> Vec<&str> {
         let mut managers: Vec<(u64, &str)> = self
             .managers
             .iter()
@@ -93,11 +93,11 @@ impl Teams {
     }
 
     /// Whether `manager` is one of `key`'s managers.
-    pub fn manages(&self, manager: &str, key: &str) -> bool {
+    pub(crate) fn manages(&self, manager: &str, key: &str) -> bool {
         self.members(manager).iter().any(|member| member == key)
     }
 
-    pub fn members(&self, manager: &str) -> &[String] {
+    pub(crate) fn members(&self, manager: &str) -> &[String] {
         self.managers
             .get(manager)
             .map_or(&[], |team| team.members.as_slice())
@@ -105,7 +105,7 @@ impl Teams {
 
     /// Every manager above `key` at any depth, nearest first. Stops at a
     /// cycle, which `assign` never makes.
-    pub fn above(&self, key: &str) -> Vec<&str> {
+    pub(super) fn above(&self, key: &str) -> Vec<&str> {
         let mut above: Vec<&str> = Vec::new();
         let mut next = 0;
         let mut current = key;
@@ -136,7 +136,7 @@ impl Teams {
     /// `members`' managers; they keep the others. A member may manage a team
     /// of its own. Refuses, changing nothing, a member that is the manager
     /// itself or a manager above it: no agent is its own manager at any depth.
-    pub fn assign(&mut self, manager: &str, members: &[String]) -> Result<Change> {
+    pub(crate) fn assign(&mut self, manager: &str, members: &[String]) -> Result<Change> {
         ensure!(!manager.is_empty(), "A manager needs a conversation");
         let above = self.above(manager);
         for member in members {
@@ -190,7 +190,7 @@ impl Teams {
     /// Takes each key out of `manager`'s team. With no manager named, out
     /// of every team instead; and a manager in no team then stops managing,
     /// freeing its members. A manager that leaves a team keeps its own.
-    pub fn release(&mut self, keys: &[String], manager: Option<&str>) -> Change {
+    pub(crate) fn release(&mut self, keys: &[String], manager: Option<&str>) -> Change {
         let mut change = Change::default();
         for key in keys {
             if let Some(manager) = manager {
@@ -221,7 +221,7 @@ impl Teams {
 
     /// Renames each `(from, to)` key wherever it appears: a process key whose
     /// provider has since named its conversation. Whether anything changed.
-    pub fn rename(&mut self, pairs: &[(String, String)]) -> bool {
+    pub(crate) fn rename(&mut self, pairs: &[(String, String)]) -> bool {
         let mut changed = false;
         for (from, to) in pairs {
             if from == to {
@@ -250,7 +250,7 @@ impl Teams {
     }
 
     /// What `manager`'s team runs `provider` agents with, if it chose.
-    pub fn choice(
+    pub(crate) fn choice(
         &self,
         manager: &str,
         provider: &str,
@@ -260,7 +260,7 @@ impl Teams {
 
     /// Sets what `manager`'s team runs `provider` agents with; an empty
     /// choice leaves it to `[harnesses.PROVIDER] team`.
-    pub fn set_choice(
+    pub(crate) fn set_choice(
         &mut self,
         manager: &str,
         provider: &str,
@@ -279,7 +279,7 @@ impl Teams {
     }
 
     /// Records that a manager took its brief.
-    pub fn mark_briefed(&mut self, manager: &str) {
+    pub(crate) fn mark_briefed(&mut self, manager: &str) {
         if let Some(team) = self.managers.get_mut(manager) {
             team.briefed = true;
         }
@@ -287,19 +287,19 @@ impl Teams {
 
     /// Records that a manager waits for the prompt that names it, or no
     /// longer does.
-    pub fn set_unnamed(&mut self, manager: &str, unnamed: bool) {
+    pub(crate) fn set_unnamed(&mut self, manager: &str, unnamed: bool) {
         if let Some(team) = self.managers.get_mut(manager) {
             team.unnamed = unnamed;
         }
     }
 
-    pub fn is_unnamed(&self, manager: &str) -> bool {
+    pub(crate) fn is_unnamed(&self, manager: &str) -> bool {
         self.managers.get(manager).is_some_and(|team| team.unnamed)
     }
 
     /// Drops every key `gone` says is gone for good: a process that ended
     /// before its provider named a conversation, or a deleted conversation.
-    pub fn forget(&mut self, gone: impl Fn(&str) -> bool) -> bool {
+    pub(crate) fn forget(&mut self, gone: impl Fn(&str) -> bool) -> bool {
         let before = self.clone();
         self.managers.retain(|manager, _| !gone(manager));
         for team in self.managers.values_mut() {
@@ -315,19 +315,19 @@ fn directory() -> PathBuf {
 }
 
 /// When the saved teams last changed, as far as the file tells.
-pub fn stamp() -> Option<(SystemTime, u64)> {
+pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
     let meta = fs::metadata(directory().join(FILE)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
 /// Every team, reread only when the file changes. Unreadable is empty:
 /// for showing only; auto-delete reads `checked`.
-pub fn current() -> Arc<Teams> {
+pub(crate) fn current() -> Arc<Teams> {
     checked().unwrap_or_default()
 }
 
 /// Every team, or why the saved teams cannot be read.
-pub fn checked() -> Result<Arc<Teams>, String> {
+pub(super) fn checked() -> Result<Arc<Teams>, String> {
     type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Teams>, String>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let stamp = stamp();
@@ -348,7 +348,7 @@ pub fn checked() -> Result<Arc<Teams>, String> {
 
 /// Changes the saved teams under their lock; saves only what `change`
 /// accepted, and only when it changed something.
-pub fn update<T>(change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
+pub(crate) fn update<T>(change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
     update_in(&directory(), change)
 }
 
@@ -410,7 +410,7 @@ fn write(dir: &Path, teams: &Teams) -> Result<()> {
 
 /// The manager's standing instructions: the owner's
 /// `~/.config/vendetta/manager-prompt.md`, or the one Vendetta ships.
-pub fn instructions() -> String {
+pub(super) fn instructions() -> String {
     let owner = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
@@ -422,13 +422,13 @@ pub fn instructions() -> String {
 
 /// A member as a manager's brief lists it.
 #[derive(Clone, Debug)]
-pub struct Listed {
-    pub key: String,
-    pub title: String,
-    pub project: String,
-    pub provider: String,
-    pub state: String,
-    pub muted: bool,
+pub(crate) struct Listed {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) project: String,
+    pub(crate) provider: String,
+    pub(crate) state: String,
+    pub(crate) muted: bool,
 }
 
 fn listing(members: &[Listed]) -> String {
@@ -523,7 +523,7 @@ fn shown_name(listed: &Listed) -> &str {
 
 /// The first prompt a new manager gets, or an agent that becomes one.
 /// `above` are the managers whose teams it is in, and whether it is muted.
-pub fn brief(
+pub(crate) fn brief(
     project: &str,
     members: &[Listed],
     task: Option<&str>,
@@ -565,7 +565,7 @@ pub fn brief(
 
 /// What a briefed manager is told when it joins `above`'s team; `others`
 /// says whether other managers lead it too.
-pub fn joined(above: &Listed, muted: bool, others: bool) -> String {
+pub(crate) fn joined(above: &Listed, muted: bool, others: bool) -> String {
     let mut text = format!(
         "Vendetta team change: you joined {}'s team ({}). That manager leads you now{}, not the \
 owner directly; you keep leading your own team.",
@@ -591,7 +591,7 @@ when you run `vendetta agent notify` in that turn."
 
 /// What a briefed manager is told when it leaves `former`'s team;
 /// `others` says whether other managers still lead it.
-pub fn left(former: &Listed, muted: bool, others: bool) -> String {
+pub(crate) fn left(former: &Listed, muted: bool, others: bool) -> String {
     if others {
         return format!(
             "Vendetta team change: you left {}'s team ({}). Your other managers still lead you; \
@@ -617,7 +617,7 @@ leading your own team.",
 }
 
 /// What a manager is told when its team changes without its asking.
-pub fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
+pub(crate) fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     let mut parts = Vec::new();
     if !joined.is_empty() {
         parts.push(format!(

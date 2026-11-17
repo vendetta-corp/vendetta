@@ -15,12 +15,12 @@ pub(crate) use vendetta_protocol::{DeletionState as State, TopicRef};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Request {
-    pub id: String,
-    pub entry: Entry,
-    pub conversation_key: String,
-    pub process_key: String,
-    pub topics: Vec<TopicRef>,
-    pub state: State,
+    pub(crate) id: String,
+    pub(crate) entry: Entry,
+    pub(crate) conversation_key: String,
+    pub(crate) process_key: String,
+    pub(crate) topics: Vec<TopicRef>,
+    pub(crate) state: State,
 }
 
 pub(crate) fn directory() -> PathBuf {
@@ -32,7 +32,7 @@ pub(crate) fn conversation(entry: &Entry) -> String {
 }
 
 /// The entry's process key; a machine's entry's, wrapped with its name.
-pub(crate) fn process(entry: &Entry) -> String {
+pub(super) fn process(entry: &Entry) -> String {
     entry.process()
 }
 
@@ -201,7 +201,7 @@ pub(crate) fn recover_prepared(directory: &Path, request: &Request) -> Result<bo
     }
 }
 
-pub(crate) use vendetta_protocol::deletion::Place;
+pub(super) use vendetta_protocol::deletion::Place;
 
 /// What answers which chats are bound to a conversation and process.
 type Source<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<BoundTopic>>;
@@ -216,7 +216,7 @@ fn topics_from(entry: &Entry, source: Source) -> Result<Vec<TopicRef>> {
 /// Every topic, Discord channel, and app chat bound to the entry's exact
 /// conversation and process, with where it lives: what each service that
 /// serves `bound_topics` answers. Without one, none.
-pub(crate) fn bound(entry: &Entry) -> Result<Vec<(TopicRef, Place)>> {
+pub(super) fn bound(entry: &Entry) -> Result<Vec<(TopicRef, Place)>> {
     bound_from(entry, &ask_services)
 }
 

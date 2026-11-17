@@ -35,7 +35,7 @@ pub(crate) fn safe_session_id(id: &str) -> bool {
 }
 
 /// A transcript may be unsafe to name even when its text is a valid ID.
-pub(crate) fn ensure_session_id(provider: Provider, id: &str) -> Result<()> {
+pub(super) fn ensure_session_id(provider: Provider, id: &str) -> Result<()> {
     ensure!(safe_session_id(id), "Unsafe session ID");
     ensure!(
         provider != Provider::Claude || claude::is_session_id(id),
@@ -44,7 +44,7 @@ pub(crate) fn ensure_session_id(provider: Provider, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn session_roots(provider: Provider) -> Vec<PathBuf> {
+pub(super) fn session_roots(provider: Provider) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match provider {
         Provider::Codex => codex::session_roots(home.as_deref()),
@@ -55,7 +55,7 @@ pub(crate) fn session_roots(provider: Provider) -> Vec<PathBuf> {
 }
 
 /// How a provider names and nests the transcript of one exact conversation.
-pub(crate) struct SessionLayout {
+pub(super) struct SessionLayout {
     suffix: String,
     exact_name: bool,
     max_depth: usize,
@@ -63,11 +63,11 @@ pub(crate) struct SessionLayout {
 }
 
 impl SessionLayout {
-    pub(crate) fn descends(&self, depth: usize, name: &OsStr) -> bool {
+    pub(super) fn descends(&self, depth: usize, name: &OsStr) -> bool {
         depth < self.max_depth && self.skip_directory.is_none_or(|skip| name != skip)
     }
 
-    pub(crate) fn matches_file(&self, name: &str) -> bool {
+    pub(super) fn matches_file(&self, name: &str) -> bool {
         if self.exact_name {
             name == self.suffix
         } else {
@@ -76,7 +76,7 @@ impl SessionLayout {
     }
 }
 
-pub(crate) fn session_layout(provider: Provider, id: &str) -> Option<SessionLayout> {
+pub(super) fn session_layout(provider: Provider, id: &str) -> Option<SessionLayout> {
     match provider {
         Provider::Codex => Some(codex::session_layout(id)),
         Provider::Omp => Some(omp::session_layout(id)),
@@ -85,7 +85,7 @@ pub(crate) fn session_layout(provider: Provider, id: &str) -> Option<SessionLayo
     }
 }
 
-pub(crate) fn session_metadata(
+pub(super) fn session_metadata(
     path: &Path,
     provider: Provider,
     id: &str,
@@ -137,7 +137,7 @@ fn header_identity(
 }
 
 /// Arguments that resume this exact archived conversation.
-pub(crate) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
+pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
     let provider = Provider::parse(&entry.provider).filter(|provider| {
@@ -188,45 +188,45 @@ fn resume_session_file(entry: &crate::chooser::history::Entry) -> Result<Vec<&st
 }
 
 /// Position of one transcript record within the conversation's turns.
-pub(crate) enum TurnEvent {
+pub(super) enum TurnEvent {
     None,
     Opened(String),
     Closed,
 }
 
 /// Where a record carries user-visible progress and how its blocks are typed.
-pub(crate) struct ProgressBlocks<'a> {
-    pub(crate) blocks: &'a [Value],
-    pub(crate) text_type: &'static str,
-    pub(crate) thinking_type: &'static str,
-    pub(crate) thinking_field: &'static str,
-    pub(crate) commentary: bool,
+pub(super) struct ProgressBlocks<'a> {
+    pub(super) blocks: &'a [Value],
+    pub(super) text_type: &'static str,
+    pub(super) thinking_type: &'static str,
+    pub(super) thinking_field: &'static str,
+    pub(super) commentary: bool,
 }
 
 /// Position and size limits for parsing one record into a message.
-pub(crate) struct ParseContext<'a> {
-    pub(crate) line_start: u64,
-    pub(crate) line_hash: u64,
-    pub(crate) blob_root: Option<&'a Path>,
-    pub(crate) text_end: usize,
+pub(super) struct ParseContext<'a> {
+    pub(super) line_start: u64,
+    pub(super) line_hash: u64,
+    pub(super) blob_root: Option<&'a Path>,
+    pub(super) text_end: usize,
 }
 
-pub(crate) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
+pub(super) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
     format!("{provider}-line-{line_start:016x}-{line_hash:016x}")
 }
 
 /// OMP and Claude create the transcript only after the first input.
-pub(crate) fn defers_baseline(provider: Provider) -> bool {
+pub(super) fn defers_baseline(provider: Provider) -> bool {
     matches!(provider, Provider::Omp | Provider::Claude)
 }
 
 /// OMP atomically rewrites earlier records during a live turn.
-pub(crate) fn rewrites_transcripts(provider: Provider) -> bool {
+pub(super) fn rewrites_transcripts(provider: Provider) -> bool {
     provider == Provider::Omp
 }
 
 /// Resume after an OMP rewrite only at one unchanged, already consumed record.
-pub(crate) fn recover_offset(
+pub(super) fn recover_offset(
     provider: Provider,
     file: &mut File,
     len: u64,
@@ -240,7 +240,7 @@ pub(crate) fn recover_offset(
 }
 
 /// The exact blob store for transcript-referenced images, when the layout proves it.
-pub(crate) fn blob_root(provider: Provider, session: &Path, cwd: &str) -> Option<PathBuf> {
+pub(super) fn blob_root(provider: Provider, session: &Path, cwd: &str) -> Option<PathBuf> {
     (provider == Provider::Omp)
         .then(|| omp::blob_root(session, cwd))
         .flatten()
@@ -254,7 +254,7 @@ pub(crate) fn local_root(provider: Provider, transcript: &Path) -> Option<PathBu
 }
 
 /// Reject a record that cannot belong to this exact conversation.
-pub(crate) fn validate_record(
+pub(super) fn validate_record(
     provider: Provider,
     value: Option<&Value>,
     session_id: &str,
@@ -269,7 +269,7 @@ pub(crate) fn validate_record(
 }
 
 /// The transcript's own identifier for a record, when it has one.
-pub(crate) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
+pub(super) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
     match provider {
         Provider::Codex => value["payload"]["id"]
             .as_str()
@@ -280,14 +280,14 @@ pub(crate) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
 }
 
 /// Claude may repeat a final under the same UUID; this identifies it for dedupe.
-pub(crate) fn final_uuid(provider: Provider, value: &Value) -> Option<&str> {
+pub(super) fn final_uuid(provider: Provider, value: &Value) -> Option<&str> {
     (provider == Provider::Claude && claude::is_final(value))
         .then(|| value["uuid"].as_str())
         .flatten()
 }
 
 /// The content blocks of a final answer and the type of its text blocks.
-pub(crate) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &'static str) {
+pub(super) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &'static str) {
     if matches!(provider, Provider::Omp | Provider::Claude) {
         (&value["message"]["content"], "text")
     } else {
@@ -296,7 +296,7 @@ pub(crate) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &
 }
 
 /// A user input record that appeared after a deferred baseline.
-pub(crate) fn is_user_input(provider: Provider, value: &Value) -> bool {
+pub(super) fn is_user_input(provider: Provider, value: &Value) -> bool {
     match provider {
         Provider::Omp => omp::user(value),
         Provider::Claude => claude::user(value),
@@ -305,12 +305,12 @@ pub(crate) fn is_user_input(provider: Provider, value: &Value) -> bool {
 }
 
 /// An API error the agent's turn may be continued past.
-pub(crate) fn is_transient_error(provider: Provider, value: &Value) -> bool {
+pub(super) fn is_transient_error(provider: Provider, value: &Value) -> bool {
     provider == Provider::Claude && claude::transient_error(value)
 }
 
 /// Vendetta's own prompt continuing a turn past a transient error.
-pub(crate) fn is_continuation(provider: Provider, value: &Value) -> bool {
+pub(super) fn is_continuation(provider: Provider, value: &Value) -> bool {
     provider == Provider::Claude
         && claude::root(value)
         && value["type"] == "user"
@@ -318,7 +318,7 @@ pub(crate) fn is_continuation(provider: Provider, value: &Value) -> bool {
 }
 
 /// The content of the user record that may carry a scheduled-reminder key.
-pub(crate) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
+pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
     match provider {
         Provider::Claude => claude::reminder_content(value),
         Provider::Omp => omp::reminder_content(value),
@@ -328,7 +328,7 @@ pub(crate) fn reminder_content(provider: Provider, value: &Value) -> Option<&Val
 }
 
 /// An assistant record that completes the turn.
-pub(crate) fn is_final_record(provider: Provider, value: &Value) -> bool {
+pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
     match provider {
         Provider::Omp => omp::is_final(value),
         Provider::Claude => claude::is_final(value),
@@ -336,7 +336,7 @@ pub(crate) fn is_final_record(provider: Provider, value: &Value) -> bool {
     }
 }
 
-pub(crate) fn turn_event(provider: Provider, value: &Value, offset: u64) -> TurnEvent {
+pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> TurnEvent {
     match provider {
         Provider::Claude => claude::turn_event(value),
         Provider::Omp => omp::turn_event(value, offset),
@@ -345,7 +345,7 @@ pub(crate) fn turn_event(provider: Provider, value: &Value, offset: u64) -> Turn
     }
 }
 
-pub(crate) fn progress_blocks(provider: Provider, value: &Value) -> Option<ProgressBlocks<'_>> {
+pub(super) fn progress_blocks(provider: Provider, value: &Value) -> Option<ProgressBlocks<'_>> {
     match provider {
         Provider::Claude => claude::progress_blocks(value),
         Provider::Omp => omp::progress_blocks(value),
@@ -355,7 +355,7 @@ pub(crate) fn progress_blocks(provider: Provider, value: &Value) -> Option<Progr
 }
 
 /// The tool calls a record makes, as `(name, input)`, for one-line summaries.
-pub(crate) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
+pub(super) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
     calls(provider, value)
         .into_iter()
         .map(|(_, name, input)| (name, input))
@@ -364,7 +364,7 @@ pub(crate) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value
 
 /// A record's tool calls as `(id, name, input)`; the ID pairs each with the
 /// record that answers it.
-pub(crate) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
+pub(super) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     match provider {
         Provider::Claude => claude::calls(value),
         Provider::Omp => omp::calls(value),
@@ -374,7 +374,7 @@ pub(crate) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &st
 }
 
 /// The IDs of the tool calls a record answers.
-pub(crate) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
+pub(super) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
     match provider {
         Provider::Codex => codex::answered(value),
         _ => result_ids(provider, value),
@@ -382,7 +382,7 @@ pub(crate) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
 }
 
 /// The tool-call IDs a tool-result record answers.
-pub(crate) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
+pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
     match provider {
         Provider::Claude => claude::result_ids(value),
         Provider::Omp => omp::result_ids(value),
@@ -391,7 +391,7 @@ pub(crate) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
 }
 
 /// Tool calls of a record as `(id, input)`.
-pub(crate) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
+pub(super) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
     match provider {
         Provider::Claude => claude::call_inputs(value),
         Provider::Omp => omp::call_inputs(value),
@@ -400,7 +400,7 @@ pub(crate) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Valu
 }
 
 /// A Claude Code style line for one tool call, such as `⏺ Bash(cargo test)`.
-pub(crate) fn tool_line(name: &str, input: &Value) -> String {
+pub(super) fn tool_line(name: &str, input: &Value) -> String {
     match tool_call(name, input) {
         (title, Some(detail)) => format!("⏺ {title}({detail})"),
         (title, None) => format!("⏺ {title}"),
@@ -474,14 +474,14 @@ pub(crate) fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
 /// Tool results persist as records of their own; only their images are exported.
 /// Prompts a record's tool result carries, delivered mid-turn, each without
 /// the line the provider puts before it.
-pub(crate) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> {
+pub(super) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> {
     match provider {
         Provider::Claude => claude::steered(value),
         _ => Vec::new(),
     }
 }
 
-pub(crate) fn is_tool_result(provider: Provider, value: &Value) -> bool {
+pub(super) fn is_tool_result(provider: Provider, value: &Value) -> bool {
     match provider {
         Provider::Omp => omp::is_tool_result(value),
         Provider::Claude => claude::tool_result(value),
@@ -490,7 +490,7 @@ pub(crate) fn is_tool_result(provider: Provider, value: &Value) -> bool {
 }
 
 /// The final-answer message of a record.
-pub(crate) fn parse_final(
+pub(super) fn parse_final(
     provider: Provider,
     value: &Value,
     context: &ParseContext<'_>,
@@ -514,7 +514,7 @@ pub(crate) fn parse_final(
 }
 
 /// Images from a tool-result record, carrying no tool text or arguments.
-pub(crate) fn parse_tool_images(
+pub(super) fn parse_tool_images(
     provider: Provider,
     value: &Value,
     context: &ParseContext<'_>,

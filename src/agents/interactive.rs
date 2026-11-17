@@ -31,43 +31,43 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Inspection {
-    pub question: Option<Question>,
-    pub images_supported: bool,
+    pub(crate) question: Option<Question>,
+    pub(crate) images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub can_submit: Option<bool>,
+    pub(crate) can_submit: Option<bool>,
     /// The bridge queues text prompts itself (omp and OpenCode).
     #[serde(default)]
-    pub text_supported: bool,
+    pub(crate) text_supported: bool,
     /// Claude drops the bridge's prompts after Escape in the terminal until
     /// someone types there.
     #[serde(default)]
-    pub stopped: bool,
+    pub(crate) stopped: bool,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TodoSnapshot {
-    pub phases: Vec<TodoPhase>,
+    pub(super) phases: Vec<TodoPhase>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct TodoPhase {
-    pub name: String,
-    pub items: Vec<TodoItem>,
+pub(super) struct TodoPhase {
+    pub(super) name: String,
+    pub(super) items: Vec<TodoItem>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct TodoItem {
-    pub text: String,
-    pub status: TodoStatus,
+pub(super) struct TodoItem {
+    pub(super) text: String,
+    pub(super) status: TodoStatus,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum TodoStatus {
+pub(super) enum TodoStatus {
     Pending,
     InProgress,
     Done,
@@ -149,9 +149,9 @@ struct Response {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Fate {
-    pub id: String,
-    pub state: Delivery,
+pub(super) struct Fate {
+    pub(super) id: String,
+    pub(super) state: Delivery,
 }
 
 fn deserialize_todos<'de, D: serde::Deserializer<'de>>(
@@ -411,7 +411,7 @@ pub(crate) fn send_text(
 }
 
 /// The fates the Claude Mod reported of the prompts it accepted, newest last.
-pub(crate) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
+pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
     ensure!(agent.provider.has_mod(), "Only Claude reports prompt fates");
     let client = Client::new(agent, start, directory()?)?;
     let response = client
@@ -868,7 +868,7 @@ pub(crate) fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> 
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
+pub(super) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
     UnixStream::connect(path)
 }
 

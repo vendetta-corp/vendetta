@@ -8,7 +8,7 @@ use vendetta_protocol::Provider;
 use crate::agents::providers::LAUNCHABLE;
 
 #[derive(Clone, Debug)]
-pub(crate) struct Harness {
+pub(super) struct Harness {
     args: Vec<String>,
     // Precompute assignments at configuration time, not on every launch.
     environment: Vec<String>,
@@ -18,7 +18,7 @@ pub(crate) struct Harness {
     team: Choice,
 }
 
-pub use vendetta_protocol::rpc::launch::Choice;
+pub(crate) use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -42,11 +42,11 @@ struct Configuration {
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// Provider preselected for new launches when none is explicitly chosen.
-    pub default: Provider,
-    pub codex: Harness,
-    pub omp: Harness,
-    pub claude: Harness,
-    pub opencode: Harness,
+    pub(crate) default: Provider,
+    pub(super) codex: Harness,
+    pub(super) omp: Harness,
+    pub(super) claude: Harness,
+    pub(super) opencode: Harness,
 }
 
 impl Default for Settings {
@@ -149,8 +149,8 @@ impl<'de> Deserialize<'de> for Settings {
 /// Borrow configuration-owned literal argv and precomputed environment assignments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LaunchPolicy<'a> {
-    pub arguments: &'a [String],
-    pub environment: &'a [String],
+    pub(crate) arguments: &'a [String],
+    pub(crate) environment: &'a [String],
 }
 
 impl Settings {
@@ -176,7 +176,7 @@ impl Settings {
 impl<'a> LaunchPolicy<'a> {
     /// Native flags precede managed profile/resume arguments, without interpretation.
     /// The generated profile marker goes last so configuration cannot override it.
-    pub(crate) fn append_command<'command>(
+    pub(super) fn append_command<'command>(
         self,
         command: &mut Vec<&'command str>,
         executable: &'command str,
@@ -207,7 +207,7 @@ pub(crate) fn default_provider() -> Provider {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default
 }
 
-pub(crate) fn policy(provider: Provider) -> Result<LaunchPolicy<'static>> {
+pub(super) fn policy(provider: Provider) -> Result<LaunchPolicy<'static>> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
 }
 
@@ -216,7 +216,7 @@ fn settings() -> &'static Settings {
 }
 
 /// The efforts a provider's launch takes, lowest first; none for OpenCode.
-pub(crate) fn efforts(provider: Provider) -> &'static [&'static str] {
+pub(super) fn efforts(provider: Provider) -> &'static [&'static str] {
     match provider {
         Provider::Claude => &["low", "medium", "high", "xhigh", "max"],
         Provider::Codex => &["minimal", "low", "medium", "high", "xhigh"],

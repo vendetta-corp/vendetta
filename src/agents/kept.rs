@@ -18,15 +18,15 @@ use std::{
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
-pub type Kept = BTreeSet<String>;
+pub(crate) type Kept = BTreeSet<String>;
 
 /// Whether either key of an agent, its conversation's or its process's, is kept.
-pub fn is_kept(kept: &Kept, conversation: &str, process: &str) -> bool {
+pub(crate) fn is_kept(kept: &Kept, conversation: &str, process: &str) -> bool {
     kept.contains(conversation) || (!process.is_empty() && kept.contains(process))
 }
 
 /// Keeps or stops keeping `keys`; whether anything changed.
-pub fn set(store: &mut Kept, keys: &[String], kept: bool) -> Result<bool> {
+pub(crate) fn set(store: &mut Kept, keys: &[String], kept: bool) -> Result<bool> {
     let before = store.len();
     for key in keys {
         ensure!(!key.is_empty(), "A conversation to keep needs a key");
@@ -42,7 +42,7 @@ pub fn set(store: &mut Kept, keys: &[String], kept: bool) -> Result<bool> {
 
 /// Renames each `(from, to)` key: a process key whose provider has since
 /// named its conversation. Whether anything changed.
-pub fn rename(kept: &mut Kept, pairs: &[(String, String)]) -> bool {
+pub(crate) fn rename(kept: &mut Kept, pairs: &[(String, String)]) -> bool {
     let mut changed = false;
     for (from, to) in pairs {
         if from != to && kept.remove(from) {
@@ -54,7 +54,7 @@ pub fn rename(kept: &mut Kept, pairs: &[(String, String)]) -> bool {
 }
 
 /// Drops every key `gone` says is gone for good.
-pub fn forget(kept: &mut Kept, gone: impl Fn(&str) -> bool) -> bool {
+pub(super) fn forget(kept: &mut Kept, gone: impl Fn(&str) -> bool) -> bool {
     let before = kept.len();
     kept.retain(|key| !gone(key));
     kept.len() != before
@@ -67,7 +67,7 @@ fn directory() -> PathBuf {
 type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Kept>, String>)>;
 
 /// A saved set of conversation keys in the state directory.
-pub struct Store {
+pub(crate) struct Store {
     file: &'static str,
     lock: &'static str,
     /// What the set holds, for errors.
@@ -76,10 +76,10 @@ pub struct Store {
 }
 
 /// The owner's kept conversations, `kept.json`.
-pub static KEPT: Store = Store::new("kept.json", "kept.lock", "kept conversations");
+pub(crate) static KEPT: Store = Store::new("kept.json", "kept.lock", "kept conversations");
 /// The owner's ephemeral conversations, `ephemeral.json`: each goes once
 /// idle for `[auto_delete] ephemeral_after`.
-pub static EPHEMERAL: Store = Store::new(
+pub(crate) static EPHEMERAL: Store = Store::new(
     "ephemeral.json",
     "ephemeral.lock",
     "ephemeral conversations",
@@ -96,20 +96,20 @@ impl Store {
     }
 
     /// When the saved set last changed, as far as the file tells.
-    pub fn stamp(&self) -> Option<(SystemTime, u64)> {
+    pub(crate) fn stamp(&self) -> Option<(SystemTime, u64)> {
         let meta = fs::metadata(directory().join(self.file)).ok()?;
         Some((meta.modified().ok()?, meta.len()))
     }
 
     /// Every key, reread only when the file changes. Unreadable is none:
     /// for showing only; auto-delete reads `checked`.
-    pub fn current(&self) -> Arc<Kept> {
+    pub(crate) fn current(&self) -> Arc<Kept> {
         self.checked().unwrap_or_default()
     }
 
     /// Every key, or why the saved ones cannot be read; auto-delete deletes
     /// nothing then.
-    pub fn checked(&self) -> Result<Arc<Kept>, String> {
+    pub(super) fn checked(&self) -> Result<Arc<Kept>, String> {
         let stamp = self.stamp();
         let mut cache = self
             .cache
@@ -130,7 +130,7 @@ impl Store {
 
     /// Changes the saved set under its lock; saves only what `change`
     /// accepted, and only when it changed something.
-    pub fn update<T>(&self, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+    pub(crate) fn update<T>(&self, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
         self.update_in(&directory(), change)
     }
 
@@ -197,22 +197,22 @@ impl Store {
 }
 
 /// When the saved kept conversations last changed.
-pub fn stamp() -> Option<(SystemTime, u64)> {
+pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
     KEPT.stamp()
 }
 
 /// Every kept key; see [`Store::current`].
-pub fn current() -> Arc<Kept> {
+pub(crate) fn current() -> Arc<Kept> {
     KEPT.current()
 }
 
 /// Every kept key, or why they cannot be read.
-pub fn checked() -> Result<Arc<Kept>, String> {
+pub(crate) fn checked() -> Result<Arc<Kept>, String> {
     KEPT.checked()
 }
 
 /// Changes the saved kept conversations; see [`Store::update`].
-pub fn update<T>(change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+pub(crate) fn update<T>(change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
     KEPT.update(change)
 }
 

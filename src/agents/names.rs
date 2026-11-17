@@ -23,17 +23,17 @@ const FILE: &str = "names.json";
 const REQUESTED: &str = "requested-names.json";
 /// The most named conversations, and the longest name in characters.
 const LIMIT: usize = 4096;
-pub const MAX_CHARS: usize = 80;
+pub(super) const MAX_CHARS: usize = 80;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
-pub type Names = BTreeMap<String, String>;
+pub(super) type Names = BTreeMap<String, String>;
 
 fn directory() -> PathBuf {
     vendetta_protocol::state_directory()
 }
 
 /// A live agent's conversation key, as `list_agents` reports it.
-pub fn key(provider: Provider, pid: u32, session_id: &str) -> String {
+pub(crate) fn key(provider: Provider, pid: u32, session_id: &str) -> String {
     let start = if session_id.is_empty() {
         crate::agents::discovery::process_start(pid)
     } else {
@@ -56,14 +56,14 @@ fn file_stamp(dir: &Path, file: &str) -> Option<(SystemTime, u64)> {
 }
 
 /// When the saved names last changed, as far as the files tell.
-pub fn stamp() -> Stamp {
+pub(crate) fn stamp() -> Stamp {
     let dir = directory();
     [file_stamp(&dir, FILE), file_stamp(&dir, REQUESTED)]
 }
 
 /// Every name an agent shows by conversation key, the owner's over the
 /// requested ones, reread only when a file changes.
-pub fn current() -> Arc<Names> {
+pub(crate) fn current() -> Arc<Names> {
     type Cache = Option<(Stamp, Arc<Names>)>;
     static CACHE: Mutex<Cache> = Mutex::new(None);
     let stamp = stamp();
@@ -87,13 +87,13 @@ fn shown(dir: &Path) -> Names {
 }
 
 /// The names the owner gave, without the requested ones.
-pub fn owner() -> Names {
+pub(crate) fn owner() -> Names {
     read(&directory()).unwrap_or_default()
 }
 
 /// A name as it is kept: one line of single spaces, at most `MAX_CHARS`.
 /// Empty means no name.
-pub fn clean(name: &str) -> Result<String> {
+pub(super) fn clean(name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(
         name.chars().count() <= MAX_CHARS,
@@ -107,7 +107,7 @@ pub fn clean(name: &str) -> Result<String> {
 }
 
 /// Name a conversation, or remove its name with an empty one.
-pub fn set(key: &str, name: &str) -> Result<String> {
+pub(crate) fn set(key: &str, name: &str) -> Result<String> {
     set_in(&directory(), key, name)
 }
 
@@ -141,7 +141,7 @@ const FROM_REQUEST: usize = 50;
 
 /// A name from a request: its first sentence, cut to 50 characters, as the
 /// Claude Mod names a session when its model writes no title.
-pub fn from_request(text: &str) -> String {
+pub(crate) fn from_request(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let end = text
         .char_indices()
@@ -157,7 +157,7 @@ pub fn from_request(text: &str) -> String {
 
 /// Names a manager from its owner's request, unless the owner named it.
 /// Whether it was named.
-pub fn request(key: &str, name: &str) -> Result<bool> {
+pub(crate) fn request(key: &str, name: &str) -> Result<bool> {
     request_in(&directory(), key, name)
 }
 
@@ -185,7 +185,7 @@ fn request_in(dir: &Path, key: &str, name: &str) -> Result<bool> {
 
 /// Moves requested names from each `(from, to)` key: a process key whose
 /// provider has since named its conversation.
-pub fn rename(pairs: &[(String, String)]) -> Result<()> {
+pub(crate) fn rename(pairs: &[(String, String)]) -> Result<()> {
     rename_in(&directory(), pairs)
 }
 

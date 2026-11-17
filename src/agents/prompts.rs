@@ -55,7 +55,7 @@ pub(crate) fn installed() -> Option<std::sync::Arc<std::sync::Mutex<Prompts>>> {
 
 /// The worker's prompt activity by conversation (see [`Prompts::activity`]);
 /// none outside the worker.
-pub(crate) fn activity() -> HashMap<String, (i64, bool)> {
+pub(super) fn activity() -> HashMap<String, (i64, bool)> {
     installed()
         .map(|prompts| {
             prompts
@@ -92,12 +92,12 @@ pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Orig
 /// The agent process a prompt went to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Target {
-    pub boot: String,
-    pub provider: Provider,
-    pub pid: u32,
-    pub start: String,
-    pub session_id: String,
-    pub conversation_key: String,
+    pub(crate) boot: String,
+    pub(crate) provider: Provider,
+    pub(crate) pid: u32,
+    pub(crate) start: String,
+    pub(crate) session_id: String,
+    pub(crate) conversation_key: String,
 }
 
 /// How the worker learns a waiting prompt's fate.
@@ -359,7 +359,7 @@ impl Prompts {
 
     /// Each conversation's newest prompt change and whether a prompt still
     /// waits for it to read.
-    pub(crate) fn activity(&self) -> HashMap<String, (i64, bool)> {
+    pub(super) fn activity(&self) -> HashMap<String, (i64, bool)> {
         let mut activity: HashMap<String, (i64, bool)> = HashMap::new();
         for prompt in &self.prompts {
             let seen = activity.entry(prompt.conversation_key.clone()).or_default();

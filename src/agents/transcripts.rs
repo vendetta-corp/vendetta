@@ -16,43 +16,43 @@ use std::{
 };
 
 use crate::agents::providers;
-pub(crate) use vendetta_protocol::{
+pub(super) use vendetta_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
     ProgressContent, trim_progress,
 };
 use vendetta_protocol::{Provider, THINKING};
 
-pub(crate) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
-pub(crate) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
-pub(crate) const MAX_IMAGES: usize = 10;
+pub(super) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+pub(super) const MAX_IMAGES: usize = 10;
 // A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
 const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
-pub(crate) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
-pub(crate) const NONBLOCK: i32 = libc::O_NONBLOCK;
-pub(crate) const DIRECTORY: i32 = libc::O_DIRECTORY;
+pub(super) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
+pub(super) const NONBLOCK: i32 = libc::O_NONBLOCK;
+pub(super) const DIRECTORY: i32 = libc::O_DIRECTORY;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Message {
-    pub id: String,
-    pub text: String,
-    pub images: Vec<MessageImage>,
-    pub image_refs: Vec<String>,
-    pub final_reference: Option<FinalReference>,
-    pub schedule_run: Option<String>,
+    pub(crate) id: String,
+    pub(crate) text: String,
+    pub(crate) images: Vec<MessageImage>,
+    pub(crate) image_refs: Vec<String>,
+    pub(crate) final_reference: Option<FinalReference>,
+    pub(crate) schedule_run: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReadResult {
-    pub cursor: String,
-    pub messages: Vec<Message>,
-    pub supported: bool,
-    pub has_more: bool,
-    pub reset: bool,
-    pub path: Option<PathBuf>,
+    pub(crate) cursor: String,
+    pub(crate) messages: Vec<Message>,
+    pub(crate) supported: bool,
+    pub(crate) has_more: bool,
+    pub(crate) reset: bool,
+    pub(crate) path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -220,34 +220,34 @@ const MAX_HISTORY_TOTAL_BYTES: usize = 512 * 1024;
 /// One user prompt or final assistant reply from a transcript.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct HistoryEntry {
-    pub owner: bool,
-    pub text: String,
-    pub ts_ms: i64,
+    pub(crate) owner: bool,
+    pub(crate) text: String,
+    pub(crate) ts_ms: i64,
     /// Stable for the same record, so repeated reads identify it.
-    pub key: u64,
+    pub(super) key: u64,
     /// The agent's text between steps, not a final reply.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub response: bool,
+    pub(crate) response: bool,
     /// The agent's readable thinking, a response of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub thinking: bool,
+    pub(super) thinking: bool,
     /// A final reply's reference anchor, over all its text before any
     /// truncation, as its live copy has it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub anchor: Option<String>,
+    pub(crate) anchor: Option<String>,
     /// Who sent a prompt its own text names: a team update or a plugin
     /// schedule's run. Others are known by the worker's `prompts` listing.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub origin: Option<crate::agents::prompts::Origin>,
+    pub(super) origin: Option<crate::agents::prompts::Origin>,
 }
 
 /// What history includes besides prompts and final replies.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HistoryContent {
     /// The agent's text between steps.
-    pub responses: bool,
+    pub(crate) responses: bool,
     /// Readable thinking: OMP/Claude thinking text and Codex reasoning summaries.
-    pub reasoning: bool,
+    pub(crate) reasoning: bool,
 }
 
 /// The newest user prompts and exact final replies, oldest first. Records that do
@@ -351,7 +351,7 @@ pub(crate) struct Peek {
     path: PathBuf,
     len: u64,
     modified: Option<std::time::SystemTime>,
-    pub messages: Vec<HistoryEntry>,
+    pub(crate) messages: Vec<HistoryEntry>,
 }
 
 /// The newest few messages of an exact transcript, reusing `cached` while the
@@ -843,16 +843,16 @@ pub(crate) fn read(
 }
 
 pub(crate) struct ProgressResult {
-    pub cursor: String,
-    pub text: String,
+    pub(crate) cursor: String,
+    pub(crate) text: String,
     /// The open turn's tool calls not yet answered, oldest first, or with
     /// none open its newest call, done.
-    pub tools: Vec<ToolCall>,
-    pub supported: bool,
-    pub turn_id: Option<String>,
-    pub schedule_run: Option<String>,
-    pub reset: bool,
-    pub path: Option<PathBuf>,
+    pub(crate) tools: Vec<ToolCall>,
+    pub(crate) supported: bool,
+    pub(crate) turn_id: Option<String>,
+    pub(crate) schedule_run: Option<String>,
+    pub(crate) reset: bool,
+    pub(crate) path: Option<PathBuf>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -894,12 +894,12 @@ struct PendingCall {
 /// A tool call as shown: `⏺ Bash(cargo test)` is `Bash` and `cargo test`.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct ToolCall {
-    pub name: String,
+    pub(crate) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+    pub(crate) detail: Option<String>,
     /// Its result arrived.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub done: bool,
+    pub(crate) done: bool,
 }
 
 /// The most tool calls a turn has open at once that progress keeps, the
@@ -1873,7 +1873,7 @@ fn parse_message(
     }))
 }
 
-pub(crate) fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+pub(super) fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
     after.is_file()
         && before.dev() == after.dev()
         && before.ino() == after.ino()
@@ -1923,7 +1923,7 @@ fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     Ok(Some(hash_bytes(&line)))
 }
 
-pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
+pub(super) fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
         hash ^= u64::from(*byte);
