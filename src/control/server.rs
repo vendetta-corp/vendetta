@@ -53,17 +53,11 @@ const WAKE_GAP: Duration = Duration::from_millis(50);
 const STATUS_SETTLE: Duration = Duration::from_millis(20);
 const AGENT_SCAN: Duration = Duration::from_secs(1);
 
-/// How often agents are discovered: [`AGENT_SCAN`], or, for the server bench
-/// comparing cadences, `VENDETTA_TEST_AGENT_SCAN_MS` (100 ms to 60 s).
+/// How often agents are discovered: [`AGENT_SCAN`], shortened or lengthened
+/// for an owned test worker by `VENDETTA_TEST_AGENT_SCAN_MS`.
 fn agent_scan() -> Duration {
     static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *SCAN.get_or_init(|| {
-        std::env::var("VENDETTA_TEST_AGENT_SCAN_MS")
-            .ok()
-            .and_then(|ms| ms.parse::<u64>().ok())
-            .filter(|ms| (100..=60_000).contains(ms))
-            .map_or(AGENT_SCAN, Duration::from_millis)
-    })
+    *SCAN.get_or_init(|| crate::worker::timer("AGENT_SCAN", AGENT_SCAN))
 }
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
