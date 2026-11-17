@@ -10,7 +10,8 @@ and the Master all use the same launcher, unless you ask for a
   `[harnesses] default` provider. You can pick an omp or Claude capability profile,
   and a model and effort: ←/→ cycles the provider's suggested models, or type any.
   Codex, omp, Claude Code, and OpenCode can be launched. Gemini and Aider are only
-  discovered when you start them yourself.
+  discovered when you start them yourself. An agent you start yourself is listed
+  within 2 seconds.
 - **`N`** creates an ordinary tmux session (a name and an existing directory)
   without an agent.
 - **Enter** on an agent selects and zooms its pane. tmux scrollback and copy-mode
