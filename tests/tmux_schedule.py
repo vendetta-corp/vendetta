@@ -54,7 +54,8 @@ def reuse_schedule(schedule, call, agents, ready, received, transcript, assert_n
     schedule('add', *target, '--reuse')
 
     def run(count):
-        assert schedule('run-now', '--id', 'reuse') == [{'id': 'reuse', 'status': 'succeeded'}]
+        outcome = schedule('run-now', '--id', 'reuse')
+        assert outcome == [{'id': 'reuse', 'status': 'succeeded'}], (outcome, schedule('history', '--id', 'reuse'))
         received(prompt, count)
 
     def row():
