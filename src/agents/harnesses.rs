@@ -12,8 +12,9 @@ pub(super) struct Harness {
     args: Vec<String>,
     // Precompute assignments at configuration time, not on every launch.
     environment: Vec<String>,
-    /// Models offered when creating an agent; any other may be typed.
-    models: Vec<String>,
+    /// Models offered when creating an agent, when configured; else what the
+    /// provider's own picker offers. Any other may be typed.
+    models: Option<Vec<String>>,
     /// What agents a manager creates run with, unless its create names one.
     team: Choice,
 }
@@ -56,26 +57,26 @@ impl Default for Settings {
             codex: Harness {
                 args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
                 environment: vec![],
-                models: vec![],
+                models: None,
                 team: Choice::default(),
             },
             omp: Harness {
                 args: vec!["--approval-mode=yolo".into()],
                 environment: vec![],
-                models: vec![],
+                models: None,
                 team: Choice::default(),
             },
             claude: Harness {
                 args: vec!["--dangerously-skip-permissions".into()],
                 environment: vec![],
-                models: ["opus", "sonnet", "haiku"].map(String::from).to_vec(),
+                models: None,
                 team: Choice::default(),
             },
             opencode: Harness {
                 args: vec![],
                 // OPENCODE_PERMISSION is JSON, including the string's quotes.
                 environment: vec!["OPENCODE_PERMISSION=\"allow\"".into()],
-                models: vec![],
+                models: None,
                 team: Choice::default(),
             },
         }
@@ -133,7 +134,7 @@ impl<'de> Deserialize<'de> for Settings {
                         "harnesses.{provider}.models: invalid model {model:?}"
                     )));
                 }
-                harness.models = models;
+                harness.models = Some(models);
             }
             if let Some(team) = overrides.team {
                 arguments(provider, &team).map_err(|error| {
@@ -143,6 +144,27 @@ impl<'de> Deserialize<'de> for Settings {
             }
         }
         Ok(settings)
+    }
+}
+
+impl Harness {
+    /// The models offered when creating an agent: the configured ones, else
+    /// what the provider's own picker offers, read now.
+    fn offered(&self, provider: Provider) -> Vec<String> {
+        use crate::agents::providers::models;
+        if let Some(models) = &self.models {
+            return models.clone();
+        }
+        let folder = |variable, default| models::folder(&self.environment, variable, default);
+        match provider {
+            Provider::Claude => folder("CLAUDE_CONFIG_DIR", ".claude")
+                .map(|config| models::claude(&config))
+                .unwrap_or_default(),
+            Provider::Codex => folder("CODEX_HOME", ".codex")
+                .map(|home| models::codex(&home))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -308,7 +330,7 @@ pub(crate) fn options() -> serde_json::Value {
             let harness = settings.harness(provider).ok()?;
             Some(serde_json::json!({
                 "provider": provider.as_str(),
-                "models": harness.models,
+                "models": harness.offered(provider),
                 "efforts": efforts(provider),
                 "team": {"model": harness.team.model, "effort": harness.team.effort},
             }))
@@ -370,13 +392,13 @@ mod tests {
              [codex]\nteam = { model = \"gpt-5.5\", effort = \"low\" }",
         )
         .unwrap();
-        assert_eq!(settings.claude.models, ["opus"]);
+        assert_eq!(
+            settings.claude.models.as_deref(),
+            Some(&["opus".to_owned()][..])
+        );
         assert_eq!(settings.claude.team.effort.as_deref(), Some("high"));
         assert_eq!(settings.codex.team.model.as_deref(), Some("gpt-5.5"));
-        assert_eq!(
-            Settings::default().claude.models,
-            ["opus", "sonnet", "haiku"]
-        );
+        assert_eq!(Settings::default().claude.models, None);
         for bad in [
             "[claude]\nteam = { effort = \"minimal\" }",
             "[opencode]\nteam = { effort = \"high\" }",

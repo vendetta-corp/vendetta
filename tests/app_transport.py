@@ -200,7 +200,10 @@ def delete_history(client, env, root, binary):
     options = agents('options')
     assert options['ok'], options
     claude = next(p for p in options['value']['providers'] if p['provider'] == 'claude')
-    assert claude['models'] == ['opus', 'sonnet', 'haiku'] and claude['efforts'][-1] == 'max', claude
+    assert claude['models'] == ['opus', 'fable', 'sonnet', 'haiku', 'claude-extra'], claude
+    assert claude['efforts'][-1] == 'max', claude
+    codex = next(p for p in options['value']['providers'] if p['provider'] == 'codex')
+    assert codex['models'] == ['gpt-a', 'gpt-b'], codex
     assert next(p for p in options['value']['providers'] if p['provider'] == 'opencode')['efforts'] == []
     print('PASS agents options lists each provider\'s models and efforts')
 
@@ -749,6 +752,29 @@ def main():
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
         env.pop('VENDETTA_CONFIG', None)
+        # What Claude Code and Codex cached for their pickers, read fresh by `options`.
+        claude_config = root / 'claude'
+        (claude_config / 'cache/model-catalog').mkdir(parents=True)
+        organization = '00000000-0000-4000-8000-000000000001'
+        (claude_config / '.claude.json').write_text(json.dumps({
+            'oauthAccount': {'organizationUuid': organization},
+            'additionalModelOptionsCache': [
+                {'value': 'claude-fable-5-2[1m]', 'label': 'Fable', 'description': ''},
+                {'value': 'claude-extra', 'label': 'Extra', 'description': ''}]}))
+        (claude_config / f'cache/model-catalog/{organization}-0d72942d47fd-cc.json').write_text(json.dumps({
+            'fetchedAt': 1, 'catalog': {'config': {
+                'models': [{'id': f'claude-{name}', 'section': 'main'}
+                           for name in ('opus-5-5', 'fable-5-2', 'sonnet-5-5', 'haiku-5-5')],
+                'provider_alias_targets': {alias: {'default': f'claude-{alias}-{version}'} for alias, version
+                                           in (('opus', '5-5'), ('fable', '5-2'), ('sonnet', '5-5'), ('haiku', '5-5'))}}}}))
+        codex_home = root / 'codex'
+        codex_home.mkdir()
+        (codex_home / 'models_cache.json').write_text(json.dumps({'models': [
+            {'slug': 'gpt-b', 'visibility': 'list', 'priority': 2},
+            {'slug': 'gpt-hidden', 'visibility': 'hide', 'priority': 1},
+            {'slug': 'gpt-a', 'visibility': 'list', 'priority': 1}]}))
+        env['CLAUDE_CONFIG_DIR'] = str(claude_config)
+        env['CODEX_HOME'] = str(codex_home)
         port = free_port()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'

@@ -774,16 +774,23 @@ struct Account {
 
 /// Claude Code keeps its account in `.claude.json`: inside its configuration
 /// folder when that is set, else in the home folder.
-fn account(config: &Path) -> Option<Account> {
+pub(super) fn account_file(config: &Path) -> Option<PathBuf> {
     let inside = config.join(".claude.json");
-    let path = if inside.is_file() {
-        inside
-    } else {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        (fs::canonicalize(home.join(".claude")).ok()? == config)
-            .then(|| home.join(".claude.json"))?
-    };
-    let value = info::read_json(&path, ACCOUNT_BYTES)?;
+    if inside.is_file() {
+        return Some(inside);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    (fs::canonicalize(home.join(".claude")).ok()? == fs::canonicalize(config).ok()?)
+        .then(|| home.join(".claude.json"))
+}
+
+/// The signed-in account Claude Code keeps for configuration folder `config`.
+pub(super) fn account_json(config: &Path) -> Option<Value> {
+    info::read_json(&account_file(config)?, ACCOUNT_BYTES)
+}
+
+fn account(config: &Path) -> Option<Account> {
+    let value = account_json(config)?;
     let account = &value["oauthAccount"];
     let plan = info::label(&account["organizationType"]).map(|kind| {
         plan_name(

@@ -6,6 +6,7 @@ pub(crate) mod codex;
 pub(crate) mod commands;
 pub(crate) mod detect;
 pub(crate) mod info;
+pub(crate) mod models;
 pub(crate) mod omp;
 pub(crate) mod opencode;
 pub(crate) mod sessions;
