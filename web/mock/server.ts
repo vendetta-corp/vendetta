@@ -208,6 +208,29 @@ Bun.serve({
       (hiddenManagers[member] ??= []).push(url.searchParams.get("manager")!);
       return new Response("added");
     }
+    if (url.pathname === "/live" && request.method === "POST") {
+      // A live message (`{message}`), an edit of one by ID (`{edit}`, its fields replaced), or a chat's
+      // pinned pages (`{topic, pins}`), as the router sends them.
+      return request.json().then((body: { message?: J; edit?: J; topic?: string; pins?: J[] }) => {
+        if (body.topic && body.pins) {
+          if (!topics[body.topic]) return new Response("no such topic", { status: 404 });
+          if (body.pins.length) topics[body.topic].pins = body.pins;
+          else delete topics[body.topic].pins;
+          emit({ type: "topic", topic: topics[body.topic] });
+          return new Response("pinned");
+        }
+        if (body.message) {
+          const message = add({ from: "agent", ts: Date.now(), format: "plain", ...body.message });
+          emit({ type: "message", message });
+          return new Response(message.id);
+        }
+        const message = messages.find((m) => m.id === body.edit?.id);
+        if (!message) return new Response("no such message", { status: 404 });
+        Object.assign(message, body.edit, { edited: Date.now() });
+        emit({ type: "edit", message });
+        return new Response(message.id);
+      });
+    }
     if (url.pathname === "/topics") {
       // More agents in one project, as if started elsewhere.
       const group = url.searchParams.get("group") ?? "g-shop";
