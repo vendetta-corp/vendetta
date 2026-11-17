@@ -48,7 +48,7 @@ pub enum TextFormat {
     Markdown,
     /// A question menu; `question` carries it as a card.
     Question,
-    /// A running turn: `responses`, then `plan` or `footer`.
+    /// A running turn: `responses`.
     Progress,
     /// An agent's Progress as it was when created or replaced: `progress`.
     ProgressCard,
@@ -110,15 +110,6 @@ pub struct Button {
     pub data: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<ButtonRole>,
-}
-
-/// Literal text with bold UTF-16 ranges.
-#[typeshare]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Styled {
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bold: Vec<[u32; 2]>,
 }
 
 /// An attachment; `fetch` returns its bytes.
@@ -359,20 +350,6 @@ pub enum PlanStatus {
     Abandoned,
 }
 
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanItem {
-    pub text: String,
-    pub status: PlanStatus,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanPhase {
-    pub name: String,
-    pub items: Vec<PlanItem>,
-}
-
 /// How the owner's answer to a permission dialog ended.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,16 +391,6 @@ pub struct Approval {
     /// Absent while the dialog is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<ApprovalDecision>,
-}
-
-/// The agent's todo list during a turn.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Plan {
-    pub title: String,
-    pub done: u32,
-    pub total: u32,
-    pub phases: Vec<PlanPhase>,
 }
 
 /// An agent's plan as the strip and the card show it: its Progress.
@@ -573,10 +540,6 @@ pub struct Message {
     /// Which `responses` are the agent's thinking, by index, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<Plan>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub footer: Option<Styled>,
     /// A `progress_card`'s plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<Progress>,
@@ -742,14 +705,6 @@ pub struct ProgressDelta {
     /// Every response that is thinking, by index, ascending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<u32>,
-    /// The plan and footer stay as they were; otherwise they are as given,
-    /// absent being none.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub plan_unchanged: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<Plan>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub footer: Option<Styled>,
     /// The message's web links and references after the change, in full.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
@@ -1811,6 +1766,9 @@ pub struct Snapshot {
     pub messages: Vec<Message>,
     pub root_read: String,
     pub queues: Vec<Queue>,
+    /// The Progress of each chat that has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress: Vec<AgentProgress>,
 }
 
 /// A resumed connection; missed events follow.
@@ -2206,8 +2164,6 @@ impl Message {
             bold: Vec::new(),
             responses: Vec::new(),
             thinking: Vec::new(),
-            plan: None,
-            footer: None,
             progress: None,
             progress_update: None,
             progress_item: None,

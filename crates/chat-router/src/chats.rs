@@ -324,7 +324,7 @@ impl Router {
 
     /// The referenced chat or reply's message here, else the web client's
     /// deep link, else the referenced chat here.
-    fn reference_target(&self, wanted: &Reference) -> Option<String> {
+    pub(super) fn reference_target(&self, wanted: &Reference) -> Option<String> {
         let topic = self.state.topics.iter().rev().find(|topic| {
             bound(topic) && reference::conversation_hash(&topic.conversation_key) == wanted.hash
         });

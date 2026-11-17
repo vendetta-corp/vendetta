@@ -81,13 +81,9 @@ struct WebMessage<'a> {
     format: wire::TextFormat,
     bold: &'a [[u32; 2]],
     #[serde(skip_serializing_if = "Option::is_none")]
-    footer: Option<&'a wire::Styled>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     responses: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<&'a [u32]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    plan: Option<&'a wire::Plan>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<&'a wire::Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,10 +183,8 @@ fn message(m: &Message) -> WebMessage<'_> {
         text: &m.text,
         format: m.format,
         bold: &m.bold,
-        footer: m.footer.as_ref(),
         responses: m.responses.as_deref(),
         thinking: m.thinking.as_deref(),
-        plan: m.plan.as_ref(),
         progress: m.progress.as_ref(),
         progress_update: m.progress_update.as_ref(),
         progress_item: m.progress_item.as_ref(),

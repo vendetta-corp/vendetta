@@ -140,8 +140,8 @@ pub(super) struct Content {
     bold: Vec<[u32; 2]>,
     responses: Vec<String>,
     thinking: Vec<u32>,
-    plan: Option<wire::Plan>,
-    footer: Option<wire::Styled>,
+    progress: Option<wire::Progress>,
+    progress_update: Option<wire::ProgressUpdate>,
     buttons: Vec<Vec<wire::Button>>,
     question: Option<wire::Question>,
     answered: Option<wire::Answered>,
@@ -157,8 +157,8 @@ impl Content {
         message.bold = self.bold;
         message.responses = self.responses;
         message.thinking = self.thinking;
-        message.plan = self.plan;
-        message.footer = self.footer;
+        message.progress = self.progress;
+        message.progress_update = self.progress_update;
         message.buttons = self.buttons;
         message.question = self.question;
         message.answered = self.answered;
@@ -176,6 +176,8 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
         "markdown" => TextFormat::Markdown,
         "question" => TextFormat::Question,
         "progress" => TextFormat::Progress,
+        "progress_card" => TextFormat::ProgressCard,
+        "progress_update" => TextFormat::ProgressUpdate,
         "styled" => TextFormat::Styled,
         _ => bail!("Unknown app message format"),
     };
@@ -223,14 +225,14 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .unwrap_or_default(),
         responses: responses.responses,
         thinking: responses.thinking,
-        plan: parse("plan")?
+        progress: parse("progress")?
             .map(serde_json::from_value)
             .transpose()
-            .context("Invalid plan")?,
-        footer: parse("footer")?
+            .context("Invalid Progress card")?,
+        progress_update: parse("progress_update")?
             .map(serde_json::from_value)
             .transpose()
-            .context("Invalid footer")?,
+            .context("Invalid Progress update")?,
         buttons,
         question: parse("question")?
             .map(serde_json::from_value)
@@ -352,10 +354,6 @@ pub(super) fn chunks(text: &str, limit: usize) -> Vec<String> {
         out.push(current);
     }
     out
-}
-
-pub(super) fn styled(text: &StyledText) -> Value {
-    json!({"text": text.text, "bold": text.bold})
 }
 
 impl Transport for App {
@@ -632,14 +630,41 @@ impl Transport for App {
         }])
     }
 
-    fn render_progress_footer(&self, text: &str, footer: &StyledText) -> Result<Vec<Rendered>> {
-        let mut payload =
-            json!({"text": crate::utf16_tail(text, PROGRESS_UNITS), "format": "progress"});
-        match &footer.plan {
-            Some(plan) => payload["plan"] = serde_json::to_value(plan)?,
-            None => payload["footer"] = styled(footer),
-        }
-        Ok(vec![Rendered { payload }])
+    fn render_progress_card(
+        &self,
+        progress: &wire::Progress,
+        text: &str,
+        _markdown: &str,
+    ) -> Result<Vec<Rendered>> {
+        Ok(vec![Rendered {
+            payload: json!({"text": text, "format": "progress_card", "progress": progress}),
+        }])
+    }
+
+    fn render_progress_update(
+        &self,
+        update: &wire::ProgressUpdate,
+        text: &str,
+    ) -> Result<Rendered> {
+        Ok(Rendered {
+            payload: json!({"text": text, "format": "progress_update", "progress_update": update}),
+        })
+    }
+
+    fn show_progress(&mut self, destination: &Destination, progress: Option<&wire::Progress>) {
+        self.show_progress(destination, progress)
+    }
+
+    fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {
+        let state = self.hub.lock();
+        let topic = Self::check(&state, destination).ok()?;
+        Some(
+            state
+                .messages
+                .get(&topic)
+                .and_then(|messages| messages.back())
+                .is_some_and(|newest| newest.id == id),
+        )
     }
 
     fn send(&mut self, destination: &Destination, message: &Rendered) -> Result<()> {

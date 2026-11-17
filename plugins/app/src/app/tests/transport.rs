@@ -85,9 +85,10 @@ fn messages_carry_what_clients_show() {
     let id = app
         .send_tracked(
             &destination,
-            &rendered(json!({"text":"> thinking\n\n\u{2029}See https://a.dev/x\n\n\u{2029}Done",
-                "format":"progress","plan":{"title":"Todo","done":1,"total":2,"phases":[
-                    {"name":"Fix","items":[{"text":"a","status":"done"},{"text":"b","status":"active"}]}]}})),
+            &rendered(
+                json!({"text":"> thinking\n\n\u{2029}See https://a.dev/x\n\n\u{2029}Done",
+                "format":"progress"}),
+            ),
         )
         .unwrap();
     let message = hub.lock().message_json(&topic, &id).unwrap();
@@ -100,8 +101,6 @@ fn messages_carry_what_clients_show() {
     assert_eq!(message["same"].as_array().unwrap().len(), 3);
     // Clients derive what it reads aloud when they need it.
     assert!(message.get("spoken").is_none());
-    assert_eq!(message["plan"]["phases"][0]["items"][1]["status"], "active");
-    assert!(message.get("footer").is_none());
     let id = app
         .send_tracked(
             &destination,
@@ -132,6 +131,7 @@ fn deleted_topics_reject_output_and_input() {
             topic: destination.thread.clone(),
             text: Some("hi".into()),
             reply_to: None,
+            progress_item: None,
             page: None,
             attachments: Vec::new(),
             marks: Vec::new(),

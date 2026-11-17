@@ -322,7 +322,25 @@ impl Transport for Discord {
         destinations: &[Destination],
         history: &[HistoryCursor],
     ) -> Result<Vec<Incoming>> {
-        self.poll_events(offset, destinations, history)
+        let incoming = self.poll_events(offset, destinations, history)?;
+        for update in &incoming {
+            if let Some(id) = &update.message_id {
+                let channel = update.destination.thread.as_ref();
+                self.note_newest(channel.unwrap_or(&update.destination.channel), id);
+            }
+        }
+        Ok(incoming)
+    }
+
+    fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {
+        let id: u64 = id.parse().ok()?;
+        let channel = destination.thread.as_ref().unwrap_or(&destination.channel);
+        Some(
+            self.newest
+                .borrow()
+                .get(channel)
+                .is_none_or(|newest| *newest <= id),
+        )
     }
 
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor> {

@@ -229,7 +229,6 @@ pub struct Message {
     pub text: String,
     pub format: Format,
     pub bold: Vec<[u32; 2]>,
-    pub footer: Option<wire::Styled>,
     /// Rows of buttons; none is empty.
     pub buttons: Vec<Vec<Choice>>,
     pub reply_prompt: bool,
@@ -250,7 +249,6 @@ pub struct Message {
     pub thinking: Option<Vec<u32>>,
     /// One response of a running turn that is the agent's thinking.
     pub is_thinking: bool,
-    pub plan: Option<wire::Plan>,
     /// A `progress_card`'s plan.
     #[serde(default)]
     pub progress: Option<wire::Progress>,
@@ -319,7 +317,6 @@ impl Message {
             text: message.text,
             format: message.format,
             bold: message.bold,
-            footer: message.footer,
             buttons: message
                 .buttons
                 .into_iter()
@@ -350,7 +347,6 @@ impl Message {
             responses: some_vec(message.responses),
             thinking: some_vec(message.thinking),
             is_thinking: false,
-            plan: message.plan,
             progress: message.progress,
             progress_update: message.progress_update,
             progress_item: message.progress_item,
@@ -596,8 +592,6 @@ impl Message {
             && self.text.chars().all(char::is_whitespace)
             && self.blobs.is_empty()
             && self.buttons.is_empty()
-            && self.footer.is_none()
-            && self.plan.is_none()
             && self.responses.as_ref().is_none_or(Vec::is_empty)
             && self.timer.is_none()
             && self.alert.is_none()
@@ -655,8 +649,6 @@ impl Message {
             response.responses = None;
             response.thinking = None;
             response.is_thinking = self.thought(index);
-            response.plan = None;
-            response.footer = None;
             response.buttons = Vec::new();
             response.step = true;
             // An interrupted turn is marked once, after its last response.

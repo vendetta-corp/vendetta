@@ -36,6 +36,7 @@ use vendetta_media::Image;
 use vendetta_protocol::{Deletion, DeletionState, Provider};
 
 mod app_chats;
+mod app_progress;
 mod app_transport;
 
 fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {

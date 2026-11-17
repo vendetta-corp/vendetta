@@ -22,14 +22,8 @@ impl Router {
 
     /// A turn that outgrows its progress message continues in a new one below,
     /// starting with what the full one never showed; the full one keeps every
-    /// response it showed, and its plan moves on with the turn. An uncertain
-    /// receipt stays as it is.
-    pub(super) fn turn_page(
-        &mut self,
-        index: usize,
-        live: &mut LiveText,
-        personal: bool,
-    ) -> Result<()> {
+    /// response it showed. An uncertain receipt stays as it is.
+    pub(super) fn turn_page(&mut self, index: usize, live: &mut LiveText) -> Result<()> {
         let Some(units) = self.transport.progress_pages() else {
             return Ok(());
         };
@@ -47,21 +41,6 @@ impl Router {
             self.state.topics[index].running = full;
             return Err(error);
         }
-        if live.todos.is_some()
-            && let Some(id) = full.and_then(|full| full.message_id)
-            && let Some(destination) = self.state.topics[index].destination.clone()
-        {
-            let shown = &live.text[..live.shown];
-            let shown = if personal {
-                strip_reminder_marker(shown, live.schedule_run.as_deref())
-            } else {
-                shown
-            };
-            // Best effort and never retried: a plan left behind is only shown twice.
-            if let Ok(page) = self.transport.render_progress(shown) {
-                let _ = self.transport.edit(&destination, &id, &page);
-            }
-        }
         live.text = live.text[live.shown..].trim_start_matches('\n').to_owned();
         live.shown = 0;
         live.sent = None;
@@ -69,7 +48,7 @@ impl Router {
         Ok(())
     }
 
-    /// `due` reads new progress and todos; otherwise only pending edits publish.
+    /// `due` reads new progress; otherwise only pending edits publish.
     pub(super) fn update_running(
         &mut self,
         index: usize,
@@ -93,25 +72,6 @@ impl Router {
             .destination
             .as_ref()
             .is_some_and(|destination| self.personal_destination(destination));
-        if due && !personal {
-            match self.read_todos(agent) {
-                Ok(snapshot) => {
-                    let todos = if snapshot.supported {
-                        snapshot.todos
-                    } else {
-                        None
-                    };
-                    if live.todos_baselined {
-                        live.todo_dirty |= live.todos != todos;
-                    } else {
-                        live.todo_dirty = live.fresh_start && todos.is_some();
-                        live.todos_baselined = true;
-                    }
-                    live.todos = todos;
-                }
-                Err(_) => self.read_failed(&agent.process_key),
-            }
-        }
         let mut args = json!({"id": agent.id, "content": self.progress_content});
         if let Some(cursor) = &live.cursor {
             args["cursor"] = json!(cursor);
@@ -179,7 +139,7 @@ impl Router {
                 } else {
                     &batch.text
                 });
-                self.turn_page(index, live, personal)?;
+                self.turn_page(index, live)?;
                 // Enough UTF-8 bytes for any 4000-unit Telegram tail, without retaining a turn.
                 let before = live.text.len();
                 vendetta_protocol::trim_progress(&mut live.text);
@@ -225,9 +185,8 @@ impl Router {
                 && ((running.turn_id.is_some() && running.turn_id == live.turn_id)
                     || (running.turn_id.is_none() && awaiting_turn && !observed_start))
         });
-        // Initial native plans are baselined; only new commentary or an authoritative
-        // plan change may publish. Task text never enters the durable receipt.
-        let changed = !live.text.is_empty() || live.todo_dirty;
+        // Only new commentary may publish. Task text never enters the durable receipt.
+        let changed = !live.text.is_empty();
         if personal
             && (!changed
                 || (same_turn
@@ -236,16 +195,9 @@ impl Router {
         {
             return Ok(());
         }
-        let footer = if personal && !self.transport.shows_tasks() {
-            Some(self.personal_footer())
-        } else {
-            live.todos.as_ref().map(TodoPlan::footer)
-        };
+        let footer = (personal && !self.transport.shows_tasks()).then(|| self.personal_footer());
         let tail = crate::utf16_tail(&live.text, self.transport.progress_pages().unwrap_or(4000));
-        let commentary = if live.text.is_empty() && footer.is_none() && live.todo_dirty && same_turn
-        {
-            "No current plan."
-        } else if footer.is_none() {
+        let commentary = if footer.is_none() {
             tail.as_ref()
         } else {
             live.text.as_str()
@@ -299,7 +251,6 @@ impl Router {
         ensure!(!rendered.is_empty(), "Invalid running-message page count");
         let checksum = fingerprint(&rendered, &[])?;
         if !start && live.sent.as_deref() == Some(&checksum) {
-            live.todo_dirty = false;
             return Ok(());
         }
         let existing_pages = if start {
@@ -310,10 +261,7 @@ impl Router {
         // Telegram cannot delete progress pages. Resolve surplus slots in place,
         // retaining their receipts so subsequent growth edits instead of resending.
         let resolved = if rendered.len() < existing_pages {
-            Some(
-                self.transport
-                    .render_progress("No additional Todo items.")?,
-            )
+            Some(self.transport.render_progress("No additional tasks.")?)
         } else {
             None
         };
@@ -391,7 +339,6 @@ impl Router {
         }
         live.sent = Some(checksum);
         live.shown = live.text.len();
-        live.todo_dirty = false;
         live.next_edit = Some(Instant::now() + Duration::from_secs(2));
         live.retry_at = None;
         if live.failures > 0 {

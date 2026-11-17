@@ -1,7 +1,7 @@
 //! The chat engine for the iOS kit, through UniFFI: one `ChatEngine` the app
 //! owns, and after each call a `KitReport` of what changed, with the changed
 //! chats, messages, and topics as records. Parts of a message few carry
-//! (a plan, a question, marks) travel as wire JSON, decoded only for those.
+//! (a Progress card, a question, marks) travel as wire JSON, decoded only for those.
 use crate::chat::{self, Chat, ChatChange, Effect};
 use crate::models::{Message, Picture, Topic};
 use crate::rows;
@@ -59,13 +59,6 @@ pub struct KitBlob {
     pub subtitles: Vec<KitTrack>,
 }
 
-/// Literal text with bold UTF-16 ranges, as start and end pairs flattened.
-#[derive(uniffi::Record)]
-pub struct KitStyled {
-    pub text: String,
-    pub bold: Vec<u32>,
-}
-
 #[derive(uniffi::Record)]
 pub struct KitTimer {
     pub id: String,
@@ -86,7 +79,6 @@ pub struct KitMessage {
     pub text: String,
     pub format: String,
     pub bold: Vec<u32>,
-    pub footer: Option<KitStyled>,
     pub buttons: Vec<Vec<KitChoice>>,
     pub reply_prompt: bool,
     pub reply_to: Option<String>,
@@ -103,7 +95,6 @@ pub struct KitMessage {
     pub interrupted: bool,
     pub responses: Option<Vec<String>>,
     pub thinking: Option<Vec<u32>>,
-    pub plan: Option<String>,
     pub progress: Option<String>,
     pub progress_update: Option<String>,
     pub progress_item: Option<String>,
@@ -209,10 +200,6 @@ impl Pack {
         self.str(&m.text);
         self.str(&name(&m.format));
         self.list(&flat(&m.bold), |p, v| p.u32(*v));
-        self.opt(m.footer.as_ref(), |p, f| {
-            p.str(&f.text);
-            p.list(&flat(&f.bold), |p, v| p.u32(*v));
-        });
         self.list(&m.buttons, |p, row| {
             p.list(row, |p, c| {
                 p.str(&c.text);
@@ -239,7 +226,6 @@ impl Pack {
         self.opt(m.thinking.as_ref(), |p, list| {
             p.list(list, |p, v| p.u32(*v))
         });
-        self.json(m.plan.as_ref());
         self.json(m.progress.as_ref());
         self.json(m.progress_update.as_ref());
         self.json(m.progress_item.as_ref());
@@ -969,10 +955,6 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         kind: named(&m.kind)?,
         format: named(&m.format)?,
         bold: pairs(&m.bold),
-        footer: m.footer.map(|f| wire::Styled {
-            text: f.text,
-            bold: pairs(&f.bold),
-        }),
         buttons: m
             .buttons
             .into_iter()
@@ -990,7 +972,6 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         delivery: m.delivery.as_deref().and_then(named),
         receipt: m.receipt.as_deref().and_then(named),
         refusal: m.refusal.as_deref().and_then(named),
-        plan: parsed(&m.plan),
         progress: parsed(&m.progress),
         progress_update: parsed(&m.progress_update),
         progress_item: parsed(&m.progress_item),

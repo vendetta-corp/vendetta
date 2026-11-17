@@ -270,4 +270,31 @@ impl App {
             self.hub.changed.notify_all();
         }
     }
+
+    /// Holds the chat's Progress for the snapshot and announces it.
+    pub(super) fn show_progress(
+        &mut self,
+        destination: &Destination,
+        progress: Option<&wire::Progress>,
+    ) {
+        let mut state = self.hub.lock();
+        let Ok(Some(topic)) = Self::check(&state, destination) else {
+            return;
+        };
+        let progress = progress.cloned().map(|mut progress| {
+            state.link_progress(&mut progress);
+            progress
+        });
+        if state.progress.get(&topic) == progress.as_ref() {
+            return;
+        }
+        match &progress {
+            Some(progress) => state.progress.insert(topic.clone(), progress.clone()),
+            None => state.progress.remove(&topic),
+        };
+        let event = wire::AgentProgress { topic, progress };
+        state.emit(wire::frame("agent_progress", &event));
+        drop(state);
+        self.hub.changed.notify_all();
+    }
 }

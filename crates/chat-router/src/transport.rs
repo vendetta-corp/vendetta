@@ -3,7 +3,7 @@
 //! every platform shares.
 
 use crate::{app_wire, inbox, marks, router, spoken};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -139,8 +139,6 @@ pub struct StyledText {
     pub text: String,
     pub bold: Vec<(usize, usize)>,
     pub units: usize,
-    /// The same todo list as data, for transports that draw it natively.
-    pub plan: Option<app_wire::Plan>,
 }
 
 impl StyledText {
@@ -334,6 +332,8 @@ pub struct Incoming {
     /// Replied-to text message, verified as owner- or this-bot-authored in the
     /// same chat/topic; never a question prompt, which sets `reply_to` instead.
     pub reply_text: Option<ReplyText>,
+    /// Replied-to item of the agent's Progress, resolved by the app.
+    pub reply_item: Option<router::progress::ProgressReply>,
     pub callback: Option<Callback>,
     /// Authorized Telegram album identity, retained even when its media is malformed.
     pub media_group_id: Option<String>,
@@ -385,6 +385,7 @@ impl Incoming {
             reply_photo: None,
             reply_document: None,
             reply_text: None,
+            reply_item: None,
             callback: None,
             media_group_id: None,
             album_invalid: false,
@@ -820,6 +821,40 @@ pub trait Transport: Send {
     /// restart; `None` when it cannot know, as a chat service's.
     fn shows_message(&self, _destination: &Destination, _id: &str) -> Option<bool> {
         None
+    }
+    /// Whether a message this transport sent is still its chat's newest;
+    /// `None` when it cannot tell.
+    fn is_newest(&self, _destination: &Destination, _id: &str) -> Option<bool> {
+        None
+    }
+    /// Shows the chat's Progress above its composer, or none, where the
+    /// transport has a strip.
+    fn show_progress(
+        &mut self,
+        _destination: &Destination,
+        _progress: Option<&app_wire::Progress>,
+    ) {
+    }
+    /// A Progress card: `text` is its plain list, `markdown` the card as chat
+    /// services show it.
+    fn render_progress_card(
+        &self,
+        _progress: &app_wire::Progress,
+        _text: &str,
+        markdown: &str,
+    ) -> Result<Vec<Rendered>> {
+        self.render(markdown, Format::Markdown)
+    }
+    /// A Progress update, as its plain line `text`.
+    fn render_progress_update(
+        &self,
+        _update: &app_wire::ProgressUpdate,
+        text: &str,
+    ) -> Result<Rendered> {
+        self.render(text, Format::Plain)?
+            .into_iter()
+            .next()
+            .context("Empty Progress update")
     }
     /// How native status is drawn, where `status_root` is set.
     fn status_drawing(&self) -> Option<Arc<dyn StatusDrawing>> {

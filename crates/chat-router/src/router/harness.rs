@@ -116,6 +116,12 @@ pub struct Harness {
     pub commentary: std::collections::VecDeque<Value>,
     pub todos: Option<Value>,
     pub after_todos: Option<Vec<Value>>,
+    /// Each chat's Progress strip as shown, in order: `null` when cleared.
+    pub strips: Vec<(Destination, Value)>,
+    /// What `read_agent_todos` says of support; else whether `todos` is set.
+    pub supported_todos: Option<bool>,
+    /// Something else was posted in the chat since its newest tracked send.
+    pub posted_since: bool,
     pub tracked: Vec<(Destination, String)>,
     pub edits: Vec<(Destination, String, Value)>,
     pub fail_edit: bool,
@@ -606,6 +612,26 @@ impl Transport for FakeTransport {
     }
     fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
         Some(self.0.lock().shown.as_ref()?.contains(id))
+    }
+    fn is_newest(&self, destination: &Destination, id: &str) -> Option<bool> {
+        let harness = self.0.lock();
+        let newest = harness
+            .tracked
+            .iter()
+            .rev()
+            .find(|(to, _)| to == destination)
+            .is_some_and(|(_, newest)| newest == id);
+        Some(newest && !harness.posted_since)
+    }
+    fn show_progress(
+        &mut self,
+        destination: &Destination,
+        progress: Option<&crate::app_wire::Progress>,
+    ) {
+        self.0
+            .lock()
+            .strips
+            .push((destination.clone(), serde_json::to_value(progress).unwrap()));
     }
     fn approval_buttons(&self) -> bool {
         self.0.lock().approval_buttons
@@ -1186,7 +1212,8 @@ pub fn open_with(
             }
             "read_agent_todos" => {
                 let result = json!({
-                    "id":args["id"], "supported":harness.todos.is_some(),
+                    "id":args["id"],
+                    "supported":harness.supported_todos.unwrap_or(harness.todos.is_some()),
                     "todos":harness.todos.clone().unwrap_or(Value::Null),
                 });
                 if let Some(agents) = harness.after_todos.take() {

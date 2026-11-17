@@ -143,6 +143,7 @@ impl Router {
                 || update.document.is_some()
                 || update.reply_document.is_some()
                 || update.reply_text.is_some()
+                || update.reply_item.is_some()
                 || update.reply_to.is_some()
                 || update.marks.is_some())
         {
@@ -158,7 +159,7 @@ impl Router {
             "agents" => "/agents",
             "status" => "/status",
             "read" => "/read",
-            "todo" => "/todo",
+            "progress" => "/progress",
             "stop" => "/stop",
             "delete" => "/delete",
             "photo" => "/photo",
@@ -187,47 +188,9 @@ impl Router {
         if command == Some("/help") {
             return done(self.notice(&update.destination, &commands::help()));
         }
-        if command == Some("/todo") {
-            ensure!(update.authorized, "Unauthorized todo inspection");
-            if self.personal_destination(&update.destination) {
-                return done(self.notice_parts(&update.destination, &[]));
-            }
-            let topic = self.state.topics.iter().find(|topic| {
-                topic.destination.as_ref() == Some(&update.destination)
-                    && !topic.deleted
-                    && !topic.superseded
-                    && !topic.closing
-                    && topic.pending.is_none()
-            });
-            let Some(topic) = topic else {
-                return done(self.notice(
-                    &update.destination,
-                    "Use /todo inside an exact bound live agent topic.",
-                ));
-            };
-            let key = topic.conversation_key.clone();
-            let process = topic.process_key.clone();
-            let agent = self.target(&key, false)?;
-            ensure!(agent.process_key == process, "Todo topic target changed");
-            let snapshot = self.read_todos(&agent)?;
-            if !snapshot.supported {
-                return done(self.notice(
-                    &update.destination,
-                    "This harness does not support authoritative todos.",
-                ));
-            }
-            if let Some(plan) = snapshot.todos {
-                let parts = self.transport.render_styled(&plan.full())?;
-                return done(self.notice_parts(&update.destination, &parts));
-            }
-            return done(self.notice(
-                &update.destination,
-                if agent.provider == Provider::Claude {
-                    "No verified Claude task snapshot is available."
-                } else {
-                    "No current plan."
-                },
-            ));
+        if command == Some("/progress") {
+            ensure!(update.authorized, "Unauthorized Progress inspection");
+            return done(self.progress_command(&update.destination));
         }
         if let Some(word @ ("/mute" | "/unmute")) = command {
             ensure!(update.authorized, "Unauthorized mute");
@@ -1244,6 +1207,13 @@ impl Router {
                     number + 1
                 ));
             }
+        }
+        if let Some(item) = &update.reply_item {
+            let quoted = progress::ProgressReply {
+                text: quote_excerpt(&item.text),
+                ..item.clone()
+            };
+            prompt = format!("{}\n\nCurrent message:\n{prompt}", quoted.quote());
         }
         if prompt.len() > 65536 {
             return self.rejected_input(

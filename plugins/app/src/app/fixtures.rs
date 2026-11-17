@@ -93,6 +93,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             messages,
             root_read: "0".into(),
             queues: Vec::new(),
+            progress: Vec::new(),
         },
     )
 }
@@ -963,11 +964,10 @@ fn catch_up() -> Value {
 }
 
 /// A running turn as the server sends it at revision `rev`.
-fn turn(rev: u64, responses: &[&str], plan: Option<wire::Plan>) -> Message {
+fn turn(rev: u64, responses: &[&str]) -> Message {
     let mut message = message("102", Some("t1"), Sender::Agent, "");
     message.format = TextFormat::Progress;
     message.responses = responses.iter().map(|text| text.to_string()).collect();
-    message.plan = plan;
     message.rev = rev;
     crate::app_wire::derive(&mut message);
     message
@@ -985,13 +985,6 @@ fn delta(seq: u64, before: &Message, after: &Message, from: usize) -> Value {
         responses: after.responses[from..].to_vec(),
         same: after.same[from..].to_vec(),
         thinking: after.thinking.clone(),
-        plan_unchanged: before.plan == after.plan && before.footer == after.footer,
-        plan: (before.plan != after.plan || before.footer != after.footer)
-            .then(|| after.plan.clone())
-            .flatten(),
-        footer: (before.plan != after.plan || before.footer != after.footer)
-            .then(|| after.footer.clone())
-            .flatten(),
         links: after.links.clone(),
         refs: after.refs.clone(),
         edited: 1_700_000_001_000 + seq as i64,
@@ -999,48 +992,17 @@ fn delta(seq: u64, before: &Message, after: &Message, from: usize) -> Value {
     event(seq, wire::frame("progress", &delta))
 }
 
-fn plan(done: u32) -> wire::Plan {
-    wire::Plan {
-        title: "Fix it".into(),
-        done,
-        total: 2,
-        phases: vec![wire::PlanPhase {
-            name: "Work".into(),
-            items: ["Find it", "Fix it"]
-                .iter()
-                .enumerate()
-                .map(|(index, text)| wire::PlanItem {
-                    text: text.to_string(),
-                    status: if (index as u32) < done {
-                        wire::PlanStatus::Done
-                    } else {
-                        wire::PlanStatus::Active
-                    },
-                })
-                .collect(),
-        }],
-    }
-}
-
 /// A running turn's progress events: appending, replacing the newest
-/// response, a new plan, a missed event the client recovers with
+/// response, a missed event the client recovers with
 /// `get_message` while it holds the next one back, then the final reply.
 fn progress() -> Value {
     let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
     let revisions = [
-        turn(1, &["Looking"], None),
-        turn(2, &["Looking", "Found it"], None),
-        turn(3, &["Looking", "Found it in app.rs"], None),
-        turn(
-            4,
-            &["Looking", "Found it in app.rs", "Fixing"],
-            Some(plan(1)),
-        ),
-        turn(
-            5,
-            &["Looking", "Found it in app.rs", "Fixing", "Testing"],
-            Some(plan(1)),
-        ),
+        turn(1, &["Looking"]),
+        turn(2, &["Looking", "Found it"]),
+        turn(3, &["Looking", "Found it in app.rs"]),
+        turn(4, &["Looking", "Found it in app.rs", "Fixing"]),
+        turn(5, &["Looking", "Found it in app.rs", "Fixing", "Testing"]),
         turn(
             6,
             &[
@@ -1050,7 +1012,6 @@ fn progress() -> Value {
                 "Testing",
                 "Passed",
             ],
-            Some(plan(2)),
         ),
         turn(
             7,
@@ -1062,7 +1023,6 @@ fn progress() -> Value {
                 "Passed",
                 "Done",
             ],
-            Some(plan(2)),
         ),
     ];
     let mut copy = revisions[5].clone();
@@ -1095,7 +1055,7 @@ fn progress() -> Value {
         ),
     ];
     json!({
-        "description": "A running turn's `progress` events append responses, replace the newest, and change the plan; one that does not apply to the held revision makes the client send `get_message`, hold later events for that message, and apply them to the `message_copy` the server answers with.",
+        "description": "A running turn's `progress` events append responses and replace the newest; one that does not apply to the held revision makes the client send `get_message`, hold later events for that message, and apply them to the `message_copy` the server answers with.",
         "frames": frames,
         "expect": {
             "topics": [{"id": "t1", "title": "Fix it", "state": "running", "read": 0}],
@@ -1117,15 +1077,11 @@ fn progress() -> Value {
 /// batch after its welcome; later events apply to that copy.
 fn progress_catch_up() -> Value {
     let chat = topic("t1", "▶ vendetta / Fix it", Some("g1"), 0);
-    let first = turn(1, &["Looking"], None);
-    let caught = turn(4, &["Looking", "Found it", "Fixing"], Some(plan(1)));
-    let next = turn(
-        5,
-        &["Looking", "Found it", "Fixing", "Testing"],
-        Some(plan(1)),
-    );
-    let found = turn(2, &["Looking", "Found it"], None);
-    let fixing = turn(3, &["Looking", "Found it", "Fixing"], None);
+    let first = turn(1, &["Looking"]);
+    let caught = turn(4, &["Looking", "Found it", "Fixing"]);
+    let next = turn(5, &["Looking", "Found it", "Fixing", "Testing"]);
+    let found = turn(2, &["Looking", "Found it"]);
+    let fixing = turn(3, &["Looking", "Found it", "Fixing"]);
     // The server's log holds the deltas; its batch carries the hub's copy.
     let missed: Vec<Arc<String>> = [
         delta(12, &first, &found, 1),

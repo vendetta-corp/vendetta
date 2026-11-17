@@ -19,17 +19,6 @@ public struct WireButton: Codable, Equatable, Sendable {
 	}
 }
 
-/// Literal text with bold UTF-16 ranges.
-public struct WireStyled: Codable, Equatable, Sendable {
-	public let text: String
-	public let bold: [[UInt32]]?
-
-	public init(text: String, bold: [[UInt32]]?) {
-		self.text = text
-		self.bold = bold
-	}
-}
-
 /// What a track's text is, which says what a change to it means.
 public enum WireSubtitleRole: String, Codable, Equatable, Sendable {
 	/// The voice-over's words: a changed line is voiced again.
@@ -302,34 +291,6 @@ public struct WireAnswered: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WirePlanStatus: String, Codable, Equatable, Sendable {
-	case pending
-	case active
-	case done
-	case blocked
-	case abandoned
-}
-
-public struct WirePlanItem: Codable, Equatable, Sendable {
-	public let text: String
-	public let status: WirePlanStatus
-
-	public init(text: String, status: WirePlanStatus) {
-		self.text = text
-		self.status = status
-	}
-}
-
-public struct WirePlanPhase: Codable, Equatable, Sendable {
-	public let name: String
-	public let items: [WirePlanItem]
-
-	public init(name: String, items: [WirePlanItem]) {
-		self.name = name
-		self.items = items
-	}
-}
-
 /// How the owner's answer to a permission dialog ended.
 public enum WireApprovalDecision: String, Codable, Equatable, Sendable {
 	/// Allowed once: the agent makes the call again, which then runs.
@@ -371,19 +332,12 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	}
 }
 
-/// The agent's todo list during a turn.
-public struct WirePlan: Codable, Equatable, Sendable {
-	public let title: String
-	public let done: UInt32
-	public let total: UInt32
-	public let phases: [WirePlanPhase]
-
-	public init(title: String, done: UInt32, total: UInt32, phases: [WirePlanPhase]) {
-		self.title = title
-		self.done = done
-		self.total = total
-		self.phases = phases
-	}
+public enum WirePlanStatus: String, Codable, Equatable, Sendable {
+	case pending
+	case active
+	case done
+	case blocked
+	case abandoned
 }
 
 /// A link to another agent's chat, or to one final reply in it.
@@ -578,7 +532,7 @@ public enum WireTextFormat: String, Codable, Equatable, Sendable {
 	case markdown
 	/// A question menu; `question` carries it as a card.
 	case question
-	/// A running turn: `responses`, then `plan` or `footer`.
+	/// A running turn: `responses`.
 	case progress
 	/// An agent's Progress as it was when created or replaced: `progress`.
 	case progressCard = "progress_card"
@@ -744,8 +698,6 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let responses: [String]?
 	/// Which `responses` are the agent's thinking, by index, ascending.
 	public let thinking: [UInt32]?
-	public let plan: WirePlan?
-	public let footer: WireStyled?
 	/// A `progress_card`'s plan.
 	public let progress: WireProgress?
 	/// A `progress_update`'s change.
@@ -817,7 +769,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -828,8 +780,6 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.bold = bold
 		self.responses = responses
 		self.thinking = thinking
-		self.plan = plan
-		self.footer = footer
 		self.progress = progress
 		self.progress_update = progress_update
 		self.progress_item = progress_item
@@ -883,17 +833,12 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	public let same: [String]
 	/// Every response that is thinking, by index, ascending.
 	public let thinking: [UInt32]?
-	/// The plan and footer stay as they were; otherwise they are as given,
-	/// absent being none.
-	public let plan_unchanged: Bool?
-	public let plan: WirePlan?
-	public let footer: WireStyled?
 	/// The message's web links and references after the change, in full.
 	public let links: [String]?
 	public let refs: [WireRef]?
 	public let edited: Int64
 
-	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], thinking: [UInt32]?, plan_unchanged: Bool?, plan: WirePlan?, footer: WireStyled?, links: [String]?, refs: [WireRef]?, edited: Int64) {
+	public init(topic: String?, id: String, base: UInt64, rev: UInt64, from: UInt32, responses: [String], same: [String], thinking: [UInt32]?, links: [String]?, refs: [WireRef]?, edited: Int64) {
 		self.topic = topic
 		self.id = id
 		self.base = base
@@ -902,9 +847,6 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 		self.responses = responses
 		self.same = same
 		self.thinking = thinking
-		self.plan_unchanged = plan_unchanged
-		self.plan = plan
-		self.footer = footer
 		self.links = links
 		self.refs = refs
 		self.edited = edited
@@ -1817,8 +1759,10 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	public let messages: [WireMessage]
 	public let root_read: String
 	public let queues: [WireQueue]
+	/// The Progress of each chat that has one.
+	public let progress: [WireAgentProgress]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue]) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -1828,6 +1772,7 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.messages = messages
 		self.root_read = root_read
 		self.queues = queues
+		self.progress = progress
 	}
 }
 

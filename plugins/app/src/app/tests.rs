@@ -67,11 +67,6 @@ fn applied(copy: &mut Value, event: &Value) -> bool {
             for key in ["thinking", "links", "refs"] {
                 copy[key] = event.get(key).cloned().unwrap_or(json!([]));
             }
-            if event["plan_unchanged"] != true {
-                for key in ["plan", "footer"] {
-                    copy[key] = event.get(key).cloned().unwrap_or(Value::Null);
-                }
-            }
             copy["rev"] = event["rev"].clone();
             copy["edited"] = event["edited"].clone();
         }
@@ -88,7 +83,7 @@ fn normalized(message: &Value) -> Value {
             message[key] = json!([]);
         }
     }
-    for key in ["plan", "footer", "rev"] {
+    for key in ["rev"] {
         if message.get(key).is_none() {
             message[key] = Value::Null;
         }

@@ -398,7 +398,9 @@ public struct ChatState: Codable, Equatable, Sendable {
         for message in (messages[Self.key(topic)] ?? []).reversed() {
             let id = message.numericId
             if id > 0 && id <= read { break }
-            if message.from == .agent && !message.isHistory && id > read { count += 1 }
+            // A Progress card or update counts as read.
+            let progress = message.format == .progressCard || message.format == .progressUpdate
+            if message.from == .agent && !message.isHistory && !progress && id > read { count += 1 }
         }
         return count
     }

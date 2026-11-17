@@ -175,6 +175,16 @@ impl Discord {
         Ok(metadata)
     }
 
+    /// Notes a message in a channel, so a newer one there is known to follow.
+    pub(super) fn note_newest(&self, channel: &str, id: &str) {
+        let Ok(id) = id.parse::<u64>() else {
+            return;
+        };
+        let mut newest = self.newest.borrow_mut();
+        let held = newest.entry(channel.to_owned()).or_insert(id);
+        *held = (*held).max(id);
+    }
+
     pub(super) fn check_message(
         &self,
         message: &Value,
@@ -200,6 +210,9 @@ impl Discord {
                 "Discord message is not an exact bot-authored receipt; outcome may be uncertain"
             )
         );
+        if expected.is_none() {
+            self.note_newest(channel, id);
+        }
         Ok(id.to_owned())
     }
 

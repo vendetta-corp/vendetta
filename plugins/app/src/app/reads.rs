@@ -86,10 +86,18 @@ impl State {
 }
 
 /// Whether a message counts as unread once past its chat's read marker, as
-/// the apps count it: an agent's, not a history copy. A timer is news as it
-/// starts, as the apps show it.
+/// the apps count it: an agent's, not a history copy or a Progress card or
+/// update. A timer is news as it starts, as the apps show it.
 pub(super) fn counts_unread(message: &wire::Message) -> bool {
-    message.from == Sender::Agent && !message.history
+    message.from == Sender::Agent && !message.history && !is_progress(message)
+}
+
+/// A Progress card or update: it notifies no one and counts as read.
+pub(super) fn is_progress(message: &wire::Message) -> bool {
+    matches!(
+        message.format,
+        TextFormat::ProgressCard | TextFormat::ProgressUpdate
+    )
 }
 
 /// Whether a message may push: never a turn's in-between work, its running
@@ -97,7 +105,9 @@ pub(super) fn counts_unread(message: &wire::Message) -> bool {
 /// agent sends on purpose; an alert always.
 pub(super) fn pushes(message: &wire::Message) -> bool {
     message.alert.is_some()
-        || !(message.format == TextFormat::Progress || !message.responses.is_empty())
+        || !(message.format == TextFormat::Progress
+            || !message.responses.is_empty()
+            || is_progress(message))
 }
 
 /// Queue a push notification for an agent message when no device is looking.

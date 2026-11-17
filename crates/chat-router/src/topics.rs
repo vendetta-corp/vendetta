@@ -744,6 +744,9 @@ impl Router {
         if due {
             self.begin_reads(&agent.process_key);
         }
+        // A card or update posted mid-turn ends the turn's progress message
+        // before the turn's new text is shown.
+        self.sync_progress(index, agent, due)?;
         let streaming = self.sync_running(index, agent, due);
         let drained = if due {
             self.drain(index, agent)

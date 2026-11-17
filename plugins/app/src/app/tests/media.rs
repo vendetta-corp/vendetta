@@ -207,6 +207,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
             topic: topic_id.clone(),
             text: None,
             reply_to: Some(reply_to.into()),
+            progress_item: None,
             page: None,
             attachments: vec![Attachment {
                 kind: AttachmentKind::Photo,
@@ -697,6 +698,7 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
             topic: topic_id.clone(),
             text: Some("Both".into()),
             reply_to: Some(reply_to),
+            progress_item: None,
             page: None,
             attachments: Vec::new(),
             marks: vec![mark(1, &shown[0].id), mark(2, &shown[1].id)],
