@@ -64,6 +64,11 @@ fn backoff(quick: u32) -> Duration {
 
 /// Starts the reconciler on its own watched thread.
 pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
+    // Inside a machine its host runs the project's file: an agent here could
+    // act as this worker, and its agents would start twice.
+    if crate::people::machines::inside::inside() {
+        return Ok(());
+    }
     thread::Builder::new()
         .name("project-files".into())
         .spawn(move || {
