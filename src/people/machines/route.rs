@@ -105,10 +105,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             forward(&links, &target, name, args.clone())
         }
         "screen" | "plan_history_deletion" | "keep_agents" => {
-            if !control.owner_caller() && needs_machine(control, args) {
-                bail!(
-                    "{name} is only available to the owner and plugins supervised by this worker"
-                );
+            if needs_machine(control, args) {
+                control.require_owner(name)?;
             }
             match name {
                 "plan_history_deletion" => return plan_deletion(control, &links, args),
@@ -118,10 +116,8 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "delete_history" => return delete_history(control, &links, args),
         "answer_agent_approval" => {
-            if needs_machine(control, args) && !control.owner_caller() {
-                bail!(
-                    "answer_agent_approval is only available to the owner's clients and plugins supervised by this worker"
-                );
+            if needs_machine(control, args) {
+                control.require_owner(name)?;
             }
             return by_id(control, &links, name, args);
         }
@@ -1150,11 +1146,7 @@ fn delete_history(
     let Some(name) = args["plan"]["machine"].as_str() else {
         return Ok(None);
     };
-    if !control.owner_caller() {
-        bail!(
-            "delete_history is only available to the owner and plugins supervised by this worker"
-        );
-    }
+    control.require_owner("delete_history")?;
     let host: crate::agents::deletion::Deletion =
         serde_json::from_value(args["plan"]["host"].clone()).context("Invalid deletion plan")?;
     ensure!(

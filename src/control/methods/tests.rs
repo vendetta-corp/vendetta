@@ -303,7 +303,7 @@ fn history_deletion_is_for_owners_and_one_exited_conversation() {
         ("delete_history", json!({"plan":empty})),
     ] {
         let error = stranger.call(name, arguments).unwrap_err().to_string();
-        assert!(error.contains("only available"), "{name}: {error}");
+        assert!(error.contains("owner_only"), "{name}: {error}");
     }
     let (_dir, mut control) = plugin_control(true);
     let error = control
