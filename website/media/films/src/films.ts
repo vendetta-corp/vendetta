@@ -163,7 +163,7 @@ const founders: Shot[] = [
   clip("webhook-run", 2.5, 5, "A support ticket starts a triage run", 0.3),
   clip("webhook-run", 7.5, 4.5, "A new agent takes the ticket", 0),
   phStill("company-report", 4, "Monday's report arrives from the chief", [0, 0.35, 1, 0.26]),
-  ph("listen-web", 4.6, 3.5, "Listen reads it aloud", [0, 0.66, 1, 0.25], 0.55),
+  ph("listen-web", 5.1, 3.5, "Listen reads it aloud", [0, 0.66, 1, 0.25], 0.42),
   phStill("company-pricing-web", 4.5, "A lead answers with options on a page", [0, 0.2, 1, 0.27]),
   still("company-overview", 4, "A refund waits for the owner's answer", 0, { crop: [0, 0, 0.56, 0.7] }),
 ];
