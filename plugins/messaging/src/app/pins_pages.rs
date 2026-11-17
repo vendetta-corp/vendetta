@@ -218,11 +218,6 @@ pub(super) fn valid_anchor(anchor: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Where agents save pages for the app, as Vendetta's page skill tells them.
-pub(crate) fn pages_directory() -> PathBuf {
-    vendetta_protocol::state_directory().join("pages")
-}
-
 /// The most pages one reply carries, and the largest page.
 pub(super) const MAX_PAGES: usize = 3;
 

@@ -38,11 +38,6 @@ pub(super) fn tasks_served(control: &std::path::Path) -> bool {
         })
 }
 
-/// A call to the `tasks` service.
-pub(crate) fn tasks_call(method: &str, args: Value) -> Value {
-    json!({"service": vendetta_protocol::tasks::SERVICE, "method": method, "args": args})
-}
-
 /// The personal hub's active tasks for the Master's task view, with each
 /// task's hash so an edit conflicts instead of overwriting a newer version.
 pub(super) fn tasks(shared: &Shared) -> Value {

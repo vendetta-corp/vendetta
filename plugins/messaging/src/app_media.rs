@@ -99,7 +99,7 @@ impl Grants {
                 self.grants.remove(token);
             }
         }
-        let token = base64url(&crate::app_devices::random_bytes::<32>()?);
+        let token = base64url(&crate::random_bytes::<32>()?);
         self.issued += 1;
         let expires_ms = now_ms + URL_LIFETIME_MS;
         self.grants.insert(

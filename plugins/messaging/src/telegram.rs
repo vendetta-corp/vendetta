@@ -540,6 +540,18 @@ impl Telegram {
 }
 
 impl Transport for Telegram {
+    fn owner_chat(&self) -> bool {
+        true
+    }
+    fn topic_word(&self) -> &'static str {
+        "Telegram topic"
+    }
+    fn settles_unbound_deletions(&self) -> bool {
+        true
+    }
+    fn retries_voice(&self) -> bool {
+        true
+    }
     fn bot_username(&self) -> Option<&str> {
         self.username.as_deref()
     }

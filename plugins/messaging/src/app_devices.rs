@@ -1,5 +1,6 @@
 //! Paired app devices. Only SHA-256 digests of pairing codes and device tokens
 //! are stored; the plaintext token is shown to the device exactly once.
+use crate::random_bytes;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
@@ -128,12 +129,6 @@ pub(crate) fn digest(value: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
-    let mut bytes = [0u8; N];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes)
 }
 
 fn random_code() -> Result<String> {

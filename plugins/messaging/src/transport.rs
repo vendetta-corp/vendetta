@@ -13,6 +13,122 @@ use std::{sync::Arc, time::Duration};
 /// that may come and go.
 pub(crate) const VOICE_RECHECK: Duration = Duration::from_secs(10);
 
+/// The platform no longer has the resource a request named: a message, a
+/// channel. A new message reaches a live chat and is refused by a lost one.
+#[derive(Debug)]
+pub(crate) struct RejectedScope(pub(crate) &'static str);
+
+impl std::fmt::Display for RejectedScope {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for RejectedScope {}
+
+#[derive(Debug)]
+pub(crate) struct RateLimited(pub(crate) Duration);
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Discord rate limited; bounded retry unavailable")
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
+/// What an agent's status card says, for transports with native status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StatusKind {
+    Approval,
+    Question,
+    Blocked,
+    Running,
+    Ready,
+    Unknown,
+    Exited,
+}
+
+impl StatusKind {
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            Self::Blocked => 0,
+            Self::Approval => 1,
+            Self::Question => 2,
+            Self::Unknown => 3,
+            Self::Running => 4,
+            Self::Ready => 5,
+            Self::Exited => 6,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Approval => "Approval required — resolve locally",
+            Self::Question => "Question awaiting an answer",
+            Self::Blocked => "Routing blocked — inspect agent",
+            Self::Running => "Running",
+            Self::Ready => "Ready",
+            Self::Unknown => "Unknown — status not verified",
+            Self::Exited => "Exited",
+        }
+    }
+
+    pub(crate) fn color(self) -> u32 {
+        match self {
+            Self::Approval | Self::Question | Self::Blocked => 0xd99a21,
+            Self::Running => 0x3b82f6,
+            Self::Ready => 0x2e8b57,
+            Self::Unknown | Self::Exited => 0x747f8d,
+        }
+    }
+}
+
+/// One agent's line on the status cards and dashboard.
+#[derive(Clone)]
+pub(crate) struct StatusEntry {
+    pub project: String,
+    pub project_id: Option<String>,
+    pub title: String,
+    pub provider: String,
+    pub kind: StatusKind,
+    pub detail: Option<String>,
+    pub updated_ms: i64,
+    pub channel_url: String,
+    pub latest_url: Option<String>,
+    pub control_token: Option<String>,
+    pub can_stop: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DashboardHealth {
+    pub observed_ms: i64,
+    pub available: bool,
+}
+
+/// A dashboard control the owner pressed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DashboardAction {
+    Refresh,
+    View { filter: String, page: usize },
+}
+
+/// How a transport with native status (`status_root`) draws its cards and
+/// control dashboard, and reads the dashboard's controls.
+pub(crate) trait StatusDrawing: Send + Sync {
+    fn card(&self, entry: &StatusEntry) -> Rendered;
+    fn dashboard(&self, entries: &[StatusEntry], health: &DashboardHealth) -> Vec<Rendered>;
+    fn view(
+        &self,
+        entries: &[StatusEntry],
+        health: &DashboardHealth,
+        filter: &str,
+        page: usize,
+    ) -> Rendered;
+    fn inactive_dashboard(&self, first_url: Option<&str>) -> Rendered;
+    fn action(&self, data: &str) -> Option<DashboardAction>;
+}
+
 /// Literal text with explicit UTF-16 bold ranges, never parsed as user Markdown.
 #[derive(Default)]
 pub(crate) struct StyledText {
@@ -623,6 +739,38 @@ pub(crate) trait Transport: Send {
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
     fn groups_projects(&self) -> bool;
+    /// Whether this is the owner's private chat with a topic per conversation,
+    /// as Telegram's and the app's are: resets, `/stop`, idle stops, and the
+    /// personal hub work there.
+    fn owner_chat(&self) -> bool {
+        false
+    }
+    /// Whether tasks have a screen of their own here, so the Master's
+    /// messages leave them out.
+    fn shows_tasks(&self) -> bool {
+        false
+    }
+    /// What a deletion's question calls a chat.
+    fn topic_word(&self) -> &'static str {
+        "topic"
+    }
+    /// Whether /delete deletes at once, without the Yes/No confirmation.
+    fn deletes_unconfirmed(&self) -> bool {
+        false
+    }
+    /// Whether this router settles the chooser's deletion requests for
+    /// conversations no chat was bound to.
+    fn settles_unbound_deletions(&self) -> bool {
+        false
+    }
+    /// Whether /stop refuses an agent awaiting approval or in an unknown state.
+    fn stop_guards_state(&self) -> bool {
+        true
+    }
+    /// Whether a voice note that could not be heard offers a retry.
+    fn retries_voice(&self) -> bool {
+        false
+    }
     fn create_group(&mut self, project: &str) -> Result<String>;
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination>;
     /// Errors guarantee that no rename mutation was attempted.
@@ -652,6 +800,10 @@ pub(crate) trait Transport: Send {
     /// `Some(false)` for one it no longer holds, as the app's chats after a
     /// restart; `None` when it cannot know, as a chat service's.
     fn shows_message(&self, _destination: &Destination, _id: &str) -> Option<bool> {
+        None
+    }
+    /// How native status is drawn, where `status_root` is set.
+    fn status_drawing(&self) -> Option<Arc<dyn StatusDrawing>> {
         None
     }
     /// Optional native status presentation. Ordinary transports retain topic titles.
@@ -899,4 +1051,16 @@ pub(crate) trait Transport: Send {
     fn live_activities(&mut self, _activities: &[(router::LiveListed, Option<Destination>)]) {}
     /// The Overview's live lanes, for the status Live Activity.
     fn live_status(&mut self, _source: &router::StatusSource) {}
+}
+
+/// `N` bytes from the kernel's random source.
+pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Where agents save pages for the app, as Vendetta's page skill tells them.
+pub(crate) fn pages_directory() -> std::path::PathBuf {
+    vendetta_protocol::state_directory().join("pages")
 }

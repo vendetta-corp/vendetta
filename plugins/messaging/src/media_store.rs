@@ -20,8 +20,7 @@ use std::{
 use crate::app_wire as wire;
 use vendetta_media::video::{self, Refusal};
 
-/// Blob IDs of pinned media start with this, then 32 hex digits of the hash.
-pub(crate) const PREFIX: &str = "m-";
+pub(crate) use crate::app_wire::PINNED_PREFIX as PREFIX;
 const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_FILES: usize = 512;
 const MAX_EXPORTS: usize = 4096;
@@ -560,7 +559,7 @@ impl Store {
     }
 
     fn temporary(&self) -> Result<PathBuf> {
-        let suffix = hex(&crate::app_devices::random_bytes::<8>()?);
+        let suffix = hex(&crate::random_bytes::<8>()?);
         Ok(self.directory.join(format!(".pin-{suffix}.tmp")))
     }
 
@@ -574,7 +573,7 @@ impl Store {
         kind: video::Linked,
     ) -> Result<Staged, Refusal> {
         let (mut file, before) = video::open(source)?;
-        let suffix = crate::app_devices::random_bytes::<8>().map_err(|_| Refusal::Unreadable)?;
+        let suffix = crate::random_bytes::<8>().map_err(|_| Refusal::Unreadable)?;
         let staged = Staged {
             temporary: directory.join(format!(".pin-{}.tmp", hex(&suffix))),
             sha: String::new(),
@@ -722,7 +721,7 @@ impl Store {
         sha: &str,
         meta: &Meta,
     ) -> Result<Staged> {
-        let suffix = hex(&crate::app_devices::random_bytes::<8>()?);
+        let suffix = hex(&crate::random_bytes::<8>()?);
         let temporary = directory.join(format!(".pin-{suffix}.tmp"));
         if fs::hard_link(path, &temporary).is_err() {
             let mut source = OpenOptions::new()

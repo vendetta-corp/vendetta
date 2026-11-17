@@ -25,7 +25,7 @@ impl Router {
     /// First sightings are kept in memory, so a restart only delays expiry.
     pub(super) fn expire_fences(&mut self) -> Result<()> {
         self.active()?;
-        if !crate::owner_chat(self.transport.platform()) {
+        if !self.transport.owner_chat() {
             return Ok(());
         }
         let now = Instant::now();

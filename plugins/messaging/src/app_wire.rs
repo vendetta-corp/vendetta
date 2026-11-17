@@ -6,6 +6,9 @@ pub(crate) use vendetta_app_wire::*;
 /// What a media key starts with; text keys are hex.
 pub(crate) const MEDIA_KEY: &str = "r";
 
+/// Blob IDs of pinned media start with this, then 32 hex digits of the hash.
+pub(crate) const PINNED_PREFIX: &str = "m-";
+
 /// The content key of a photo or video a final reply attached: the same for
 /// its live message and its reply's history copy, which carries it as a blob.
 pub(crate) fn media_key(anchor: &str, blob: &str) -> String {

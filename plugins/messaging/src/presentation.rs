@@ -1,84 +1,14 @@
-use super::{Rendered, discord_components as components};
+use super::{
+    DashboardAction, DashboardHealth, Rendered, StatusDrawing, StatusEntry, StatusKind,
+    discord_components as components,
+};
 use serde_json::{Value, json};
 use std::{cmp::Reverse, collections::BTreeMap};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StatusKind {
-    Approval,
-    Question,
-    Blocked,
-    Running,
-    Ready,
-    Unknown,
-    Exited,
-}
-
-impl StatusKind {
-    fn rank(self) -> u8 {
-        match self {
-            Self::Blocked => 0,
-            Self::Approval => 1,
-            Self::Question => 2,
-            Self::Unknown => 3,
-            Self::Running => 4,
-            Self::Ready => 5,
-            Self::Exited => 6,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Approval => "Approval required — resolve locally",
-            Self::Question => "Question awaiting an answer",
-            Self::Blocked => "Routing blocked — inspect agent",
-            Self::Running => "Running",
-            Self::Ready => "Ready",
-            Self::Unknown => "Unknown — status not verified",
-            Self::Exited => "Exited",
-        }
-    }
-
-    fn color(self) -> u32 {
-        match self {
-            Self::Approval | Self::Question | Self::Blocked => 0xd99a21,
-            Self::Running => 0x3b82f6,
-            Self::Ready => 0x2e8b57,
-            Self::Unknown | Self::Exited => 0x747f8d,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct StatusEntry {
-    pub project: String,
-    pub project_id: Option<String>,
-    pub title: String,
-    pub provider: String,
-    pub kind: StatusKind,
-    pub detail: Option<String>,
-    pub updated_ms: i64,
-    pub channel_url: String,
-    pub latest_url: Option<String>,
-    pub control_token: Option<String>,
-    pub can_stop: bool,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct DashboardHealth {
-    pub observed_ms: i64,
-    pub available: bool,
-}
 
 pub(crate) const DASHBOARD_SELECT_ID: &str = "vendetta:dashboard";
 const AGENTS_PER_PAGE: usize = 6;
 const PROJECTS_PER_PAGE: usize = 25;
 const MAX_PAGE: usize = 4095;
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum DashboardAction {
-    Refresh,
-    View { filter: String, page: usize },
-}
 
 fn snowflake(value: &str) -> bool {
     !value.is_empty()
@@ -462,3 +392,30 @@ pub(crate) fn inactive_dashboard(first_url: Option<&str>) -> Rendered {
 
 #[cfg(test)]
 mod tests;
+
+/// Discord's status cards and dashboard, for the router.
+pub(crate) struct Drawing;
+
+impl StatusDrawing for Drawing {
+    fn card(&self, entry: &StatusEntry) -> Rendered {
+        card(entry)
+    }
+    fn dashboard(&self, entries: &[StatusEntry], health: &DashboardHealth) -> Vec<Rendered> {
+        dashboard(entries, health)
+    }
+    fn view(
+        &self,
+        entries: &[StatusEntry],
+        health: &DashboardHealth,
+        filter: &str,
+        page: usize,
+    ) -> Rendered {
+        dashboard_view(entries, health, filter, page)
+    }
+    fn inactive_dashboard(&self, first_url: Option<&str>) -> Rendered {
+        inactive_dashboard(first_url)
+    }
+    fn action(&self, data: &str) -> Option<DashboardAction> {
+        dashboard_action(data)
+    }
+}

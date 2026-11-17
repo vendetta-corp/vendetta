@@ -217,6 +217,34 @@ impl vendetta_transcription::Transcriber for FakeTranscriber {
 }
 
 impl Transport for FakeTransport {
+    fn status_drawing(&self) -> Option<Arc<dyn crate::StatusDrawing>> {
+        self.0
+            .lock()
+            .status_enabled
+            .then(|| Arc::new(crate::presentation::Drawing) as Arc<dyn crate::StatusDrawing>)
+    }
+    fn owner_chat(&self) -> bool {
+        crate::owner_chat(self.platform())
+    }
+    fn topic_word(&self) -> &'static str {
+        if self.0.lock().telegram {
+            "Telegram topic"
+        } else {
+            "topic"
+        }
+    }
+    fn deletes_unconfirmed(&self) -> bool {
+        self.platform() == "discord"
+    }
+    fn settles_unbound_deletions(&self) -> bool {
+        self.platform() == "telegram"
+    }
+    fn stop_guards_state(&self) -> bool {
+        self.platform() != "discord"
+    }
+    fn retries_voice(&self) -> bool {
+        matches!(self.platform(), "telegram" | "discord")
+    }
     fn acknowledge_input(
         &mut self,
         destination: &Destination,

@@ -5,6 +5,7 @@ use super::{
     RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, ReplyText, StatusCreateOutcome, Transport,
 };
 use super::{discord_components as components, presentation};
+pub(crate) use crate::{RateLimited, RejectedScope};
 use anyhow::{Result, anyhow, bail, ensure};
 use vendetta_media::{Image, MAX_IMAGE_BYTES};
 use vendetta_transcription::{Audio, MAX_AUDIO_BYTES};
@@ -55,28 +56,6 @@ const HISTORY_INTERVAL: Duration = Duration::from_secs(1);
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 const MAX_DIRTY: usize = 64;
 const VIEW_CHANNEL: u64 = 1 << 10;
-
-#[derive(Debug)]
-pub(crate) struct RejectedScope(&'static str);
-
-impl std::fmt::Display for RejectedScope {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.0)
-    }
-}
-
-impl std::error::Error for RejectedScope {}
-
-#[derive(Debug)]
-pub(crate) struct RateLimited(pub(crate) Duration);
-
-impl std::fmt::Display for RateLimited {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Discord rate limited; bounded retry unavailable")
-    }
-}
-
-impl std::error::Error for RateLimited {}
 
 #[derive(Debug)]
 struct MissingStatus;

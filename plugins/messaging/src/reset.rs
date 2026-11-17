@@ -287,7 +287,7 @@ impl Router {
             // settles requests for conversations that had none.
             if request.topics.iter().any(|topic| {
                 topic.account != self.transport.account() || topic.owner != self.transport.owner()
-            }) || (request.topics.is_empty() && self.transport.platform() != "telegram")
+            }) || (request.topics.is_empty() && !self.transport.settles_unbound_deletions())
             {
                 continue;
             }
@@ -375,11 +375,7 @@ impl Router {
         let process_key = topic.process_key.clone();
         let provider = topic.provider.clone();
         let token = format!("x:{sequence}");
-        let place = match self.transport.platform() {
-            "app" => "chat",
-            "telegram" => "Telegram topic",
-            _ => "topic",
-        };
+        let place = self.transport.topic_word();
         let mut parts = self.transport.render(
             &format!("Delete this agent and its {place}, including all messages?"),
             Format::Plain,
@@ -508,7 +504,7 @@ impl Router {
                     && agent.provider == provider,
                 "Agent identity changed; nothing was terminated"
             );
-            let guard_state = self.transport.platform() != "discord";
+            let guard_state = self.transport.stop_guards_state();
             if guard_state {
                 ensure!(
                     !matches!(agent.state, AgentState::Approval | AgentState::Unknown)

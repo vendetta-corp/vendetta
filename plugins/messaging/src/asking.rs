@@ -282,7 +282,7 @@ impl Router {
             !self.notice_pending(&destination),
             "An earlier notice for this destination has an uncertain outcome; it will not be replayed"
         );
-        let token: String = crate::app_devices::random_bytes::<16>()?
+        let token: String = crate::random_bytes::<16>()?
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
