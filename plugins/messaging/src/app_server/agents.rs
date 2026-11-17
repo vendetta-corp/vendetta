@@ -1,0 +1,779 @@
+//! Agent requests from the app, each a worker call: create with attachments,
+//! stop, interrupt, delete, rename, mute, keep, teams, and a chat's agent.
+use super::*;
+
+pub(super) fn client(shared: &Shared) -> Result<Arc<vendetta_protocol::Client>> {
+    let mut client = shared.client.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(current) = client.as_ref().filter(|client| !client.closed()) {
+        return Ok(current.clone());
+    }
+    let connected = Arc::new(vendetta_protocol::Client::connect(
+        &shared.control,
+        "messaging",
+    )?);
+    *client = Some(connected.clone());
+    Ok(connected)
+}
+
+/// The agent tool behind an app action: projects to start in, history of live
+/// and exited conversations, starting a new agent, resuming an exited one, and
+/// the projects' colours. History handles stay valid on this plugin's shared control connection.
+pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
+    let method = match action {
+        "projects" => "list_tmux_sessions",
+        "options" => "launch_options",
+        "history" => "list_history",
+        "create" => "create_agent",
+        "resume" => "resume_agent",
+        "project_colors" => "project_colors",
+        "project_files" => "project_files",
+        "trust_project" => "trust_project",
+        "start_declared" => "start_declared",
+        "approve_project_item" => "approve_project_item",
+        "canvas_color" => "canvas_color",
+        _ => bail!("Unsupported agent action"),
+    };
+    let mut arguments = match args {
+        Value::Null => json!({}),
+        Value::Object(_) => args.clone(),
+        _ => bail!("Agent arguments must be an object"),
+    };
+    if action == "canvas_color" {
+        let project = args["project"].as_str().context("Missing canvas project")?;
+        let color = args["color"].as_u64().context("Missing canvas color")?;
+        arguments = json!({ "project": project, "color": color });
+        if let Some(person) = args["person"].as_str() {
+            arguments["person"] = json!(person);
+        }
+    }
+    Ok((method, arguments))
+}
+
+/// The app router's binding of a chat to its conversation.
+pub(super) fn chat_binding(shared: &Shared, topic: &str) -> Option<Value> {
+    bindings(shared)
+        .remove(topic)
+        .filter(|binding| binding["conversation_key"].as_str().is_some())
+}
+
+/// A stop names the conversation behind an app chat. A chat whose router
+/// operation is still in progress or uncertain is left alone, as `/stop` does.
+/// The conversation behind a chat to `stop` or `interrupt`.
+pub(super) fn stop_args(shared: &Shared, args: &Value, action: &str) -> Result<String> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let binding = chat_binding(shared, topic)
+        .with_context(|| format!("That chat has no agent to {action}"))?;
+    ensure!(
+        binding["pending"].is_null(),
+        "This chat has an operation in progress. Nothing was {}; try again shortly.",
+        if action == "stop" {
+            "stopped"
+        } else {
+            "interrupted"
+        }
+    );
+    Ok(binding["conversation_key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+/// Sets a chat's picture: `{topic, emoji}`, `{topic, image, mime}` with the
+/// image in base64, or `{topic}` alone to remove it.
+pub(super) fn set_avatar(shared: &Shared, args: &Value) -> Result<()> {
+    use crate::app::{MAX_AVATAR_BYTES, Picture};
+    let topic = args["topic"]
+        .as_str()
+        .context("Only agent chats have a picture")?;
+    let picture = match (&args["emoji"], &args["image"]) {
+        (Value::Null, Value::Null) => None,
+        (Value::String(emoji), Value::Null) => {
+            Some(Picture::Emoji(crate::app::avatar_emoji(emoji)?))
+        }
+        (Value::Null, Value::String(data)) => {
+            ensure!(
+                data.len() <= MAX_AVATAR_BYTES.div_ceil(3) * 4,
+                "A chat picture must be at most 512 KiB"
+            );
+            let bytes = STANDARD.decode(data).context("Invalid picture encoding")?;
+            let mime = args["mime"].as_str().context("Missing picture type")?;
+            Some(Picture::Image(crate::app::avatar_image(mime, bytes)?))
+        }
+        _ => bail!("A chat picture is an emoji or an image"),
+    };
+    shared.hub.lock().set_avatar(topic, picture)?;
+    shared.hub.changed.notify_all();
+    Ok(())
+}
+
+/// A rename names the conversation behind an app chat, or one `history` lists.
+pub(super) fn rename_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let name = args["name"].as_str().context("Missing name")?;
+    let conversation = match args["topic"].as_str() {
+        Some(topic) => chat_binding(shared, topic)
+            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+            .context("That chat has no conversation to name")?,
+        None => args["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .context("Missing chat")?
+            .to_owned(),
+    };
+    Ok(json!({"conversation_key": conversation, "name": name}))
+}
+
+/// The worker's `mute_agents` for the conversation behind a chat.
+pub(super) fn mute_args(shared: &Shared, args: &Value) -> Result<MuteAgents> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let muted = args["muted"].as_bool().context("Missing muted")?;
+    let conversation = chat_binding(shared, topic)
+        .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+        .context("That chat has no agent to mute")?;
+    Ok(MuteAgents {
+        agents: vec![conversation],
+        muted,
+    })
+}
+
+/// Mutes or unmutes the agent behind a chat. The router hears of it from the
+/// worker, and every device gets the chat's `topic` event from there.
+pub(super) fn mute(shared: &Shared, arguments: MuteAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid mute receipt")?;
+    Ok(json!({"conversation_key": conversation, "muted": reply.muted}))
+}
+
+/// The worker's `keep_agents` for the conversation behind a chat, or one
+/// `history` lists.
+pub(super) fn keep_args(shared: &Shared, args: &Value) -> Result<KeepAgents> {
+    let kept = args["kept"].as_bool().context("Missing kept")?;
+    let conversation = chat_or_key(shared, args, "keep")?;
+    Ok(KeepAgents {
+        agents: vec![conversation],
+        kept,
+    })
+}
+
+/// Keeps a conversation from auto-delete, or no longer. The router hears of
+/// it from the worker, and every device gets the chat's `topic` event from
+/// there.
+pub(super) fn keep(shared: &Shared, arguments: KeepAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid keep receipt")?;
+    Ok(json!({"conversation_key": conversation, "kept": reply.kept}))
+}
+
+/// The owner's Delete, confirmed in the app where it was offered: the
+/// worker's `delete_agent` stops the agent, if live and idle, and deletes its
+/// conversation with every chat and topic, as `/delete` does; its files stay.
+/// A refusal changed nothing and comes back as the error. On a connection of
+/// its own, since waiting for the exit takes a while.
+pub(super) fn delete_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    // Another person's agent: only they delete it.
+    ensure!(
+        vendetta_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can delete its agents. Nothing was deleted."
+    );
+    let reply = vendetta_protocol::Client::connect(&shared.control, "messaging")?.call_timeout(
+        "delete_agent",
+        json!({"agent": conversation}),
+        RUN_TIMEOUT,
+    )?;
+    if reply["rejected"] == true {
+        let reason = reply["reason"].as_str().unwrap_or("It was refused");
+        bail!("{reason}. Nothing was deleted.");
+    }
+    ensure!(reply["deleted"] == true, "Invalid deletion receipt");
+    Ok(json!({"conversation_key": reply["agent"]}))
+}
+
+/// A new agent's first message, checked: its caption, its photos (also in
+/// the worker's arguments), documents, or a voice note to transcribe.
+pub(super) struct FirstMessage {
+    text: Option<String>,
+    attachments: Vec<Attachment>,
+}
+
+/// `create` with attachments: everything checked here, before anything
+/// starts, with `send`'s limits. Photos go to the worker's `create_agent`
+/// with the first message; documents and a voice note are handled in
+/// [`create_and_send`].
+pub(super) fn create_with_attachments(
+    shared: &Shared,
+    device: &str,
+    args: &Value,
+) -> Result<(Value, FirstMessage)> {
+    ensure!(
+        args["manager"] != true,
+        "A manager's first message is its request"
+    );
+    ensure!(
+        args["placement"] != "terminal",
+        "A first message needs the project's Agents tab, not a terminal window"
+    );
+    let attachments = attachments(shared, device, &args["attachments"])?;
+    ensure!(
+        attachments
+            .iter()
+            .all(|attachment| attachment.marks.is_empty()),
+        "A new agent's first message has no marks"
+    );
+    ensure!(attachments.len() <= 10, "At most ten attachments");
+    let text = args["prompt"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned);
+    let voice = attachments
+        .iter()
+        .any(|attachment| attachment.kind == AttachmentKind::Voice);
+    ensure!(
+        !voice || (attachments.len() == 1 && text.is_none()),
+        "A voice note must be sent on its own"
+    );
+    ensure!(
+        attachments
+            .iter()
+            .filter(|attachment| attachment.kind == AttachmentKind::Document)
+            .map(|attachment| attachment.bytes.len())
+            .sum::<usize>()
+            <= 40 * 1024 * 1024,
+        "Documents exceed the combined 40 MiB limit"
+    );
+    let images: Vec<Value> = attachments
+        .iter()
+        .filter(|attachment| attachment.kind == AttachmentKind::Photo)
+        .map(|attachment| {
+            json!({"mime_type": attachment.mime, "data": STANDARD.encode(&attachment.bytes)})
+        })
+        .collect();
+    let mut arguments = create_args(shared, args)?;
+    if let Some(fields) = arguments.as_object_mut() {
+        fields.remove("attachments");
+        if !images.is_empty() {
+            fields.insert("images".into(), json!(images));
+        }
+    }
+    Ok((arguments, FirstMessage { text, attachments }))
+}
+
+/// Starts the agent with its first message as a chat's send would deliver
+/// it: a voice note transcribed and documents saved privately, the prompt
+/// naming them, before anything starts. Once the message went, its chat shows
+/// it as the owner's when the chat appears. The agent runs whatever becomes
+/// of the message.
+pub(super) fn create_and_send(
+    worker: &Shared,
+    mut arguments: Value,
+    first: FirstMessage,
+) -> Result<Value> {
+    let mut transcript = None;
+    if let Some(voice) = first
+        .attachments
+        .iter()
+        .find(|attachment| attachment.kind == AttachmentKind::Voice)
+    {
+        let client = client(worker)?;
+        let transcriber =
+            vendetta_transcription::Worker::offered(&client, worker.control.clone(), "messaging")?
+                .context("Voice needs transcription, which is not set up")?;
+        let max_seconds = worker
+            .hub
+            .voice_max_seconds
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let heard = vendetta_transcription::Transcriber::transcribe_up_to(
+            &transcriber,
+            vendetta_transcription::Audio::from_bytes(voice.bytes.clone())?,
+            max_seconds,
+            &worker.stop,
+        )?;
+        ensure!(
+            !heard.text.trim().is_empty(),
+            "Nothing was heard in the voice note"
+        );
+        arguments["prompt"] = json!(heard.text);
+        transcript = Some(heard.text);
+    }
+    // Documents as a chat's send gives them: private files in the app
+    // router's cache, the prompt naming each after its quoted metadata.
+    let mut written = Vec::new();
+    let documents: Vec<&Attachment> = first
+        .attachments
+        .iter()
+        .filter(|attachment| {
+            matches!(
+                attachment.kind,
+                AttachmentKind::Document | AttachmentKind::Video
+            )
+        })
+        .collect();
+    if !documents.is_empty() {
+        let mut cache = crate::photo_cache::Cache::new(worker.directory.join(format!(
+            "messaging-app-{}-{}.media",
+            crate::app::ACCOUNT,
+            crate::app::OWNER
+        )))?;
+        let mut entries = Vec::new();
+        for document in documents {
+            let path = match &document.video {
+                Some(staged) => cache.put_file(
+                    staged.path(),
+                    document.kind == AttachmentKind::Video,
+                    &document.mime,
+                    document.file_name.as_deref(),
+                )?,
+                None => cache.put_document(&document.bytes, document.file_name.as_deref())?,
+            };
+            written.push(path.clone());
+            // The caption belongs to the first attachment, as in an album.
+            let caption = std::ptr::eq(document, &first.attachments[0])
+                .then_some(first.text.as_deref())
+                .flatten();
+            entries.push(crate::router::document_entry(
+                if document.kind == AttachmentKind::Video {
+                    "Current video"
+                } else {
+                    "Current document"
+                },
+                document.file_name.as_deref(),
+                Some(&document.mime),
+                caption,
+                &path,
+            )?);
+        }
+        arguments["prompt"] = json!(crate::router::with_documents(
+            &entries,
+            first.text.as_deref().unwrap_or_default()
+        ));
+        arguments["files"] = json!(true);
+    }
+    let created = vendetta_protocol::Client::connect(&worker.control, "messaging")
+        .and_then(|client| client.call_timeout("create_agent", arguments, RUN_TIMEOUT));
+    let mut value = match created {
+        Ok(value) => value,
+        Err(error) => {
+            // Refused, as for a project machine: no agent reads them. An
+            // uncertain call may have started one that does.
+            if !vendetta_protocol::uncertain(&error) {
+                for path in written {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            return Err(error);
+        }
+    };
+    if value["prompted"] == true
+        && let Some(conversation) = value["conversation_key"].as_str()
+    {
+        worker.hub.expect_first(
+            conversation.to_owned(),
+            crate::app::FirstMessage {
+                text: first.text,
+                transcript,
+                attachments: first.attachments,
+                ts_ms: crate::app_devices::now_ms(),
+                at: std::time::Instant::now(),
+            },
+        );
+    }
+    if let Some(conversation) = value["conversation_key"].as_str()
+        && let Some(topic) = chats(worker).remove(conversation)
+    {
+        value["topic"] = json!(topic);
+    }
+    Ok(value)
+}
+
+/// An owner's attachments, checked and measured as `send` takes them; a
+/// video, or a document that names an upload, is the device's complete
+/// upload, staged to keep.
+pub(super) fn attachments(shared: &Shared, device: &str, list: &Value) -> Result<Vec<Attachment>> {
+    let mut attachments = Vec::new();
+    let mut uploaded_bytes = 0u64;
+    for attachment in list.as_array().into_iter().flatten() {
+        let kind = match attachment["kind"].as_str() {
+            Some("photo") => AttachmentKind::Photo,
+            Some("voice") => AttachmentKind::Voice,
+            Some("document") => AttachmentKind::Document,
+            Some("video") => AttachmentKind::Video,
+            _ => bail!("Unsupported attachment"),
+        };
+        if let Some(upload) = attachment["upload"].as_str() {
+            ensure!(
+                matches!(kind, AttachmentKind::Video | AttachmentKind::Document),
+                "Only videos and documents are uploaded"
+            );
+            let checked = shared.uploads().checked(device, upload)?;
+            ensure!(
+                checked.video == (kind == AttachmentKind::Video),
+                "That upload is not a {}",
+                if checked.video { "document" } else { "video" }
+            );
+            uploaded_bytes += checked.meta.size;
+            ensure!(
+                uploaded_bytes <= MAX_SEND_UPLOAD_BYTES,
+                "Uploads exceed the combined 1 GiB limit"
+            );
+            let directory = shared.hub.media().directory().to_path_buf();
+            let staged = crate::media_store::Store::stage_upload(
+                &directory,
+                &checked.path,
+                &checked.sha,
+                &checked.meta,
+            )?;
+            attachments.push(Attachment {
+                kind,
+                mime: checked.meta.mime.clone(),
+                bytes: Vec::new(),
+                file_name: checked.meta.name.clone(),
+                duration: None,
+                marks: Vec::new(),
+                video: Some(staged),
+            });
+            continue;
+        }
+        let mime = attachment["mime"]
+            .as_str()
+            .unwrap_or("application/octet-stream")
+            .to_owned();
+        let bytes = STANDARD
+            .decode(attachment["data"].as_str().unwrap_or_default())
+            .context("Invalid attachment encoding")?;
+        crate::app::validate_upload(kind, &mime, &bytes)?;
+        // A recording's length is what the server measures, never what the
+        // device declares: here, before the chat's lock.
+        let duration = match kind {
+            AttachmentKind::Voice => Some(crate::app::measure_voice(&bytes, &shared.stop)?),
+            _ => attachment["duration"].as_u64().map(|d| d as u32),
+        };
+        attachments.push(Attachment {
+            kind,
+            mime,
+            bytes,
+            file_name: attachment["file_name"]
+                .as_str()
+                .filter(|name| name.len() <= 255 && !name.contains(['/', '\0']))
+                .map(str::to_owned),
+            duration,
+            marks: match &attachment["marks"] {
+                Value::Null => Vec::new(),
+                marks => serde_json::from_value::<Vec<u32>>(marks.clone())
+                    .ok()
+                    .filter(|marks| marks.len() <= crate::marks::MAX_MARKS)
+                    .context("Invalid picture marks")?,
+            },
+            video: None,
+        });
+    }
+    Ok(attachments)
+}
+
+/// The conversation behind a chat, or the one `history` lists by its key.
+pub(super) fn chat_or_key(shared: &Shared, args: &Value, what: &str) -> Result<String> {
+    match args["topic"].as_str() {
+        Some(topic) => chat_binding(shared, topic)
+            .and_then(|binding| binding["conversation_key"].as_str().map(str::to_owned))
+            .with_context(|| format!("That chat has no conversation to {what}")),
+        None => Ok(args["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .context("Missing chat")?
+            .to_owned()),
+    }
+}
+
+/// The worker's `ephemeral_agents` for the conversation behind a chat, or
+/// one `history` lists.
+pub(super) fn ephemeral_args(shared: &Shared, args: &Value) -> Result<EphemeralAgents> {
+    let ephemeral = args["ephemeral"].as_bool().context("Missing ephemeral")?;
+    Ok(EphemeralAgents {
+        agents: vec![chat_or_key(shared, args, "make ephemeral")?],
+        ephemeral,
+    })
+}
+
+/// Makes a conversation ephemeral, or no longer; every device gets the
+/// chat's `topic` event once the router hears of it from the worker.
+pub(super) fn ephemeral(shared: &Shared, arguments: EphemeralAgents) -> Result<Value> {
+    let reply = client(shared)?.request_timeout(&arguments, CALL_TIMEOUT)?;
+    let conversation = reply
+        .agents
+        .into_iter()
+        .next()
+        .context("Invalid ephemeral receipt")?;
+    Ok(json!({"conversation_key": conversation, "ephemeral": reply.ephemeral}))
+}
+
+/// The conversations behind app chats, in order, for the team actions.
+pub(super) fn chat_conversations(
+    shared: &Shared,
+    topics: &Value,
+    what: &str,
+) -> Result<Vec<String>> {
+    let topics = topics
+        .as_array()
+        .with_context(|| format!("Missing {what}"))?;
+    ensure!(topics.len() <= 64, "At most 64 chats at once");
+    let bindings = bindings(shared);
+    topics
+        .iter()
+        .map(|topic| {
+            let topic = topic.as_str().context("Invalid chat")?;
+            bindings
+                .get(topic)
+                .and_then(|binding| binding["conversation_key"].as_str())
+                .map(str::to_owned)
+                .context("A chosen chat has no agent conversation")
+        })
+        .collect()
+}
+
+/// A new agent, or a new manager with the chats it is to manage.
+pub(super) fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let mut arguments = match args {
+        Value::Null => json!({}),
+        Value::Object(_) => args.clone(),
+        _ => bail!("Agent arguments must be an object"),
+    };
+    if let Some(members) = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("members"))
+    {
+        arguments["members"] = json!(chat_conversations(shared, &members, "chats")?);
+    }
+    // A project group: a received shared project starts the agent at its
+    // sharer's, which checks the share's role.
+    if let Some(group) = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("group"))
+    {
+        let group = group.as_str().context("Invalid project group")?;
+        let project = shared
+            .hub
+            .lock()
+            .group(group)
+            .map(str::to_owned)
+            .context("That project is no longer listed")?;
+        match crate::split_shared_project(&project) {
+            Some((name, person)) => {
+                arguments["person"] = json!(person);
+                arguments["project"] = json!(name);
+            }
+            None => arguments["project"] = json!(project),
+        }
+    }
+    Ok(arguments)
+}
+
+/// The chats to put under the manager behind a chat.
+pub(super) fn assign_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["manager"]]), "manager")?;
+    let members = chat_conversations(shared, &args["members"], "chats")?;
+    Ok(json!({"manager": manager[0], "members": members}))
+}
+
+/// The chats to take out of one manager's team, or out of every team, or
+/// whose teams to dissolve.
+pub(super) fn release_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let mut call = json!({"agents": chat_conversations(shared, &args["topics"], "chats")?});
+    if !args["manager"].is_null() {
+        call["manager"] =
+            json!(chat_conversations(shared, &json!([args["manager"]]), "manager")?[0]);
+    }
+    Ok(call)
+}
+
+/// A chat's managers, set to exactly these chats.
+pub(super) fn managers_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let agent = chat_conversations(shared, &json!([args["topic"]]), "chat")?;
+    let managers = chat_conversations(shared, &args["managers"], "managers")?;
+    Ok(json!({"agent": agent[0], "managers": managers}))
+}
+
+/// The manager behind a chat, for its team's model and effort.
+pub(super) fn team_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["topic"]]), "manager")?;
+    Ok(json!({"manager": manager[0]}))
+}
+
+/// What the agents of the manager behind a chat run with, for one provider.
+pub(super) fn set_team_choice_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let manager = chat_conversations(shared, &json!([args["topic"]]), "manager")?;
+    let provider = args["provider"].as_str().context("Missing provider")?;
+    let choice: wire::LaunchChoice = serde_json::from_value(json!({
+        "model": args["model"], "effort": args["effort"],
+    }))
+    .context("Invalid model or effort")?;
+    Ok(json!({"manager": manager[0], "provider": provider,
+        "model": choice.model, "effort": choice.effort}))
+}
+
+/// The conversation behind a chat, for `agent_info` and `agent_commands`.
+pub(super) fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let topic = args["topic"].as_str().context("Missing chat")?;
+    let conversation = bindings(shared)
+        .get(topic)
+        .and_then(|binding| binding["conversation_key"].as_str())
+        .map(str::to_owned)
+        .context("That chat has no conversation")?;
+    Ok(json!({ "conversation_key": conversation }))
+}
+
+/// Drops the shared control connection after a lost reply, so the next
+/// request opens a fresh one.
+/// A send's uploaded videos and documents together.
+pub(super) const MAX_SEND_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub(super) fn forget_client(shared: &Shared) {
+    *shared.client.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Stops the live agent behind a chat with the core's guarded shutdown, the
+/// one `/stop` and the chooser use: exact identity, no open question or
+/// approval, one SIGTERM, and confirmed exit. All calls share one control
+/// connection, since agent handles belong to it. Nothing is typed into the
+/// agent's terminal or added to the chat, and nothing is retried; the router
+/// sees the exit as any other and marks the chat exited.
+pub(super) fn stop_agent(shared: &Shared, conversation: &str) -> Result<Value> {
+    // Another person's agent: only they stop it, and nothing is sent.
+    ensure!(
+        vendetta_protocol::peer_identity(conversation).is_none(),
+        "sharer_only: Only the person who shares this project can stop its agents. Nothing was stopped."
+    );
+    let client = client(shared)?;
+    let id = chat_agent(shared, &client, conversation, "Nothing was stopped.")?;
+    // Record restorable metadata before the process exits, so a later prompt
+    // in the chat resumes the conversation.
+    look(shared, &client, "list_history", "Nothing was stopped.")?;
+    let uncertain = || {
+        anyhow::Error::new(vendetta_protocol::Uncertain(
+            "The stop's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout(
+            "close_agent",
+            json!({"id": id, "guard_state": true}),
+            CALL_TIMEOUT,
+        )
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id {
+        return Err(uncertain());
+    }
+    if receipt["terminated"] == true {
+        return Ok(json!({}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    bail!(
+        "Nothing was stopped: the agent has a question or approval open, or it changed. Resolve it in the agent's terminal first."
+    )
+}
+
+/// One read-only worker call; a lost reply drops the shared connection, and
+/// the error ends with `undone`, such as "Nothing was stopped.".
+pub(super) fn look(
+    shared: &Shared,
+    client: &vendetta_protocol::Client,
+    method: &str,
+    undone: &str,
+) -> Result<Value> {
+    client
+        .call_timeout(method, json!({}), CALL_TIMEOUT)
+        .map_err(|error| {
+            if error
+                .downcast_ref::<vendetta_protocol::Uncertain>()
+                .is_some()
+            {
+                forget_client(shared);
+            }
+            anyhow::anyhow!("{error}. {undone}")
+        })
+}
+
+/// The exact live agent behind a chat's conversation, with no question or
+/// approval open. Each refusal ends with `undone`.
+pub(super) fn chat_agent(
+    shared: &Shared,
+    client: &vendetta_protocol::Client,
+    conversation: &str,
+    undone: &str,
+) -> Result<String> {
+    let listed = look(shared, client, "list_agents", undone)?;
+    let agents = listed["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let matching = |field: &str, value: &Value| {
+        agents
+            .iter()
+            .filter(|agent| !value.is_null() && agent[field] == *value)
+            .count()
+    };
+    let agent = match agents
+        .iter()
+        .filter(|agent| agent["conversation_key"] == conversation)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => bail!("This chat's agent is not running. {undone}"),
+        [agent] => *agent,
+        _ => bail!("Several agents run this conversation. {undone}"),
+    };
+    let id = agent["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .with_context(|| format!("The agent's identity is unavailable. {undone}"))?;
+    ensure!(
+        matching("id", &agent["id"]) == 1 && matching("process_key", &agent["process_key"]) == 1,
+        "The agent's identity is ambiguous. {undone}"
+    );
+    ensure!(
+        agent["state"] != "approval",
+        "An approval is waiting in the agent's terminal; resolve it there first. {undone}"
+    );
+    ensure!(
+        agent["question_pending"] != true,
+        "A question is waiting; answer or cancel it first. {undone}"
+    );
+    Ok(id.to_owned())
+}
+
+/// Ends the running turn of the live agent behind a chat through the core's
+/// `interrupt_agent`, as Escape does: natively for Claude, omp, and OpenCode,
+/// Ctrl+C in the terminal for others. The agent keeps running; nothing is
+/// added to the chat (its caller marks the newest message), and nothing is retried.
+pub(super) fn interrupt_turn(shared: &Shared, conversation: &str) -> Result<Value> {
+    const UNDONE: &str = "Nothing was interrupted.";
+    let client = client(shared)?;
+    let id = chat_agent(shared, &client, conversation, UNDONE)?;
+    let uncertain = || {
+        anyhow::Error::new(vendetta_protocol::Uncertain(
+            "The interrupt's outcome is unknown; check the agent before trying again.".into(),
+        ))
+    };
+    let receipt = client
+        .call_timeout("interrupt_agent", json!({"id": id}), CALL_TIMEOUT)
+        .map_err(|_| uncertain())?;
+    if receipt["id"] != id.as_str() {
+        return Err(uncertain());
+    }
+    if receipt["interrupt_sent"] == true {
+        return Ok(json!({}));
+    }
+    if receipt["rejected"] != true {
+        return Err(uncertain());
+    }
+    if receipt["reason"] == "not_running" {
+        bail!("The agent isn't working on a turn. {UNDONE}");
+    }
+    bail!("The agent didn't take the interrupt; its turn may have just ended. {UNDONE}")
+}

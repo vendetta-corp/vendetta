@@ -1,0 +1,991 @@
+//! A device's requests: each frame read and answered, and calls to the
+//! worker run off the session's thread within bounds.
+use super::*;
+
+/// The most chats one `read` marks.
+pub(super) const MAX_READS: usize = 2000;
+
+pub(super) fn topic_arg(value: &Value) -> Result<Option<String>> {
+    match &value["topic"] {
+        Value::Null => Ok(None),
+        Value::String(topic) => Ok(Some(topic.clone())),
+        _ => bail!("Invalid topic"),
+    }
+}
+
+pub(super) fn handle(
+    shared: &Arc<Shared>,
+    connection: u64,
+    device: &str,
+    value: &Value,
+) -> Option<Value> {
+    let kind = value["type"].as_str().unwrap_or_default();
+    let result = (|| -> Result<Option<Value>> {
+        match kind {
+            "ping" => Ok(Some(json!({"type":"pong"}))),
+            // A client's copy a `progress` event did not apply to.
+            "get_message" => {
+                let request: wire::GetMessage =
+                    serde_json::from_value(value.clone()).context("Invalid message request")?;
+                ensure!(
+                    !request.id.is_empty() && request.id.len() <= 64,
+                    "Missing message ID"
+                );
+                Ok(Some(
+                    shared.hub.lock().message_copy(request.topic, &request.id),
+                ))
+            }
+            "send" => {
+                let client_id = value["client_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing client message ID")?
+                    .to_owned();
+                let outcome = (|| -> Result<String> {
+                    let attachments = attachments(shared, device, &value["attachments"])?;
+                    let kinds: Vec<AttachmentKind> = attachments
+                        .iter()
+                        .map(|attachment| attachment.kind)
+                        .collect();
+                    shared.hub.submit(OwnerInput {
+                        client_id: client_id.clone(),
+                        topic: topic_arg(value)?,
+                        text: value["text"]
+                            .as_str()
+                            .filter(|text| !text.trim().is_empty())
+                            .map(|text| with_references(shared, text, &value["mentions"], &kinds))
+                            .transpose()?,
+                        reply_to: value["reply_to"].as_str().map(str::to_owned),
+                        attachments,
+                        page: match &value["page"] {
+                            Value::Null => None,
+                            Value::String(blob) => Some(blob.clone()),
+                            _ => bail!("Invalid page"),
+                        },
+                        marks: match &value["marks"] {
+                            Value::Null => Vec::new(),
+                            Value::Array(marks) if marks.len() <= crate::marks::MAX_MARKS => {
+                                serde_json::from_value(value["marks"].clone())
+                                    .context("Invalid marks")?
+                            }
+                            _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
+                        },
+                        page_marks: page_marks(shared, &value["page_marks"])?,
+                    })
+                })();
+                Ok(Some(match outcome {
+                    Ok(id) => json!({"type":"sent","client_id":client_id,"id":id}),
+                    Err(error) => {
+                        let mut failed = json!({"type":"send_failed","client_id":client_id});
+                        explain(&mut failed, &error);
+                        failed
+                    }
+                }))
+            }
+            "upload_start" | "upload_chunk" => {
+                let upload = value["upload"].as_str().unwrap_or_default().to_owned();
+                let status = (|| -> Result<wire::UploadStatus> {
+                    if kind == "upload_start" {
+                        let start: wire::UploadStart =
+                            serde_json::from_value(value.clone()).context("Invalid upload")?;
+                        return shared.uploads().start(device, start);
+                    }
+                    let chunk: wire::UploadChunk =
+                        serde_json::from_value(value.clone()).context("Invalid upload piece")?;
+                    ensure!(
+                        chunk.data.len() <= crate::app_upload::MAX_CHUNK / 3 * 4 + 4,
+                        "Upload pieces are at most 4 MiB"
+                    );
+                    let bytes = STANDARD
+                        .decode(&chunk.data)
+                        .context("Invalid upload encoding")?;
+                    shared
+                        .uploads()
+                        .chunk(device, chunk.offset, &chunk.upload, &bytes)
+                })();
+                let status = status.unwrap_or_else(|error| wire::UploadStatus {
+                    upload,
+                    received: 0,
+                    size: 0,
+                    chunk: crate::app_upload::CHUNK,
+                    complete: false,
+                    message: Some(format!("{error:#}")),
+                });
+                let mut reply = serde_json::to_value(status)?;
+                reply["type"] = json!("upload_status");
+                Ok(Some(reply))
+            }
+            "upload_cancel" => {
+                let cancel: wire::UploadCancel =
+                    serde_json::from_value(value.clone()).context("Invalid upload")?;
+                shared.uploads().cancel(device, &cancel.upload);
+                Ok(None)
+            }
+            "press" => {
+                let message = value["message"].as_str().context("Missing message")?;
+                let data = value["data"].as_str().context("Missing choice")?;
+                shared
+                    .hub
+                    .press(connection, topic_arg(value)?, message, data)?;
+                Ok(None)
+            }
+            "read" => {
+                let marker = |value: &Value| -> Result<(Option<String>, u64)> {
+                    let upto = value["upto"]
+                        .as_str()
+                        .and_then(|id| id.parse().ok())
+                        .context("Invalid read marker")?;
+                    Ok((topic_arg(value)?, upto))
+                };
+                // One chat, or `reads`: many at once, as a project's Mark as Read.
+                let reads = match value["reads"].as_array() {
+                    Some(list) => {
+                        ensure!(
+                            list.len() <= MAX_READS,
+                            "Too many chats to mark read at once"
+                        );
+                        list.iter().map(marker).collect::<Result<Vec<_>>>()?
+                    }
+                    None => vec![marker(value)?],
+                };
+                shared.hub.lock().mark_reads(&reads)?;
+                shared.hub.changed.notify_all();
+                Ok(None)
+            }
+            "fetch" => {
+                let id = value["blob"].as_str().context("Missing attachment")?;
+                if crate::media_store::is_pinned(id) {
+                    let media = shared.hub.media();
+                    let meta = media
+                        .meta(id)
+                        .context("The attachment is no longer available")?;
+                    ensure!(
+                        meta.mime.starts_with("image/"),
+                        "Use media for videos, audio, and uploaded files"
+                    );
+                    let (bytes, meta) = media
+                        .read_image(id)
+                        .context("The attachment is no longer available")?;
+                    return Ok(Some(json!({
+                        "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
+                        "data":STANDARD.encode(bytes),
+                    })));
+                }
+                let blob = if id.starts_with("avatar-") {
+                    shared.hub.lock().avatar(id)
+                } else {
+                    let (held, pages) = {
+                        let state = shared.hub.lock();
+                        (state.blobs.get(id).cloned(), state.pages.clone())
+                    };
+                    held.or_else(|| crate::app::stored_page(id, &pages))
+                }
+                .context("The attachment is no longer available")?;
+                Ok(Some(json!({
+                    "type":"blob","blob":id,"mime":blob.mime,"file_name":blob.file_name,
+                    "duration":blob.duration,"owner":blob.owner,"topic":blob.topic,
+                    "data":STANDARD.encode(blob.bytes.as_slice()),
+                })))
+            }
+            "media" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|request| !request.is_empty() && request.len() <= 64)
+                    .context("Missing request")?;
+                let blob = value["blob"].as_str().unwrap_or_default();
+                let found = crate::media_store::is_pinned(blob)
+                    .then(|| shared.hub.media().meta(blob).cloned())
+                    .flatten();
+                let Some(meta) = found else {
+                    // Gone only for a copy kept once and removed since.
+                    let mut refused = json!({"type":"media_result","request":request,"ok":false});
+                    if shared.hub.media().was_removed(blob) {
+                        refused["gone"] = json!(true);
+                        refused["message"] = json!("This media is no longer kept");
+                    } else {
+                        refused["message"] = json!("Unknown media");
+                    }
+                    return Ok(Some(refused));
+                };
+                let (token, expires_ms) = shared
+                    .media_urls
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .issue(device, blob, crate::app_devices::now_ms())?;
+                let name = crate::app_media::url_name(&meta);
+                Ok(Some(json!({
+                    "type":"media_result","request":request,"ok":true,
+                    "url":crate::app_media::url(&token, &name),"expires_ms":expires_ms,
+                })))
+            }
+            "presence" => {
+                let mut state = shared.hub.lock();
+                if value["foreground"] == true {
+                    state.foreground.insert(connection, topic_arg(value)?);
+                } else {
+                    state.foreground.remove(&connection);
+                }
+                Ok(None)
+            }
+            "push_token" => {
+                let token = value["token"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                ensure!(
+                    crate::app_devices::valid_push_token(&token),
+                    "Invalid push token"
+                );
+                let sandbox = value["sandbox"].as_bool().unwrap_or(false);
+                let bundle = value["bundle"]
+                    .as_str()
+                    .filter(|bundle| !bundle.is_empty())
+                    .map(str::to_owned);
+                ensure!(
+                    bundle.as_deref().is_none_or(crate::apns::valid_bundle),
+                    "Invalid bundle identifier"
+                );
+                shared.store.update(|devices| {
+                    // A token belongs to exactly one paired device.
+                    for record in devices.devices.iter_mut() {
+                        if record.push.as_ref().is_some_and(|push| push.token == token) {
+                            record.push = None;
+                        }
+                    }
+                    let record = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                        .context("This device was revoked")?;
+                    record.push = Some(crate::app_devices::PushToken {
+                        token: token.clone(),
+                        sandbox,
+                        bundle: bundle.clone(),
+                    });
+                    Ok(())
+                })?;
+                Ok(Some(json!({"type":"push_registered"})))
+            }
+            "live" => {
+                ensure!(
+                    shared.live_activities,
+                    "Live Activities need APNs on this server"
+                );
+                let report = crate::live_activity::Report::read(value)?;
+                eprintln!(
+                    "Live Activities: device {device} reports {}",
+                    report.describe()
+                );
+                let reply = report.registered();
+                shared.store.update(|devices| {
+                    let record = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                        .context("This device was revoked")?;
+                    record.live = Some(report.merge(
+                        record.live.take().unwrap_or_default(),
+                        crate::app_devices::now_ms(),
+                    ));
+                    Ok(())
+                })?;
+                Ok(Some(reply))
+            }
+            "web_push_subscribe" => {
+                let key = shared
+                    .web_push_key
+                    .as_deref()
+                    .context("Web push is off on this server")?;
+                // A subscription made with an older key would only be refused.
+                ensure!(
+                    value["key"].as_str() == Some(key),
+                    "The subscription is for another server key"
+                );
+                let subscription = crate::web_push::Subscription::parse(&value["subscription"])?;
+                shared.store.update(|devices| {
+                    // A subscription belongs to exactly one paired device.
+                    for record in devices.devices.iter_mut() {
+                        if record
+                            .web_push
+                            .as_ref()
+                            .is_some_and(|known| known.endpoint == subscription.endpoint)
+                        {
+                            record.web_push = None;
+                        }
+                    }
+                    let record = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                        .context("This device was revoked")?;
+                    record.web_push = Some(subscription.clone());
+                    Ok(())
+                })?;
+                Ok(Some(json!({"type":"web_push_registered"})))
+            }
+            "web_push_unsubscribe" => {
+                shared.store.update(|devices| {
+                    if let Some(record) = devices
+                        .devices
+                        .iter_mut()
+                        .find(|record| record.id == device)
+                    {
+                        record.web_push = None;
+                    }
+                    Ok(())
+                })?;
+                Ok(Some(json!({"type":"web_push_unregistered"})))
+            }
+            "tasks" => Ok(Some(tasks(shared))),
+            "narrate" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let text = value["text"].as_str().context("Missing text")?;
+                let narrator = shared
+                    .narrator()
+                    .context("No voice service is configured")?;
+                // A rewrite reads the reply whole; otherwise only its prose is read.
+                let text = if narrator.rewrites() {
+                    text.to_owned()
+                } else {
+                    crate::narration::speakable(text)
+                };
+                ensure!(
+                    !text.trim().is_empty(),
+                    "This reply has nothing to read aloud"
+                );
+                ensure!(
+                    text.chars().count() <= crate::narration::MAX_TEXT_CHARS,
+                    "This reply is too long to read aloud"
+                );
+                spawn_narration(shared, narrator, connection, request, text)?;
+                Ok(None)
+            }
+            "queue" => {
+                let request = value["request"].as_str().unwrap_or_default().to_owned();
+                let topic = value["topic"]
+                    .as_str()
+                    .context("Only agent chats have a queue")?;
+                let id = value["id"]
+                    .as_str()
+                    .map(str::parse::<u64>)
+                    .transpose()
+                    .context("Invalid queued message")?;
+                let text = value["text"]
+                    .as_str()
+                    .map(|text| with_references(shared, text, &value["mentions"], &[]))
+                    .transpose()?;
+                let added = shared.hub.lock().edit_queue(
+                    topic,
+                    value["action"].as_str().unwrap_or_default(),
+                    id,
+                    text.as_deref(),
+                    value["index"].as_u64().map(|index| index as usize),
+                )?;
+                shared.hub.changed.notify_all();
+                Ok(Some(
+                    json!({"type":"queue_result","request":request,"ok":true,
+                               "id":added.map(|id| id.to_string())}),
+                ))
+            }
+            "timer" => {
+                cancel_timer(shared, connection, value)?;
+                Ok(None)
+            }
+            "page" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let mut reply = json!({"type":"page_result","request":request});
+                match page_request(shared, value["action"].as_str(), &value["args"]) {
+                    Ok(data) => {
+                        reply["ok"] = json!(true);
+                        if let Some(data) = data {
+                            reply["data"] = data;
+                        }
+                    }
+                    Err(error) => {
+                        reply["ok"] = json!(false);
+                        explain(&mut reply, &error);
+                    }
+                }
+                Ok(Some(reply))
+            }
+            "ui_open" => {
+                ui::open(shared, connection, value)?;
+                Ok(None)
+            }
+            "ui_close" => {
+                ui::close(shared, connection, value)?;
+                Ok(None)
+            }
+            "ui_action" => {
+                ui::action(shared, connection, value)?;
+                Ok(None)
+            }
+            "people" | "projects" | "shares" | "jobs" | "claude_login" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                sharing::request(shared, connection, kind, request, value)?;
+                Ok(None)
+            }
+            "notes" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                notes::request(shared, connection, request, value)?;
+                Ok(None)
+            }
+            "schedule" | "task" | "agents" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let action = value["action"].as_str().unwrap_or_default();
+                if kind == "agents" && matches!(action, "stop" | "interrupt") {
+                    let conversation = stop_args(shared, &value["args"], action)?;
+                    let topic = value["args"]["topic"].as_str().map(str::to_owned);
+                    let stop = action == "stop";
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| {
+                            if stop {
+                                stop_agent(worker, &conversation)
+                            } else {
+                                let done = interrupt_turn(worker, &conversation)?;
+                                // The chat keeps where its turn was cut short, for every device and reload.
+                                let mut state = worker.hub.lock();
+                                if state.mark_interrupted(&topic) {
+                                    drop(state);
+                                    worker.hub.changed.notify_all();
+                                }
+                                Ok(done)
+                            }
+                        },
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents" && action == "mute" {
+                    let arguments = mute_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| mute(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents" && action == "ephemeral" {
+                    let arguments = ephemeral_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| ephemeral(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents"
+                    && action == "create"
+                    && value["args"]["attachments"]
+                        .as_array()
+                        .is_some_and(|list| !list.is_empty())
+                {
+                    let (arguments, first) =
+                        create_with_attachments(shared, device, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| create_and_send(worker, arguments, first),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents" && action == "delete" {
+                    let conversation = chat_or_key(shared, &value["args"], "delete")?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| delete_agent(worker, &conversation),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents" && action == "keep" {
+                    let arguments = keep_args(shared, &value["args"])?;
+                    spawn_request(
+                        shared,
+                        connection,
+                        kind,
+                        request,
+                        action.to_owned(),
+                        move |worker| keep(worker, arguments),
+                    )?;
+                    return Ok(None);
+                }
+                if kind == "agents" && action == "avatar" {
+                    set_avatar(shared, &value["args"])?;
+                    return Ok(Some(
+                        json!({"type":"agents_result","request":request,"action":action,
+                               "ok":true,"value":{}}),
+                    ));
+                }
+                let (method, arguments) = if kind == "schedule" {
+                    schedule_call(action, &value["args"])?
+                } else if kind == "agents" && action == "rename" {
+                    ("rename_agent", rename_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "assign" {
+                    ("assign_agents", assign_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "release" {
+                    ("release_agents", release_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "managers" {
+                    ("set_managers", managers_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "create" {
+                    ("create_agent", create_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "info" {
+                    ("agent_info", info_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "commands" {
+                    ("agent_commands", info_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "team_choices" {
+                    ("team", team_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "set_team_choice" {
+                    (
+                        "set_team_choice",
+                        set_team_choice_args(shared, &value["args"])?,
+                    )
+                } else if kind == "agents" {
+                    agents_call(action, &value["args"])?
+                } else {
+                    ensure!(
+                        shared.tasks.load(Ordering::Relaxed),
+                        "No plugin serves tasks"
+                    );
+                    ensure!(action == "mutate", "Unsupported task action");
+                    (
+                        "service_call",
+                        tasks_call(vendetta_protocol::tasks::TASK_MUTATE, value["args"].clone()),
+                    )
+                };
+                spawn_call(
+                    shared,
+                    connection,
+                    kind,
+                    request,
+                    action.to_owned(),
+                    method,
+                    arguments,
+                )?;
+                Ok(None)
+            }
+            _ => bail!("Unsupported request"),
+        }
+    })();
+    match result {
+        Ok(reply) => reply,
+        // Busy ran nothing, so a client may ask again; any other refusal is final.
+        Err(error) => Some(json!({"type":"error",
+            "code": if error.is::<Busy>() { "busy" } else { "request" },
+            "request":kind,"id":value["request"],"message":error.to_string()})),
+    }
+}
+
+/// One page action: `pin {topic, blob}` and `unpin {topic, page}` change a
+/// chat's pins, and every device gets its `topic` event; `open {page}`
+/// answers with the page's current blob, title, and chat; `load {blob}` and
+/// `save {blob, data}` read and replace the page's saved JSON, `load`
+/// answering with the saved value or `null`.
+pub(super) fn page_request(
+    shared: &Shared,
+    action: Option<&str>,
+    args: &Value,
+) -> Result<Option<Value>> {
+    let text = |key: &str| args[key].as_str().with_context(|| format!("Missing {key}"));
+    match action {
+        Some("pin") => {
+            shared.hub.lock().pin_page(text("topic")?, text("blob")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("unpin") => {
+            shared
+                .hub
+                .lock()
+                .unpin_page(text("topic")?, text("page")?)?;
+            shared.hub.changed.notify_all();
+            Ok(None)
+        }
+        Some("open") => shared.hub.lock().open_page(text("page")?).map(Some),
+        Some("load") => {
+            let pages = shared.hub.lock().pages.clone();
+            crate::app::load_page_state(&pages, text("blob")?).map(Some)
+        }
+        Some("save") => {
+            let pages = shared.hub.lock().pages.clone();
+            ensure!(args.get("data").is_some(), "Missing data");
+            crate::app::save_page_state(&pages, text("blob")?, &args["data"])?;
+            Ok(None)
+        }
+        _ => bail!("Unsupported page action"),
+    }
+}
+
+/// The shared control connection, reopened after it closes.
+/// A send's page marks, checked against the pages as the worker has them.
+pub(super) fn page_marks(
+    shared: &Shared,
+    value: &Value,
+) -> Result<Option<crate::page_marks::Resolved>> {
+    let marks = crate::page_marks::from_send(value)?;
+    if marks.is_empty() {
+        return Ok(None);
+    }
+    let client = client(shared)?;
+    crate::page_marks::resolve(&marks, |plugin, page| {
+        let value = client.call_timeout(
+            "ui_page",
+            json!({"plugin": plugin, "page": page}),
+            CALL_TIMEOUT,
+        )?;
+        Ok(serde_json::from_value(value)?)
+    })
+    .map(Some)
+}
+
+/// A chat's slash commands: the agent's, less those this router handles
+/// itself, and the router's own that work from the app.
+pub(super) fn chat_commands(value: &Value) -> Value {
+    let agent = value["commands"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    json!({
+        "live": value["live"].as_bool().unwrap_or(false),
+        "commands": crate::router::commands::app_commands(
+            value["provider"].as_str().unwrap_or_default(),
+            agent,
+        ),
+    })
+}
+
+/// Runs one scheduler or hub call off the connection thread and answers that
+/// connection alone. A call is sent once: a reply lost after the request went
+/// out is reported as uncertain, and the owner decides what happens next.
+pub(super) fn spawn_call(
+    shared: &Arc<Shared>,
+    connection: u64,
+    kind: &str,
+    request: String,
+    action: String,
+    method: &'static str,
+    arguments: Value,
+) -> Result<()> {
+    let timeout =
+        if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
+            RUN_TIMEOUT
+        } else {
+            CALL_TIMEOUT
+        };
+    // A new manager's brief waits for it to take input; on a connection of
+    // its own, so the app's other calls do not wait behind it.
+    let alone = method == "create_agent" && arguments["manager"] == true;
+    spawn_request(shared, connection, kind, request, action, move |worker| {
+        let mut value = if alone {
+            vendetta_protocol::Client::connect(&worker.control, "messaging")?
+                .call_timeout(method, arguments, timeout)?
+        } else {
+            client(worker)?.call_timeout(method, arguments, timeout)?
+        };
+        if method == "schedule_history" {
+            link_chats(
+                worker,
+                &mut value["history"],
+                |run| &run["receipt"]["conversation_key"],
+            );
+        } else if method == "list_history" {
+            link_chats(
+                worker,
+                &mut value["entries"],
+                |entry| &entry["conversation_key"],
+            );
+            value = json!({"entries": history_entries(&value["entries"])});
+        } else if method == "list_tmux_sessions" {
+            value = json!({"sessions": projects(&value["sessions"])});
+        } else if method == "launch_options" {
+            value = json!(
+                serde_json::from_value::<wire::LaunchOptions>(value)
+                    .context("Invalid launch options")?
+            );
+        } else if method == "agent_commands" {
+            value = chat_commands(&value);
+        } else if method == "team" || method == "set_team_choice" {
+            value = json!(
+                serde_json::from_value::<wire::TeamChoices>(json!({"choices": value["choices"]}))
+                    .context("Invalid team choices")?
+            );
+        } else if method == "project_colors" {
+            value = json!(project_colors(&value));
+        }
+        Ok(value)
+    })
+}
+
+/// Runs one request's `work` off the connection thread and answers that
+/// connection alone with `{kind}_result`. An error marked
+/// `vendetta_protocol::Uncertain` reached the core with an unknown outcome:
+/// it is reported as uncertain, never retried, and the control connection is
+/// reopened for the next request.
+pub(super) fn spawn_request(
+    shared: &Arc<Shared>,
+    connection: u64,
+    kind: &str,
+    request: String,
+    action: String,
+    work: impl FnOnce(&Shared) -> Result<Value> + Send + 'static,
+) -> Result<()> {
+    let reply_type = format!("{kind}_result");
+    spawn_reply(shared, connection, move |worker| {
+        let mut payload = json!({"type":reply_type,"request":request,"action":action});
+        match work(worker) {
+            Ok(value) => {
+                payload["ok"] = json!(true);
+                payload["value"] = value;
+            }
+            Err(error) => {
+                let uncertain = error
+                    .downcast_ref::<vendetta_protocol::Uncertain>()
+                    .is_some();
+                if uncertain {
+                    forget_client(worker);
+                }
+                payload["ok"] = json!(false);
+                payload["uncertain"] = json!(uncertain);
+                explain(&mut payload, &error);
+            }
+        }
+        payload
+    })
+}
+
+/// A failure's `message`, and for a machine refusal its `reason` with the
+/// worker's sentence as the message.
+pub(super) fn explain(payload: &mut Value, error: &anyhow::Error) {
+    let text = error.to_string();
+    match wire::Refusal::parse(&text) {
+        Some((reason, sentence)) => {
+            payload["reason"] = json!(reason);
+            payload["message"] = json!(sentence);
+        }
+        None => payload["message"] = json!(text),
+    }
+}
+
+pub(super) type Call = Box<dyn FnOnce(&Shared) -> Value + Send>;
+
+/// Request calls: those running, at most [`MAX_CALLS`], and those waiting
+/// their turn in order, at most [`MAX_WAITING`].
+#[derive(Default)]
+pub(super) struct Calls {
+    pub(super) running: usize,
+    pub(super) waiting: VecDeque<(u64, Call)>,
+}
+
+/// Refused only when the queue is full: the request ran nothing, and a client
+/// may ask again. Sent as an `error` with `code: "busy"`.
+#[derive(Debug)]
+pub(super) struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Too many requests at once; try again shortly")
+    }
+}
+
+impl std::error::Error for Busy {}
+
+/// Runs `work` off the connection thread, among at most [`MAX_CALLS`] at
+/// once, else after those queued before it, and answers that connection
+/// alone with what it returns. A closed connection's queued calls never run.
+pub(super) fn spawn_reply(
+    shared: &Arc<Shared>,
+    connection: u64,
+    work: impl FnOnce(&Shared) -> Value + Send + 'static,
+) -> Result<()> {
+    let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
+    if calls.running >= MAX_CALLS {
+        let mine = calls
+            .waiting
+            .iter()
+            .filter(|(id, _)| *id == connection)
+            .count();
+        if calls.waiting.len() >= MAX_WAITING || mine >= MAX_WAITING_PER_CONNECTION {
+            return Err(Busy.into());
+        }
+        calls.waiting.push_back((connection, Box::new(work)));
+        return Ok(());
+    }
+    calls.running += 1;
+    drop(calls);
+    let worker = shared.clone();
+    let first: Call = Box::new(work);
+    let spawned = thread::Builder::new()
+        .name("app-call".into())
+        .spawn(move || run_calls(&worker, connection, first));
+    if spawned.is_err() {
+        shared
+            .calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .running -= 1;
+        bail!("Could not start the request");
+    }
+    Ok(())
+}
+
+/// Runs a call, then each waiting one in turn, until none waits.
+pub(super) fn run_calls(shared: &Shared, connection: u64, call: Call) {
+    let mut next = Some((connection, call));
+    while let Some((connection, call)) = next.take() {
+        // A connection that closed while its call waited has nobody to answer.
+        if shared.hub.lock().is_open(connection) {
+            let payload = call(shared);
+            // A call that answered on its own, in order with what follows, returns null.
+            if !payload.is_null() {
+                shared.hub.lock().reply(connection, payload);
+            }
+            shared.hub.changed.notify_all();
+        }
+        let mut calls = shared.calls.lock().unwrap_or_else(|p| p.into_inner());
+        next = calls.waiting.pop_front();
+        if next.is_none() {
+            calls.running -= 1;
+        }
+    }
+}
+
+/// The owner cancels a running timer the chat shows: the worker cancels its
+/// alert, and the chat's `edit` follows from the router. One that rang or was
+/// cancelled is refused, as is one not shown in the chat a request names.
+pub(super) fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
+    let request = value["request"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 64)
+        .context("Missing request ID")?
+        .to_owned();
+    let refuse = |message: String| {
+        shared.hub.lock().reply(
+            connection,
+            json!({"type":"timer_result","request":request,"ok":false,"message":message}),
+        );
+        shared.hub.changed.notify_all();
+        Ok(())
+    };
+    if value["action"] != "cancel" {
+        return refuse("Unsupported timer action".into());
+    }
+    let Some(id) = value["id"].as_str().and_then(|id| id.parse::<u64>().ok()) else {
+        return refuse("Invalid timer".into());
+    };
+    let shown = shared.hub.lock().timer(id);
+    let chat = match &value["topic"] {
+        Value::String(topic) => Some(Some(topic.clone())),
+        _ => None,
+    };
+    match shown {
+        Some((topic, _, _)) if chat.as_ref().is_some_and(|chat| *chat != topic) => {
+            return refuse("That timer is not in this chat".into());
+        }
+        Some((_, _, wire::TimerState::Running)) => {}
+        Some((_, _, wire::TimerState::Done)) => return refuse("That timer already rang".into()),
+        Some((_, _, wire::TimerState::Cancelled)) => {
+            return refuse("That timer was already cancelled".into());
+        }
+        None => return refuse("That timer is not in any chat".into()),
+    }
+    let answer = request.clone();
+    spawn_reply(shared, connection, move |worker| {
+        let mut payload = json!({"type":"timer_result","request":answer});
+        match client(worker)
+            .and_then(|client| client.call_timeout("cancel_alert", json!({"id": id}), CALL_TIMEOUT))
+        {
+            Ok(_) => payload["ok"] = json!(true),
+            Err(error) => {
+                payload["ok"] = json!(false);
+                payload["message"] = if vendetta_protocol::uncertain(&error) {
+                    forget_client(worker);
+                    json!("The cancel's outcome is unknown; check the timer before trying again.")
+                } else {
+                    json!(error.to_string())
+                };
+            }
+        }
+        payload
+    })
+}
+
+/// Reads text aloud with the configured voice service, off the connection
+/// thread, and answers that connection alone with each piece's audio as it
+/// is ready; a closed connection ends the reading.
+pub(super) fn spawn_narration(
+    shared: &Arc<Shared>,
+    narrator: Arc<crate::narration::Narrator>,
+    connection: u64,
+    request: String,
+    text: String,
+) -> Result<()> {
+    if shared.narrations.fetch_add(1, Ordering::AcqRel) >= MAX_NARRATIONS {
+        shared.narrations.fetch_sub(1, Ordering::AcqRel);
+        return Err(Busy.into());
+    }
+    let worker = shared.clone();
+    let spawned = thread::Builder::new()
+        .name("app-narration".into())
+        .spawn(move || {
+            let mut parts = 0;
+            let result = narrator.narrate(&text, &worker.stop, &mut |audio, length| {
+                let part = json!({"type":"narration_part","request":request,"index":parts,
+                                  "mime":audio.mime,"data":STANDARD.encode(&audio.bytes),
+                                  "length":(length * 10.0).round() / 10.0});
+                ensure!(worker.hub.lock().reply(connection, part), "The app left");
+                worker.hub.changed.notify_all();
+                parts += 1;
+                Ok(())
+            });
+            let payload = match result {
+                Ok(()) => json!({"type":"narration_result","request":request,"ok":true,
+                                 "parts":parts}),
+                Err(error) => json!({"type":"narration_result","request":request,"ok":false,
+                                     "message":error.to_string()}),
+            };
+            worker.hub.lock().reply(connection, payload);
+            worker.hub.changed.notify_all();
+            worker.narrations.fetch_sub(1, Ordering::AcqRel);
+        });
+    if spawned.is_err() {
+        shared.narrations.fetch_sub(1, Ordering::AcqRel);
+        bail!("Could not start the request");
+    }
+    Ok(())
+}
