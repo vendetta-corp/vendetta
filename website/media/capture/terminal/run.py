@@ -303,7 +303,7 @@ def chooser_jump(cols=CLIP_COLS, rows=34):
         w.close()
 
 
-def chooser_compact(cols=46, rows=30):
+def chooser_compact(cols=46, rows=26):
     w = W.World()
     try:
         bring_up(w, (80, 30))
@@ -315,8 +315,8 @@ def chooser_compact(cols=46, rows=30):
         settle(w)
         with Recorder(w) as rec:
             time.sleep(1.3)
-            w.key('Down', pause=.75)
-            w.key('Down', pause=.9)
+            w.key('Down', pause=1.0)
+            assert selected(w, 'atlas-api'), w.screen()
             w.key('Enter', pause=0)
             w.wait_for(lambda: '· agents' in w.screen() and 'Left' in w.screen(), 'the project did not open')
             time.sleep(1.2)
@@ -326,8 +326,7 @@ def chooser_compact(cols=46, rows=30):
             w.key('Left', pause=0)
             w.wait_for(lambda: 'Projects' in w.screen(), 'did not return to the projects')
             time.sleep(1.0)
-            w.key('Up', pause=.7)
-            w.key('Up', pause=1.4)
+            w.key('Up', pause=1.5)
         clip('chooser-compact', rec, cols, rows,
              'The chooser\'s compact layout in a 46-column terminal: the projects list with state counts above the '
              'activity history; the selection moves down, opens a project\'s agents, steps through them, and returns',
@@ -449,7 +448,7 @@ def restore(cols=CLIP_COLS, rows=34):
         with Recorder(w) as rec:
             time.sleep(1.3)
             w.key('M-d', pause=0)
-            w.wait_for(lambda: popup() and 'Bump base images' in w.screen(), 'history did not open')
+            w.wait_for(popup, 'history did not open')
             time.sleep(1.8)
             w.key('End', pause=0)
             w.wait_for(lambda: selected(w, 'Bump base images'), 'the ended conversation was not selected')
