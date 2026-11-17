@@ -120,6 +120,13 @@ Added for the films (`media/films`, `media/README.md`):
 - Vertical cuts, 1080×1920: `hero-vertical`, `tour-vertical`. A captioned film's manifest
   has `captions`, the path of its `.onscreen.srt`.
 
+Added by the iPhone capture (`media/capture/ios/README.md`), `"surface": "iphone"`:
+
+- Stills: `still-ios-chat`, `simple-mode` and `advanced-mode` (the two halves of
+  `simple-advanced`), `marks-photo-ios`, `family-list`, `company-report`, and one key beat
+  of each other world: `beat-family`, `beat-friends`, `beat-company`.
+- The hero film's take of the question on iPhone, with `marks`: `question-arrives`.
+
 A capture agent may add slugs; it adds them to this list.
 
 ## Rules that hold everywhere
