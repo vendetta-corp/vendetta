@@ -465,8 +465,11 @@ def main():
             spare_key = spare['conversation_key']
             refused = run_as_manager('delete', key['d'], code=1)
             assert 'own team' in json.loads(refused['stdout'])['reason'], refused
-            refused = cli('delete', spare_key, check=False)
-            assert refused.returncode == 1 and "manager deletes it" in refused.stdout, refused
+            # Neither the owner (no terminal) nor its manager.
+            refused = subprocess.run([str(BINARY), 'agent', 'delete', spare_key], env=env, capture_output=True,
+                                     text=True, timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
+            assert refused.returncode == 1 and "manager deletes it" in refused.stdout \
+                and 'has no terminal' in refused.stdout, refused
             rpc.call('keep_agents', {'agents': [spare_key], 'kept': True})
             refused = run_as_manager('delete', spare_key, code=1)
             assert 'keeps' in json.loads(refused['stdout'])['reason'], refused
