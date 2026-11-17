@@ -8,6 +8,7 @@ Right now this repository holds the plan only.
 | File | Covers |
 | --- | --- |
 | [plan/positioning.md](plan/positioning.md) | What it is, the headline, the four audiences, voice, banned wording, claims that need proof |
+| [plan/features.md](plan/features.md) | Every feature, tiered for marketing, with what the read of the code found |
 | [plan/use-cases.md](plan/use-cases.md) | Developer, founder, friends, family: cast, beats, and gaps, each played for real before it is filmed |
 | [plan/site.md](plan/site.md) | Stack, pages, design direction, landing page structure |
 | [plan/design.md](plan/design.md) | Visual spec: colour, type, grid, components, layouts for the landing page and the docs |

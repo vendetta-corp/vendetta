@@ -37,6 +37,7 @@ Guides (one per played use case)
   Share a project with a friend                     new
   Add a family member and share a list              new
   You've been invited                               new, for the invited person
+  Review an agent's video from your phone           new
   Answer agents from Telegram or Discord            new, from messaging.md's setup
   A nightly job with run history                    new, from scheduling.md
   A checklist page you reuse                        new, from the pages skill
@@ -46,7 +47,11 @@ Using it
   In the apps                               apps.md, split (see below)
   Telegram and Discord                      messaging.md
   HUD and tab labels                        hud.md, hud-sections.md
-  Voice: notes, read-aloud, dictation       voice.md
+  Voice: notes, Listen, voice mode, dictation   voice.md + new (voice mode and the Listen player are undocumented)
+  Marks on photos, video, audio             new, from apps.md and the code
+  Following an agent's progress             new: working line, plan, settings, usage
+  Simple and Advanced                       new (undocumented today)
+  Search and keyboard                       new
   Schedules, webhooks                       scheduling.md, webhooks.md
   Tasks                                     tasks.md
   Changes                                   changes.md

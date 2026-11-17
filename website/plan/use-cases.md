@@ -129,6 +129,26 @@ terminal in it.
 the centre shot of the film), everything a Simple mode user can reach by accident, what
 Ani sees when the host's computer is asleep.
 
+## Video: edit with an agent, review from the phone
+
+**Cast:** Lena, who makes product videos. Project `launch-film`.
+
+| Beat | Surface | Shows |
+| --- | --- | --- |
+| Lena asks for a 40-second cut from her screen recordings | iPhone, voice note | Voice note, transcript |
+| The agent works; the working line shows "4 of 6, rendering" | iPhone | Progress |
+| The cut arrives and plays in the chat | iPhone | Inline video, viewer |
+| She scrubs to a frame, boxes a typo on screen, says "wrong logo here" | iPhone | Mark on a frame, spoken note |
+| She marks In and Out on a slow stretch: "cut this in half" | iPhone | Segment mark |
+| She opens the narration and rewrites one line | iPhone | Cue sheet, suggested change |
+| A sound effect is too loud; she marks the moment on its waveform | iPhone | Audio mark |
+| The next cut arrives with all four fixed | iPhone | The loop |
+
+**Guide:** "Review an agent's video from your phone".
+This is how this site's own films are reviewed, so the footage is the real review.
+**Gaps to watch:** how long a render the chat accepts comfortably on mobile data, and
+what the agent needs installed to render.
+
 ## More use cases, pages only
 
 No film at launch. One short page each, reusing capability clips:
