@@ -409,6 +409,11 @@ call("ui_set_page", {
     position: relative;
     background: var(--color-paper);
   }
+  /* The tabs' hairline already closes the hero: the next section adds no second rule. */
+  .hero + :global(.section) {
+    margin-top: 0;
+    border-top: 0;
+  }
   .hero-tabs-in {
     display: flex;
     align-items: baseline;
@@ -418,7 +423,7 @@ call("ui_set_page", {
   .hero-line {
     font-size: var(--s-ui);
     color: var(--color-ink-2);
-    padding: 14px 0;
+    padding: 16px 0;
     text-align: right;
   }
   .hero-line .link {

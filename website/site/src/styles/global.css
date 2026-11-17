@@ -265,7 +265,7 @@ main {
 }
 .prose ul {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .prose ul li {
   padding-left: 20px;
@@ -502,6 +502,7 @@ main {
 .footer li a {
   display: inline-block;
   padding: 4px 0;
+  min-height: 28px;
   transition: color 150ms ease-out;
 }
 .footer li a:hover {
@@ -517,6 +518,12 @@ main {
   }
   .footer-brand {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .footer li a {
+    padding: 8px 0;
   }
 }
 
@@ -744,7 +751,7 @@ main {
   top: 8px;
   height: 28px;
   min-width: 60px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-control);
   background: var(--color-code);
@@ -754,7 +761,7 @@ main {
   transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 .code.has-file .code-copy {
-  top: 3px;
+  top: 4px;
 }
 .code-copy:hover {
   background: var(--color-paper-3);
@@ -789,10 +796,10 @@ html:not(.js) .code-copy {
 .path-step::before {
   content: "";
   position: absolute;
-  left: -5px;
-  top: 9px;
-  width: 9px;
-  height: 9px;
+  left: -4px;
+  top: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--color-ink);
   box-shadow: 0 0 0 4px var(--color-paper);
@@ -1130,15 +1137,15 @@ table.pairs td:first-child {
   content: "";
   position: absolute;
   left: -20px;
-  top: 19px;
-  width: 14px;
+  top: 20px;
+  width: 12px;
   border-top: 1px solid var(--color-rule-2);
 }
 .tree ul > li:last-child::after {
   content: "";
   position: absolute;
   left: -21px;
-  top: 20px;
+  top: 21px;
   bottom: 0;
   width: 1px;
   background: var(--color-paper);
@@ -1146,9 +1153,9 @@ table.pairs td:first-child {
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  padding: 6px 0;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 0;
 }
 .tree-row b {
   font-weight: 500;
@@ -1186,7 +1193,7 @@ table.pairs td:first-child {
 .arch-node {
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-control);
-  padding: 10px 14px;
+  padding: 12px 16px;
 }
 .arch-node b {
   display: block;
@@ -1200,7 +1207,7 @@ table.pairs td:first-child {
 .arch-link {
   height: 28px;
   margin-left: 28px;
-  padding-left: 14px;
+  padding-left: 16px;
   border-left: 1px solid var(--color-rule-2);
   display: flex;
   align-items: center;
@@ -1215,7 +1222,7 @@ table.pairs td:first-child {
 .arch-out {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 24px;
+  gap: 8px 24px;
   color: var(--color-ink-2);
   font-size: var(--s-small);
 }
