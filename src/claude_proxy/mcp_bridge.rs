@@ -294,7 +294,7 @@ fn admin_name() -> String {
         .unwrap_or_else(|| "the admin".into())
 }
 
-pub fn run(socket: &Path) -> Result<()> {
+pub(crate) fn run(socket: &Path) -> Result<()> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State::default()),
         changed: Condvar::new(),

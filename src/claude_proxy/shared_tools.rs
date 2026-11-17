@@ -18,9 +18,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const PROVIDER: &str = "shared-tools";
+pub(crate) const PROVIDER: &str = "shared-tools";
 /// The admin's own container projects, picked like a person.
-pub const MACHINES: &str = "_machines";
+pub(crate) const MACHINES: &str = "_machines";
 const FILE: &str = "shared-items.json";
 /// Report bounds: the admin may have many skills.
 const MAX_ITEMS: usize = 2000;
@@ -31,13 +31,13 @@ const GRACE: Duration = Duration::from_secs(60);
 const GRACE_TEST_ENV: &str = "VENDETTA_SHARE_GRACE_TEST";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(super) enum Kind {
     Skill,
     Mcp,
 }
 
 impl Kind {
-    pub fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         match text {
             "skill" | "skills" => Some(Self::Skill),
             "mcp" | "server" => Some(Self::Mcp),
@@ -62,11 +62,11 @@ impl Kind {
 
 /// Names picked, by kind.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Set {
+pub(crate) struct Set {
     #[serde(default)]
-    pub skills: BTreeSet<String>,
+    pub(super) skills: BTreeSet<String>,
     #[serde(default)]
-    pub mcp: BTreeSet<String>,
+    pub(super) mcp: BTreeSet<String>,
 }
 
 impl Set {
@@ -84,7 +84,7 @@ impl Set {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.skills.is_empty() && self.mcp.is_empty()
     }
 }
@@ -92,20 +92,20 @@ impl Set {
 /// What the admin picked: for everyone, for each person, and for the
 /// admin's own container projects.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Picks {
+pub(super) struct Picks {
     #[serde(default)]
-    pub everyone: Set,
+    pub(super) everyone: Set,
     #[serde(default)]
-    pub people: BTreeMap<String, Set>,
+    pub(super) people: BTreeMap<String, Set>,
     #[serde(default)]
-    pub machines: Set,
+    pub(super) machines: Set,
 }
 
 fn path(state: &Path) -> PathBuf {
     state.join(FILE)
 }
 
-pub fn load(state: &Path) -> Result<Picks> {
+pub(super) fn load(state: &Path) -> Result<Picks> {
     match std::fs::read(path(state)) {
         Ok(raw) => serde_json::from_slice(&raw).context("Read shared-items.json"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Picks::default()),
@@ -135,7 +135,7 @@ fn reports() -> &'static Mutex<Option<Value>> {
 }
 
 /// A skill or server name as the plugin reports it.
-pub fn valid_item_name(name: &str) -> bool {
+pub(super) fn valid_item_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('.')
@@ -174,7 +174,7 @@ fn valid_item(item: &Value, kind: Kind) -> bool {
 }
 
 /// The plugin's report, kept until the next. Returns whether it changed.
-pub fn report(value: Value) -> Result<bool> {
+pub(crate) fn report(value: Value) -> Result<bool> {
     let valid = value.as_object().is_some_and(|map| map.len() == 2)
         && [(Kind::Skill, "skills"), (Kind::Mcp, "mcp")]
             .into_iter()
@@ -195,7 +195,7 @@ pub fn report(value: Value) -> Result<bool> {
 
 /// The plugin ended: its report goes with it, and what was missing from it
 /// is judged afresh from the next.
-pub fn forget() -> bool {
+pub(crate) fn forget() -> bool {
     missing().lock().unwrap().clear();
     reports().lock().unwrap().take().is_some()
 }
@@ -245,7 +245,7 @@ fn without(picks: &mut Picks, gone: &BTreeSet<String>) {
 /// for [`GRACE`] is unpicked everywhere, so adding it again never shares
 /// it again unasked. Nothing goes while the plugin has not reported.
 /// Returns whether any pick went.
-pub fn prune() -> Result<bool> {
+pub(super) fn prune() -> Result<bool> {
     let present: BTreeSet<String> = {
         let report = reports().lock().unwrap();
         let Some(report) = report.as_ref() else {
@@ -320,14 +320,14 @@ fn clashes() -> &'static Mutex<BTreeMap<String, Set>> {
 }
 
 /// Returns whether it changed.
-pub fn set_clashes(person: &str, set: Set) -> bool {
+pub(super) fn set_clashes(person: &str, set: Set) -> bool {
     let mut known = clashes().lock().unwrap();
     known.insert(person.to_owned(), set.clone()) != Some(set)
 }
 
 /// The names picked for `person` (or [`MACHINES`]) that the plugin can
 /// share now, without those clashing with their own.
-pub fn picked_for(person: &str) -> Set {
+pub(super) fn picked_for(person: &str) -> Set {
     let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     picked_from(&picks, person)
 }
@@ -352,13 +352,13 @@ fn picked_from(picks: &Picks, person: &str) -> Set {
 }
 
 /// The clashes key of one machine of `person` (or of [`MACHINES`]).
-pub fn machine_key(person: &str, machine: &str) -> String {
+pub(super) fn machine_key(person: &str, machine: &str) -> String {
     format!("{person}/{machine}")
 }
 
 /// `set` without the names a machine has of its own, as it last said:
 /// a machine's own skill or server wins, the only place a person has their own.
-pub fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
+pub(super) fn without_machine_clashes(set: &Set, person: &str, machine: &str) -> Set {
     let mut set = set.clone();
     if let Some(theirs) = clashes().lock().unwrap().get(&machine_key(person, machine)) {
         set.skills.retain(|name| !theirs.skills.contains(name));
@@ -382,7 +382,7 @@ fn machines_with_own(person: &str, kind: Kind, name: &str) -> Vec<String> {
 
 /// What is picked for `person` before their own clashes are left out: the
 /// names their worker is asked whether they have their own of.
-pub fn requested_for(person: &str) -> Set {
+pub(super) fn requested_for(person: &str) -> Set {
     let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     if person == MACHINES {
         return picks.machines;
@@ -412,7 +412,7 @@ fn known(kind: Kind, name: &str) -> Result<()> {
 
 /// Turns one item on or off for a person or [`MACHINES`]. An item no longer
 /// shown can still be turned off.
-pub fn set(person: &str, id: &str, on: bool) -> Result<()> {
+pub(super) fn set(person: &str, id: &str, on: bool) -> Result<()> {
     let (kind, name) = item_id(id)?;
     if on {
         known(kind, name)?;
@@ -434,7 +434,7 @@ pub fn set(person: &str, id: &str, on: bool) -> Result<()> {
 }
 
 /// Turns one item on or off for everyone: current and future people.
-pub fn set_everyone(id: &str, on: bool) -> Result<()> {
+pub(super) fn set_everyone(id: &str, on: bool) -> Result<()> {
     let (kind, name) = item_id(id)?;
     if on {
         known(kind, name)?;
@@ -450,7 +450,7 @@ pub fn set_everyone(id: &str, on: bool) -> Result<()> {
 }
 
 /// `share_items`: what the admin has, with what is picked for everyone.
-pub fn listing() -> Value {
+pub(crate) fn listing() -> Value {
     let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     let running = reports().lock().unwrap().is_some();
     json!({
@@ -469,7 +469,7 @@ fn statuses() -> &'static Mutex<BTreeMap<String, Value>> {
     STATUS.get_or_init(Mutex::default)
 }
 
-pub fn set_status(person: &str, status: Value) -> bool {
+pub(super) fn set_status(person: &str, status: Value) -> bool {
     statuses()
         .lock()
         .unwrap()
@@ -479,7 +479,7 @@ pub fn set_status(person: &str, status: Value) -> bool {
 
 /// The picker for a person (or [`MACHINES`]) as a provider the apps render
 /// from data alone: one item per skill and server, each with its switch.
-pub fn provider(person: &str) -> Value {
+pub(crate) fn provider(person: &str) -> Value {
     let picks = load(&vendetta_protocol::state_directory()).unwrap_or_default();
     let running = reports().lock().unwrap().is_some();
     let own = if person == MACHINES {
@@ -623,7 +623,7 @@ fn with_sessions(detail: Value, sessions: u64) -> Value {
 
 /// A share call from the apps or the CLI: `{name, item, on}` or
 /// `{name, item, everyone, on}`.
-pub fn share_call(args: &Value) -> Result<Value> {
+pub(crate) fn share_call(args: &Value) -> Result<Value> {
     let item = args["item"].as_str().context("item is required")?;
     let on = args["on"].as_bool().context("on is true or false")?;
     if args["everyone"].as_bool() == Some(true) {

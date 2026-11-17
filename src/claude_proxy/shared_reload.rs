@@ -38,7 +38,7 @@ const FOLLOW: Duration = Duration::from_secs(24 * 3600);
 
 /// This worker's shared folder, if its Claude loads one: only a machine's
 /// mount. The admin's Claude has its own; a person's run only in machines.
-pub fn local_dir() -> Option<PathBuf> {
+pub(super) fn local_dir() -> Option<PathBuf> {
     std::env::var_os(crate::people::machines::INSIDE_ENV)
         .is_some()
         .then(|| Path::new(crate::claude_proxy::MOUNT).join("shared"))
@@ -191,7 +191,7 @@ fn helper(pid: u32, start: &str) -> Option<String> {
 
 /// Starts the pass that keeps this user's sessions in step with the shared
 /// folder, and, on a person's host, follows its machines' reloads.
-pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("shared-reload".into())
         .spawn(move || {
@@ -416,7 +416,7 @@ fn note(state: &mut Reloader, conversation_key: &str, text: &str) {
 /// `reload_sessions` (the admin's link) or `shared_reload` (the host, in a
 /// machine): each session that predates the shared servers reloads once
 /// idle. A person's host asks its machines too.
-pub fn request(from: Option<&str>) -> Result<Value> {
+pub(crate) fn request(from: Option<&str>) -> Result<Value> {
     let mut sessions = Vec::new();
     if let Some(dir) = local_dir()
         && let Some((current, _)) = digests(&dir)
@@ -486,7 +486,7 @@ fn sessions_now() -> Result<Vec<Session>> {
 
 /// Counts for the admin's People row: sessions that predate the shared
 /// servers, and reloads waiting for idle, machines included.
-pub fn status() -> Value {
+pub(crate) fn status() -> Value {
     let state = reloader().lock().unwrap();
     let pending = state.pending.values().filter(|p| p.force).count() as u64;
     let (mut stale, mut waiting) = (state.stale as u64, pending);
@@ -498,7 +498,7 @@ pub fn status() -> Value {
 }
 
 /// A machine's notes after `after`, for its host to hand on.
-pub fn notes_after(after: u64) -> Value {
+pub(crate) fn notes_after(after: u64) -> Value {
     let state = reloader().lock().unwrap();
     let notes: Vec<Value> = state
         .notes
@@ -513,7 +513,7 @@ pub fn notes_after(after: u64) -> Value {
 }
 
 /// `agent_notes`: one-line notes for agents' chats, newest last.
-pub fn notes() -> Value {
+pub(crate) fn notes() -> Value {
     let state = reloader().lock().unwrap();
     json!({"notes": state.notes.iter().map(|(id, key, text)| json!({
         "id": id, "conversation_key": key, "text": text,
@@ -521,7 +521,7 @@ pub fn notes() -> Value {
 }
 
 /// Whether a session waits to reload once idle.
-pub fn pending(process_key: &str) -> bool {
+pub(crate) fn pending(process_key: &str) -> bool {
     reloader()
         .lock()
         .unwrap()
@@ -591,7 +591,7 @@ fn follow_machines() -> bool {
 /// What this person has of their own among `names`: theirs win over the
 /// admin's of the same name. Read from their Claude's skills folders and its
 /// user-scope servers; only the names asked about are said.
-pub fn clashes(names: &Value) -> Value {
+pub(crate) fn clashes(names: &Value) -> Value {
     // A person's own Claude lives only in their machines; the host's Claude
     // folders are the admin's, whose names are never a person's own.
     if crate::people::person::is_person() {
@@ -648,7 +648,7 @@ pub fn clashes(names: &Value) -> Value {
 /// On a person's host: each of their machines' own names among `names`,
 /// asked of all at once within a few seconds; a machine that does not answer
 /// in time is left out this time.
-pub fn machine_clashes(names: &Value) -> Value {
+pub(crate) fn machine_clashes(names: &Value) -> Value {
     let Some(links) = crate::people::machines::link::links() else {
         return json!({});
     };
@@ -694,7 +694,7 @@ fn clash_set(value: &Value) -> crate::claude_proxy::shared_tools::Set {
 
 /// What this person is given, for their Connections: each shared skill and
 /// server by name, read from their shared folder.
-pub fn provider(admin: &str) -> Option<Value> {
+pub(crate) fn provider(admin: &str) -> Option<Value> {
     let dir = local_dir().or_else(person_shared)?;
     let plugin = dir.join("plugin");
     if !plugin.is_dir() {
@@ -778,7 +778,7 @@ fn skill_description(text: &str) -> String {
 
 /// The admin's view, refreshed now and then: each linked person's counts and
 /// clashes, which leave clashing items out of their targets.
-pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("shared-status".into())
         .spawn(move || {
