@@ -100,7 +100,7 @@ Discord layout and behavior:
 | `/help`, `/agents` | Commands; live agents and idle-timeout eligibility |
 | `/status` | Whether the agent can take a prompt now, and why not |
 | `/read` | Read-only terminal snapshot (untrusted) |
-| `/todo` | The agent's native todo list (omp, Claude); your personal tasks in the Master's topic |
+| `/todo` | The agent's todo list (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |

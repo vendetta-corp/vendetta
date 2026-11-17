@@ -17,6 +17,7 @@ pub(crate) mod mutes;
 pub(crate) mod names;
 pub(crate) mod overview;
 pub(crate) mod pages;
+pub(crate) mod plans;
 pub(crate) mod prompts;
 pub(crate) mod providers;
 pub(crate) mod relay;

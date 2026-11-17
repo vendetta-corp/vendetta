@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use vendetta_protocol::plan::{TodoItem, TodoPhase, TodoSnapshot, TodoStatus};
 use vendetta_protocol::rpc::{
     Request,
     agents::{
@@ -15,7 +16,8 @@ use vendetta_protocol::rpc::{
         ListTmuxSessions, ReadAgent, RenameAgent,
     },
     conversation::{
-        InterruptAgent, ReadAgentHistory, ReadAgentMessages, ReadAgentQuestion, ReadAgentTodos,
+        AgentPlan, InterruptAgent, ReadAgentHistory, ReadAgentMessages, ReadAgentQuestion,
+        ReadAgentTodos, SetAgentPlan,
     },
     deletions::AutoDeletePlan,
     launch::ResumeAgent,
@@ -115,8 +117,17 @@ pub(crate) enum Command {
         #[arg(long)]
         no_reasoning: bool,
     },
-    /// The agent's native todo list (OMP, Claude).
+    /// The agent's todo list: its harness's, or the plan it set itself.
     Todos { agent: String },
+    /// Your own plan, which the owner's apps show above the composer as your
+    /// todo list. Keep it current as you work when your harness has no todo
+    /// tool. Only an agent sets its own; it lasts while this process runs
+    /// this conversation, and a newer list from your harness's todo tool
+    /// replaces it.
+    Plan {
+        #[command(subcommand)]
+        action: PlanAction,
+    },
     /// The question the agent asks through its native question tool, for
     /// `answer`; null when none is open.
     Question { agent: String },
@@ -506,6 +517,15 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Todos { agent } => typed(ReadAgentTodos {
             id: resolve_id(client, &agent, Scope::Live)?,
         })?,
+        Command::Plan { action } => match action {
+            PlanAction::Set { items, phase } => {
+                let todos = plan(&items, &phase)?;
+                todos.validate()?;
+                typed(SetAgentPlan { todos: Some(todos) })?
+            }
+            PlanAction::Clear => typed(SetAgentPlan { todos: None })?,
+            PlanAction::Show => typed(AgentPlan {})?,
+        },
         Command::Question { agent } => typed(ReadAgentQuestion {
             id: resolve_id(client, &agent, Scope::Live)?,
         })?,
@@ -841,6 +861,67 @@ fn with_links(value: &mut Value, conversation: Option<&str>) {
 }
 
 /// A typed request as this command's method and arguments.
+/// `vendetta agent plan`.
+#[derive(clap::Subcommand)]
+pub(crate) enum PlanAction {
+    /// Replace your plan with ITEMS, in order. Each is STATUS:TEXT, STATUS
+    /// one of pending, in_progress, done, blocked, abandoned; TEXT alone is
+    /// pending. "-" reads JSON from stdin: an array of {text, status}, or
+    /// {"phases": [{"name", "items": [{text, status}]}]}. At most 256 items
+    /// and 64 KiB.
+    Set {
+        #[arg(required = true, allow_hyphen_values = true)]
+        items: Vec<String>,
+        /// The heading the items go under.
+        #[arg(long, default_value = "Plan")]
+        phase: String,
+    },
+    /// Clear your plan: no todo list shows until you or your harness set one.
+    Clear,
+    /// Your todo list as the apps show it.
+    Show,
+}
+
+/// The plan `items` give, under `phase`, or the JSON stdin holds for "-".
+fn plan(items: &[String], phase: &str) -> Result<TodoSnapshot> {
+    if let [only] = items
+        && only == "-"
+    {
+        let value: Value = serde_json::from_str(&stdin()?).context("Invalid JSON")?;
+        return Ok(if value.is_array() {
+            TodoSnapshot {
+                phases: vec![TodoPhase {
+                    name: phase.to_owned(),
+                    items: serde_json::from_value(value).context("Invalid plan items")?,
+                }],
+            }
+        } else {
+            serde_json::from_value(value).context("Invalid plan")?
+        });
+    }
+    let items = items
+        .iter()
+        .map(|item| {
+            let (status, text) = item
+                .split_once(':')
+                .and_then(|(status, text)| Some((TodoStatus::parse(status)?, text)))
+                .unwrap_or((TodoStatus::Pending, item.as_str()));
+            let text = text.trim();
+            ensure!(!text.is_empty(), "Empty plan item: {item:?}");
+            Ok(TodoItem {
+                text: text.to_owned(),
+                status,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(TodoSnapshot {
+        phases: vec![TodoPhase {
+            name: phase.to_owned(),
+            items,
+        }],
+    })
+}
+
 fn typed<R: Request>(request: R) -> Result<(&'static str, Value)> {
     Ok((R::METHOD, request.params()?))
 }
@@ -1180,6 +1261,34 @@ mod tests {
             "vendetta:conversation:v1/x",
             &in_machine
         ));
+    }
+
+    #[test]
+    fn plan_items_take_a_status_prefix_or_are_pending() {
+        let items = [
+            "done:Survey",
+            "in_progress: Build it",
+            "Test: all of it",
+            "blocked:",
+        ]
+        .map(String::from);
+        assert!(plan(&items, "Plan").is_err());
+        let snapshot = plan(&items[..3], "Release").unwrap();
+        assert_eq!(snapshot.phases.len(), 1);
+        assert_eq!(snapshot.phases[0].name, "Release");
+        let rows: Vec<_> = snapshot.phases[0]
+            .items
+            .iter()
+            .map(|item| (item.text.as_str(), item.status))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Survey", TodoStatus::Done),
+                ("Build it", TodoStatus::InProgress),
+                ("Test: all of it", TodoStatus::Pending),
+            ]
+        );
     }
 
     #[test]

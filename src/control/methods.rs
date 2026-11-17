@@ -2984,6 +2984,19 @@ impl Control {
         )
     }
 
+    /// The calling agent's `list_agents` entry, as [`Self::launcher`] finds it.
+    fn calling_agent(&mut self) -> Option<Value> {
+        let caller = self.caller();
+        let listing = self.call("list_agents", json!({})).ok()?;
+        crate::worker::alerts::caller_entry(
+            caller,
+            &discovery::processes(),
+            listing["agents"].as_array()?,
+            discovery::process_start,
+        )
+        .cloned()
+    }
+
     /// Use the real project session name, never cwd or title inference.
     fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
         let (_, panes) = self.snapshot()?;

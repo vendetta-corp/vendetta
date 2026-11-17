@@ -30,7 +30,8 @@ unless another one is set.
 | `list`, `sessions`, `history` | Live agents, project sessions, and every conversation, exited ones included. |
 | `read` | Up to 2,000 terminal lines. `--check-input` reports whether a prompt would be accepted. |
 | `messages`, `transcript`, `progress` | New completed replies by cursor, the newest prompts and replies, and a running turn's text. |
-| `todos`, `info`, `commands` | Native todos; a conversation's model, context, cost, and limits; the slash commands it runs. |
+| `todos`, `info`, `commands` | An agent's todos; a conversation's model, context, cost, and limits; the slash commands it runs. |
+| `plan set`, `plan clear`, `plan show` | The calling agent's own todo list, for harnesses without a todo tool: shown as its todos until its harness's tool writes a newer list. Only an agent sets its own. Kept in memory while its process runs that conversation, never written to disk. |
 | `question`, `answer` | Read and answer, or `--cancel`, a question an agent asks through its native question tool (Claude Code, omp, OpenCode). A changed or closed question is refused. Never approvals. |
 | `send`, `image` | A prompt to an agent that is idle, waiting for input, or running (`--require-idle` to refuse running); up to ten image files with text. `send` to an exited conversation resumes it first, once, as the app does, and sends once it takes input; any failure sends nothing. |
 | `interrupt`, `wait` | End a running turn, as Escape does: natively for Claude Code, omp, and OpenCode, Ctrl+C for others. Wait up to 30 s for a state. |

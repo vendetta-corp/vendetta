@@ -3,7 +3,7 @@
 use super::*;
 use vendetta_protocol::rpc::conversation::{
     AnswerAgentApproval, AnswerAgentQuestion, ReadAgentHistory, ReadAgentMessages,
-    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage,
+    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentPlan,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -15,6 +15,8 @@ pub(super) const METHODS: &[Method] = &[
     ("read_agent_page", read_agent_file),
     ("read_agent_progress", read_agent_progress),
     ("read_agent_todos", read_agent_todos),
+    ("set_agent_plan", set_agent_plan),
+    ("agent_plan", agent_plan),
     ("read_agent_question", read_agent_question),
     ("read_agent_approval", read_agent_approval),
     ("answer_agent_approval", answer_agent_approval),
@@ -212,17 +214,86 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     }))
 }
 
+/// The agent's todos: the plan it set itself, unless its harness reported a
+/// newer list, else the harness's.
 fn read_agent_todos(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: Id = serde_json::from_value(arguments)?;
     let (_, agent) = control.resolve_recent(&args.id)?;
-    let start = &control
+    let identity = control
         .agents
         .get(&args.id)
         .context("Agent identity unavailable")?
-        .start;
-    let (supported, todos) = crate::agents::interactive::read_todos(&agent, start)?;
+        .clone();
+    let harness = crate::agents::interactive::read_todos(&agent, &identity.start);
     control.still(&args.id)?;
+    let (conversation, process) = plan_keys(&identity);
+    let (supported, todos) = crate::agents::plans::shown(&conversation, &process, harness)?;
     Ok(json!({"id":args.id,"supported":supported,"todos":todos}))
+}
+
+/// A plan's conversation and the process that holds it.
+fn plan_keys(identity: &Identity) -> (String, String) {
+    let provider = identity.provider.as_str();
+    (
+        conversation_key(
+            &identity.boot,
+            provider,
+            identity.pid,
+            &identity.start,
+            &identity.session_id,
+        ),
+        process_key(&identity.boot, provider, identity.pid, &identity.start),
+    )
+}
+
+/// The calling agent's listing handle; refused for any other caller.
+fn calling_handle(control: &mut Control) -> Result<(String, String)> {
+    let entry = control
+        .calling_agent()
+        .context("Only an agent has a plan of its own; the caller is not one")?;
+    let id = entry["id"].as_str().context("Agent handle unavailable")?;
+    let conversation = entry["conversation_key"]
+        .as_str()
+        .context("Agent conversation unavailable")?;
+    Ok((id.to_owned(), conversation.to_owned()))
+}
+
+/// Sets the calling agent's own plan, kept in memory while its process runs
+/// that conversation, and shown as its todos until its harness reports a
+/// newer list.
+fn set_agent_plan(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: SetAgentPlan = serde_json::from_value(arguments)?;
+    if let Some(todos) = &args.todos {
+        todos.validate()?;
+    }
+    let (id, conversation) = calling_handle(control)?;
+    let (_, agent) = control.resolve_recent(&id)?;
+    let identity = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?
+        .clone();
+    let harness = crate::agents::interactive::read_todos(&agent, &identity.start)
+        .ok()
+        .map(|(_, todos)| todos);
+    let (_, process) = plan_keys(&identity);
+    let todos = args.todos.filter(|todos| !todos.is_empty());
+    crate::agents::plans::set(&conversation, &process, todos.clone(), harness, |key| {
+        vendetta_protocol::process_identity(key)
+            .is_some_and(|(_, _, pid, start)| discovery::process_start(pid) == start)
+    });
+    Ok(json!({"conversation_key":conversation,"todos":todos}))
+}
+
+/// The calling agent's todos as clients show them.
+fn agent_plan(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    let (id, conversation) = calling_handle(control)?;
+    let shown = read_agent_todos(control, name, json!({"id": id}))?;
+    Ok(
+        json!({"conversation_key":conversation,"supported":shown["supported"],
+        "todos":shown["todos"]}),
+    )
 }
 
 fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

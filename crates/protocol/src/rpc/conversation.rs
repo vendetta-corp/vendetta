@@ -12,6 +12,21 @@ requests! {
     ReadAgentQuestion = "read_agent_question" {id};
     ReadAgentApproval = "read_agent_approval" {id};
     InterruptAgent = "interrupt_agent" {id};
+    /// The calling agent's own plan as clients show it.
+    AgentPlan = "agent_plan" {};
+}
+
+/// Sets the calling agent's own plan, shown as its todos; none, or no items,
+/// clears it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetAgentPlan {
+    pub todos: Option<crate::plan::TodoSnapshot>,
+}
+
+impl Request for SetAgentPlan {
+    const METHOD: &'static str = "set_agent_plan";
+    type Reply = Value;
 }
 
 /// Who sent a prompt.
