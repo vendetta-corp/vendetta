@@ -1,6 +1,6 @@
 //! The Transport impl and the REST layer under it: bounded requests, rate limits, sends, edits, downloads, and image uploads.
 
-use super::inbound::gallery_attachment;
+use super::attachments::gallery_attachment;
 use super::payload::{has_any_controls, prepare_edit};
 use super::*;
 
