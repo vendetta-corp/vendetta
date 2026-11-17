@@ -4,7 +4,7 @@ use crate::{
     agents::discovery::{self, Agent, Discovered, Monitor, State},
     agents::transcripts,
     chooser::history,
-    host::{Host, Input, LaunchDestination, Pane, TerminalRef},
+    hosts::host::{Host, Input, LaunchDestination, Pane, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -170,7 +170,7 @@ impl SharedScan {
     }
 }
 pub struct Control {
-    host: Arc<crate::host::Hosts>,
+    host: Arc<crate::hosts::host::Hosts>,
     monitor: Monitor,
     /// Agents of the last snapshot that no pane holds.
     unplaced: Vec<Discovered>,
@@ -376,7 +376,7 @@ fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
 }
 
 impl Control {
-    pub(crate) fn new(host: Arc<crate::host::Hosts>) -> Self {
+    pub(crate) fn new(host: Arc<crate::hosts::host::Hosts>) -> Self {
         let namespace = format!(
             "{}-{}",
             std::process::id(),
@@ -536,7 +536,7 @@ impl Control {
         self.host
             .place(
                 cwd,
-                crate::host::LaunchDestination::New { name: project },
+                crate::hosts::host::LaunchDestination::New { name: project },
                 command,
             )
             .map(drop)
@@ -1040,7 +1040,7 @@ impl Control {
     /// last key and why not, after `BRIEF_TIMEOUT`. `who` names it in reasons.
     fn await_input(
         &mut self,
-        receipt: &crate::host::LaunchReceipt,
+        receipt: &crate::hosts::host::LaunchReceipt,
         started: &str,
         who: &str,
     ) -> (String, std::result::Result<String, String>) {
@@ -1112,7 +1112,7 @@ impl Control {
     /// why not; the team follows the agent the pane shows.
     fn brief_manager(
         &mut self,
-        receipt: &crate::host::LaunchReceipt,
+        receipt: &crate::hosts::host::LaunchReceipt,
         started: &str,
         project: &str,
         members: &[String],
@@ -1154,7 +1154,7 @@ impl Control {
     /// why not. Never retried.
     fn first_prompt(
         &mut self,
-        receipt: &crate::host::LaunchReceipt,
+        receipt: &crate::hosts::host::LaunchReceipt,
         started: &str,
         prompt: &str,
         provider: Provider,
@@ -1875,7 +1875,7 @@ impl Control {
         ))
     }
 
-    pub(crate) fn hosts(&self) -> &crate::host::Hosts {
+    pub(crate) fn hosts(&self) -> &crate::hosts::host::Hosts {
         &self.host
     }
 
@@ -2373,7 +2373,7 @@ impl Control {
         ensure!(
             processes
                 .get(&agent.pid)
-                .is_some_and(|(_, name)| !crate::host::is_shell(name)),
+                .is_some_and(|(_, name)| !crate::hosts::host::is_shell(name)),
             "Agent has exited into a shell"
         );
         let mut parent = self.caller();

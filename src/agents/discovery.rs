@@ -1,7 +1,7 @@
 //! Agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 
 use crate::agents::providers::detect::{is_omp_service, is_runtime, process_provider};
-use crate::host::Pane;
+use crate::hosts::host::Pane;
 use vendetta_protocol::Provider;
 
 use serde_json::Value;

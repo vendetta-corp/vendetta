@@ -4,7 +4,7 @@
 //! resumed whenever they exit, paced, and failed after a crash loop.
 use crate::{
     control::methods::Control,
-    host::Host,
+    hosts::host::Host,
     projects::file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
 };
 use anyhow::{Context, Result};
@@ -142,7 +142,7 @@ struct Run {
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
-    control: Option<(Control, Arc<crate::host::Hosts>)>,
+    control: Option<(Control, Arc<crate::hosts::host::Hosts>)>,
     live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
@@ -183,9 +183,9 @@ impl Reconciler {
         }
     }
 
-    fn control(&mut self) -> Result<&mut (Control, Arc<crate::host::Hosts>)> {
+    fn control(&mut self) -> Result<&mut (Control, Arc<crate::hosts::host::Hosts>)> {
         if self.control.is_none() {
-            let host = crate::host::open(Some(self.socket.clone()))?;
+            let host = crate::hosts::host::open(Some(self.socket.clone()))?;
             self.control = Some((Control::new(host.clone()).local_only(), host));
         }
         Ok(self.control.as_mut().expect("just opened"))

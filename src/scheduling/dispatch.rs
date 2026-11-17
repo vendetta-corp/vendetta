@@ -4,7 +4,7 @@
 
 use crate::{
     control::methods::Control,
-    host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
+    hosts::host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
     scheduling::Schedule,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -212,7 +212,7 @@ fn guard(schedule: &Schedule) -> Result<bool> {
 }
 
 fn launch_master(
-    host: &Arc<crate::host::Hosts>,
+    host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
     saved: &Path,
 ) -> Result<LaunchReceipt> {
@@ -393,7 +393,10 @@ pub(crate) fn reusable(
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
-pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+pub(crate) fn dispatch(
+    host: &Arc<crate::hosts::host::Hosts>,
+    schedule: &Schedule,
+) -> Result<Value> {
     if let Some(source) = &schedule.source
         && let Some(agent) = &source.agent
     {
@@ -454,7 +457,7 @@ pub(crate) fn dispatch(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> R
 /// conversation while it runs, else a certain failure. It never launches:
 /// starting declared agents is the worker's.
 fn dispatch_declared(
-    host: &Arc<crate::host::Hosts>,
+    host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
     folder: &str,
     id: &str,
@@ -594,7 +597,7 @@ fn dispatch_machine(machine: &str, schedule: &Schedule) -> Result<Value> {
     Ok(receipt)
 }
 
-fn dispatch_target(host: &Arc<crate::host::Hosts>, schedule: &Schedule) -> Result<Value> {
+fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -> Result<Value> {
     if !guard(schedule)? {
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
@@ -1096,7 +1099,7 @@ mod tests {
         }))
         .unwrap();
         let socket = directory.path().join("absent.sock");
-        let host = crate::host::at(&socket);
+        let host = crate::hosts::host::at(&socket);
         let error = dispatch(&host, &schedule).unwrap_err();
         assert!(
             error

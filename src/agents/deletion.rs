@@ -4,7 +4,7 @@
 use crate::{
     agents::discovery::Monitor,
     chooser::history::Recorded as _,
-    host::{Host, Hosts},
+    hosts::host::{Host, Hosts},
 };
 use anyhow::Result;
 use std::{
@@ -17,7 +17,7 @@ pub(crate) use vendetta_protocol::deletion::{Deletion, Kind};
 pub(crate) fn planned(
     server: &str,
     targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
-    panes: &[crate::host::Pane],
+    panes: &[crate::hosts::host::Pane],
     entries: Vec<crate::chooser::history::Entry>,
 ) -> Result<Deletion> {
     let entries = entries

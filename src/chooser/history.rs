@@ -3,7 +3,7 @@
 use crate::{
     agents::discovery::{Discovered, ranked_agents},
     agents::hooks::HookState,
-    host::Pane,
+    hosts::host::Pane,
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -254,7 +254,7 @@ pub fn record_hook(signal: &HookState) -> Result<()> {
     // when its environment says it runs in one: hooks run on every agent event.
     let shown = in_a_host()
         .then(|| {
-            crate::host::open(None)
+            crate::hosts::host::open(None)
                 .ok()?
                 .placement(signal.pid, &signal.process_start)
         })

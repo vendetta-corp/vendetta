@@ -1,7 +1,7 @@
 //! `vendetta open LINK`: a `vendetta://conversation/…` link opens its live
 //! agent through the worker's `focus_agent`, as a HUD click does, in the
 //! terminal the owner is at. The URL handler `install.sh` registers runs it.
-use crate::host::Hosts;
+use crate::hosts::host::Hosts;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use vendetta_protocol::reference;

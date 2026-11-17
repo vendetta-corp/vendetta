@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::chooser::choosers::Record;
-use crate::host::{Hosts, Viewport};
+use crate::hosts::host::{Hosts, Viewport};
 use vendetta_protocol::rpc::desktop::{
     AgentLocation, FocusAgent, FocusWindow, Location, OpenProject, PreviousAgent, ShownViewport,
     WindowViewports,
@@ -113,7 +113,7 @@ fn focus_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Va
     let (pane, agent) = control.resolve(&id)?;
     let Some(pane) = pane else {
         // Outside every host: its own terminal's window.
-        crate::desktop::focus_window(agent.pid)?;
+        crate::hosts::desktop::focus_window(agent.pid)?;
         return Ok(json!({"viewport": null, "raised": true}));
     };
     let hosts = control.hosts();
@@ -129,7 +129,7 @@ fn focus_agent(control: &mut Control, name: &str, arguments: Value) -> Result<Va
 /// The viewport in the focused desktop window; else the one used last,
 /// whose window then needs bringing forward.
 fn owner_viewport(hosts: &Hosts) -> Result<(String, bool)> {
-    let focused = crate::desktop::focused_window()
+    let focused = crate::hosts::desktop::focused_window()
         .ok()
         .filter(|window| *window > 0)
         .and_then(|window| hosts.viewport_in(window));
@@ -152,13 +152,13 @@ fn raise_viewport(hosts: &Hosts, viewport: &str) -> Result<()> {
         .find(|candidate| candidate.id == viewport)
         .map(|viewport| viewport.pid)
         .context("The terminal disappeared")?;
-    crate::desktop::focus_window(terminal)
+    crate::hosts::desktop::focus_window(terminal)
 }
 
 fn focus_window(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     owner_only(control, name)?;
     let args: FocusWindow = serde_json::from_value(arguments)?;
-    crate::desktop::focus_window(args.pid)?;
+    crate::hosts::desktop::focus_window(args.pid)?;
     Ok(json!({}))
 }
 

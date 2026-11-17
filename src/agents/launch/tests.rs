@@ -1,7 +1,7 @@
 use super::*;
 use crate::agents::discovery::Agent;
 use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record, exited_entry};
-use crate::host::tests::master_pane;
+use crate::hosts::host::tests::master_pane;
 
 #[test]
 fn claude_restore_requires_matching_persisted_metadata() {
@@ -117,7 +117,7 @@ fn resume_fence_serializes_launches_and_retains_unknown_outcomes() {
 fn rejected_launch_does_not_consume_resume() {
     let dir = crate::test_support::tempdir().unwrap();
     let guard = ResumeGuard::at(dir.path(), "thread").unwrap();
-    let hosts = crate::host::Hosts::new(dir.path().join("unused.sock"));
+    let hosts = crate::hosts::host::Hosts::new(dir.path().join("unused.sock"));
     let error = command_with_resume(
         &hosts,
         dir.path().join("missing").to_str().unwrap(),

@@ -4,7 +4,7 @@
 
 use crate::{
     control::methods::Control,
-    host::{Host, Hosts},
+    hosts::host::{Host, Hosts},
     media::Image,
     plugins::Manifest,
 };
@@ -621,7 +621,7 @@ fn serve(
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())
     };
-    let mut control = Control::new(crate::host::open(Some(tmux_socket.to_path_buf()))?)
+    let mut control = Control::new(crate::hosts::host::open(Some(tmux_socket.to_path_buf()))?)
         .supervised({
             let supervision = supervision.clone();
             move || reporter || supervision.plugin(peer_pid).is_some()
@@ -1790,7 +1790,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         if hub.lock().unwrap().active() {
             if control.is_none() {
                 let scans = hub.lock().unwrap().scans.clone();
-                control = crate::host::open(Some(tmux_socket.to_path_buf()))
+                control = crate::hosts::host::open(Some(tmux_socket.to_path_buf()))
                     .ok()
                     .map(|host| (Control::new(host.clone()).publishing_scans(scans), host));
             }

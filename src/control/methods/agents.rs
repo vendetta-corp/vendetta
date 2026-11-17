@@ -53,7 +53,7 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
     let pane = pane.context(InputBlockReason::NoTerminal)?;
     let screen = control.host.screen(&pane)?;
     control.still(&args.id)?;
-    let mut value = crate::screen::runs(&screen);
+    let mut value = crate::hosts::screen::runs(&screen);
     value["id"] = json!(args.id);
     Ok(value)
 }

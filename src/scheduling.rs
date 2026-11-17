@@ -654,7 +654,7 @@ fn print_json(value: &impl Serialize) -> Result<()> {
 }
 
 pub fn command(socket: Option<PathBuf>, command: Command) -> Result<()> {
-    let socket = absolute(&crate::host::resolve_socket(socket)?)?;
+    let socket = absolute(&crate::hosts::host::resolve_socket(socket)?)?;
     if let Command::Run { startup_id } = command {
         vendetta_protocol::exit_on_panic();
         return run(&Paths::new()?, &socket, startup_id);
@@ -1519,7 +1519,7 @@ fn execute(
         now,
         expected,
         evaluate_cron,
-        |schedule| crate::scheduling::dispatch::dispatch(&crate::host::at(socket), schedule),
+        |schedule| crate::scheduling::dispatch::dispatch(&crate::hosts::host::at(socket), schedule),
     )?;
     Ok(outcomes)
 }

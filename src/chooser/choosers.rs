@@ -5,7 +5,7 @@
 //! Master key in a viewport where one shows is the chooser's to act on.
 use crate::{
     agents::discovery::process_start,
-    host::{Hosts, Viewport},
+    hosts::host::{Hosts, Viewport},
 };
 use anyhow::{Context, Result, ensure};
 use std::{

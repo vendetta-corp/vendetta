@@ -13,9 +13,8 @@ mod config;
 mod config_reload;
 mod connections;
 mod control;
-mod desktop;
 mod file_wake;
-mod host;
+mod hosts;
 mod instances;
 mod listing;
 mod live;
@@ -34,12 +33,10 @@ mod plugin_ui;
 mod plugins;
 mod remote;
 mod scheduling;
-mod screen;
 mod services;
 mod shared_reload;
 mod shared_services;
 mod shared_tools;
-mod shortcut;
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -113,7 +110,7 @@ enum Action {
     AgentsLayout,
     /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
     Shortcut {
-        action: shortcut::Action,
+        action: hosts::shortcut::Action,
         /// The key that ran it, which a terminal passes on unchanged.
         #[arg(long)]
         key: String,
@@ -500,11 +497,11 @@ fn main() -> Result<()> {
             .is_none()
             .then(|| config.tmux_socket())
     });
-    let hosts = host::open(socket)?;
+    let hosts = hosts::host::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
             let mut monitor = agents::discovery::Monitor::default();
-            let mut panes = host::Host::panes(hosts.as_ref())?;
+            let mut panes = hosts::host::Host::panes(hosts.as_ref())?;
             monitor.refresh(&mut panes);
             println!("{}", serde_json::to_string_pretty(&panes)?);
             Ok(())
@@ -528,7 +525,7 @@ fn main() -> Result<()> {
         Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                agents::master_start::project(host::Host::socket(hosts.as_ref()))?
+                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?
                     == Some(config.master.project.as_str()),
                 "Master startup requires the configured master socket"
             );
@@ -542,7 +539,7 @@ fn main() -> Result<()> {
             key,
             window,
             host,
-        }) => shortcut::command(
+        }) => hosts::shortcut::command(
             &hosts,
             cli.config.as_deref(),
             &config,
