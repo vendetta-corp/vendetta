@@ -59,24 +59,13 @@ struct ProgressSummaryLine: View {
     var progress: WireProgress
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(progress.count)
-                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
-                .fixedSize()
-            if progress.summary.blocked > 0 {
-                Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
-                Text("\(progress.summary.blocked) blocked")
-                    .font(.subheadline).foregroundStyle(Quiet.alarm)
-                    .fixedSize()
-            }
-            if let item = progress.headline {
-                StepMarker(status: QuietStep.Status(item.status))
-                    .frame(width: 12, height: 12)
-                Text(item.text)
-                    .font(.subheadline)
-                    .foregroundStyle(item.status == .active ? Quiet.ink : Quiet.muted)
-                    .lineLimit(1)
-            }
+        // Where room is short, `blocked` loses its word, then the item its text
+        // but for its mark: the counts never break.
+        ViewThatFits(in: .horizontal) {
+            line(blockedWord: true, text: .infinity)
+            line(blockedWord: false, text: 140)
+            line(blockedWord: false, text: 72)
+            line(blockedWord: false, text: 0)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
@@ -84,6 +73,41 @@ struct ProgressSummaryLine: View {
              progress.summary.blocked > 0 ? "\(progress.summary.blocked) blocked" : nil,
              progress.headline.map { "\($0.status.spoken): \($0.text)" }]
                 .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    /// One way of drawing the line: the item's text at most `text` wide, none at 0.
+    private func line(blockedWord: Bool, text: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Text(progress.count)
+                .font(Quiet.Fonts.time).monospacedDigit().foregroundStyle(Quiet.muted)
+                .fixedSize()
+            if progress.summary.blocked > 0 {
+                Text("·").font(Quiet.Fonts.time).foregroundStyle(Quiet.faint)
+                if blockedWord {
+                    Text("\(progress.summary.blocked) blocked")
+                        .font(.subheadline).foregroundStyle(Quiet.alarm)
+                        .fixedSize()
+                } else {
+                    HStack(spacing: 2) {
+                        Image(systemName: "exclamationmark.triangle").font(.caption)
+                        Text("\(progress.summary.blocked)").font(Quiet.Fonts.time).monospacedDigit()
+                    }
+                    .foregroundStyle(Quiet.alarm)
+                    .fixedSize()
+                }
+            }
+            if let item = progress.headline {
+                StepMarker(status: QuietStep.Status(item.status))
+                    .frame(width: 12, height: 12)
+                if text > 0 {
+                    Text(item.text)
+                        .font(.subheadline)
+                        .foregroundStyle(item.status == .active ? Quiet.ink : Quiet.muted)
+                        .lineLimit(1)
+                        .frame(maxWidth: text, alignment: .leading)
+                }
+            }
+        }
     }
 }
 
