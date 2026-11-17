@@ -3,7 +3,7 @@ import { TESTFLIGHT_URL, docs } from "../lib/site";
 
 const testflight = TESTFLIGHT_URL
   ? `Yes, on <a class="link" href="${TESTFLIGHT_URL}">TestFlight</a>.`
-  : "Yes, on TestFlight. TestFlight link coming.";
+  : "Yes, on TestFlight.";
 
 export const faq = [
   {
@@ -16,7 +16,7 @@ export const faq = [
   },
   {
     q: "Can I approve a tool call from my phone?",
-    a: "For Claude Code, yes, in the iPhone or web app: the chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the chooser can reach over SSH.",
+    a: "For Claude Code, yes, in the iPhone or web app. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the chooser can reach over SSH.",
   },
   {
     q: "Is there an iPhone app?",
