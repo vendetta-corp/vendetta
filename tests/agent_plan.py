@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """An agent sets its own plan with `vendetta agent plan` through an owned worker,
-which serves it as the agent's todos; anyone but the agent is refused."""
+which serves it as the agent's Progress, items linked; anyone but the agent is refused."""
 import contextlib
 import json
 import os
@@ -140,6 +140,24 @@ def main():
             items = rpc.call('read_agent_todos', {'id': agent['id']})['todos']
             assert items == {'phases': [{'name': 'Steps', 'items': [{'text': 'One', 'status': 'abandoned'}]}]}
             print('PASS a plan set from JSON on stdin, with phases or as items')
+
+            reply = 'vendetta://conversation/' + '4f1c' * 8 + '/reply/' + '9a2e' * 4
+            change = 'vendetta://page/diff/change-ab12cd34'
+            ran = as_agent('set', f'done:Fix login {reply} {change}', 'Ship')
+            assert ran['code'] == 0, ran
+            linked = {'phases': [{'name': 'Plan', 'items': [
+                {'text': 'Fix login', 'status': 'done', 'link': reply, 'change': change},
+                {'text': 'Ship', 'status': 'pending'}]}]}
+            assert rpc.call('read_agent_todos', {'id': agent['id']})['todos'] == linked
+            for bad in ([{'text': 'x', 'status': 'done', 'link': 'https://example.com'}],
+                        [{'text': 'x', 'status': 'done', 'change': 'change-ab12cd34'}]):
+                assert as_agent('set', '-', stdin=json.dumps(bad))['code'] != 0
+            assert as_agent('set', 'x vendetta://conversation/4f1c')['code'] != 0
+            assert rpc.call('read_agent_todos', {'id': agent['id']})['todos'] == linked
+            ran = as_agent('set', '--phase', 'Steps', '-',
+                           stdin=json.dumps([{'text': 'One', 'status': 'abandoned'}]))
+            assert ran['code'] == 0, ran
+            print('PASS items link to a reply and a change; malformed links are refused')
 
             too_many = [{'text': str(i), 'status': 'pending'} for i in range(257)]
             too_large = [{'text': 'x' * 70000, 'status': 'pending'}]
