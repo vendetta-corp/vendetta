@@ -197,6 +197,32 @@ def worker(binary, socket, config, env, log):
 
 
 
+_NO_TERMINAL = r'''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import owned_worker
+env, method, params, process_key = json.loads(sys.argv[2]), sys.argv[3], json.loads(sys.argv[4]), sys.argv[5]
+control = owned_worker.Control(env, "no-terminal")
+if process_key:
+    params["id"] = next(agent["id"] for agent in control.call("list_agents")["agents"]
+                        if agent["process_key"] == process_key)
+print(json.dumps(control.receive(control.send(method, params))))
+'''
+
+
+def call_without_terminal(env, method, params=None, process_key=''):
+    """`method`'s reply frame to a caller with no terminal and no agent above
+    it, as a detached script is: neither an agent nor the owner. With
+    `process_key`, `params["id"]` is that agent's handle on its connection."""
+    import sys
+    done = subprocess.run([sys.executable, '-c', _NO_TERMINAL, str(Path(__file__).resolve().parent),
+                           json.dumps(env), method, json.dumps(params or {}), process_key],
+                          env=env, capture_output=True, text=True, timeout=60,
+                          stdin=subprocess.DEVNULL, start_new_session=True)
+    assert done.returncode == 0, done
+    return json.loads(done.stdout)
+
+
 class Client:
     """A tmux client attached to `session` of the owned server at `socket` from
     a pseudo-terminal this test holds, as the owner's terminal is: the worker
