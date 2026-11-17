@@ -4534,7 +4534,6 @@ fn gone(item: &crate::marks::Parsed) -> wire::BlobRef {
     }
 }
 
-/// Owner input decoded by the server, already authenticated.
 /// How long a new agent's first message waits for its chat.
 const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// New agents' first messages held at once.
@@ -4550,6 +4549,7 @@ pub(crate) struct FirstMessage {
     pub at: std::time::Instant,
 }
 
+/// Owner input decoded by the server, already authenticated.
 pub(crate) struct OwnerInput {
     pub client_id: String,
     pub topic: Option<String>,
@@ -4602,8 +4602,6 @@ pub(crate) enum AttachmentKind {
 }
 
 impl Hub {
-    /// Record owner input as a message and queue its router updates. Returns
-    /// the owner message ID shown to every device.
     /// Hands the next queued message whose agent finished its turn to the
     /// router, as ordinary owner input. One that could not be submitted goes
     /// back to the front, and its queue stops until the owner resumes it.
@@ -5029,6 +5027,8 @@ impl Hub {
         Ok(())
     }
 
+    /// Record owner input as a message and queue its router updates. Returns
+    /// the owner message ID shown to every device.
     pub(crate) fn submit(&self, mut input: OwnerInput) -> Result<String> {
         let mut state = self.lock();
         let destination = state
