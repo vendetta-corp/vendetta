@@ -132,7 +132,7 @@ pub fn serve(
     stop: &AtomicBool,
 ) -> Option<Result<Value>> {
     let result = match method {
-        "admin_services" => serves(person).map(|()| crate::services::shared()),
+        "admin_services" => serves(person).map(|()| crate::plugins::services::shared()),
         "admin_service_call" => serves(person).and_then(|()| call_for(person, params, stop)),
         _ => return None,
     };
@@ -146,7 +146,7 @@ fn call_for(
 ) -> Result<Value> {
     let call: PersonCall = serde_json::from_value(params)?;
     let (service, method) = (call.service.as_str(), call.method.as_str());
-    let people = crate::services::people(service, method)
+    let people = crate::plugins::services::people(service, method)
         .with_context(|| format!("service_unknown: the admin shares no {service} {method}"))?;
     let limit = people.max_args.unwrap_or(MAX_PEOPLE_ARGS);
     ensure!(
@@ -161,7 +161,7 @@ fn call_for(
                 people.each, people.all
             )
         })?;
-    crate::services::call_as_worker(
+    crate::plugins::services::call_as_worker(
         service,
         method,
         call.args,
@@ -265,7 +265,7 @@ pub enum Route {
 pub fn route(service: &str, method: &str) -> Option<Route> {
     if !takes(&vendetta_protocol::state_directory()) {
         None
-    } else if !crate::services::declares(service, method) {
+    } else if !crate::plugins::services::declares(service, method) {
         Some(Route::Admin)
     } else if admin_fills(service, method) {
         Some(Route::Fill)

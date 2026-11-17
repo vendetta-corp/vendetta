@@ -9,16 +9,16 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 - `src/control/server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
 - `src/chooser/choosers.rs`: the full choosers that said they show (`chooser_shown`), until their connection ends, for `window_viewports` and the Master key (`chooser_focus_master`, then `focus_master` to the chooser).
 - `crates/ui-common`: what the worker, chooser, and plugins draw alike, tied to no terminal library: glyphs, ranking, team tags (worded by the kit), Hyprland access, runtime files, and the plugin feed.
-- `src/plugin_commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
+- `src/plugins/commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.
 - `src/plugins.rs`: `[plugins.*]` configuration and supervision (spawn, trust by pid and start time, restart backoff, shutdown), and each plugin's manifest (`host_only`, `delivers_alerts`, `live_keys`, which keeps a change to its `keys` table alone from restarting it, the `vendetta` commands it registers, and the roles `exposes` and `proxies`, which gate `expose_*` and `proxy_*`, and `serves_apps`, whose `app` table holds a person's endpoint and whose command pairs their devices): `SHIPPED` for Vendetta's own, the table's for any other; the core names a plugin nowhere else to decide what it is.
 - `crates/protocol`: wire types, blocking client, and data shared by the core, plugins, and the chooser (providers, questions, keys, process identity, state directory, the pane tree, pane agents, history entries, deletion plans, project file listings).
 - `crates/schedule`: schedules as the scheduler keeps them, and their timing (cron, one-time instants, next runs, cron in words), for the scheduler and the chooser.
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
 - `crates/credentials`: command/env token sources.
-- `src/plugin_ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`vendetta-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugin_calls.rs` is the call registry it shares with providers' calls.
+- `src/plugins/ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`vendetta-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugins/calls.rs` is the call registry it shares with providers' calls.
 - `plugins/dashboard`: the `vendetta-dashboard` plugin: the apps' Overview page from `overview` and `teams` (`page.rs`).
-- `src/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
+- `src/plugins/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
   and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
   `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.

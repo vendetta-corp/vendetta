@@ -53,7 +53,10 @@ fn live() -> Offered {
     {
         return offered;
     }
-    let offered = from(&crate::claude_proxy::status(), &crate::services::shared());
+    let offered = from(
+        &crate::claude_proxy::status(),
+        &crate::plugins::services::shared(),
+    );
     *KEPT.lock().unwrap() = Some((Instant::now(), offered));
     offered
 }

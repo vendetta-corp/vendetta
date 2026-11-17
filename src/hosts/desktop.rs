@@ -36,11 +36,11 @@ pub(crate) fn focused_window() -> Result<u32> {
 
 /// Calls `method` of the service that serves it, as the worker.
 fn ask(method: &str, args: Value) -> Result<Value> {
-    let listed = crate::services::list();
+    let listed = crate::plugins::services::list();
     let service = serving(&listed, method).with_context(|| {
         format!("focus_unavailable: no plugin serves {method}; enable [plugins.shortcuts]")
     })?;
-    crate::services::call_as_worker(
+    crate::plugins::services::call_as_worker(
         &service,
         method,
         args,

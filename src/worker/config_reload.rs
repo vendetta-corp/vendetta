@@ -47,7 +47,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 None => crate::config::default_path(),
             };
             let loaded = Loaded::read(&path)?;
-            crate::plugin_commands::report(&loaded.config);
+            crate::plugins::commands::report(&loaded.config);
             println!("{} is valid", path.display());
             Ok(())
         }

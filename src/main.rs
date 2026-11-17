@@ -18,18 +18,13 @@ mod machines;
 mod mcp_bridge;
 mod peers;
 mod projects;
-mod tailnet;
 mod worker;
 use vendetta_media as media;
 mod host_calls;
 mod person;
-mod plugin_calls;
-mod plugin_commands;
-mod plugin_ui;
 mod plugins;
 mod remote;
 mod scheduling;
-mod services;
 mod shared_reload;
 mod shared_services;
 mod shared_tools;
@@ -308,9 +303,9 @@ fn plugin_listing() -> (Option<PathBuf>, bool) {
 }
 
 /// The commands enabled plugins register, from the config on disk.
-fn plugin_commands(config: Option<PathBuf>) -> Result<plugin_commands::Commands> {
+fn plugin_commands(config: Option<PathBuf>) -> Result<plugins::commands::Commands> {
     let config = config::Config::load(config)?;
-    plugin_commands::resolve(&config, &builtin_commands())
+    plugins::commands::resolve(&config, &builtin_commands())
 }
 
 fn main() -> Result<()> {
@@ -319,7 +314,7 @@ fn main() -> Result<()> {
     let (config_path, listing) = plugin_listing();
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
     let mut command = Cli::command();
-    if let Some(help) = listed.as_ref().and_then(plugin_commands::Commands::help) {
+    if let Some(help) = listed.as_ref().and_then(plugins::commands::Commands::help) {
         command = command.after_help(help);
     }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
@@ -361,7 +356,7 @@ fn main() -> Result<()> {
                 globals.extend([flag.to_owned(), value]);
             }
         }
-        return plugin_commands::exec(registered, &globals, rest);
+        return plugins::commands::exec(registered, &globals, rest);
     }
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
         return claude_bridge::run();

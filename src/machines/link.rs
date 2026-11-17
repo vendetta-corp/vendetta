@@ -913,12 +913,12 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
     let result = (|| -> Result<Value> {
         let caller = host_caller(&link.machine, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
-        let (inner, plugin, answer) = crate::plugin_ui::begin_command(&params, caller)?;
+        let (inner, plugin, answer) = crate::plugins::ui::begin_command(&params, caller)?;
         (links.publish)(&Event::UiCall {
             call: inner,
             plugin,
         });
-        crate::plugin_ui::wait(inner, &answer, crate::plugin_ui::COMMAND_TIME)
+        crate::plugins::ui::wait(inner, &answer, crate::plugins::ui::COMMAND_TIME)
     })();
     let reply = match result {
         Ok(result) => json!({"call": call, "result": result}),
