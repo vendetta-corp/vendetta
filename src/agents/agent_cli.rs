@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use vendetta_protocol::plan::{TodoItem, TodoPhase, TodoSnapshot, TodoStatus};
+use vendetta_protocol::plan::{TodoItem, TodoPhase, TodoSnapshot, TodoStatus, is_change_link};
 use vendetta_protocol::rpc::{
     Request,
     agents::{
@@ -117,13 +117,15 @@ pub(crate) enum Command {
         #[arg(long)]
         no_reasoning: bool,
     },
-    /// The agent's todo list: its harness's, or the plan it set itself.
+    /// The agent's Progress: its harness's todo list, or the one it set with
+    /// `plan`.
     Todos { agent: String },
-    /// Your own plan, which the owner's apps show above the composer as your
-    /// todo list. Keep it current as you work when your harness has no todo
-    /// tool. Only an agent sets its own; it lasts while this process runs
-    /// this conversation, and a newer list from your harness's todo tool
-    /// replaces it.
+    /// Your own Progress, which the owner's apps show above the composer:
+    /// what is in progress, next, and done. Keep it current as you work
+    /// when your harness has no todo tool, or to link items to agents,
+    /// replies, and changes. Only an agent sets its own; it lasts while this
+    /// process runs this conversation, and a newer list from your harness's
+    /// todo tool replaces it.
     Plan {
         #[command(subcommand)]
         action: PlanAction,
@@ -864,10 +866,13 @@ fn with_links(value: &mut Value, conversation: Option<&str>) {
 /// `vendetta agent plan`.
 #[derive(clap::Subcommand)]
 pub(crate) enum PlanAction {
-    /// Replace your plan with ITEMS, in order. Each is STATUS:TEXT, STATUS
-    /// one of pending, in_progress, done, blocked, abandoned; TEXT alone is
-    /// pending. "-" reads JSON from stdin: an array of {text, status}, or
-    /// {"phases": [{"name", "items": [{text, status}]}]}. At most 256 items
+    /// Replace your Progress with ITEMS, in order. Each is STATUS:TEXT,
+    /// STATUS one of pending, in_progress, done, blocked, abandoned; TEXT
+    /// alone is pending. Links at the end of TEXT, copied as printed, attach
+    /// to the item: an agent's or reply's vendetta://conversation/… link
+    /// (who does it) and a change's vendetta://page/diff/change-ID, one of
+    /// each. "-" reads JSON from stdin: an array of {text, status, link?,
+    /// change?}, or {"phases": [{"name", "items": [...]}]}. At most 256 items
     /// and 64 KiB.
     Set {
         #[arg(required = true, allow_hyphen_values = true)]
@@ -876,9 +881,9 @@ pub(crate) enum PlanAction {
         #[arg(long, default_value = "Plan")]
         phase: String,
     },
-    /// Clear your plan: no todo list shows until you or your harness set one.
+    /// Clear your Progress: none shows until you or your harness set one.
     Clear,
-    /// Your todo list as the apps show it.
+    /// Your Progress as the apps show it.
     Show,
 }
 
@@ -906,12 +911,7 @@ fn plan(items: &[String], phase: &str) -> Result<TodoSnapshot> {
                 .split_once(':')
                 .and_then(|(status, text)| Some((TodoStatus::parse(status)?, text)))
                 .unwrap_or((TodoStatus::Pending, item.as_str()));
-            let text = text.trim();
-            ensure!(!text.is_empty(), "Empty plan item: {item:?}");
-            Ok(TodoItem {
-                text: text.to_owned(),
-                status,
-            })
+            plan_item(text, status).with_context(|| format!("Invalid Progress item: {item:?}"))
         })
         .collect::<Result<_>>()?;
     Ok(TodoSnapshot {
@@ -920,6 +920,33 @@ fn plan(items: &[String], phase: &str) -> Result<TodoSnapshot> {
             items,
         }],
     })
+}
+
+/// An item from TEXT whose trailing `vendetta://` words are its links: a
+/// chat or reply link, a change link, each at most once.
+fn plan_item(text: &str, status: TodoStatus) -> Result<TodoItem> {
+    let mut item = TodoItem::new(String::new(), status);
+    let mut rest = text.trim();
+    loop {
+        let (head, word) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
+        if !word.starts_with("vendetta://") {
+            break;
+        }
+        let (slot, link) = if is_change_link(word) {
+            (&mut item.change, word.to_owned())
+        } else if let Some(parsed) = reference::parse(word) {
+            let link = reference::link(&parsed.hash, parsed.anchor.as_deref());
+            (&mut item.link, link)
+        } else {
+            bail!("Not a chat, reply, or change link: {word}");
+        };
+        ensure!(slot.is_none(), "Two links of one kind");
+        *slot = Some(link);
+        rest = head.trim_end();
+    }
+    item.text = rest.to_owned();
+    ensure!(!item.text.is_empty(), "Empty Progress item");
+    Ok(item)
 }
 
 fn typed<R: Request>(request: R) -> Result<(&'static str, Value)> {
@@ -1273,6 +1300,38 @@ mod tests {
         ]
         .map(String::from);
         assert!(plan(&items, "Plan").is_err());
+        let chat = format!("vendetta://conversation/{}", "4F1C".repeat(8));
+        let reply = format!("{}/reply/{}", chat.to_lowercase(), "9a2e".repeat(4));
+        let change = "vendetta://page/diff/change-ab12cd34";
+        let linked = plan(
+            &[
+                format!("done:Fix login {reply}  {change}"),
+                format!("in_progress:Review {chat}"),
+            ],
+            "Plan",
+        )
+        .unwrap();
+        let linked_items = &linked.phases[0].items;
+        assert_eq!(linked_items[0].text, "Fix login");
+        assert_eq!(linked_items[0].link.as_deref(), Some(reply.as_str()));
+        assert_eq!(linked_items[0].change.as_deref(), Some(change));
+        assert_eq!(linked_items[1].text, "Review");
+        assert_eq!(linked_items[1].link, Some(chat.to_lowercase()));
+        assert!(linked.validate().is_ok());
+        for bad in [
+            format!("done:{change}"),
+            format!("done:Twice {change} {change}"),
+            "Bad vendetta://page/diff/change-xyz".into(),
+            "Bad vendetta://conversation/4f1c".into(),
+        ] {
+            assert!(plan(&[bad.clone()], "Plan").is_err(), "{bad}");
+        }
+        // A link inside the text stays text.
+        let inline = plan(&[format!("See {change} first")], "Plan").unwrap();
+        assert_eq!(
+            inline.phases[0].items[0].text,
+            format!("See {change} first")
+        );
         let snapshot = plan(&items[..3], "Release").unwrap();
         assert_eq!(snapshot.phases.len(), 1);
         assert_eq!(snapshot.phases[0].name, "Release");
