@@ -3,13 +3,13 @@ title: FAQ
 description: Short answers to what people ask before and after installing Vendetta.
 ---
 
-This page answers the questions that come up most, for anyone deciding whether Vendetta fits or working out why something behaves as it does.
+Short answers for anyone deciding whether Vendetta fits, or working out why it behaves as it does. Each links to the page with the detail.
 
 ## Do I need tmux?
 
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and Claude Code, omp, and OpenCode take prompts natively.
 
-tmux adds pane navigation, live terminal previews, and managed agents. Codex, Gemini CLI, and Aider need it for remote prompts. See [Without a host](/using/chooser/#without-a-host).
+tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex, Gemini CLI, and Aider need tmux or Kitty for remote prompts. See [Without a host](/using/chooser/#without-a-host).
 
 ## What leaves my machine?
 
@@ -21,20 +21,11 @@ Nothing, until you turn something on.
 | A transcription provider | Your voice notes |
 | ntfy or push | Alert text |
 
-The web client and the iPhone app connect to your own machine. The app port listens on loopback until you publish it, and every connection needs a paired device.
+The web client and the iPhone app connect to your own machine. The app port listens on loopback until you publish it, and every connection needs a paired device. [Security](/running/security/#outbound-connections) lists every connection and what turns it on.
 
 ## Which agents does it work with?
 
-Claude Code 2.1.296 or newer, Codex, omp, OpenCode, Gemini CLI, and Aider 0.86.2. What each one gets differs:
-
-| Provider | Replies in chat | Questions as buttons | Start and resume |
-| --- | --- | --- | --- |
-| Claude Code | From its transcript | Yes | Yes |
-| Codex | From its transcript | No | Yes |
-| omp | From its transcript | Yes | Yes |
-| OpenCode | Terminal snapshot | Yes | Yes |
-| Gemini CLI | Terminal snapshot | No | Listed when you start it |
-| Aider | Terminal snapshot | No | Listed when you start it |
+Claude Code 2.1.296 or newer, Codex, omp, OpenCode, Gemini CLI, and Aider 0.86.2. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI and Aider are listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
 
 Vendetta brings no agent of its own. You bring the providers and their logins.
 
@@ -42,13 +33,13 @@ Vendetta brings no agent of its own. You bring the providers and their logins.
 
 For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny.
 
-Other providers' dialogs, and a Claude subagent's, you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
+Other providers' dialogs, and a Claude :term[subagent]'s, you approve at the terminal, which the chooser can reach over SSH. Telegram, Discord, agents, the Master, and schedules never answer an approval.
 
 ## Do agents that Vendetta starts ask before running tools?
 
-Not by default. An agent Vendetta starts runs with its provider's tools auto-approved, and Codex also runs without its sandbox. Use that only in projects you trust, or [change the launch arguments](/using/agents/#launch-arguments).
+On your computer, yes: an agent Vendetta starts asks before it runs a command. In a container project it doesn't ask, and the container is the boundary.
 
-Agents you start by hand keep their own settings.
+Agents you start by hand keep their own settings. To change what Vendetta's agents start with, see [Approvals](/running/security/#approvals).
 
 ## Is it a sandbox?
 
@@ -56,7 +47,7 @@ No. Agents run as you, with your permissions, and so do plugins. A [project mach
 
 ## Is there an iPhone app?
 
-Yes. [The iPhone app](/running/iphone-app/) says how to get it and how to build it yourself on a Mac. The web client works in any phone's browser and needs no install.
+Yes, on TestFlight. [The iPhone app](/running/iphone-app/) says how to get it, how to build it yourself on a Mac, and what push notifications need. The web client works in any phone's browser and needs no install.
 
 ## Does it run on macOS?
 
@@ -64,9 +55,9 @@ Yes, on macOS 13 or newer, installed the same way as on Linux. See [Install](/st
 
 ## Do the people I add need their own provider account?
 
-Each person can sign in to Claude with their own account inside their machines, and connects their own GitHub from Settings → Connections.
+Not unless you say so. A person's agents use your Claude login through the Claude proxy by default, and count against your plan's limits. A consumer Claude subscription is for one person, so read [People](/running/people/#what-they-take-from-you) first.
 
-As the admin you can serve their Claude from your login instead, per person. A consumer Claude subscription is for one person, so read [People](/running/people/) before you do.
+To have a person sign in with their own account inside their machines, add them with `--claude-login own`. Each person connects their own GitHub from Settings → Connections.
 
 ## What happens if I message an agent while it's working?
 
@@ -90,7 +81,7 @@ Chat history in the apps is read from each agent's own transcript. The messaging
 
 ## A schedule failed. Will it run again by itself?
 
-No. A failed or uncertain run stops the schedule until you check it. The same rule holds everywhere: if a prompt, a launch, or a deletion may or may not have happened, Vendetta says so and leaves it. See [Scheduling](/using/scheduling/).
+No. A failed or uncertain run stops the schedule until you check it. The same rule holds everywhere: when Vendetta can't tell whether a prompt, a launch, or a deletion happened, it says so and never repeats it. See [A nightly job with run history](/guides/nightly-job/#clear-a-failed-run).
 
 ## Can I add my own features?
 
