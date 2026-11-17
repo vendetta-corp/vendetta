@@ -7,13 +7,17 @@ Dessi adds Tom and Rui as people
 The project runs in a container
 
 3
-00:00:12,400 --> 00:00:21,000
+00:00:12,400 --> 00:00:19,000
 She shares it with each of them
 
 4
-00:00:21,000 --> 00:00:25,000
+00:00:19,000 --> 00:00:23,000
 Every message says who sent it
 
 5
-00:00:25,000 --> 00:00:29,000
+00:00:23,000 --> 00:00:27,000
 The agent answers each of them by name
+
+6
+00:00:27,000 --> 00:00:30,500
+Only she can end a share

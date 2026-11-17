@@ -1,31 +1,35 @@
 1
-00:00:00,000 --> 00:00:04,000
+00:00:00,000 --> 00:00:03,500
 Peter adds Ani as a person
 
 2
-00:00:04,000 --> 00:00:08,000
-Simple mode shows only the chats
+00:00:03,500 --> 00:00:07,000
+He shares the groceries project with her
 
 3
-00:00:08,000 --> 00:00:11,500
-Ani asks for olive oil in a voice note
+00:00:07,000 --> 00:00:10,500
+Simple mode shows only the chats
 
 4
-00:00:11,500 --> 00:00:15,000
-The agent adds it and answers with the list
+00:00:10,500 --> 00:00:14,000
+Ani asks for olive oil in a voice note
 
 5
-00:00:15,000 --> 00:00:18,000
-The list is a page pinned in the chat
+00:00:14,000 --> 00:00:17,500
+The agent adds it and answers with the list
 
 6
-00:00:18,000 --> 00:00:24,000
-Tick items as you shop
+00:00:17,500 --> 00:00:20,500
+The list is a page pinned in the chat
 
 7
-00:00:24,000 --> 00:00:27,500
-Advanced is one switch in Settings
+00:00:20,500 --> 00:00:26,500
+Tick items as you shop
 
 8
-00:00:27,500 --> 00:00:31,000
+00:00:26,500 --> 00:00:30,000
+Advanced is one switch in Settings
+
+9
+00:00:30,000 --> 00:00:33,000
 It adds the overview and schedules
