@@ -13,8 +13,19 @@ reach the app, and what each app frame type cost on the wire.
 Usage, after cargo build --release --locked:
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
+                                  [--prose] [--claude-records N] [--peer] [--scan-ms MS]
+                                  [--strace THREAD]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
+
+--prose writes transcripts of varied words, which compress as real replies do (the
+default repeats one phrase, which deflate erases). --claude-records N keeps N native
+Claude status records rewritten about 30 times a second with only their heartbeat
+changing, as Claude's helpers do. --peer adds a person (tests/people.py) linked to the
+bench's worker, so it serves a peer while the windows run. --scan-ms sets the worker's
+agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
+THREAD counts the syscalls of the worker's threads so named over the idle window
+(with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
 """
 import argparse
 import base64
@@ -112,6 +123,18 @@ while True:
             r = call("service_call", {"service": "speech", "method": "transcribe", "args": {"audio": audio}})
             times.append((time.perf_counter() - t) * 1000)
         open(os.path.join(root, "transcribe-out.json"), "w").write(json.dumps({"times": times, "last": r}))
+    trigger = os.path.join(root, "call-go")
+    if os.path.exists(trigger):
+        ask = json.loads(open(trigger).read())
+        os.remove(trigger)
+        times = []
+        for i in range(ask["n"]):
+            t = time.perf_counter()
+            r = call(ask["method"], ask["params"])
+            times.append((time.perf_counter() - t) * 1000)
+        out = os.path.join(root, "call-out.json")
+        open(out + ".tmp", "w").write(json.dumps({"times": times, "last": r}))
+        os.replace(out + ".tmp", out)
     time.sleep(0.05)
 '''
 
@@ -167,6 +190,43 @@ def tree_cpu(root):
     return total, names
 
 
+def thread_cpu(pids, names):
+    """CPU seconds of each thread of `pids`, by process and thread name."""
+    total = collections.Counter()
+    for pid in pids:
+        try:
+            tasks = list(Path(f'/proc/{pid}/task').iterdir())
+        except OSError:
+            continue
+        for task in tasks:
+            try:
+                comm = (task / 'comm').read_text().strip()
+                fields = (task / 'stat').read_text().rsplit(')', 1)[1].split()
+            except OSError:
+                continue
+            total[(names[pid], comm)] += (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+    return total
+
+
+def churn_claude_records(state, count, stop):
+    """Native Claude records rewritten about 30 times a second, only their
+    heartbeat changing, as Claude's helpers do between real transitions."""
+    records = []
+    for i in range(count):
+        pid, start, helper, helper_start = 4_100_000 + i, str(5000 + i), 4_200_000 + i, str(6000 + i)
+        path = state / f'claude-native-{pid}-{start}-{helper}-{helper_start}.json'
+        records.append((path, dict(provider='claude', pid=pid, process_start=start, session_id=f'claude-{i}',
+                                   state='idle', detail='claude-native-idle', updated_ms=int(time.time() * 1000))))
+    while not stop.is_set():
+        for path, record in records:
+            record['heartbeat_ms'] = int(time.time() * 1000)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_text(json.dumps(record))
+            temporary.chmod(0o600)
+            temporary.replace(path)
+        stop.wait(1 / 30)
+
+
 def message(role, text, stop='stop'):
     body = {'role': role, 'content': [{'type': 'text', 'text': text}]}
     if role == 'assistant':
@@ -174,13 +234,21 @@ def message(role, text, stop='stop'):
     return json.dumps({'type': 'message', 'message': body}) + '\n'
 
 
+# Whether transcripts hold varied prose (--prose) or one repeated phrase.
+PROSE = [False]
+
+
 def transcript(path, session_id, cwd, turns):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('w') as out:
         out.write(json.dumps({'type': 'session', 'id': session_id, 'cwd': cwd, 'title': f'Title {session_id}'}) + '\n')
         for turn in range(turns):
-            out.write(message('user', f'prompt {turn} ' + 'x' * 200))
-            out.write(message('assistant', f'answer {turn} ' + 'lorem ipsum dolor sit amet ' * 40))
+            if PROSE[0]:
+                out.write(message('user', f'prompt {turn} ' + prose(30)))
+                out.write(message('assistant', f'answer {turn} ' + prose(170)))
+            else:
+                out.write(message('user', f'prompt {turn} ' + 'x' * 200))
+                out.write(message('assistant', f'answer {turn} ' + 'lorem ipsum dolor sit amet ' * 40))
 
 
 def write_record(state, record):
@@ -216,6 +284,20 @@ def timed(control, method, params=None, n=10):
             f'max {times[-1]:7.1f}  bytes {len(json.dumps(result))}')
 
 
+def plugin_timed(root, method, params=None, n=10):
+    """`timed` for owner-only methods, called by the caller plugin, which the
+    worker supervises: the bench itself may run inside an agent's session."""
+    out = root / 'call-out.json'
+    out.unlink(missing_ok=True)
+    (root / 'call-go').write_text(json.dumps({'method': method, 'params': params or {}, 'n': n}))
+    wait_for(out.exists, f'{method} timings', timeout=120)
+    data = json.loads(out.read_text())
+    assert data['last'].get('error') is None, data['last']
+    times = sorted(data['times'])
+    return (f'{method:28s} median {statistics.median(times):7.1f} ms  min {times[0]:7.1f}  '
+            f'max {times[-1]:7.1f}  bytes {len(json.dumps(data["last"].get("result")))}')
+
+
 def transcribe_bench(control, root, n=10):
     """60 s of 16 kHz WAV (1.9 MB, 2.6 MB base64) through the speech service."""
     out = root / 'transcribe-out.json'
@@ -239,6 +321,12 @@ def main():
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--no-extra', action='store_true', help='without the ntfy and speech plugins')
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
+    parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
+    parser.add_argument('--claude-records', type=int, default=0, metavar='N',
+                        help='N native Claude records rewritten ~30 times a second, heartbeat only')
+    parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
+    parser.add_argument('--scan-ms', type=int, metavar='MS', help="the worker's agent discovery cadence")
+    parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     args = parser.parse_args()
     binary = (args.bin / 'vendetta').resolve(strict=True)
     plugin = (args.bin / 'vendetta-app').resolve(strict=True)
@@ -249,6 +337,9 @@ def main():
         directory.mkdir(mode=0o700)
         env[variable] = str(directory)
     env['VENDETTA_NTFY_ALLOW_LOCAL_HTTP'] = '1'
+    PROSE[0] = args.prose
+    if args.scan_ms:
+        env['VENDETTA_TEST_AGENT_SCAN_MS'] = str(args.scan_ms)
     env['TERM'] = 'xterm-256color'
     state = Path(env['XDG_STATE_HOME']) / 'vendetta'
     history = state / 'history'
@@ -330,11 +421,22 @@ while True:
         write_record(state, record)
     log_path = root / 'worker.log'
     stop = threading.Event()
+    people = None
+    if args.peer:
+        from people import People
+        # `instance add` waits for the person's endpoint to answer, which it does
+        # once a web client is there to serve.
+        web = data / 'vendetta/web'
+        web.mkdir(parents=True)
+        (web / 'index.html').write_text('<!doctype html><title>bench</title>')
+        people = People(root / 'people', binary, env, config)
     try:
         with owned_worker.worker(binary, tmux_socket, config, env, log_path) as worker:
-            bench(args, env, root, state, agents, projects, plugin, port, worker, stop)
+            bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people)
     finally:
         stop.set()
+        if people:
+            people.stop()
         subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
         if args.keep:
             print(f'kept {root}')
@@ -342,7 +444,7 @@ while True:
             shutil.rmtree(root, ignore_errors=True)
 
 
-def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
+def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people=None):
     control = owned_worker.Control(env, 'bench')
     wait_for(lambda: len(control.call('list_agents')['agents']) == args.agents, 'agents listed', timeout=30)
     for i in range(args.managed):
@@ -361,7 +463,11 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
     print(timed(control, 'read_agent_history', {'id': first, 'limit': 50}))
     print(timed(control, 'read_agent', {'id': first}))
     print(timed(control, 'agent_info', {'id': first}, n=5))
+    print(timed(control, 'idle_agent_status', {'id': first}))
+    print(timed(control, 'list_tmux_sessions', n=5))
     if not args.no_extra:
+        # The caller plugin takes the request once it runs.
+        print(plugin_timed(root, 'overview', n=5))
         transcribe_bench(control, root)
     # App: pair, snapshot, actions, reconnects.
     pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
@@ -373,7 +479,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
     snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot', timeout=60)
     print(f'app pair+snapshot {1000 * (time.perf_counter() - started):.1f} ms; '
           f'snapshot {len(json.dumps(snapshot))} bytes, {len(snapshot.get("topics", []))} topics, '
-          f'{len(snapshot.get("messages", []))} messages')
+          f'{len(snapshot.get("messages", []))} messages; on the wire {client.wire["snapshot"]} B '
+          f'(json {client.json["snapshot"]} B)')
     token = paired['token']
     counter = iter(range(10**6))
     for action in ('history', 'projects', 'options'):
@@ -402,10 +509,23 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
         print(f'app {label}: {frame["type"]} median {statistics.median(times):.1f} ms '
               f'min {min(times):.1f} max {max(times):.1f}')
 
-    def window(label):
-        """The worker tree's CPU, memory, and process launches over args.seconds."""
+    def window(label, strace=None):
+        """The worker tree's CPU, memory, and process launches over args.seconds;
+        with `strace`, the syscalls of the worker's threads so named instead of
+        comparable CPU."""
         before, names = tree_cpu(worker.pid)
         parents = [pid for pid in before if names[pid].startswith('vendetta')]
+        threads_before = thread_cpu(parents, names)
+        tracers = []
+        if strace:
+            for task in Path(f'/proc/{worker.pid}/task').iterdir():
+                try:
+                    if (task / 'comm').read_text().strip() == strace:
+                        tracers.append(subprocess.Popen(['sudo', '-n', 'strace', '-c', '-p', task.name],
+                                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
+                except OSError:
+                    pass
+            assert tracers, f'no worker thread named {strace}'
         seen = {}
 
         def children():
@@ -432,7 +552,15 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
                         except OSError:
                             seen[kid] = (names[parent], '?')
             time.sleep(.003)
+        for tracer in tracers:
+            subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
+        for tracer in tracers:
+            _, err = tracer.communicate(timeout=30)
+            print(f'strace {strace} {label}:\n{err}')
+        if tracers:
+            label += ' (under strace: CPU not comparable)'
         after, names = tree_cpu(worker.pid)
+        threads_after = thread_cpu(parents, names)
         launches = collections.Counter(seen.values())
         print(f'launches/s {label}: ' + '  '.join(f'{parent}:{what}={n / args.seconds:.2f}'
                                                  for (parent, what), n in launches.most_common(10)))
@@ -445,11 +573,23 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop):
         for pid in after:
             memory[names[pid]] += pss(pid)
         print(f'PSS MB {label}: ' + '  '.join(f'{name}={v:.1f}' for name, v in memory.most_common(12)))
+        threads = collections.Counter({key: value - threads_before.get(key, 0)
+                                       for key, value in threads_after.items()})
+        print(f'thread CPU {label}: ' + '  '.join(f'{process}/{thread}={100 * v / args.seconds:.2f}%'
+                                                  for (process, thread), v in threads.most_common(12) if v > 0))
 
+    if people:
+        people.add('peer', 'Peer')
+        wait_for(lambda: any(p['name'] == 'peer' and p['state'] == 'linked'
+                             for p in control.call('people')['people']), 'the peer linked', timeout=60)
+        print('peer linked')
+    churn = threading.Thread(target=churn_claude_records, args=(state, args.claude_records, stop), daemon=True)
+    if args.claude_records:
+        churn.start()
     idle = Client(port)
     idle.send({'type': 'hello', 'token': token})
     idle.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'idle app', timeout=60)
-    window('idle, one app connected')
+    window('idle, one app connected', strace=args.strace)
     idle.close()
 
     def run():

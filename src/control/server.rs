@@ -52,6 +52,19 @@ const WAKE_GAP: Duration = Duration::from_millis(50);
 /// agents changing together are one scan, not one per pass they straddle.
 const STATUS_SETTLE: Duration = Duration::from_millis(20);
 const AGENT_SCAN: Duration = Duration::from_secs(1);
+
+/// How often agents are discovered: [`AGENT_SCAN`], or, for the server bench
+/// comparing cadences, `VENDETTA_TEST_AGENT_SCAN_MS` (100 ms to 60 s).
+fn agent_scan() -> Duration {
+    static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *SCAN.get_or_init(|| {
+        std::env::var("VENDETTA_TEST_AGENT_SCAN_MS")
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok())
+            .filter(|ms| (100..=60_000).contains(ms))
+            .map_or(AGENT_SCAN, Duration::from_millis)
+    })
+}
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
 
@@ -2006,7 +2019,9 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
         || mutes
         || kept
         || projects
-        || observed.scanned.is_none_or(|at| at.elapsed() >= AGENT_SCAN)
+        || observed
+            .scanned
+            .is_none_or(|at| at.elapsed() >= agent_scan())
     {
         observed.scanned = Some(Instant::now());
         scan_agents(control, host, observed, &mut events);
