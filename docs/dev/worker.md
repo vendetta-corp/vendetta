@@ -70,8 +70,10 @@ fixture agent's card between lanes by patch, run a chat menu action, and see a p
 Owner check changes also run `python3 tests/owner_check.py`, which has an owned worker on an
 owned tmux server refuse a probe in a detached window, under `run-shell -b`, and double-forked,
 with why, and grant one in a shown window, a popup over an attached client, and a hidden one once
-shown; and `python3 tests/project_file.py`. Tests that act as the owner from a chooser or shell
-attach a client to its session first (`owned_worker.attach`).
+shown; and `python3 tests/project_file.py`. A test run with no terminal, as by an agent, gets
+one from `owned_worker` (a pty it holds), so its own calls are the owner's; one that acts as the
+owner from a chooser or shell in a window attaches a client to its session first
+(`owned_worker.attach`).
 
 Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
 supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in

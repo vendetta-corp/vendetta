@@ -25,6 +25,51 @@ import tomllib
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 
 
+def own_terminal():
+    """Runs this test on a terminal of its own when it has none, as when an
+    agent runs it: a pseudo-terminal whose other end this process keeps, as a
+    terminal emulator does. The worker takes a caller as the owner only on a
+    terminal a person could see (docs/protocol.md, "Who may call"); the test's
+    own calls are the owner's there, its standard streams unchanged."""
+    import fcntl
+    import pty
+    import signal
+    import sys
+    import termios
+    if os.environ.get('VENDETTA_TEST_TERMINAL') or not sys.argv[0].endswith('.py'):
+        return
+    try:
+        os.close(os.open('/dev/tty', os.O_RDWR))
+        return
+    except OSError:
+        pass
+    master, slave = pty.openpty()
+    os.environ['VENDETTA_TEST_TERMINAL'] = '1'
+    child = os.fork()
+    if child == 0:
+        os.close(master)
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        os.close(slave)
+        return
+    os.close(slave)
+    for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
+        signal.signal(getattr(signal, name), lambda number, _: os.kill(child, number))
+    os.set_blocking(master, False)
+    while True:
+        select.select([master], [], [], 0.5)
+        try:
+            os.read(master, 65536)
+        except OSError:
+            pass
+        done, status = os.waitpid(child, os.WNOHANG)
+        if done:
+            os._exit(os.waitstatus_to_exitcode(status))
+
+
+own_terminal()
+
+
 def control_socket(env):
     """The control socket the core names for `env`'s state directory."""
     value = 0xcbf29ce484222325

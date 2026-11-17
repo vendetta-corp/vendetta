@@ -294,6 +294,8 @@ def main():
                 chooser_config = temp / 'chooser.toml'
                 chooser_config.write_text('icons = "text"\ntui.refresh_ms = 250\ntui.focus = "history"\n'
                                           + owned_worker.tmux_table(socket))
+                # The owner sees the window the chooser runs in.
+                client = owned_worker.attach(socket, 'work', env)
                 pane = subprocess.check_output([*tmux, 'new-window', '-t', 'work:', '-n', 'chooser', '-P', '-F',
                                                 '#{pane_id}', str(TUI), '--socket', socket,
                                                 '--config', str(chooser_config)], env=env, text=True).strip()
@@ -359,6 +361,7 @@ def main():
                 print('PASS an unkept conversation, and a stopped manager\'s member, go in the next pass')
                 watcher.close()
                 rpc.close()
+                client.close()
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
     return 0
