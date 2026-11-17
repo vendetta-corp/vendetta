@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vendetta landing wireframe</title><link rel="stylesheet" href="wire.css">
+<style>
+.hero { display: grid; grid-template-columns: 5fr 7fr; gap: 56px; align-items: end; padding: 72px 0 0; }
+.hero > div:first-child { padding-bottom: 64px; }
+.hero .cta { display: flex; gap: 20px; align-items: center; margin-top: 32px; font-size: 15px; }
+.hero .film { height: 540px; border-bottom: 0; border-radius: 8px 8px 0 0; }
+.hero .film .phone { position: absolute; right: 28px; bottom: -40px; box-shadow: 0 12px 32px -12px #000c; }
+.hero-tabs { position: relative; z-index: 2; background: var(--paper); }
+@media (max-width: 700px) {
+  .hero { grid-template-columns: 1fr; padding-top: 32px; gap: 32px; }
+  .hero .cta { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .hero > div:first-child { padding-bottom: 0; }
+  .hero .film { height: 430px; }
+  .hero .film .term { height: 150px; overflow: hidden; }
+  .hero .film .phone { position: static; margin: -8px auto 0; border-bottom: 0; border-radius: 34px 34px 0 0; }
+}
+</style></head><body>
+
+<div class="wrap">
+  <nav class="nav">
+    <a class="logo">VT<i></i></a>
+    <div class="links"><a>Use cases</a><a>Features</a><a>Docs</a><a>GitHub <span class="mono muted">1.2k</span></a></div>
+    <div class="sp"></div>
+    <a class="btn">Install</a>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <h1>Remote control for the agents on your computer<span class="cur"></span></h1>
+      <p class="lead" style="margin-top:24px">Vendetta finds every Claude Code, Codex, and OpenCode session on your machine and gives each one a chat on your phone. Answer its question, approve a command, or start new work from wherever you are.</p>
+      <div class="cta"><a class="btn">Install Vendetta</a><a class="link">Watch the tour, 90 seconds</a></div>
+      <p class="muted" style="font-size:14px;margin-top:20px">Free and open source. Linux and macOS. iPhone app on TestFlight.</p>
+    </div>
+    <div class="frame film">
+      <div class="bar"><b></b><b></b><b></b>&nbsp; vendetta tui</div>
+      <div class="term">
+        <div class="muted">atlas-api &nbsp; 1 waiting · 2 working</div>
+        <div class="row sel"><span class="g ask"></span> a &nbsp;Drop the old sessions table &nbsp;<span class="muted">claude · asks</span></div>
+        <div class="row"><span class="g run"></span> s &nbsp;Fix flaky login test &nbsp;<span class="muted">codex · 4m</span></div>
+        <div class="row"><span class="g run"></span> d &nbsp;Rate limit middleware &nbsp;<span class="muted">claude · 11m</span></div>
+        <div class="muted" style="margin-top:10px">atlas-web &nbsp; 1 working · 1 ready</div>
+        <div class="row"><span class="g run"></span> f &nbsp;Settings page forms &nbsp;<span class="muted">opencode · 2m</span></div>
+        <div class="row"><span class="g ready"></span> g &nbsp;Dark theme tokens &nbsp;<span class="muted">claude · done</span></div>
+        <div class="muted" style="margin-top:10px">infra &nbsp; 1 approval</div>
+        <div class="row"><span class="g appr"></span> h &nbsp;Rotate staging certs &nbsp;<span class="muted">claude · approval</span></div>
+        <div class="muted" style="margin-top:10px">hub &nbsp; 2 ready</div>
+        <div class="row"><span class="g ready"></span> j &nbsp;Weekly digest &nbsp;<span class="muted">omp · done</span></div>
+        <div class="row"><span class="g ready"></span> k &nbsp;Changelog draft &nbsp;<span class="muted">claude · done</span></div>
+      </div>
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="hd"><span class="g ask"></span> Drop the old sessions table</div>
+        <div class="bubble">The migration is ready. One step is destructive.</div>
+        <div class="qcard">
+          <div class="q">Drop sessions_old? It has 0 rows.</div>
+          <div class="opt on">Drop it</div>
+          <div class="opt">Keep it, rename instead</div>
+        </div>
+      </div>
+      <div class="tag hide-s" style="left:16px;right:auto">hero film · 20 s loop</div>
+    </div>
+  </div>
+</div>
+
+<div class="hero-tabs"><div class="wrap">
+  <div class="tabs">
+    <a class="on">Developers</a><a>Founders</a><a>Friends</a><a>Families</a>
+    <span class="line">Eight agents across four projects. See which one is waiting and answer it from the train. &nbsp;→</span>
+  </div>
+</div></div>
+
+<div class="wrap">
+
+<section class="split">
+  <div>
+    <div class="label"><span class="g ask"></span> Needs you</div>
+    <h2>The agent that needs you is in a pane you aren't looking at</h2>
+    <p>You start five agents and go make coffee. One finishes. One asks whether it may drop a table, and waits. Forty minutes later you find it.</p>
+    <p>Vendetta sorts every agent by what it needs from you. The one that is waiting is the first thing you see, on whichever screen is in front of you.</p>
+  </div>
+  <div class="frame">
+    <div class="bar"><b></b><b></b><b></b>&nbsp; Overview</div>
+    <div class="board">
+      <div class="lane"><h4><span class="g ask"></span> Needs you</h4>
+        <div class="c hot">Drop the old sessions table<small>atlas-api · 40m</small><span class="o">Drop it</span><span class="o">Keep</span></div>
+        <div class="c hot">Rotate staging certs<small>infra · approval</small><span class="o">Allow once</span><span class="o">Deny</span></div></div>
+      <div class="lane"><h4><span class="g run"></span> Working</h4>
+        <div class="c">Fix flaky login test<small>atlas-api · 4m</small></div>
+        <div class="c">Rate limit middleware<small>atlas-api · 11m</small></div>
+        <div class="c">Settings page forms<small>atlas-web · 2m</small></div></div>
+      <div class="lane"><h4><span class="g ready"></span> Ready</h4>
+        <div class="c">Dark theme tokens<small>atlas-web</small></div>
+        <div class="c">Weekly digest<small>hub</small></div></div>
+      <div class="lane"><h4>Ended today</h4>
+        <div class="c muted">Upgrade Postgres client<small>atlas-api · 09:12</small></div></div>
+    </div>
+    <div class="tag">the live board</div>
+  </div>
+</section>
+
+<section class="split rev">
+  <div style="display:flex;justify-content:center;gap:24px;align-items:flex-end">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="hd"><span class="g appr"></span> Rotate staging certs</div>
+      <div class="qcard">
+        <div class="q">Claude wants to run</div>
+        <div class="mono" style="font-size:12px;color:var(--ink-2)">kubectl rollout restart deploy/gateway -n staging</div>
+        <div class="muted" style="margin-top:8px">To load the new certificate.</div>
+        <div class="opt on">Allow once</div><div class="opt">Deny</div>
+      </div>
+    </div>
+    <div class="ph muted hide-s" style="width:160px">clip:<br>card arrives,<br>tap,<br>agent continues</div>
+  </div>
+  <div>
+    <div class="label"><span class="g ask"></span> Questions and approvals</div>
+    <h2>Its question arrives as buttons</h2>
+    <p>When Claude Code, omp, or OpenCode asks you something, the question shows on your phone as a card with its options. Tap one or type your own answer. It goes to that exact process and nowhere else.</p>
+    <p>Claude Code's permission prompts arrive the same way. You see the command and why Claude wants to run it, then choose Allow once or Deny.</p>
+  </div>
+</section>
+
+<section>
+  <div class="label"><span class="g run"></span> Running</div>
+  <h2 style="max-width:16em">Your agents stay where they are</h2>
+  <p class="ink2" style="max-width:38em;margin-top:20px">Vendetta doesn't wrap your agents or stand in for their interface. They run in your terminal, in tmux or outside it, with their own logins and their own settings. Stop Vendetta and they keep running.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:48px" class="grid">
+    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; tmux · atlas-api</div><div class="term" style="height:230px">&gt; fix the flaky login test<br><br><span class="g run"></span> &nbsp;Reading tests/auth/login.test.ts<br>&nbsp;&nbsp; The test races the session cookie.<br>&nbsp;&nbsp; Adding an await on the redirect…<br><br><span class="muted">the agent's own terminal, untouched</span></div></div>
+    <div class="frame"><div class="bar"><b></b><b></b><b></b>&nbsp; Fix flaky login test</div><div style="padding:20px;height:230px;font-size:14px;color:var(--ink-2)"><div style="border-left:2px solid var(--rule-2);padding-left:12px;color:var(--ink)">fix the flaky login test</div><br>Reading tests/auth/login.test.ts<br>The test races the session cookie.<br>Adding an await on the redirect…<br><br><span class="muted mono" style="font-size:12px">the same turn, as a chat</span></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>On every screen you own</h2>
+  <div class="screens" style="display:grid;grid-template-columns:1.6fr 1.6fr .8fr .8fr 1.1fr 1.1fr;gap:12px;margin-top:48px">
+    <div><div class="frame ph" style="height:220px">chooser</div><h3 style="margin-top:14px;font-size:16px">Terminal</h3><p class="muted" style="font-size:14px"><span class="key">Alt</span> <span class="key">s</span> opens it</p></div>
+    <div><div class="frame ph" style="height:220px">chats + board</div><h3 style="margin-top:14px;font-size:16px">Browser</h3><p class="muted" style="font-size:14px">Every agent is a chat</p></div>
+    <div><div class="frame ph" style="height:220px;border-radius:20px">chat</div><h3 style="margin-top:14px;font-size:16px">iPhone</h3><p class="muted" style="font-size:14px">Voice notes</p></div>
+    <div><div class="frame ph" style="height:220px;border-radius:20px">2 need you</div><h3 style="margin-top:14px;font-size:16px">Lock screen</h3><p class="muted" style="font-size:14px">Live Activity</p></div>
+    <div><div class="frame ph" style="height:220px">topic</div><h3 style="margin-top:14px;font-size:16px">Telegram, Discord</h3><p class="muted" style="font-size:14px">Buttons in the chat</p></div>
+    <div><div class="frame ph" style="height:220px">HUD cards</div><h3 style="margin-top:14px;font-size:16px">Desktop</h3><p class="muted" style="font-size:14px">Never takes the keyboard</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>What else it does</h2>
+  <div class="grid" style="grid-template-columns:repeat(12,1fr)">
+    <div class="card" style="grid-column:span 6"><div class="ph" style="min-height:230px">clip: a box drawn on a video frame, note 1</div><h3>Point at the problem</h3><p>Draw a box on the agent's screenshot or mark the second in its video that's wrong, and add a note.</p></div>
+    <div class="card" style="grid-column:span 3"><div class="ph">clip: voice note</div><h3>Talk to it</h3><p>Send a voice note and the agent gets it as a prompt.</p></div>
+    <div class="card" style="grid-column:span 3"><div class="ph">clip: checklist page</div><h3>Pages in the chat</h3><p>A checklist, a comparison, or a form that sends your choices back.</p></div>
+    <div class="card" style="grid-column:span 4"><div class="ph">clip: diff, marked line</div><h3>Read the diff</h3><p>Mark a line and the agent gets your comment.</p></div>
+    <div class="card" style="grid-column:span 5"><div class="ph">clip: schedule, run history</div><h3>Prompts on a schedule</h3><p>Every night, once on Friday, or when a webhook calls. A failed run stops until you look.</p></div>
+    <div class="card" style="grid-column:span 3"><div class="ph">clip: Enter restores</div><h3>Pick up where it ended</h3><p>Ended conversations stay listed.</p></div>
+    <div class="card" style="grid-column:span 5"><div class="ph">clip: dictation card</div><h3>Dictate at your desk</h3><p>Press a shortcut and talk. The words go to the agent in the window you're in.</p></div>
+    <div class="card" style="grid-column:span 7"><div class="ph">clip: container project</div><h3>Agents in containers</h3><p>Run a project's agents in a container on a private clone of the repository.</p></div>
+  </div>
+  <p style="margin-top:24px"><a class="link">All features</a></p>
+</section>
+
+<section class="split">
+  <div>
+    <h2>One agent to run the others</h2>
+    <p>The Master is an agent you trust to list the others, read their replies, give them work, and answer their questions. Ask it what is blocked while you walk the dog.</p>
+    <p>A manager does the same for one project. Approvals never go to either. Those stay with you.</p>
+  </div>
+  <div class="frame" style="padding:24px;font-size:14px">
+    <div style="display:flex;justify-content:center"><div class="lane"><div class="c hot" style="margin:0"><span class="g run"></span>&nbsp; Chief of staff</div></div></div>
+    <div style="height:28px;border-left:1px solid var(--rule-2);margin-left:50%"></div>
+    <div style="border-top:1px solid var(--rule-2);margin:0 16%"></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:0">
+      <div class="lane" style="border-top:0"><div style="height:16px;border-left:1px solid var(--rule-2);margin-left:50%"></div><div class="c"><span class="g run"></span>&nbsp; Engineering lead<small>3 agents</small></div><div class="c muted" style="margin-left:16px">API<br>Web<br>Tests</div></div>
+      <div class="lane"><div style="height:16px;border-left:1px solid var(--rule-2);margin-left:50%"></div><div class="c"><span class="g ask"></span>&nbsp; Growth lead<small>2 agents</small></div><div class="c muted" style="margin-left:16px">Pricing page<br>Newsletter</div></div>
+      <div class="lane"><div style="height:16px;border-left:1px solid var(--rule-2);margin-left:50%"></div><div class="c"><span class="g ready"></span>&nbsp; Support lead<small>1 agent</small></div><div class="c muted" style="margin-left:16px">Inbox triage</div></div>
+    </div>
+    <div class="tag">the overview's team tree</div>
+  </div>
+</section>
+
+<section class="split rev">
+  <div style="display:flex;gap:20px;justify-content:center">
+    <div class="phone"><div class="notch"></div><div class="hd">groceries</div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
+    <div class="phone hide-s"><div class="notch"></div><div class="hd">groceries</div><div class="bubble"><b>Ani</b><br>We're out of olive oil, and lemons for Saturday.</div><div class="qcard"><div class="q">Shopping list</div>☐ Olive oil<br>☐ Lemons<br>☑ Bread</div></div>
+  </div>
+  <div>
+    <h2>Add the people you live or work with</h2>
+    <p>Add a person and they get a Vendetta of their own on your computer, with their own chats, their own Master, and their own paired phone. You don't see their chats and they don't see yours.</p>
+    <p>Share a project and you both work in it. Every message says who sent it.</p>
+  </div>
+</section>
+
+<section class="split">
+  <div>
+    <h2>It runs on your computer</h2>
+    <p>Nothing listens on the network until you publish it, and then only paired devices connect. The history Vendetta keeps holds states and times.</p>
+    <p>What leaves your machine is what you turn on. <a class="link">What goes where</a></p>
+  </div>
+  <div class="frame ph" style="height:300px">architecture diagram, hairlines only:<br>agents → worker → chooser · plugins · Master</div>
+</section>
+
+<section>
+  <h2>Works with the agents you already run</h2>
+  <table style="margin-top:40px">
+    <tr><th>Provider</th><th>Live state from</th><th>Replies in chat</th><th>Questions as buttons</th><th>Start and resume</th></tr>
+    <tr><td>Claude Code</td><td>Native Mod</td><td>From its transcript</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Codex</td><td>Hooks</td><td>From its transcript</td><td>No</td><td>Yes</td></tr>
+    <tr><td>omp</td><td>Extension</td><td>From its transcript</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>OpenCode</td><td>Plugin</td><td>Terminal snapshot</td><td>Yes</td><td>Yes</td></tr>
+    <tr><td>Gemini CLI · Aider</td><td>Hooks · launcher</td><td>Terminal snapshot</td><td>No</td><td>Listed when started</td></tr>
+  </table>
+</section>
+
+<section>
+  <div style="border:1px solid var(--rule);border-radius:8px;padding:32px;display:flex;gap:32px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:260px"><h3 style="font-size:24px">Free now. A hosted version later.</h3><p class="ink2" style="font-size:15px;margin-top:6px">Open source under AGPL-3.0, and you run it yourself. One email, when the hosted version opens.</p></div>
+    <span class="field">you@example.com</span><a class="btn">Tell me when it opens</a>
+  </div>
+</section>
+
+<section class="split">
+  <div><h2>Install</h2><p>You need Linux or macOS and a Rust toolchain. Then pair your phone. <a class="link">The full guide</a></p></div>
+  <div class="code"><span class="cp">Copy</span><span class="p">$ </span>git clone https://github.com/…/vendetta.git
+<span class="p">$ </span>cd vendetta &amp;&amp; bash install.sh
+<span class="p">$ </span>vendetta notify start
+<span class="p">$ </span>vendetta tui</div>
+</section>
+
+<section>
+  <h2>Questions</h2>
+  <div class="faq">
+    <div>Do I need tmux? <span class="muted">+</span></div><div>What leaves my machine? <span class="muted">+</span></div>
+    <div>Can I approve a tool call from my phone? <span class="muted">+</span></div><div>Is there an iPhone app? <span class="muted">+</span></div>
+    <div>Do the people I add need their own account? <span class="muted">+</span></div><div>What if I message an agent while it's working? <span class="muted">+</span></div>
+    <div>Does a Master have to run? <span class="muted">+</span></div><div>An agent shows as unknown. Why? <span class="muted">+</span></div>
+  </div>
+</section>
+</div>
+
+<footer><div class="wrap cols">
+  <div><a class="logo" style="color:var(--ink)">VT<i></i></a><br>AGPL-3.0</div>
+  <div><b>Product</b><br>Features<br>Tour<br>Pricing<br>Changelog</div>
+  <div><b>Use cases</b><br>Developers<br>Founders<br>Friends<br>Families</div>
+  <div><b>Docs</b><br>Install<br>Guides<br>Plugins<br>Security</div>
+  <div><b>Project</b><br>GitHub<br>Press<br>Privacy</div>
+</div></footer>
+</body></html>

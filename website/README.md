@@ -11,6 +11,7 @@ Right now this repository holds the plan only.
 | [plan/use-cases.md](plan/use-cases.md) | Developer, founder, friends, family: cast, beats, and gaps, each played for real before it is filmed |
 | [plan/site.md](plan/site.md) | Stack, pages, design direction, landing page structure |
 | [plan/design.md](plan/design.md) | Visual spec: colour, type, grid, components, layouts for the landing page and the docs |
+| [wireframes/](wireframes/) | Landing page, docs, and use case page as HTML in the real type and colours, with renders |
 | [plan/copy.md](plan/copy.md) | Draft copy for every page, microcopy, repository strings |
 | [plan/media.md](plan/media.md) | Capture and Remotion pipeline, every film, clip, and still |
 | [plan/readme.md](plan/readme.md) | Changes to the product README |
@@ -25,7 +26,7 @@ Right now this repository holds the plan only.
 | Headline | "Remote control for the agents on your computer" |
 | Domain | vendetta.sh |
 | iPhone app | Public TestFlight link at launch |
-| Approvals | Required by default for agents Vendetta starts, in containers too; the product's defaults change |
+| Approvals | Required by default for agents Vendetta starts on the host; the product's default changes. Agents in containers don't ask: the container is the boundary |
 | Install | From source, for the technical person who administers it |
 
 ## Open decisions
