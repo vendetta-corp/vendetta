@@ -1284,6 +1284,115 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
     Ok(json!({"folder": folder, "id": id, "started": true}))
 }
 
+/// The owner binds a declared agent to a conversation already running, so
+/// trusting the folder, or its next pass, starts none beside it: `listed`,
+/// a live agent as `list_agents` gave it, of the declared provider, with its
+/// conversation named, in the folder's machine or, for a host folder, in the
+/// folder. Allowed before trust; the file is the one the owner was shown.
+pub(crate) fn adopt(
+    folder: &str,
+    id: &str,
+    shown: &str,
+    master: Option<&str>,
+    listed: &Value,
+) -> Result<Value> {
+    refuse_inside()?;
+    let folder = canonical(folder)?;
+    let text = as_shown(&folder, shown, master)?
+        .with_context(|| format!("{folder} has no vendetta.toml"))?;
+    let known_as = files()
+        .into_iter()
+        .find(|file| file.folder == folder)
+        .map(|file| file.project);
+    let checked = check(Path::new(&folder), &text, master, known_as.as_deref())?;
+    let spec = checked
+        .agents
+        .iter()
+        .find(|agent| agent.id == id)
+        .with_context(|| format!("{folder}'s vendetta.toml declares no agent {id}"))?;
+    let text_of = |field: &str| listed[field].as_str().unwrap_or_default();
+    let (conversation, process, session) = (
+        text_of("conversation_key"),
+        text_of("process_key"),
+        text_of("session_id"),
+    );
+    ensure!(
+        text_of("provider") == spec.provider.as_str(),
+        "{id} is declared as {}, and that agent runs {}",
+        spec.provider,
+        text_of("provider")
+    );
+    ensure!(
+        !session.is_empty() && !conversation.is_empty() && conversation != process,
+        "That agent has not named its conversation yet; try again once it has"
+    );
+    ensure!(
+        listed.get("shared").is_none_or(Value::is_null),
+        "That agent is another person's"
+    );
+    match crate::people::machines::project_file::machine_of(&folder) {
+        Some(link) => ensure!(
+            listed["machine"]["name"] == link.machine.name.as_str(),
+            "That agent does not run in {}'s machine",
+            link.machine.name
+        ),
+        None => ensure!(
+            listed["machine"].is_null()
+                && fs::canonicalize(text_of("cwd")).is_ok_and(|cwd| cwd.starts_with(&folder)),
+            "That agent does not run in {folder}"
+        ),
+    }
+    let trusted = trust()?.trusts(&folder);
+    update(|store| {
+        ensure!(
+            !store.agents.iter().any(|other| {
+                other.active()
+                    && !(other.folder == folder && other.id == id)
+                    && (other.names(conversation) || other.names(process))
+            }),
+            "That agent is already another declared agent"
+        );
+        if let Some(bound) = store
+            .agents
+            .iter_mut()
+            .find(|bound| bound.folder == folder && bound.id == id && !bound.superseded)
+        {
+            ensure!(bound.starting.is_none(), "{id} is starting already");
+            if bound.names(conversation) {
+                return Ok(());
+            }
+            // Its own conversation, if it had one, is left as superseded:
+            // the id taking it back would resume it.
+            bound.superseded = true;
+        }
+        store
+            .agents
+            .retain(|agent| !(agent.superseded && agent.key().is_none()));
+        ensure!(
+            store.agents.len() < MAX_DECLARED,
+            "At most {MAX_DECLARED} declared agents"
+        );
+        store.agents.push(Declared {
+            folder: folder.clone(),
+            id: id.to_owned(),
+            provider: spec.provider.as_str().to_owned(),
+            cwd: spec.cwd.clone(),
+            process_key: (!process.is_empty()).then(|| process.to_owned()),
+            conversation_key: Some(conversation.to_owned()),
+            session_id: Some(session.to_owned()),
+            paused: false,
+            failed: None,
+            superseded: false,
+            untrusted: !trusted,
+            starting: None,
+            spec: spec.spec(&checked.project),
+        });
+        Ok(())
+    })?;
+    bump();
+    Ok(json!({"folder": folder, "id": id, "conversation_key": conversation}))
+}
+
 /// Starts the owner asked for since the reconciler last looked: they reset
 /// an agent's backoff.
 pub(super) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -1405,6 +1514,14 @@ pub(crate) enum Command {
     /// folder, or start a paused or failed agent, from the chooser or the
     /// Vendetta app: only the owner may, and a shell cannot prove it is them.
     Status,
+    /// Bind a declared agent to one already running its work, so trusting
+    /// the folder starts none beside it. Only the owner, from a terminal
+    /// they see. AGENT is its conversation or process key (`vendetta agent list`).
+    Adopt {
+        folder: String,
+        id: String,
+        agent: String,
+    },
 }
 
 pub(crate) fn command(command: Command) -> Result<()> {
@@ -1414,6 +1531,24 @@ pub(crate) fn command(command: Command) -> Result<()> {
         Command::Status => {
             let value = client.call("project_files", json!({}))?;
             print!("{}", render(&value));
+        }
+        Command::Adopt { folder, id, agent } => {
+            let folder = canonical(&folder)?;
+            // The file as the worker shows it now: adopting takes its hash.
+            let files = client.call("project_files", json!({}))?;
+            let hash = files["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|file| file["folder"] == folder.as_str())
+                .and_then(|file| file["hash"].as_str())
+                .with_context(|| format!("Vendetta has found no vendetta.toml in {folder}"))?
+                .to_owned();
+            let adopted = client.call(
+                "adopt_declared",
+                json!({"folder": folder, "id": id, "agent": agent, "hash": hash}),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&adopted)?);
         }
     }
     Ok(())

@@ -42,7 +42,13 @@ prompt = "Check for outdated dependencies."
 
 ```sh
 vendetta project status            # project files Vendetta found, and each agent's state
+vendetta project adopt FOLDER ID AGENT   # bind declared agent ID to one already running
 ```
+
+An agent already doing a declared agent's work can be adopted, before or after trusting,
+so trusting starts none beside it: AGENT is its conversation or process key from
+`vendetta agent list`, of the declared provider, in the folder (or its machine). Only you
+may, from a terminal you can see.
 
 Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
 Vendetta app.
@@ -280,6 +286,7 @@ otherwise); it never launches.
 | `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: what the file `hash` names runs, never a prompt or brief; while it does not check or is missing, what is in effect, and no `pending` |
 | `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The owner and supervised plugins only; the app plugin offers it only to app devices. The owner's terminal must show to a person ([protocol](protocol.md#who-may-call)): a detached tmux window or `setsid`, which an agent can start outside its ancestry, is refused. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
+| `adopt_declared {folder, id, agent, hash}` | owner | Binds declared `id` to a running agent (handle, conversation or process key): the declared provider, in the folder or its machine, its conversation named. Before trust too. |
 | `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted, or in a shared container project changed since it was approved; the next pass starts, schedules, or applies it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
