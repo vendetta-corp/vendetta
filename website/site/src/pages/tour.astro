@@ -46,9 +46,9 @@ const shown = groups
           {shown.map((group) => <button type="button" aria-pressed="false" data-group={group.id}>{group.title}</button>)}
         </div>
         <ul class="clips">
-          {shown.flatMap((group) => group.clips.map((clip) => (
+          {shown.flatMap((group, g) => group.clips.map((clip, i) => (
             <li data-group={group.id}>
-              <Media slug={clip.slug!} />
+              <Media slug={clip.slug!} eager={g === 0 && i === 0} />
               <h3>{clip.title}</h3>
               <p>{group.title}</p>
             </li>

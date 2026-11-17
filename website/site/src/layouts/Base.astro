@@ -131,7 +131,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
       );
       for (const video of document.querySelectorAll<HTMLVideoElement>("video.media-el")) {
         if (video.dataset.mode === "loop") {
-          video.controls = false;
           const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
           if (play && reduced.matches) {
             play.hidden = false;
