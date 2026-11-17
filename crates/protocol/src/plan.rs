@@ -139,7 +139,7 @@ impl TodoSnapshot {
     pub fn summary(&self) -> TodoSummary {
         let mut summary = TodoSummary::default();
         let mut now_at = None;
-        let items: Vec<&TodoItem> = self.phases.iter().flat_map(|phase| &phase.items).collect();
+        let items: Vec<&TodoItem> = self.items().collect();
         for (index, item) in items.iter().enumerate() {
             match item.status {
                 TodoStatus::Pending => summary.pending += 1,
@@ -170,6 +170,128 @@ impl TodoSnapshot {
     /// Whether no phase has an item.
     pub fn is_empty(&self) -> bool {
         self.phases.iter().all(|phase| phase.items.is_empty())
+    }
+}
+
+/// How a list compares with the one shown before it, as the chat posts it:
+/// the full card once a plan is created or replaced, a short update for a
+/// change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// No list before, or an empty one; now one with items.
+    Created,
+    /// Fewer than half of the larger list's items match: a new plan.
+    Replaced,
+    /// Matched items changed status, or items came or went.
+    Changed(Vec<ItemChange>),
+    /// Nothing the chat shows changed: same items and statuses, maybe
+    /// reordered, regrouped, or relinked.
+    Same,
+    /// A list before; none now.
+    Cleared,
+}
+
+/// One item's change between two lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemChange {
+    pub kind: ChangeKind,
+    /// The item as it is now; as it was, for `Removed`.
+    pub item: TodoItem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Added,
+    Removed,
+    /// Back to pending.
+    Pending,
+    Started,
+    Done,
+    Blocked,
+    Abandoned,
+}
+
+/// How items are matched: trimmed, inner whitespace collapsed, lowercased.
+fn match_key(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+impl TodoSnapshot {
+    /// Every item, in list order across phases.
+    pub fn items(&self) -> impl Iterator<Item = &TodoItem> {
+        self.phases.iter().flat_map(|phase| &phase.items)
+    }
+
+    /// For each of this list's items, in list order, the index in `old`'s
+    /// list order of the item it continues: the first not yet matched whose
+    /// text is the same but for case and spacing. Items have no ids (harness
+    /// lists carry none), so an item whose text changed is a new one.
+    pub fn matches(&self, old: &TodoSnapshot) -> Vec<Option<usize>> {
+        let mut free: Vec<Option<String>> = old
+            .items()
+            .map(|item| Some(match_key(&item.text)))
+            .collect();
+        self.items()
+            .map(|item| {
+                let key = match_key(&item.text);
+                let index = free.iter().position(|slot| slot.as_deref() == Some(&key))?;
+                free[index] = None;
+                Some(index)
+            })
+            .collect()
+    }
+}
+
+/// What changed from `old` to `new`, either absent or empty for no list.
+pub fn compare(old: Option<&TodoSnapshot>, new: Option<&TodoSnapshot>) -> Comparison {
+    let old = old.filter(|list| !list.is_empty());
+    let new = new.filter(|list| !list.is_empty());
+    let (old, new) = match (old, new) {
+        (None, None) => return Comparison::Same,
+        (None, Some(_)) => return Comparison::Created,
+        (Some(_), None) => return Comparison::Cleared,
+        (Some(old), Some(new)) => (old, new),
+    };
+    let matches = new.matches(old);
+    let before: Vec<&TodoItem> = old.items().collect();
+    let matched = matches.iter().flatten().count();
+    if matched * 2 < before.len().max(matches.len()) {
+        return Comparison::Replaced;
+    }
+    let mut changes = Vec::new();
+    for (item, index) in new.items().zip(&matches) {
+        let kind = match index {
+            None => ChangeKind::Added,
+            Some(index) if before[*index].status == item.status => continue,
+            Some(_) => match item.status {
+                TodoStatus::Pending => ChangeKind::Pending,
+                TodoStatus::InProgress => ChangeKind::Started,
+                TodoStatus::Done => ChangeKind::Done,
+                TodoStatus::Blocked => ChangeKind::Blocked,
+                TodoStatus::Abandoned => ChangeKind::Abandoned,
+            },
+        };
+        changes.push(ItemChange {
+            kind,
+            item: item.clone(),
+        });
+    }
+    for (index, item) in before.iter().enumerate() {
+        if !matches.contains(&Some(index)) {
+            changes.push(ItemChange {
+                kind: ChangeKind::Removed,
+                item: (*item).clone(),
+            });
+        }
+    }
+    if changes.is_empty() {
+        Comparison::Same
+    } else {
+        Comparison::Changed(changes)
     }
 }
 
@@ -309,5 +431,90 @@ mod tests {
         assert_eq!(snapshot.summary().next.unwrap().text, "a");
         let empty = TodoSnapshot { phases: vec![] }.summary();
         assert_eq!(empty, TodoSummary::default());
+    }
+
+    fn list(items: &[(&str, TodoStatus)]) -> TodoSnapshot {
+        TodoSnapshot {
+            phases: vec![TodoPhase {
+                name: "Plan".into(),
+                items: items
+                    .iter()
+                    .map(|(text, status)| TodoItem::new(*text, *status))
+                    .collect(),
+            }],
+        }
+    }
+
+    #[test]
+    fn lists_compare_as_created_changed_replaced_same_or_cleared() {
+        use TodoStatus::*;
+        let old = list(&[
+            ("Survey", Done),
+            ("Build", InProgress),
+            ("Test", Pending),
+            ("Ship", Pending),
+        ]);
+        let empty = TodoSnapshot { phases: vec![] };
+        assert_eq!(compare(None, Some(&old)), Comparison::Created);
+        assert_eq!(compare(Some(&empty), Some(&old)), Comparison::Created);
+        assert_eq!(compare(Some(&old), None), Comparison::Cleared);
+        assert_eq!(compare(Some(&old), Some(&empty)), Comparison::Cleared);
+        assert_eq!(compare(None, None), Comparison::Same);
+
+        // Reordered, respaced, recased, regrouped: the same.
+        let mut same = list(&[("test", Pending), ("  Survey ", Done), ("Ship", Pending)]);
+        same.phases.push(TodoPhase {
+            name: "Later".into(),
+            items: vec![TodoItem::new("Build", InProgress)],
+        });
+        assert_eq!(compare(Some(&old), Some(&same)), Comparison::Same);
+
+        let new = list(&[
+            ("Survey", Done),
+            ("Build", Done),
+            ("Test", InProgress),
+            ("Docs", Pending),
+        ]);
+        let Comparison::Changed(changes) = compare(Some(&old), Some(&new)) else {
+            panic!("not changed");
+        };
+        let rows: Vec<_> = changes
+            .iter()
+            .map(|change| (change.kind, change.item.text.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (ChangeKind::Done, "Build"),
+                (ChangeKind::Started, "Test"),
+                (ChangeKind::Added, "Docs"),
+                (ChangeKind::Removed, "Ship"),
+            ]
+        );
+
+        // Fewer than half match: a new plan.
+        let other = list(&[("Survey", Done), ("Plan B", Pending), ("Do B", Pending)]);
+        assert_eq!(compare(Some(&old), Some(&other)), Comparison::Replaced);
+        // Half match: a change.
+        let half = list(&[
+            ("Survey", Done),
+            ("Build", Done),
+            ("New 1", Pending),
+            ("New 2", Pending),
+        ]);
+        assert!(matches!(
+            compare(Some(&old), Some(&half)),
+            Comparison::Changed(_)
+        ));
+
+        // Duplicates pair in order.
+        let twice = list(&[("Run", Done), ("Run", Pending)]);
+        let again = list(&[("Run", Done), ("Run", Done)]);
+        assert_eq!(again.matches(&twice), [Some(0), Some(1)]);
+        let Comparison::Changed(changes) = compare(Some(&twice), Some(&again)) else {
+            panic!("not changed");
+        };
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].kind, ChangeKind::Done);
     }
 }
