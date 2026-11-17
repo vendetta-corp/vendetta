@@ -205,3 +205,32 @@
 .working__plan .progress-list {
   padding-left: 2px;
 }
+
+/* Where room is short, "1 blocked" becomes ⚠1; the counts never truncate. */
+.working__blocked {
+  display: inline-flex;
+  align-items: center;
+}
+.working__blocked-short {
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+@container working (max-width: 520px) {
+  .working__blocked-full {
+    display: none;
+  }
+  .working__blocked-short {
+    display: inline-flex;
+  }
+}
+.working__elapsed,
+.working__count,
+.working__blocked {
+  flex: none;
+  white-space: nowrap;
+}
+/* The item takes the room left, ending in an ellipsis; with too little for a few characters, its mark alone. */
+.working__focus.is-mark-only .working__step {
+  display: none;
+}
