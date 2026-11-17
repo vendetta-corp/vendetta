@@ -206,8 +206,8 @@ clips["marks-photo"] = {
     await c.run(0.8);
     const box = (await c.page.locator(".mark-stage__content").boundingBox())!;
     const at = (x: number, y: number) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
-    await c.moveTo(at(0.615, 0.565), 0.8);
-    await c.dragTo(at(0.955, 0.68), 0.9);
+    await c.moveTo(at(0.575, 0.4), 0.8);
+    await c.dragTo(at(0.915, 0.545), 0.9);
     await c.run(0.4);
     await c.type("Total 71.09, button 71.90", 1);
     await c.run(0.3);
@@ -221,7 +221,7 @@ clips["marks-photo"] = {
     await c.pointer(false);
     await c.run(0.3);
     c.hold(1.5);
-    await c.finish({ ...web, alt: "On an agent's screenshot of a checkout page, a box is drawn around two prices that disagree, a note is typed, and the marked picture is sent back" }, { poster: 7 });
+    await c.finish({ ...web, alt: "On an agent's screenshot of a checkout page, a box is drawn around two prices that disagree, a note is typed, and the marked picture is sent back" }, { poster: 9.5 });
   },
 };
 
@@ -231,14 +231,14 @@ clips["marks-audio"] = {
   async run(browser, slug, v) {
     const c = await Clip.start(browser, slug, { ...v, route: "#/topic/lf1" });
     await c.run(0.3);
-    c.hold(1.4);
+    c.hold(0.8);
     const row = c.page.getByRole("group", { name: "Audio whoosh-2.wav" });
     await c.click(row.getByRole("button", { name: "Mark" }), 1);
     const editor = c.page.getByRole("dialog", { name: "Marks" });
     await c.untilVisible(editor.getByTestId("marks-audio"));
     await c.until(() => editor.getByTestId("marks-play").isEnabled(), 10);
     await c.run(0.6);
-    c.hold(0.8);
+    c.hold(0.3);
     // The strip under the waveform seeks: it runs from the play button to the editor's right edge.
     const play = (await editor.getByTestId("marks-play").boundingBox())!;
     const right = (await editor.getByTestId("marks-in").boundingBox())!;
@@ -253,10 +253,10 @@ clips["marks-audio"] = {
     await c.run(0.3);
     await c.click(editor.getByTestId("marks-out"), 0.7);
     await c.run(0.4);
-    await c.type("Too loud here, bring the tail down", 1);
+    await c.type("Too loud here", 1);
     await c.run(0.3);
     await c.key("Enter", 0.6);
-    c.hold(1.2);
+    c.hold(0.5);
     await c.click(editor.getByTestId("marks-send"), 0.7);
     await c.run(0.5);
     await c.click(editor.getByTestId("marks-send-confirm"), 0.6);
@@ -264,7 +264,7 @@ clips["marks-audio"] = {
     await c.run(1);
     await c.pointer(false);
     await c.run(0.3);
-    c.hold(2);
+    c.hold(1.3);
     await c.finish({ ...web, alt: "A sound effect opens as a waveform; an In and Out segment is marked on its loud tail with a note, and the mark is sent to the agent" }, { poster: 7 });
   },
 };
@@ -572,7 +572,7 @@ clips["marks-video-web"] = {
     await c.key("Enter", 0.6);
     await c.pointer(false);
     await c.run(0.3);
-    c.hold(1.2);
+    c.hold(0.7);
     await c.finish({ ...phone, alt: "On a video an agent sent, a box is drawn on one frame with a note, then an In and Out segment is marked further on with a second note" }, { poster: 6 });
   },
 };
