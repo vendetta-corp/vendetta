@@ -210,7 +210,7 @@ pub struct Control {
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// How what Vendetta sends in its own name names its session.
-    naming: Option<crate::claude_bridge::Naming>,
+    naming: Option<crate::claude::bridge::Naming>,
     /// This connection's handles for machine agents and entries.
     machine_handles: crate::people::machines::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
@@ -233,7 +233,7 @@ pub struct Control {
 /// How one prompt names the conversation it goes to.
 struct Named {
     conversation: String,
-    naming: crate::claude_bridge::Naming,
+    naming: crate::claude::bridge::Naming,
     /// The manager waited for this prompt to name it.
     waited: bool,
 }
@@ -934,8 +934,8 @@ impl Control {
             request
                 .map(str::trim)
                 .filter(|request| !request.is_empty())
-                .map_or(crate::claude_bridge::Naming::None, |request| {
-                    crate::claude_bridge::Naming::From(request.to_owned())
+                .map_or(crate::claude::bridge::Naming::None, |request| {
+                    crate::claude::bridge::Naming::From(request.to_owned())
                 }),
         );
         self.sending_as = Some(crate::agents::prompts::Origin::of(
@@ -982,7 +982,7 @@ impl Control {
     /// or, for a manager that started with no request, from this first
     /// prompt anyone else sends it. Never over the owner's name.
     fn naming_for(&self, id: &str, text: &str) -> Option<Named> {
-        use crate::claude_bridge::Naming;
+        use crate::claude::bridge::Naming;
         let conversation = self.message_target(id).ok()?.2;
         let waited = self.naming.is_none();
         if waited && !crate::agents::teams::current().is_unnamed(&conversation) {
@@ -1013,7 +1013,7 @@ impl Control {
             });
         }
         if !provider.has_mod()
-            && let crate::claude_bridge::Naming::From(text) = &named.naming
+            && let crate::claude::bridge::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
             let _ = crate::agents::names::request(
@@ -2164,7 +2164,7 @@ impl Control {
         &mut self,
         config: &Path,
         except: Option<u32>,
-    ) -> Vec<crate::claude_bridge::Usage> {
+    ) -> Vec<crate::claude::bridge::Usage> {
         let Ok((_, panes)) = self.snapshot() else {
             return Vec::new();
         };

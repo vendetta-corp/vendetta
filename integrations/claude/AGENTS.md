@@ -1,10 +1,10 @@
 # Claude
 
-Rules for the Claude Mod (`integrations/claude/`), `src/claude_bridge.rs`, and `src/claude_install.rs`.
+Rules for the Claude Mod (`integrations/claude/`), `src/claude/bridge.rs`, and `src/claude/install.rs`.
 
 ## Files
 
-- `src/claude_bridge.rs`, `src/claude_install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
+- `src/claude/bridge.rs`, `src/claude/install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
 
 ## Behavior to preserve
 
