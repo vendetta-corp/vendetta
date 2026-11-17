@@ -28,6 +28,7 @@ mod machine_agents;
 mod master_start;
 mod muted_chats;
 mod new_session;
+mod opened_chats;
 mod outcomes;
 mod personal;
 mod plans;

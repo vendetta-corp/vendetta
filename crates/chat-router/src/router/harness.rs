@@ -99,6 +99,8 @@ pub struct Harness {
     pub after_baseline: Option<Vec<Value>>,
     pub break_store_on_baseline: Option<PathBuf>,
     pub fail_create: bool,
+    /// What `opened_for` answers, by the agent's process key.
+    pub opened: HashMap<String, crate::Opened>,
     pub groups_projects: bool,
     pub group_creates: Vec<String>,
     pub fail_group: Option<String>,
@@ -510,6 +512,14 @@ impl Transport for FakeTransport {
             .group_receipt
             .clone()
             .unwrap_or_else(|| format!("group-{}", harness.group_creates.len())))
+    }
+    fn opened_for(&mut self, agent: &Agent) -> crate::Opened {
+        self.0
+            .lock()
+            .opened
+            .get(&agent.process_key)
+            .cloned()
+            .unwrap_or(crate::Opened::None)
     }
     fn create(&mut self, _name: &str, group: Option<&str>) -> Result<Destination> {
         let mut harness = self.0.lock();
