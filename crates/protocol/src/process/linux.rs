@@ -132,41 +132,42 @@ pub fn terminal_holders(pid: u32) -> Vec<u32> {
         return Vec::new();
     };
     let wanted = format!("tty-index:\t{index}");
+    // Whoever made the terminal's session, its leader's parent, holds it as
+    // a rule: asked first, so most callers cost no scan of every process.
+    let likely = stat(pid)
+        .and_then(|fields| fields.get(3)?.parse::<u32>().ok())
+        .and_then(|leader| stat(leader)?.get(1)?.parse::<u32>().ok())
+        .filter(|parent| *parent > 1);
+    if let Some(holder) = likely.filter(|holder| holds(*holder, &wanted)) {
+        return vec![holder];
+    }
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
     };
-    let mut holders = Vec::new();
-    for entry in entries.flatten() {
-        let Some(holder) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
-            continue;
-        };
-        let Ok(descriptors) = fs::read_dir(format!("/proc/{holder}/fd")) else {
-            continue;
-        };
-        for descriptor in descriptors.flatten() {
-            let master = fs::read_link(descriptor.path()).is_ok_and(|target| {
-                target == std::path::Path::new("/dev/ptmx")
-                    || target == std::path::Path::new("/dev/pts/ptmx")
-            });
-            if !master {
-                continue;
-            }
-            let info = fs::read_to_string(format!(
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|holder| holds(*holder, &wanted))
+        .collect()
+}
+
+/// Whether `holder` has open the pseudo-terminal master `wanted` names.
+fn holds(holder: u32, wanted: &str) -> bool {
+    let Ok(descriptors) = fs::read_dir(format!("/proc/{holder}/fd")) else {
+        return false;
+    };
+    descriptors.flatten().any(|descriptor| {
+        let master = fs::read_link(descriptor.path()).is_ok_and(|target| {
+            target == std::path::Path::new("/dev/ptmx")
+                || target == std::path::Path::new("/dev/pts/ptmx")
+        });
+        master
+            && fs::read_to_string(format!(
                 "/proc/{holder}/fdinfo/{}",
                 descriptor.file_name().to_string_lossy()
             ))
-            .unwrap_or_default();
-            if info.lines().any(|line| line == wanted) {
-                holders.push(holder);
-                break;
-            }
-        }
-    }
-    holders
+            .is_ok_and(|info| info.lines().any(|line| line == wanted))
+    })
 }
 
 /// The `/dev/pts` entry whose device is `device`.
