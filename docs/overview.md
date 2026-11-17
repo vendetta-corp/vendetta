@@ -55,7 +55,7 @@ your agents as a dashboard of four lanes: Needs you (a question or an approval,
 the longest waiting first), Working, Ready, and Ended today. An agent moves to
 its lane by itself as its state changes. Each card shows the agent's title, its
 question, approval, tool call, or last reply, its project's colour, its
-provider, how far it is through its todo list, its team (Manages N, or its
+provider, how far it is through its Progress, its team (Manages N, or its
 manager), the schedule that started it, and how long ago it last changed.
 
 Answer a question or approve and deny right on its card; a question with more
