@@ -1,43 +1,6 @@
-// Router integration through the native app transport. Included by `router::tests`.
+//! Router integration through the native app transport.
 
-fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
-    let directory = tempfile::tempdir().unwrap();
-    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let harness = Arc::new(Mutex::new(Harness {
-        agents: vec![agent(state)],
-        ..Harness::default()
-    }));
-    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
-    let stop = Arc::new(AtomicBool::new(false));
-    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
-    let router = open_with(
-        directory.path().join("state.json"),
-        harness.clone(),
-        "",
-        stop,
-        transport,
-    );
-    (directory, harness, hub, router)
-}
-
-fn app_topic(hub: &crate::app::Hub) -> Value {
-    let snapshot = hub.lock().snapshot_json();
-    let topics = snapshot["topics"].as_array().unwrap();
-    assert_eq!(topics.len(), 1, "{snapshot}");
-    topics[0].clone()
-}
-
-fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
-    let state = hub.lock();
-    let mut messages: Vec<Value> = state
-        .messages
-        .values()
-        .flatten()
-        .map(|message| serde_json::to_value(message).unwrap())
-        .collect();
-    messages.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
-    messages
-}
+use super::*;
 
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
@@ -140,7 +103,9 @@ fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
             let mut harness = harness.lock();
             harness.input_receipt =
                 Some(json!({"id":"live-a","submitted":true,"prompt":prompt,"delivery":"waiting"}));
-            harness.prompts.push(json!({"prompt":prompt,"delivery":"waiting"}));
+            harness
+                .prompts
+                .push(json!({"prompt":prompt,"delivery":"waiting"}));
         }
         let id = app_text(&hub, &topic, text);
         router.tick().unwrap();
@@ -181,12 +146,21 @@ fn app_owner_prompts_read_waiting_then_read_or_dropped_or_unknown() {
     assert_eq!(receipt(&sent[2]), Value::Null);
     assert_eq!(edits(), before + 2);
     // The app marks it on the message itself: no notice in the chat.
-    assert!(!app_messages(&hub).iter().any(|message| message["text"] == super::receipts::DROPPED));
+    assert!(
+        !app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == super::super::receipts::DROPPED)
+    );
     router.receipts.due = true;
     router.tick().unwrap();
     assert_eq!(edits(), before + 2, "Each change is shown once");
     assert_eq!(
-        harness.lock().calls.iter().filter(|(name, _)| name == "send_message").count(),
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_message")
+            .count(),
         5
     );
 }
@@ -197,7 +171,11 @@ fn app_finals_render_as_markdown_messages() {
     router.tick().unwrap();
     harness.lock().batches.insert(
         Some("baseline".into()),
-        batch("next", &[("m1", "**Done** with `code`\n\n```rust\nfn main() {}\n```")], false),
+        batch(
+            "next",
+            &[("m1", "**Done** with `code`\n\n```rust\nfn main() {}\n```")],
+            false,
+        ),
     );
     for _ in 0..3 {
         router.tick().unwrap();
@@ -225,11 +203,17 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
         .find(|message| message.get("question").is_some())
         .expect("question card");
     let card = &menu["question"];
-    assert_eq!((card["step"].clone(), card["steps"].clone()), (json!(1), json!(1)));
+    assert_eq!(
+        (card["step"].clone(), card["steps"].clone()),
+        (json!(1), json!(1))
+    );
     assert_eq!(card["options"][0]["number"], 1);
     assert_eq!(card["options"][0]["data"], menu["buttons"][0][0]["data"]);
     let cancel = card["actions"].as_array().unwrap().last().unwrap();
-    assert_eq!((cancel["text"].clone(), cancel["role"].clone()), (json!("Cancel"), json!("cancel")));
+    assert_eq!(
+        (cancel["text"].clone(), cancel["role"].clone()),
+        (json!("Cancel"), json!("cancel"))
+    );
     assert!(!card["prompt"].as_str().unwrap().is_empty());
     assert!(app_press(&hub, &topic, "1"), "{:?}", app_messages(&hub));
     router.tick().unwrap();
@@ -264,20 +248,31 @@ fn app_questions_use_native_buttons_and_answer_exactly() {
         .filter(|message| message.get("question").is_some())
         .collect();
     assert!(!menus.is_empty());
-    assert!(menus
-        .iter()
-        .all(|menu| menu["question"]["resolved"] == true && menu.get("buttons").is_none()));
+    assert!(
+        menus
+            .iter()
+            .all(|menu| menu["question"]["resolved"] == true && menu.get("buttons").is_none())
+    );
     // The receipt carries the answer the agent took, as a card's data.
     let receipt = messages
         .iter()
         .find(|message| message.get("answered").is_some())
         .unwrap_or_else(|| panic!("{messages:?}"));
-    assert!(receipt["text"].as_str().unwrap().starts_with("Question answered."));
+    assert!(
+        receipt["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Question answered.")
+    );
     let answered = &receipt["answered"];
     assert_eq!(answered["cancelled"], false);
     let item = &answered["items"][0];
     assert!(!item["question"].as_str().unwrap().is_empty());
-    assert_eq!(item["choices"].as_array().map(Vec::len), Some(1), "{answered}");
+    assert_eq!(
+        item["choices"].as_array().map(Vec::len),
+        Some(1),
+        "{answered}"
+    );
 }
 
 #[test]
@@ -311,15 +306,18 @@ fn a_multi_question_menu_turns_its_page_in_place() {
     {
         let mut harness = harness.lock();
         harness.agents[0]["question_pending"] = json!(true);
-        harness.questions.insert("live-a".into(), json!({
-            "id": "0123456789abcdef0123456789abcdef",
-            "questions": [
-                {"id": "0", "header": "Target", "question": "Where first?",
-                    "options": [{"label": "Staging"}, {"label": "Production"}], "custom": true},
-                {"id": "1", "header": "When", "question": "Since when?",
-                    "options": [{"label": "Today"}, {"label": "Last week"}], "custom": true},
-            ],
-        }));
+        harness.questions.insert(
+            "live-a".into(),
+            json!({
+                "id": "0123456789abcdef0123456789abcdef",
+                "questions": [
+                    {"id": "0", "header": "Target", "question": "Where first?",
+                        "options": [{"label": "Staging"}, {"label": "Production"}], "custom": true},
+                    {"id": "1", "header": "When", "question": "Since when?",
+                        "options": [{"label": "Today"}, {"label": "Last week"}], "custom": true},
+                ],
+            }),
+        );
     }
     router.tick().unwrap();
     let live = |hub: &crate::app::Hub| -> Vec<Value> {
@@ -363,7 +361,12 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         .iter()
         .find(|message| message.get("buttons").is_some())
         .expect("an approval menu");
-    assert!(menu["text"].as_str().unwrap().contains("Bash: rm -f /tmp/scratch/archive.zip"));
+    assert!(
+        menu["text"]
+            .as_str()
+            .unwrap()
+            .contains("Bash: rm -f /tmp/scratch/archive.zip")
+    );
     let buttons = &menu["buttons"][0];
     assert_eq!(buttons[0]["text"], "Allow once");
     assert!(buttons[0].get("role").is_none());
@@ -373,9 +376,11 @@ fn an_answerable_permission_dialog_shows_allow_and_deny_in_the_app() {
         menu["approval"],
         json!({"tool": "Bash", "code": "rm -f /tmp/scratch/archive.zip"})
     );
-    assert!(!messages.iter().any(|message| message["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("approve only in its provider terminal"))));
+    assert!(!messages.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("approve only in its provider terminal"))
+    }));
 }
 
 #[test]
@@ -431,10 +436,10 @@ fn app_pushes_are_suppressed_while_the_topic_is_open() {
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     hub.lock().foreground.insert(1, Some(topic));
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("next", &[("m1", "visible reply")], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "visible reply")], false),
+    );
     for _ in 0..3 {
         router.tick().unwrap();
     }
@@ -474,8 +479,8 @@ fn app_voice_notes_show_their_transcription() {
             marks: Vec::new(),
             video: None,
         }],
-            marks: Vec::new(),
-        })
+        marks: Vec::new(),
+    })
     .unwrap();
     for _ in 0..4 {
         router.tick().unwrap();
@@ -493,7 +498,12 @@ fn app_voice_notes_show_their_transcription() {
         .iter()
         .find(|(name, _)| name == "send_message")
         .unwrap_or_else(|| panic!("{:?}", app_messages(&hub)));
-    assert!(send.1["text"].as_str().unwrap().contains("spoken app prompt"));
+    assert!(
+        send.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("spoken app prompt")
+    );
     router.tick().unwrap();
     // The transcription shows on the voice note itself, not as a separate echo.
     let messages = app_messages(&hub);
@@ -503,9 +513,9 @@ fn app_voice_notes_show_their_transcription() {
         .unwrap();
     assert_eq!(voice["transcript"], "spoken app prompt");
     assert!(
-        !messages
-            .iter()
-            .any(|message| message["text"].as_str().is_some_and(|text| text.starts_with("Voice message sent"))),
+        !messages.iter().any(|message| message["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Voice message sent"))),
         "{messages:?}"
     );
 }
@@ -540,8 +550,8 @@ fn app_photos_reach_native_image_providers() {
             marks: Vec::new(),
             video: None,
         }],
-            marks: Vec::new(),
-        })
+        marks: Vec::new(),
+    })
     .unwrap();
     for _ in 0..4 {
         router.tick().unwrap();
@@ -565,15 +575,28 @@ fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
     let (directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
-    let video = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
-        .unwrap();
+    let video =
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"))
+            .unwrap();
     // Past the 20 MiB an inline document may be.
     let large: Vec<u8> = (0..21 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
     let mut uploads = crate::app_upload::Uploads::open(directory.path().join("uploads")).unwrap();
     let mut attachments = Vec::new();
     for (id, kind, mime, name, bytes) in [
-        ("v", crate::app_wire::UploadKind::Video, "video/mp4", "clip.mp4", &video),
-        ("d", crate::app_wire::UploadKind::Document, "application/zip", "logs.zip", &large),
+        (
+            "v",
+            crate::app_wire::UploadKind::Video,
+            "video/mp4",
+            "clip.mp4",
+            &video,
+        ),
+        (
+            "d",
+            crate::app_wire::UploadKind::Document,
+            "application/zip",
+            "logs.zip",
+            &large,
+        ),
     ] {
         uploads
             .start(
@@ -637,8 +660,14 @@ fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
         .find(|(name, _)| name == "send_message")
         .unwrap_or_else(|| panic!("{:?} {:?}", calls, app_messages(&hub)));
     let prompt = send.1["text"].as_str().unwrap();
-    assert!(prompt.starts_with("Current video:\nOriginal filename (quoted): \"clip.mp4\""), "{prompt}");
-    assert!(prompt.contains("Current document:\nOriginal filename (quoted): \"logs.zip\""), "{prompt}");
+    assert!(
+        prompt.starts_with("Current video:\nOriginal filename (quoted): \"clip.mp4\""),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Current document:\nOriginal filename (quoted): \"logs.zip\""),
+        "{prompt}"
+    );
     assert!(
         prompt.trim_end().ends_with("Album member 1 caption (quoted): \"look at these\"\nAlbum member 2 caption (quoted): \"\""),
         "{prompt}"
@@ -762,7 +791,10 @@ fn app_topics_show_transcript_history_once_per_process() {
         .filter(|(name, _)| name == "read_agent_history")
         .map(|(_, args)| args.clone())
         .collect();
-    assert_eq!(reads, [json!({"id":"live-a","responses":true,"reasoning":true})]);
+    assert_eq!(
+        reads,
+        [json!({"id":"live-a","responses":true,"reasoning":true})]
+    );
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let history: Vec<_> = app_messages(&hub)
         .into_iter()
@@ -782,7 +814,11 @@ fn app_topics_show_transcript_history_once_per_process() {
     assert_eq!(history[2]["text"], "Fixed **it**");
     assert_eq!(history[2]["format"], "markdown");
     assert!(history[2].get("thinking").is_none());
-    assert!(history.iter().all(|message| message["topic"] == topic.as_str()));
+    assert!(
+        history
+            .iter()
+            .all(|message| message["topic"] == topic.as_str())
+    );
     assert!(files_containing(directory.path(), "lock order").is_empty());
 }
 
@@ -815,7 +851,10 @@ fn app_chats_show_a_prompt_sent_elsewhere_once_its_turn_is_seen() {
     // Read once for the turn, not on every update.
     assert_eq!(prompt_reads(&harness), 1);
     let messages = app_messages(&hub);
-    let shown: Vec<_> = messages.iter().filter(|message| message["history"] == true).collect();
+    let shown: Vec<_> = messages
+        .iter()
+        .filter(|message| message["history"] == true)
+        .collect();
     assert_eq!(shown.len(), 1, "{messages:?}");
     assert_eq!(shown[0]["from"], "owner");
     assert_eq!(shown[0]["text"], "Task from the owner: map the data");
@@ -835,10 +874,10 @@ fn app_chats_show_the_prompt_of_a_turn_too_short_to_be_seen_running() {
         json!({"owner":true,"text":"hello from the app","ts_ms":1_700_000_000_000_i64,"key":7}),
         json!({"owner":true,"text":"Typed in the terminal","ts_ms":1_700_000_002_000_i64,"key":8}),
     ];
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "Done")], false),
+    );
     for _ in 0..3 {
         router.tick().unwrap();
     }
@@ -908,8 +947,10 @@ fn prompts_others_sent_in_the_owners_place_say_who_sent_them_with_working_links(
             json!({"prompt":"p1","conversation_key":"conversation-b","changed_ms":1,
                 "origin":{"kind":"schedule","name":"daily"},"text_hash":hash("Typed in the terminal")}),
         ];
-        h.batches
-            .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Done")], false),
+        );
     }
     for _ in 0..3 {
         router.tick().unwrap();
@@ -960,8 +1001,10 @@ fn a_team_update_the_worker_no_longer_lists_keeps_the_origin_its_history_names()
             json!({"owner":true,"text":"Typed","ts_ms":1_700_000_001_000_i64,"key":8}),
         ];
         h.prompts = Vec::new();
-        h.batches
-            .insert(Some("baseline".into()), batch("next", &[("m1", "Done")], false));
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Done")], false),
+        );
     }
     for _ in 0..3 {
         router.tick().unwrap();
@@ -1047,7 +1090,10 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
         "\n\n\u{2029}\u{FDD0}Second thought\u{2029}\n\n\u{2029}Found it",
     );
     router.tick().unwrap();
-    assert_eq!(app_progress(&hub)[0]["responses"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        app_progress(&hub)[0]["responses"].as_array().unwrap().len(),
+        2
+    );
     allow_progress_edit(&mut router);
     router.tick().unwrap();
     let edited = app_progress(&hub);
@@ -1090,7 +1136,10 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
     assert!(responses[0].starts_with("…\n") && responses[0].ends_with("long thinking"));
     assert_eq!(responses[1], "Newest words");
     assert_eq!(windowed[0]["thinking"], json!([0]));
-    let units: usize = responses.iter().map(|text| text.encode_utf16().count()).sum();
+    let units: usize = responses
+        .iter()
+        .map(|text| text.encode_utf16().count())
+        .sum();
     assert!(units <= 8000, "{units}");
     // The final reply stays separate, and nothing of the turn persists.
     harness.lock().agents[0]["state"] = json!("idle");
@@ -1100,11 +1149,23 @@ fn app_progress_carries_thinking_as_marked_responses_beside_unchanged_commentary
     );
     router.tick().unwrap();
     let messages = app_messages(&hub);
-    assert!(messages.iter().any(|message| message["text"] == "Final answer"
-        && message["format"] == "markdown"
-        && message.get("thinking").is_none()));
-    for needle in ["Private plan", "Second thought", "long thinking", "Found it"] {
-        assert!(files_containing(directory.path(), needle).is_empty(), "{needle}");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["text"] == "Final answer"
+                && message["format"] == "markdown"
+                && message.get("thinking").is_none())
+    );
+    for needle in [
+        "Private plan",
+        "Second thought",
+        "long thinking",
+        "Found it",
+    ] {
+        assert!(
+            files_containing(directory.path(), needle).is_empty(),
+            "{needle}"
+        );
     }
 }
 
@@ -1123,7 +1184,15 @@ fn app_progress_continues_below_a_full_message_and_never_drops_a_response() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|response| response.as_str().unwrap().split(' ').next().unwrap().to_owned())
+            .map(|response| {
+                response
+                    .as_str()
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
             .collect()
     };
     thinking(&harness, "turn-1", "");
@@ -1205,11 +1274,18 @@ fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     assert_eq!(shown(&both), 1, "an unchanged list sends nothing");
     progress(json!([]));
     router.tick().unwrap();
-    assert!(app_topic(&hub).get("tools").is_none(), "answered calls leave");
+    assert!(
+        app_topic(&hub).get("tools").is_none(),
+        "answered calls leave"
+    );
     let finished = json!([{"name":"Read","done":true}]);
     progress(finished.clone());
     router.tick().unwrap();
-    assert_eq!(app_topic(&hub)["tools"], finished, "the newest, done, stays");
+    assert_eq!(
+        app_topic(&hub)["tools"],
+        finished,
+        "the newest, done, stays"
+    );
     progress(build.clone());
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["tools"], build);
@@ -1219,9 +1295,14 @@ fn app_chats_show_the_tool_calls_in_flight_or_the_newest_done() {
     assert_eq!(app_topic(&hub)["tools"], both);
     harness.lock().agents = vec![agent("idle")];
     router.tick().unwrap();
-    assert!(app_topic(&hub).get("tools").is_none(), "a chat not running has none");
     assert!(
-        app_messages(&hub).iter().all(|message| !message.to_string().contains("cargo build")),
+        app_topic(&hub).get("tools").is_none(),
+        "a chat not running has none"
+    );
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .all(|message| !message.to_string().contains("cargo build")),
         "never history"
     );
 }
@@ -1258,7 +1339,6 @@ fn app_progress_after_an_owner_prompt_starts_below_it() {
     assert!(id(newer) > prompt.parse::<u64>().unwrap());
 }
 
-
 #[test]
 fn app_master_replies_leave_the_task_list_to_the_tasks_screen() {
     let (directory, harness, hub, mut router) = app_fixture("idle");
@@ -1279,8 +1359,14 @@ fn app_master_replies_leave_the_task_list_to_the_tasks_screen() {
         .iter()
         .filter_map(|message| message["text"].as_str().map(str::to_owned))
         .collect();
-    assert!(texts.iter().any(|text| text.contains("Answer")), "{texts:?}");
-    assert!(!texts.iter().any(|text| text.contains("Private task")), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| text.contains("Answer")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("Private task")),
+        "{texts:?}"
+    );
 }
 
 #[test]
@@ -1406,7 +1492,11 @@ fn files_containing(directory: &Path, needle: &str) -> Vec<PathBuf> {
     let mut pending = vec![directory.to_path_buf()];
     while let Some(path) = pending.pop() {
         if path.is_dir() {
-            pending.extend(fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+            pending.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
         } else if String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(needle) {
             found.push(path);
         }
@@ -1425,7 +1515,11 @@ fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
         })];
         harness.lock().batches.insert(
             Some("baseline".into()),
-            batch("next", &[("m1", "Chats now open from a cached snapshot.")], false),
+            batch(
+                "next",
+                &[("m1", "Chats now open from a cached snapshot.")],
+                false,
+            ),
         );
         router.tick().unwrap();
         let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
@@ -1463,12 +1557,21 @@ fn app_text_replies_quote_owner_messages_agent_replies_and_responses() {
         // Devices show each reply as written, bound to the message it answers.
         let shown = app_messages(&hub);
         for (target, text) in &replies {
-            let reply = shown.iter().find(|message| message["text"] == *text).unwrap();
-            assert_eq!((reply["reply_to"].as_str(), reply["outcome"].as_str()), (Some(target.as_str()), Some("accepted")));
+            let reply = shown
+                .iter()
+                .find(|message| message["text"] == *text)
+                .unwrap();
+            assert_eq!(
+                (reply["reply_to"].as_str(), reply["outcome"].as_str()),
+                (Some(target.as_str()), Some("accepted"))
+            );
         }
         assert!(!files_containing(directory.path(), "Worker").is_empty());
         for needle in ["snappy", "cached snapshot", "chat list first", "see this"] {
-            assert!(files_containing(directory.path(), needle).is_empty(), "{needle}");
+            assert!(
+                files_containing(directory.path(), needle).is_empty(),
+                "{needle}"
+            );
         }
     }
 }
@@ -1480,7 +1583,12 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
     let original = app_text(&hub, &topic, "first");
     router.tick().unwrap();
-    for target in ["999".to_owned(), format!("{original}~0"), format!("{original}~x"), "~".to_owned()] {
+    for target in [
+        "999".to_owned(),
+        format!("{original}~0"),
+        format!("{original}~x"),
+        "~".to_owned(),
+    ] {
         let error = hub
             .submit(crate::app::OwnerInput {
                 page_marks: None,
@@ -1493,7 +1601,10 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
                 marks: Vec::new(),
             })
             .unwrap_err();
-        assert!(error.to_string().contains("no longer available"), "{target}: {error}");
+        assert!(
+            error.to_string().contains("no longer available"),
+            "{target}: {error}"
+        );
         router.tick().unwrap();
     }
     assert_eq!(sent_prompts(&harness), ["first"]);
@@ -1529,7 +1640,11 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     let (directory, harness, hub, mut router) = app_fixture("idle");
     let pages = directory.path().join("pages");
     fs::create_dir_all(&pages).unwrap();
-    fs::write(pages.join("2026-10-29-arms.html"), "<title>Arms + Core</title>").unwrap();
+    fs::write(
+        pages.join("2026-10-29-arms.html"),
+        "<title>Arms + Core</title>",
+    )
+    .unwrap();
     hub.lock().pages = pages.clone();
     router.tick().unwrap();
     let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
@@ -1591,9 +1706,7 @@ fn notes_written_after_start_reach_their_chat_once() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
-    let note = |id: u64, conversation: &str, text: &str| {
-        json!({"id": id, "conversation_key": conversation, "text": text})
-    };
+    let note = |id: u64, conversation: &str, text: &str| json!({"id": id, "conversation_key": conversation, "text": text});
     // Written before the router started: never replayed.
     harness.lock().notes = vec![note(1, "conversation-a", "Old note")];
     router.tick().unwrap();
@@ -1608,7 +1721,11 @@ fn notes_written_after_start_reach_their_chat_once() {
     assert!(said(&hub).is_empty(), "{:?}", said(&hub));
     harness.lock().notes = vec![
         note(1, "conversation-a", "Old note"),
-        note(2, "conversation-a", "Reloaded to pick up new tools from Georgi"),
+        note(
+            2,
+            "conversation-a",
+            "Reloaded to pick up new tools from Georgi",
+        ),
         note(3, "conversation-gone", "A note for no chat"),
     ];
     inbox.push(vendetta_protocol::Event::Notes);
@@ -1657,7 +1774,13 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     let now = chrono::Utc::now().timestamp_millis();
     harness.lock().person_notes = vec![
         note(1_000, 1, "bob", "Earlier", &["ana"]),
-        note(now as u64 * 1000, now, "bob", "Look at the build @Ana", &["ana"]),
+        note(
+            now as u64 * 1000,
+            now,
+            "bob",
+            "Look at the build @Ana",
+            &["ana"],
+        ),
         note(now as u64 * 1000 + 1, now, "ana", "On it @Bob", &["bob"]),
     ];
     harness.lock().calls.clear();
@@ -1677,9 +1800,16 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     assert_eq!(crate::apns::wording(false, &pushed).1, "BOB mentioned you");
     assert!(receiver.try_recv().is_err());
     // Nothing went to the agent.
-    let calls: Vec<String> = harness.lock().calls.iter().map(|(name, _)| name.clone()).collect();
+    let calls: Vec<String> = harness
+        .lock()
+        .calls
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
     assert!(
-        !calls.iter().any(|name| matches!(name.as_str(), "send_message" | "send_image")),
+        !calls
+            .iter()
+            .any(|name| matches!(name.as_str(), "send_message" | "send_image")),
         "{calls:?}"
     );
     // Each note goes once; a muted chat pushes none.
@@ -1689,7 +1819,10 @@ fn notes_between_people_show_in_the_chat_push_whom_they_mention_and_never_reach_
     harness.lock().agents[0]["muted"] = json!(true);
     inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
-    harness.lock().person_notes.push(note(now as u64 * 1000 + 2, now, "bob", "Again", &["ana"]));
+    harness
+        .lock()
+        .person_notes
+        .push(note(now as u64 * 1000 + 2, now, "bob", "Again", &["ana"]));
     inbox.push(vendetta_protocol::Event::PersonNotes {
         conversation_key: "conversation-a".into(),
     });
@@ -1728,13 +1861,25 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
     harness.lock().calls.clear();
     router.tick().unwrap();
     assert!(app_alerts(&hub).is_empty());
-    assert!(!harness.lock().calls.iter().any(|(name, _)| name == "alerts"));
+    assert!(
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "alerts")
+    );
     inbox.push(vendetta_protocol::Event::Alerts);
     router.tick().unwrap();
     let alerts = app_alerts(&hub);
     let shown: Vec<(Value, Value, Value)> = alerts
         .iter()
-        .map(|alert| (alert["text"].clone(), alert["alert"].clone(), alert["topic"].clone()))
+        .map(|alert| {
+            (
+                alert["text"].clone(),
+                alert["alert"].clone(),
+                alert["topic"].clone(),
+            )
+        })
         .collect();
     assert_eq!(
         shown,
@@ -1745,12 +1890,19 @@ fn app_alerts_fired_after_start_sound_once_in_the_chat_that_set_them() {
         ],
         "oldest first, each in its conversation's chat or the root chat"
     );
-    assert!(alerts.iter().all(|alert| alert["from"] == "agent" && alert["format"] == "plain"));
+    assert!(
+        alerts
+            .iter()
+            .all(|alert| alert["from"] == "agent" && alert["format"] == "plain")
+    );
     // Alerts count as unread, in an agent's chat: the apps count none in the root chat.
     assert_eq!(hub.lock().unread(), 1);
     let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
     assert_eq!(pushes.len(), 3);
-    let set = pushes.iter().find(|notice| notice.body == "Start set 3").unwrap();
+    let set = pushes
+        .iter()
+        .find(|notice| notice.body == "Start set 3")
+        .unwrap();
     assert_eq!(set.sound, Some(crate::app_wire::AlertSound::Bell));
     assert_eq!(set.except, ["watching"]);
     assert_eq!(set.topic.as_deref(), Some(topic.as_str()));
@@ -1828,7 +1980,11 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
         .iter()
         .map(|message| message["text"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(rung, ["Rest over", "Earlier", "Soon"], "the timer keeps its place");
+    assert_eq!(
+        rung,
+        ["Rest over", "Earlier", "Soon"],
+        "the timer keeps its place"
+    );
     // Handed on in the order they changed.
     let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
     let bodies: Vec<&str> = pushes.iter().map(|notice| notice.body.as_str()).collect();
@@ -1872,8 +2028,12 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     .unwrap();
     let (video, photo) = {
         let mut media = hub.media();
-        let staged =
-            crate::media_store::Store::stage_media(media.directory(), &video_path, vendetta_media::video::Linked::Video).unwrap();
+        let staged = crate::media_store::Store::stage_media(
+            media.directory(),
+            &video_path,
+            vendetta_media::video::Linked::Video,
+        )
+        .unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
@@ -1958,7 +2118,11 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     assert!(send(late, vec![picture(1, vec![1]), picture(2, vec![3])]).is_err());
     assert!(app_messages(&hub).is_empty());
 
-    let id = send(marks.clone(), vec![picture(1, vec![1]), picture(2, vec![3])]).unwrap();
+    let id = send(
+        marks.clone(),
+        vec![picture(1, vec![1]), picture(2, vec![3])],
+    )
+    .unwrap();
     // Two pictures are an album; the app sends it whole, so it goes at once.
     for _ in 0..6 {
         router.tick().unwrap();
@@ -2131,77 +2295,11 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
     router.tick().unwrap();
     assert_eq!(harness.lock().history_reads, 2);
     assert_eq!(shown(&hub), 6);
-    assert!(
-        app_messages(&hub)
-            .iter()
-            .all(|message| message["blobs"].as_array().is_some_and(|blobs| blobs.len() == 1))
-    );
-}
-
-/// A tiny WAV whose one sample is `tag`, so a scripted transcriber knows it.
-fn tagged_wav(tag: u16) -> Vec<u8> {
-    let mut wav = STANDARD
-        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
-        .unwrap();
-    let end = wav.len();
-    wav[end - 2..].copy_from_slice(&tag.to_le_bytes());
-    wav
-}
-
-/// Answers each recording as its tag says: what it heard, after the gate
-/// opens when it waits, or a failure. Counts how many run at once.
-struct Scripted {
-    says: HashMap<u16, Option<&'static str>>,
-    waits: Vec<u16>,
-    gate: Arc<AtomicBool>,
-    running: Arc<std::sync::atomic::AtomicUsize>,
-    most: Arc<std::sync::atomic::AtomicUsize>,
-    threads: Arc<Mutex<HashSet<String>>>,
-}
-
-impl vendetta_transcription::Transcriber for Scripted {
-    fn transcribe(&self, audio: vendetta_transcription::Audio, stop: &AtomicBool) -> Result<String> {
-        use std::sync::atomic::Ordering::SeqCst;
-        let bytes = audio.into_bytes();
-        let tag = u16::from_le_bytes([bytes[bytes.len() - 2], bytes[bytes.len() - 1]]);
-        self.threads
-            .lock()
-            .insert(std::thread::current().name().unwrap_or_default().to_owned());
-        let now = self.running.fetch_add(1, SeqCst) + 1;
-        self.most.fetch_max(now, SeqCst);
-        if self.waits.contains(&tag) {
-            while !self.gate.load(SeqCst) && !stop.load(SeqCst) {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        } else {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        self.running.fetch_sub(1, SeqCst);
-        ensure!(!stop.load(SeqCst), "cancelled");
-        self.says[&tag].map(str::to_owned).context("scripted failure")
-    }
-
-    /// A text beginning `(cut) ` reports the recording ran past its limit.
-    fn transcribe_up_to(
-        &self,
-        audio: vendetta_transcription::Audio,
-        max_seconds: u32,
-        stop: &AtomicBool,
-    ) -> Result<vendetta_transcription::Transcript> {
-        let text = self.transcribe(audio, stop)?;
-        Ok(match text.strip_prefix("(cut) ") {
-            Some(text) => vendetta_transcription::Transcript {
-                text: text.into(),
-                seconds: max_seconds,
-                cut: true,
-            },
-            None => vendetta_transcription::Transcript {
-                text,
-                seconds: 1,
-                cut: false,
-            },
-        })
-    }
+    assert!(app_messages(&hub).iter().all(|message| {
+        message["blobs"]
+            .as_array()
+            .is_some_and(|blobs| blobs.len() == 1)
+    }));
 }
 
 struct Spoken {
@@ -2250,8 +2348,12 @@ fn spoken_fixture(says: &[(u16, Option<&'static str>)], waits: &[u16]) -> Spoken
     .unwrap();
     let video = {
         let mut media = hub.media();
-        let staged =
-            crate::media_store::Store::stage_media(media.directory(), &video_path, vendetta_media::video::Linked::Video).unwrap();
+        let staged = crate::media_store::Store::stage_media(
+            media.directory(),
+            &video_path,
+            vendetta_media::video::Linked::Video,
+        )
+        .unwrap();
         let video = media.commit(staged, Some(&topic)).unwrap();
         media
             .record_export(Some(&topic), "a1", &video_path, &video)
@@ -2387,13 +2489,18 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
     assert_eq!(message["text"], "");
     let clips = message["spoken"].as_array().unwrap();
     assert_eq!(
-        clips.iter().map(|clip| clip["mark"].clone()).collect::<Vec<_>>(),
+        clips
+            .iter()
+            .map(|clip| clip["mark"].clone())
+            .collect::<Vec<_>>(),
         [json!(1), Value::Null, json!(2)]
     );
-    assert!(clips.iter().all(|clip| clip["blob"]["mime"] == "audio/wav"
-        && clip["transcript"].is_null()));
-    let mut app =
-        crate::app::App::with_hub(spoken.hub.clone(), Arc::new(AtomicBool::new(false)));
+    assert!(
+        clips
+            .iter()
+            .all(|clip| clip["blob"]["mime"] == "audio/wav" && clip["transcript"].is_null())
+    );
+    let mut app = crate::app::App::with_hub(spoken.hub.clone(), Arc::new(AtomicBool::new(false)));
     for clip in clips {
         let blob = clip["blob"]["id"].as_str().unwrap();
         crate::Transport::download_voice(
@@ -2407,7 +2514,10 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
         )
         .unwrap();
     }
-    assert!(message["same"].as_array().is_none_or(Vec::is_empty), "{message}");
+    assert!(
+        message["same"].as_array().is_none_or(Vec::is_empty),
+        "{message}"
+    );
 
     // While clip 1 is slow, the router serves the other chat, and the same
     // chat's next message waits behind the marked one.
@@ -2431,7 +2541,11 @@ fn app_spoken_marks_are_transcribed_off_the_router_and_reach_the_agent_whole() {
     spoken.gate.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = Instant::now();
     while sent_to(&spoken.harness, "live-a").len() < 2 {
-        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", app_messages(&spoken.hub));
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            app_messages(&spoken.hub)
+        );
         spoken.router.tick().unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -2505,9 +2619,7 @@ Video 1 intro.mp4
             .iter()
             .any(|message| message["history"] == true)
     );
-    let reopened = Arc::new(
-        crate::app::Hub::open(spoken._directory.path().to_path_buf()).unwrap(),
-    );
+    let reopened = Arc::new(crate::app::Hub::open(spoken._directory.path().to_path_buf()).unwrap());
     let mut app = crate::app::App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
     crate::Transport::show_history(&mut app, &destination, &[entry]).unwrap();
     let copy = app_messages(&reopened)
@@ -2530,7 +2642,12 @@ Video 1 intro.mp4
 fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
     // One clip fails: nothing reaches the agent, and the owner is told which.
     let mut spoken = spoken_fixture(&[(1, Some("fine")), (2, None)], &[]);
-    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
+    let id = send_spoken(
+        &spoken,
+        Some("Fix"),
+        vec![clip(1, vec![1]), clip(2, vec![2])],
+    )
+    .unwrap();
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
         assert!(started.elapsed() < Duration::from_secs(30));
@@ -2549,7 +2666,12 @@ fn app_spoken_marks_fail_whole_on_any_clip_or_the_deadline() {
 
     // A clip heard only in part fails it whole: a mark never loses its note.
     let mut spoken = spoken_fixture(&[(1, Some("fine")), (2, Some("(cut) half"))], &[]);
-    let id = send_spoken(&spoken, Some("Fix"), vec![clip(1, vec![1]), clip(2, vec![2])]).unwrap();
+    let id = send_spoken(
+        &spoken,
+        Some("Fix"),
+        vec![clip(1, vec![1]), clip(2, vec![2])],
+    )
+    .unwrap();
     let started = Instant::now();
     while owner_message(&spoken.hub, &id)["outcome"].is_null() {
         assert!(started.elapsed() < Duration::from_secs(30));
@@ -2607,11 +2729,19 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
         let error = send_spoken(&spoken, text, clips).unwrap_err().to_string();
         assert!(error.contains(why), "{error}");
     };
-    refused(None, vec![clip(1, vec![1]), clip(1, vec![1])], "one spoken note per mark");
+    refused(
+        None,
+        vec![clip(1, vec![1]), clip(1, vec![1])],
+        "one spoken note per mark",
+    );
     refused(None, vec![clip(1, vec![3])], "does not have");
     refused(None, vec![clip(1, vec![1, 2])], "belongs to one mark");
     refused(Some("typed"), vec![clip(1, Vec::new())], "in place of text");
-    refused(None, vec![clip(1, Vec::new()), clip(1, Vec::new())], "one spoken message");
+    refused(
+        None,
+        vec![clip(1, Vec::new()), clip(1, Vec::new())],
+        "one spoken message",
+    );
     let mut silent = clip(1, vec![1]);
     silent.duration = None;
     refused(None, vec![silent], "no measured length");
@@ -2622,7 +2752,11 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
         .load(std::sync::atomic::Ordering::Relaxed);
     let mut long = clip(1, vec![1]);
     long.duration = Some(limit + crate::spoken::GRACE_SECONDS);
-    refused(None, vec![long, clip(1, vec![2])], "one send takes at most 15:00");
+    refused(
+        None,
+        vec![long, clip(1, vec![2])],
+        "one send takes at most 15:00",
+    );
     spoken
         .hub
         .voice_max_seconds
@@ -2653,8 +2787,12 @@ fn app_spoken_marks_are_checked_whole_before_anything_goes() {
         .transcription
         .store(true, std::sync::atomic::Ordering::Relaxed);
     // One clip per mark, the message spoken, and no pictures: fine.
-    send_spoken(&spoken, None, vec![clip(1, vec![1]), clip(1, vec![2]), clip(1, Vec::new())])
-        .unwrap();
+    send_spoken(
+        &spoken,
+        None,
+        vec![clip(1, vec![1]), clip(1, vec![2]), clip(1, Vec::new())],
+    )
+    .unwrap();
 }
 
 #[test]
@@ -2680,10 +2818,10 @@ fn app_reply_audio_comes_in_link_order_and_sounds_once() {
     let text = format!(
         "Samples: [soft]({soft}) [intro]({intro}) [whoosh-2.mp3]({hard}) [x]({alac}) [ogg](/x/a.ogg)"
     );
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("next", &[("m1", &text)], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", &text)], false),
+    );
     for _ in 0..3 {
         router.tick().unwrap();
     }
@@ -2694,11 +2832,15 @@ fn app_reply_audio_comes_in_link_order_and_sounds_once() {
             (
                 message["kind"].as_str().unwrap().to_owned(),
                 message["text"].as_str().unwrap().to_owned(),
-                message["blobs"][0]["file_name"].as_str().unwrap_or("").to_owned(),
+                message["blobs"][0]["file_name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
             )
         })
         .collect();
-    let own = |kind: &str, text: &str, name: &str| (kind.to_owned(), text.to_owned(), name.to_owned());
+    let own =
+        |kind: &str, text: &str, name: &str| (kind.to_owned(), text.to_owned(), name.to_owned());
     assert_eq!(shown.len(), 5, "{shown:?}");
     assert_eq!(
         shown[1],
@@ -2729,14 +2871,21 @@ fn app_reply_audio_comes_in_link_order_and_sounds_once() {
     let many: String = (0..21).map(|i| format!("[s](/x/{i}.wav) ")).collect();
     harness.lock().batches.insert(
         Some("next".into()),
-        batch("after", &[("m2", &format!("{many} [intro]({intro})"))], false),
+        batch(
+            "after",
+            &[("m2", &format!("{many} [intro]({intro})"))],
+            false,
+        ),
     );
     for _ in 0..3 {
         router.tick().unwrap();
     }
     let all = app_messages(&hub);
     let last = &all[all.len() - 3..];
-    let kinds: Vec<&str> = last.iter().map(|message| message["kind"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> = last
+        .iter()
+        .map(|message| message["kind"].as_str().unwrap())
+        .collect();
     assert_eq!(kinds, ["text", "text", "video"], "{last:?}");
     assert_eq!(
         last[1]["text"],
@@ -2767,10 +2916,10 @@ fn app_reply_tracks_go_with_their_video_on_its_blob() {
          [On screen]({onscreen}) [o]({outro_srt}) [bg]({})",
         broken.display()
     );
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("next", &[("m1", &text)], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", &text)], false),
+    );
     for _ in 0..3 {
         router.tick().unwrap();
     }
@@ -2801,19 +2950,42 @@ fn app_reply_tracks_go_with_their_video_on_its_blob() {
     assert_eq!(
         summary,
         [
-            ("intro.narration.srt".into(), "narration".into(), "Narration".into(), None, 3),
-            ("intro.onscreen.vtt".into(), "onscreen".into(), "On screen".into(), None, 3),
+            (
+                "intro.narration.srt".into(),
+                "narration".into(),
+                "Narration".into(),
+                None,
+                3
+            ),
+            (
+                "intro.onscreen.vtt".into(),
+                "onscreen".into(),
+                "On screen".into(),
+                None,
+                3
+            ),
         ]
     );
     let notes = messages
         .iter()
-        .find(|message| message["text"].as_str().unwrap().contains("were not attached"))
+        .find(|message| {
+            message["text"]
+                .as_str()
+                .unwrap()
+                .contains("were not attached")
+        })
         .expect("the lines")["text"]
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(notes.contains("Video outro.mp4 was not attached: the file could not be read."), "{notes}");
-    assert!(notes.contains("Subtitles outro.srt were not attached: its video was not attached."), "{notes}");
+    assert!(
+        notes.contains("Video outro.mp4 was not attached: the file could not be read."),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("Subtitles outro.srt were not attached: its video was not attached."),
+        "{notes}"
+    );
     assert!(
         notes.contains("Subtitles intro.bg.srt were not attached: cue 1 is not valid (its times, order, or text)."),
         "{notes}"
@@ -2822,17 +2994,30 @@ fn app_reply_tracks_go_with_their_video_on_its_blob() {
     // A video takes six tracks; the seventh stays a link.
     let seven: String = ["aa", "ab", "ac", "ad", "ae", "af", "ag"]
         .iter()
-        .map(|part| format!("[t]({}) ", copy("tiny.narration.srt", &format!("intro.{part}.srt"))))
+        .map(|part| {
+            format!(
+                "[t]({}) ",
+                copy("tiny.narration.srt", &format!("intro.{part}.srt"))
+            )
+        })
         .collect();
     harness.lock().batches.insert(
         Some("next".into()),
-        batch("after", &[("m2", &format!("Again: [intro]({intro}) {seven}"))], false),
+        batch(
+            "after",
+            &[("m2", &format!("Again: [intro]({intro}) {seven}"))],
+            false,
+        ),
     );
     for _ in 0..3 {
         router.tick().unwrap();
     }
     let all = app_messages(&hub);
-    let video = all.iter().rev().find(|message| message["kind"] == "video").unwrap();
+    let video = all
+        .iter()
+        .rev()
+        .find(|message| message["kind"] == "video")
+        .unwrap();
     assert_eq!(video["blobs"][0]["subtitles"].as_array().unwrap().len(), 6);
     assert!(all.iter().any(|message| message["text"]
         == "Subtitles intro.ag.srt were not attached: intro.mp4 already has 6 subtitle tracks."));
@@ -2879,15 +3064,23 @@ fn an_exited_chat_shows_its_history_after_a_restart() {
     {
         let mut harness = harness.lock();
         harness.agents.clear();
-        harness.history = vec![json!({"id": "history-a", "conversation_key": live["conversation_key"],
+        harness.history = vec![
+            json!({"id": "history-a", "conversation_key": live["conversation_key"],
             "process_key": live["process_key"], "provider": live["provider"], "exited": true,
-            "cwd": "/tmp"})];
+            "cwd": "/tmp"}),
+        ];
         harness.calls.clear();
     }
     let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
     let stop = Arc::new(AtomicBool::new(false));
     let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
-    let mut router = open_with(directory.path().join("state.json"), harness.clone(), "", stop, transport);
+    let mut router = open_with(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        stop,
+        transport,
+    );
     assert!(app_messages(&hub).is_empty());
     router.tick().unwrap();
     router.tick().unwrap();
@@ -2899,7 +3092,10 @@ fn an_exited_chat_shows_its_history_after_a_restart() {
         .map(|(_, args)| args.clone())
         .collect();
     // Read once, by its history entry, with thinking as live history is.
-    assert_eq!(reads, [json!({"id":"history-a","responses":true,"reasoning":true})]);
+    assert_eq!(
+        reads,
+        [json!({"id":"history-a","responses":true,"reasoning":true})]
+    );
     let texts: Vec<_> = app_messages(&hub)
         .into_iter()
         .filter(|message| message["history"] == true)
@@ -2949,7 +3145,11 @@ fn many_app_chats() -> ManyChats {
 /// The far chat's agent opens a two-question menu, as Claude's AskUserQuestion
 /// does: its listing reads input with a question, and nothing more is written
 /// to its transcript.
-fn open_two_questions(harness: &Arc<Mutex<Harness>>, router: &Router, far: usize) -> (String, String) {
+fn open_two_questions(
+    harness: &Arc<Mutex<Harness>>,
+    router: &Router,
+    far: usize,
+) -> (String, String) {
     let key = router.state.topics[far].conversation_key.clone();
     let mut harness = harness.lock();
     let agent = harness
@@ -2995,11 +3195,23 @@ fn a_question_shows_at_the_next_tick_however_many_chats_there_are() {
     router.tick().unwrap();
     let cards = question_cards(&hub, &topic);
     assert_eq!(cards.len(), 1, "{cards:?}");
-    assert_eq!((cards[0]["question"]["step"].clone(), cards[0]["question"]["steps"].clone()),
-        (json!(1), json!(2)));
+    assert_eq!(
+        (
+            cards[0]["question"]["step"].clone(),
+            cards[0]["question"]["steps"].clone()
+        ),
+        (json!(1), json!(2))
+    );
     let shown: crate::app_wire::Message = serde_json::from_value(cards[0].clone()).unwrap();
-    assert_eq!(shown.question.unwrap().options[0].detail.as_deref(), Some("Each gets it."));
-    assert!(router.state.topics[far].name.starts_with('?'), "{}", router.state.topics[far].name);
+    assert_eq!(
+        shown.question.unwrap().options[0].detail.as_deref(),
+        Some("Each gets it.")
+    );
+    assert!(
+        router.state.topics[far].name.starts_with('?'),
+        "{}",
+        router.state.topics[far].name
+    );
     for _ in 0..8 {
         router.tick().unwrap();
     }
@@ -3015,13 +3227,26 @@ fn topic_state(hub: &crate::app::Hub, topic: &str) -> Value {
 
 #[test]
 fn an_approval_answered_in_the_app_ends_at_the_next_tick_however_many_chats_there_are() {
-    for (label, after) in [("Allow once", "running"), ("Deny", "running"), ("Allow once", "unknown")] {
+    for (label, after) in [
+        ("Allow once", "running"),
+        ("Deny", "running"),
+        ("Allow once", "unknown"),
+    ] {
         let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
         let key = router.state.topics[far].conversation_key.clone();
-        let topic = router.state.topics[far].destination.clone().unwrap().thread.unwrap();
+        let topic = router.state.topics[far]
+            .destination
+            .clone()
+            .unwrap()
+            .thread
+            .unwrap();
         let set_state = |state: &str| {
             let mut harness = harness.lock();
-            let agent = harness.agents.iter_mut().find(|agent| agent["conversation_key"] == key.as_str()).unwrap();
+            let agent = harness
+                .agents
+                .iter_mut()
+                .find(|agent| agent["conversation_key"] == key.as_str())
+                .unwrap();
             agent["state"] = json!(state);
         };
         set_state("approval");
@@ -3036,7 +3261,11 @@ fn an_approval_answered_in_the_app_ends_at_the_next_tick_however_many_chats_ther
         set_state(after);
         inbox.push(vendetta_protocol::Event::Agents);
         router.tick().unwrap();
-        assert_ne!(topic_state(&hub, &topic), "approval", "{label} then {after}");
+        assert_ne!(
+            topic_state(&hub, &topic),
+            "approval",
+            "{label} then {after}"
+        );
     }
 }
 
@@ -3077,18 +3306,37 @@ fn a_photo_refused_for_a_question_shows_its_card() {
     // refusal shows the card, once.
     photo("first");
     router.tick().unwrap();
-    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(
+        question_cards(&hub, &topic).len(),
+        1,
+        "{:?}",
+        app_messages(&hub)
+    );
     inbox.push(vendetta_protocol::Event::Agents);
     for _ in 0..8 {
         router.tick().unwrap();
     }
-    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(
+        question_cards(&hub, &topic).len(),
+        1,
+        "{:?}",
+        app_messages(&hub)
+    );
     // Refused again, it shows the card again, below the refusal.
     photo("second");
     router.tick().unwrap();
-    assert_eq!(question_cards(&hub, &topic).len(), 2, "{:?}", app_messages(&hub));
+    assert_eq!(
+        question_cards(&hub, &topic).len(),
+        2,
+        "{:?}",
+        app_messages(&hub)
+    );
     assert!(
-        !harness.lock().calls.iter().any(|(name, _)| name == "send_image" || name == "send_message"),
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "send_image" || name == "send_message"),
         "a photo reached the agent"
     );
 }
@@ -3098,12 +3346,19 @@ fn a_question_one_step_saw_first_is_still_shown_by_its_chat() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
     let (_, topic) = open_two_questions(&harness, &router, far);
     // A control's own check sees it before the chat's sync does.
-    let agent = router.target(&router.state.topics[far].conversation_key.clone(), false).unwrap();
+    let agent = router
+        .target(&router.state.topics[far].conversation_key.clone(), false)
+        .unwrap();
     assert!(router.sync_question(far, &agent, false).unwrap());
     assert!(question_cards(&hub, &topic).is_empty());
     inbox.push(vendetta_protocol::Event::Agents);
     router.tick().unwrap();
-    assert_eq!(question_cards(&hub, &topic).len(), 1, "{:?}", app_messages(&hub));
+    assert_eq!(
+        question_cards(&hub, &topic).len(),
+        1,
+        "{:?}",
+        app_messages(&hub)
+    );
 }
 
 #[test]

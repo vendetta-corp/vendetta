@@ -1,24 +1,14 @@
-/// A reference the core could have issued for a final named `name`.
-fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::FinalReference {
-    vendetta_protocol::FinalReference {
-        provider: "omp".into(),
-        session_id: "session-a".into(),
-        conversation: "conversation-a".into(),
-        path: directory.join(format!("{name}.jsonl")),
-        record_id: name.into(),
-        digest: "0".repeat(64),
-        offset: 0,
-        device: 0,
-        inode: 0,
-        machine: None,
-        peer: None,
-    }
-}
+//! Slash commands and the references they read.
+
+use super::*;
 
 #[test]
 fn slash_commands_preserve_literal_arguments_and_only_strip_own_bot() {
     for (input, expected) in [
-        ("  /native\t exact  args\nlast  ", "  /native\t exact  args\nlast  "),
+        (
+            "  /native\t exact  args\nlast  ",
+            "  /native\t exact  args\nlast  ",
+        ),
         ("/native@OWNED_BOT  exact\targs", "/native  exact\targs"),
         ("/q first\n  second", "/queue first\n  second"),
         ("/queueing task", "/queueing task"),
@@ -27,7 +17,13 @@ fn slash_commands_preserve_literal_arguments_and_only_strip_own_bot() {
         router.tick().unwrap();
         update(&mut router, &harness, 1, input, false);
         router.tick().unwrap();
-        assert_eq!(mutations(&harness), vec![("send_message".into(), json!({"id":"live-a","text":expected}))]);
+        assert_eq!(
+            mutations(&harness),
+            vec![(
+                "send_message".into(),
+                json!({"id":"live-a","text":expected})
+            )]
+        );
     }
 }
 
@@ -42,12 +38,20 @@ fn slash_invalid_other_bot_and_native_guards_never_submit_or_answer() {
         ("/native args", "idle", true),
     ] {
         let (_directory, harness, mut router) = fixture(state);
-        if question { pending_question(&harness); }
+        if question {
+            pending_question(&harness);
+        }
         router.tick().unwrap();
         update(&mut router, &harness, 1, input, false);
         let _ = router.tick();
         assert!(mutations(&harness).is_empty(), "{input}");
-        assert!(harness.lock().calls.iter().all(|(name, _)| name != "answer_question"));
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "answer_question")
+        );
     }
 }
 
@@ -65,14 +69,22 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
         {
             let mut harness = harness.lock();
             harness.batches.insert(Some("baseline".into()), value);
-            if fail { harness.fail_send_at = Some(harness.send_attempts + 3); }
+            if fail {
+                harness.fail_send_at = Some(harness.send_attempts + 3);
+            }
         }
         assert_eq!(router.tick().is_err(), fail);
         let expected = if fail { &previous } else { &reference };
-        assert_eq!(router.state.topics[0].final_reference.as_ref(), Some(expected));
+        assert_eq!(
+            router.state.topics[0].final_reference.as_ref(),
+            Some(expected)
+        );
         drop(router);
         let mut router = reopen(&directory, &harness);
-        assert_eq!(router.state.topics[0].final_reference.as_ref(), Some(expected));
+        assert_eq!(
+            router.state.topics[0].final_reference.as_ref(),
+            Some(expected)
+        );
         let attempts = harness.lock().send_attempts;
         harness.lock().fail_send_at = None;
         let _ = router.tick();
@@ -89,18 +101,31 @@ fn slash_captions_and_replies_are_rejected_without_download_or_prose_wrapping() 
             let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
             incoming.text = Some(command.into());
             match context {
-                "photo" => incoming.photo = Some(super::super::RemotePhoto {
-                    id: "never-downloaded".into(), unique_id: "image".into(), size: None,
-                }),
-                "reply-photo" => incoming.reply_photo = Some(super::super::ReplyPhoto {
-                    photo: super::super::RemotePhoto {
-                        id: "never-downloaded".into(), unique_id: "image".into(), size: None,
-                    },
-                    caption: Some("untrusted caption".into()),
-                }),
-                "reply-voice" => incoming.reply_voice = Some(super::super::RemoteVoice {
-                    id: "never-downloaded".into(), unique_id: "voice".into(), size: None, duration: 1,
-                }),
+                "photo" => {
+                    incoming.photo = Some(super::super::super::RemotePhoto {
+                        id: "never-downloaded".into(),
+                        unique_id: "image".into(),
+                        size: None,
+                    })
+                }
+                "reply-photo" => {
+                    incoming.reply_photo = Some(super::super::super::ReplyPhoto {
+                        photo: super::super::super::RemotePhoto {
+                            id: "never-downloaded".into(),
+                            unique_id: "image".into(),
+                            size: None,
+                        },
+                        caption: Some("untrusted caption".into()),
+                    })
+                }
+                "reply-voice" => {
+                    incoming.reply_voice = Some(super::super::super::RemoteVoice {
+                        id: "never-downloaded".into(),
+                        unique_id: "voice".into(),
+                        size: None,
+                        duration: 1,
+                    })
+                }
                 _ => incoming.reply_to = Some("previous-message".into()),
             }
             harness.lock().rich_updates.push(incoming);
@@ -108,11 +133,16 @@ fn slash_captions_and_replies_are_rejected_without_download_or_prose_wrapping() 
             assert!(mutations(&harness).is_empty());
             assert_eq!(harness.lock().voice_downloads, 0);
             assert_eq!(harness.lock().transcriptions, 0);
-            assert!(harness.lock().calls.iter().all(|(name, _)| name != "send_image" && name != "answer_question"));
+            assert!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .all(|(name, _)| name != "send_image" && name != "answer_question")
+            );
         }
     }
 }
-
 
 #[test]
 fn a_checkpoint_from_before_read_aloud_uploads_were_removed_still_opens() {

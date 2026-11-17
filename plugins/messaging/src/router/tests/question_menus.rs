@@ -1,0 +1,735 @@
+//! Questions and approvals: buttons, custom replies, menu receipts, and image replies.
+
+use super::*;
+
+fn approval_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "answer_agent_approval")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+fn open_approval(harness: &Arc<Mutex<Harness>>, id: &str) {
+    let mut harness = harness.lock();
+    harness.agents[0]["state"] = json!("approval");
+    harness.approval = Some(json!({"id": id, "tool": "Bash",
+            "input": {"command": "rm -f /tmp/scratch/archive.zip", "description": "Remove the archive"},
+            "full": {"command": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch"},
+            "reason": "rm can delete files"}));
+}
+
+#[test]
+fn the_app_answers_a_permission_dialog_once_with_buttons_bound_to_it() {
+    for allow in [true, false] {
+        let (_directory, harness, mut router) = fixture("idle");
+        harness.lock().approval_buttons = true;
+        router.tick().unwrap();
+        open_approval(&harness, &"a".repeat(32));
+        router.tick().unwrap();
+        let menu = harness.lock().sent.last().unwrap().clone();
+        let text = menu["text"].as_str().unwrap_or_default().to_owned();
+        assert!(
+            text.contains("Approval needed")
+                && text.contains("Bash: rm -f /tmp/scratch/archive.zip")
+                && text.contains("Remove the archive")
+                && text.contains("rm can delete files"),
+            "{menu}"
+        );
+        // The card carries the call whole, beside its text.
+        assert_eq!(
+            menu["approval"],
+            json!({"tool": "Bash", "title": "Remove the archive",
+                   "code": "rm -f /tmp/scratch/archive.zip\nls /tmp/scratch",
+                   "reason": "rm can delete files"})
+        );
+        // The buttons replace the notice that sent the owner to the terminal.
+        assert!(!harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("approve only in its provider terminal"))
+        }));
+        // Each look at the same dialog shows it once.
+        router.tick().unwrap();
+        assert_eq!(harness.lock().tracked.len(), 1);
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, if allow { "Allow once" } else { "Deny" });
+        click(&harness, 1, destination.clone(), &data);
+        router.tick().unwrap();
+        let calls = approval_calls(&harness);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["approval_id"], "a".repeat(32));
+        assert_eq!(calls[0]["allow"], allow);
+        assert!(router.state.topics[0].approval.is_none());
+        let menus = harness.lock().tracked.clone();
+        assert_eq!(harness.lock().cleared_keyboards, menus);
+        // The card says how it ended; no notice repeats it.
+        let decision = if allow {
+            crate::app_wire::ApprovalDecision::Allowed
+        } else {
+            crate::app_wire::ApprovalDecision::Denied
+        };
+        assert_eq!(harness.lock().settled, vec![(menus[0].1.clone(), decision)]);
+        assert!(!harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("You "))
+        }));
+        // The same press again sends nothing.
+        click(&harness, 2, destination, &data);
+        router.tick().unwrap();
+        assert_eq!(approval_calls(&harness).len(), 1);
+        assert!(mutations(&harness).is_empty());
+    }
+}
+
+#[test]
+fn approval_buttons_go_when_the_dialog_closes_or_changes_and_a_refused_answer_says_so() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().approval_buttons = true;
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    let first = harness.lock().tracked.clone();
+    // Another dialog replaces the first's buttons.
+    open_approval(&harness, &"b".repeat(32));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().cleared_keyboards, first);
+    assert_eq!(harness.lock().tracked.len(), 2);
+    // Answered in the terminal: the buttons go, and nothing is sent.
+    harness.lock().approval = None;
+    harness.lock().agents[0]["state"] = json!("running");
+    router.tick().unwrap();
+    assert_eq!(harness.lock().cleared_keyboards.len(), 2);
+    assert!(
+        harness
+            .lock()
+            .settled
+            .iter()
+            .all(|(_, decision)| *decision == crate::app_wire::ApprovalDecision::Closed)
+    );
+    assert!(router.state.topics[0].approval.is_none());
+    assert!(approval_calls(&harness).is_empty());
+    // A press the agent refuses sends nothing else and says so.
+    open_approval(&harness, &"c".repeat(32));
+    router.tick().unwrap();
+    harness.lock().approval_receipt =
+        Some(json!({"id": "live-a", "answered": false, "rejected": true}));
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    click(&harness, 1, destination, &button(&harness, "Allow once"));
+    router.tick().unwrap();
+    assert_eq!(approval_calls(&harness).len(), 1);
+    assert!(
+        harness
+            .lock()
+            .callbacks
+            .iter()
+            .any(|(_, text)| text.contains("Nothing was sent"))
+    );
+    assert!(!harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("You allowed it"))
+    }));
+}
+
+#[test]
+fn a_chat_service_never_offers_approval_buttons() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    open_approval(&harness, &"a".repeat(32));
+    router.tick().unwrap();
+    assert!(harness.lock().tracked.is_empty());
+    assert!(
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name.contains("approval"))
+    );
+    assert!(harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("approve only in its provider terminal"))
+    }));
+}
+
+#[test]
+fn question_buttons_bind_to_topic_and_never_become_terminal_input() {
+    let (directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let menu_id = harness.lock().send_attempts.to_string();
+    // An already-visible menu can lack a saved receipt at worker startup.
+    router.state.topics[0].question_menus.clear();
+    router.save().unwrap();
+    let data = button(&harness, "2");
+    click(
+        &harness,
+        1,
+        super::super::tests::destination(Some("999")),
+        &data,
+    );
+    router.tick().unwrap();
+    assert!(native_answers(&harness).is_empty());
+    click(&harness, 2, destination.clone(), &data);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().cleared_keyboards,
+        [(destination.clone(), menu_id)]
+    );
+    assert_eq!(
+        native_answers(&harness)[0]["answers"][0]["selected_options"],
+        json!(["Choice B sentinel"])
+    );
+    let receipts: Vec<_> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|message| {
+            message["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Choice: Choice B sentinel"))
+        })
+        .cloned()
+        .collect();
+    assert_eq!(receipts.len(), 1);
+    assert!(
+        !receipts[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Choice A sentinel")
+    );
+    assert_eq!(receipts[0]["markdown"], false);
+    assert!(mutations(&harness).is_empty());
+    click(&harness, 3, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(!checkpoint.contains("sentinel"));
+    assert!(router.state.topics[0].pending.is_none());
+}
+
+#[test]
+fn custom_question_replies_require_exact_prompt_and_never_fall_through() {
+    let (directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    click(
+        &harness,
+        1,
+        destination.clone(),
+        &button(&harness, "Other / custom"),
+    );
+    router.tick().unwrap();
+    let reply_id = harness.lock().send_attempts.to_string();
+    let mut reply = rich_update(2, destination.clone());
+    reply.text = Some("private custom sentinel".into());
+    reply.reply_to = Some("wrong-prompt".into());
+    harness.lock().rich_updates.push(reply.clone());
+    router.tick().unwrap();
+    assert!(native_answers(&harness).is_empty());
+    let menus = harness.lock().tracked.clone();
+    reply.sequence = 3;
+    reply.reply_to = Some(reply_id);
+    harness.lock().rich_updates.push(reply.clone());
+    router.tick().unwrap();
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    assert_eq!(
+        native_answers(&harness)[0]["answers"][0]["custom_input"],
+        "private custom sentinel"
+    );
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    reply.sequence = 4;
+    harness.lock().rich_updates.push(reply);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert!(mutations(&harness).is_empty());
+    assert!(
+        !fs::read_to_string(directory.path().join("state.json"))
+            .unwrap()
+            .contains("sentinel")
+    );
+}
+
+#[test]
+fn desktop_custom_reply_accepts_selected_question_menu_once() {
+    let (_directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let menu = harness.lock().tracked.last().unwrap().1.clone();
+    click(
+        &harness,
+        1,
+        destination.clone(),
+        &button(&harness, "Other / custom"),
+    );
+    router.tick().unwrap();
+    let mut reply = rich_update(2, destination);
+    reply.reply_to = Some(menu);
+    reply.text = Some("desktop custom sentinel".into());
+    harness.lock().rich_updates.push(reply.clone());
+    router.tick().unwrap();
+    let answers = native_answers(&harness);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0]["answers"][0]["custom_input"],
+        "desktop custom sentinel"
+    );
+    reply.sequence = 3;
+    harness.lock().rich_updates.push(reply);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert!(mutations(&harness).is_empty());
+}
+
+#[test]
+fn question_menu_receipts_survive_restart_and_clear_on_cancel_or_local_answer() {
+    for cancel in [false, true] {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let data = button(&harness, "Cancel");
+        let menus = harness.lock().tracked.clone();
+        drop(router);
+        let mut router = reopen(&directory, &harness);
+        if cancel {
+            click(&harness, 1, destination, &data);
+        } else {
+            harness.lock().questions.clear();
+            harness.lock().agents[0]["question_pending"] = json!(false);
+        }
+        router.tick().unwrap();
+        assert_eq!(harness.lock().cleared_keyboards, menus);
+        assert_eq!(native_answers(&harness).len(), usize::from(cancel));
+    }
+}
+
+#[test]
+fn an_open_question_whose_card_a_restart_lost_is_shown_again_once() {
+    // A chat service still shows its card and cannot say; the app's chats
+    // after a restart hold none, and one that still holds it shows it.
+    for (shown, again) in [(None, false), (Some(false), true), (Some(true), false)] {
+        let (directory, harness, mut router) = fixture("input");
+        pending_question(&harness);
+        router.tick().unwrap();
+        let menus = harness.lock().tracked.clone();
+        assert_eq!(menus.len(), 1);
+        drop(router);
+        harness.lock().shown = shown.map(|kept| {
+            menus
+                .iter()
+                .filter(|_| kept)
+                .map(|(_, id)| id.clone())
+                .collect()
+        });
+        let mut router = reopen(&directory, &harness);
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let tracked = harness.lock().tracked.len();
+        assert_eq!(tracked, if again { 2 } else { 1 }, "{shown:?}");
+        assert!(native_answers(&harness).is_empty());
+        assert!(mutations(&harness).is_empty());
+    }
+}
+
+#[test]
+fn uncertain_keyboard_cleanup_never_replays_accepted_answer_or_edit() {
+    let (directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "1");
+    let menus = harness.lock().tracked.clone();
+    harness.lock().fail_edit = true;
+    click(&harness, 1, destination.clone(), &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    harness.lock().fail_edit = false;
+    click(&harness, 2, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    assert!(mutations(&harness).is_empty());
+}
+
+#[test]
+fn uncertain_answer_receipt_never_resubmits_or_persists_choices() {
+    let (directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "1");
+    let next_send = harness.lock().send_attempts + 1;
+    harness.lock().fail_send_at = Some(next_send);
+    click(&harness, 1, destination, &data);
+    assert!(router.tick().is_err());
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert!(router.state.topics[0].pending.is_none());
+    assert_eq!(router.state.notices.len(), 1);
+    let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(!checkpoint.contains("sentinel"));
+    let attempts = harness.lock().send_attempts;
+    drop(router);
+    let mut resumed = reopen(&directory, &harness);
+    let _ = resumed.tick();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert_eq!(harness.lock().send_attempts, attempts);
+}
+
+#[test]
+fn uncertain_question_answer_survives_restart_without_replay() {
+    let (directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "1");
+    harness.lock().fail_input = true;
+    click(&harness, 1, destination.clone(), &data);
+    assert!(router.tick().is_err());
+    assert!(harness.lock().cleared_keyboards.is_empty());
+    assert!(!harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Choice: Choice A sentinel"))
+    }));
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Input { .. })
+    ));
+    drop(router);
+    harness.lock().fail_input = false;
+    let mut router = reopen(&directory, &harness);
+    click(&harness, 2, destination, &data);
+    assert!(router.tick().is_err());
+    assert_eq!(native_answers(&harness).len(), 1);
+}
+
+#[test]
+fn definite_native_rejection_allows_a_new_explicit_answer_attempt() {
+    let (_directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let data = button(&harness, "1");
+    harness.lock().reject_answer = true;
+    click(&harness, 1, destination.clone(), &data);
+    router.tick().unwrap();
+    assert!(harness.lock().cleared_keyboards.is_empty());
+    assert!(!harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Choice: Choice A sentinel"))
+    }));
+    assert!(router.state.topics[0].pending.is_none());
+    harness.lock().reject_answer = false;
+    click(&harness, 2, destination, &data);
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 2);
+    assert!(!router.state.topics[0].question_pending);
+}
+
+#[test]
+fn photo_captions_preserve_text_and_file_delivery_is_private() {
+    let (directory, harness, mut router) = fixture("running");
+    let mut other = agent("running");
+    other["id"] = json!("live-b");
+    other["provider"] = json!("claude");
+    other["conversation_key"] = json!("conversation-b");
+    other["process_key"] = json!("process-b");
+    {
+        let mut harness = harness.lock();
+        harness.agents.push(other);
+        harness.native_images.insert("live-a".into());
+        harness.photos.insert("image".into(), image_bytes());
+    }
+    router.tick().unwrap();
+    for (sequence, topic) in router.state.topics.iter().enumerate() {
+        let mut update = rich_update(sequence as i64, topic.destination.clone().unwrap());
+        update.text = Some(
+            if topic.provider == "omp" {
+                "Explain this photo."
+            } else {
+                "private photo sentinel"
+            }
+            .into(),
+        );
+        update.photo = Some(super::super::super::RemotePhoto {
+            id: "image".into(),
+            unique_id: "unique".into(),
+            size: Some(image_bytes().len() as u64),
+        });
+        harness.lock().rich_updates.push(update);
+    }
+    router.tick().unwrap();
+    let harness = harness.lock();
+    assert!(
+        !harness
+            .calls
+            .iter()
+            .any(|(name, _)| name == "interrupt_agent")
+    );
+    let native = &harness
+        .calls
+        .iter()
+        .find(|(name, _)| name == "send_image")
+        .unwrap()
+        .1;
+    assert_eq!(native["id"], "live-a");
+    assert_eq!(native["text"], "Explain this photo.");
+    assert_eq!(
+        STANDARD
+            .decode(native["images"][0]["data"].as_str().unwrap())
+            .unwrap(),
+        image_bytes()
+    );
+    let prompt = &harness
+        .calls
+        .iter()
+        .find(|(name, args)| name == "send_message" && args["id"] == "live-b")
+        .unwrap()
+        .1["text"];
+    let cached = fs::read_dir(directory.path().join("state.media"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(fs::read(&cached).unwrap(), image_bytes());
+    assert_eq!(fs::metadata(&cached).unwrap().mode() & 0o777, 0o600);
+    assert!(
+        prompt
+            .as_str()
+            .unwrap()
+            .contains(&serde_json::to_string(&cached).unwrap())
+    );
+    let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+    assert!(!checkpoint.contains("sentinel") && !checkpoint.contains(cached.to_str().unwrap()));
+}
+
+#[test]
+fn image_reply_keeps_both_images_and_caption_in_one_submission() {
+    for provider in ["omp", "claude"] {
+        let (directory, harness, mut router) = fixture("running");
+        let current = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC").unwrap();
+        {
+            let mut state = harness.lock();
+            state.agents[0]["provider"] = json!(provider);
+            state.native_images.insert("live-a".into());
+            state.photos.insert("referenced".into(), image_bytes());
+            state.photos.insert("current".into(), current.clone());
+        }
+        router.tick().unwrap();
+        let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("Compare these images.".into());
+        incoming.reply_photo = Some(super::super::super::ReplyPhoto {
+            photo: super::super::super::RemotePhoto {
+                id: "referenced".into(),
+                unique_id: "original-id".into(),
+                size: None,
+            },
+            caption: Some("private original caption".into()),
+        });
+        incoming.photo = Some(super::super::super::RemotePhoto {
+            id: "current".into(),
+            unique_id: "current-id".into(),
+            size: None,
+        });
+        harness.lock().rich_updates.push(incoming.clone());
+        router.tick().unwrap();
+        router.tick().unwrap();
+        let calls = harness.lock().calls.clone();
+        let submissions: Vec<_> = calls
+            .iter()
+            .filter(|(name, _)| {
+                matches!(
+                    name.as_str(),
+                    "send_image" | "send_message" | "interrupt_agent"
+                )
+            })
+            .collect();
+        assert_eq!(submissions.len(), 1);
+        let (name, payload) = submissions[0];
+        let prompt = payload["text"].as_str().unwrap();
+        assert!(
+            prompt.contains("private original caption") && prompt.contains("Compare these images.")
+        );
+        if provider == "omp" {
+            assert_eq!(name, "send_image");
+            let received: Vec<_> = payload["images"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|image| STANDARD.decode(image["data"].as_str().unwrap()).unwrap())
+                .collect();
+            assert_eq!(received, vec![image_bytes(), current]);
+        } else {
+            assert_eq!(name, "send_message");
+            let files: Vec<_> = fs::read_dir(directory.path().join("state.media"))
+                .unwrap()
+                .map(|file| file.unwrap().path())
+                .collect();
+            assert_eq!(files.len(), 2);
+            for path in files {
+                assert!(prompt.contains(&serde_json::to_string(&path).unwrap()));
+                assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+            }
+        }
+        let checkpoint = fs::read_to_string(directory.path().join("state.json")).unwrap();
+        assert!(!checkpoint.contains("private original caption"));
+        assert!(!checkpoint.contains("original-id"));
+        incoming.sequence = 2;
+        harness.lock().photos.remove("referenced");
+        harness.lock().rich_updates.push(incoming);
+        let _ = router.tick();
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| matches!(
+                    name.as_str(),
+                    "send_image" | "send_message" | "interrupt_agent"
+                ))
+                .count(),
+            1,
+            "Missing reply image must not submit the new image alone"
+        );
+    }
+}
+
+#[test]
+fn image_reply_with_voice_uses_the_transcribed_reply_as_native_caption() {
+    let (_directory, harness, mut router) =
+        voice_fixture("running", "Describe the highlighted area");
+    queue_voice(&router, &harness, 1);
+    {
+        let mut state = harness.lock();
+        state.native_images.insert("live-a".into());
+        state.photos.insert("referenced".into(), image_bytes());
+        state.rich_updates[0].reply_photo = Some(super::super::super::ReplyPhoto {
+            photo: super::super::super::RemotePhoto {
+                id: "referenced".into(),
+                unique_id: "original-id".into(),
+                size: None,
+            },
+            caption: Some("Original diagram".into()),
+        });
+    }
+    tick_voice(&mut router).unwrap();
+    let state = harness.lock();
+    let submissions: Vec<_> = state
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_image")
+        .collect();
+    assert_eq!(submissions.len(), 1);
+    let prompt = submissions[0].1["text"].as_str().unwrap();
+    assert!(prompt.contains("Original diagram"));
+    assert!(prompt.ends_with("Describe the highlighted area"));
+    assert_eq!(submissions[0].1["images"].as_array().unwrap().len(), 1);
+    assert!(state.sent.iter().any(|message| {
+        message["text"].as_str().is_some_and(|text| {
+            text.ends_with("\n\nDescribe the highlighted area")
+                && !text.contains("Original diagram")
+        })
+    }));
+}
+
+#[test]
+fn an_answered_question_whose_status_lags_is_not_announced_unreachable() {
+    let (_directory, harness, mut router) = fixture("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    click(&harness, 1, destination, &button(&harness, "2"));
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    // The bridge has no question; the provider's status record still says one is open.
+    harness.lock().agents[0]["question_pending"] = json!(true);
+    harness.lock().agents[0]["state"] = json!("input");
+    router.tick().unwrap();
+    harness.lock().agents[0]["question_pending"] = json!(false);
+    harness.lock().agents[0]["state"] = json!("running");
+    router.tick().unwrap();
+    assert!(!harness.lock().sent.iter().any(|message| {
+        message["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("no active native question bridge"))
+    }));
+}
+
+#[test]
+fn unsupported_questions_block_text_and_photos_but_not_normal_input() {
+    let (_directory, harness, mut router) = fixture("input");
+    harness.lock().agents[0]["provider"] = json!("claude");
+    harness.lock().agents[0]["question_pending"] = json!(true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "not a menu key", false);
+    let mut photo = rich_update(2, router.state.topics[0].destination.clone().unwrap());
+    photo.photo = Some(super::super::super::RemotePhoto {
+        id: "not-downloaded".into(),
+        unique_id: "unique".into(),
+        size: None,
+    });
+    harness.lock().rich_updates.push(photo);
+    router.tick().unwrap();
+    assert!(mutations(&harness).is_empty());
+    harness.lock().agents[0]["question_pending"] = json!(false);
+    update(&mut router, &harness, 3, "ordinary new prompt", false);
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
+}
+
+#[test]
+fn final_image_delivery_checkpoints_and_never_replays_uncertain_uploads() {
+    for fail in [false, true] {
+        let (directory, harness, mut router) = fixture("idle");
+        router.tick().unwrap();
+        let mut value = batch("image-done", &[("image-message", "one|two")], false);
+        value["messages"][0]["images"] =
+            json!([{"mime_type":"image/png","data":STANDARD.encode(image_bytes())}]);
+        {
+            let mut harness = harness.lock();
+            harness.batches.insert(Some("baseline".into()), value);
+            if fail {
+                harness.fail_send_at = Some(harness.send_attempts + 3);
+            }
+        }
+        assert_eq!(router.tick().is_err(), fail);
+        assert_eq!(replies(&harness), ["one", "two"]);
+        let attempts = harness.lock().send_attempts;
+        if !fail {
+            assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+        }
+        drop(router);
+        harness.lock().fail_send_at = None;
+        let mut router = reopen(&directory, &harness);
+        assert_eq!(router.tick().is_err(), fail);
+        assert_eq!(harness.lock().send_attempts, attempts);
+        assert_eq!(harness.lock().sent_images.len(), usize::from(!fail));
+    }
+}
+
+#[test]
+fn explicit_photo_export_is_read_only_even_during_provider_approval() {
+    let (directory, harness, mut router) = fixture("approval");
+    let path = directory.path().join("returned image.png");
+    fs::write(&path, image_bytes()).unwrap();
+    harness.lock().agents[0]["cwd"] = json!(directory.path());
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/photo returned image.png", false);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().sent_images[0].1, image_bytes());
+    assert!(mutations(&harness).is_empty());
+}

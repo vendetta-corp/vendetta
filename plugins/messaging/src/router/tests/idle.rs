@@ -1,8 +1,12 @@
+//! The idle timeout: pausing inactive agents and resuming them on a message.
+
+use super::*;
+
 fn idle_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     harness.lock().idle_eligible = true;
     harness.lock().agents[0]["cwd"] = json!("/owned");
-    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+    router.configure_idle_timeout(super::super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
     });
@@ -31,7 +35,7 @@ fn idle_close_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
 
 #[test]
 fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
-    let settings: super::super::Settings =
+    let settings: super::super::super::Settings =
         serde_json::from_value(json!({"idle_timeout":{"enabled":false}})).unwrap();
     assert!(!settings.idle_timeout.enabled);
     assert_eq!(settings.idle_timeout.timeout_secs, 21600);
@@ -43,10 +47,13 @@ fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
         json!({"unknown":true}),
     ] {
         let decoded =
-            serde_json::from_value::<super::super::Settings>(json!({"idle_timeout":value}));
-        assert!(decoded.is_err() || super::super::validate(&decoded.unwrap(), &Default::default()).is_err());
+            serde_json::from_value::<super::super::super::Settings>(json!({"idle_timeout":value}));
+        assert!(
+            decoded.is_err()
+                || super::super::super::validate(&decoded.unwrap(), &Default::default()).is_err()
+        );
     }
-    let settings: super::super::Settings = serde_json::from_value(json!({})).unwrap();
+    let settings: super::super::super::Settings = serde_json::from_value(json!({})).unwrap();
     assert!(settings.idle_timeout.enabled);
     assert_eq!(settings.idle_timeout.timeout_secs, 21600);
 }
@@ -55,14 +62,14 @@ fn idle_timeout_settings_validate_partial_defaults_and_reject_invalid_values() {
 fn idle_timeout_disabled_and_reenabled_start_a_full_observation_grace() {
     let (_directory, harness, mut router) = idle_fixture();
     age_idle(&mut router);
-    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+    router.configure_idle_timeout(super::super::super::IdleTimeoutSettings {
         enabled: false,
         timeout_secs: 10,
     });
     router.check_idle_timeouts().unwrap();
     assert!(idle_close_calls(&harness).is_empty());
     assert!(router.state.idle_observations.is_empty());
-    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+    router.configure_idle_timeout(super::super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
     });
@@ -70,7 +77,7 @@ fn idle_timeout_disabled_and_reenabled_start_a_full_observation_grace() {
     assert!(idle_close_calls(&harness).is_empty());
     age_idle(&mut router);
     // Reapplying unchanged configuration must not turn polling into a heartbeat.
-    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+    router.configure_idle_timeout(super::super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
     });
@@ -131,7 +138,12 @@ fn idle_timeout_uncertain_running_delivery_blocks_only_its_conversation() {
     age_idle(&mut router);
     router.check_idle_timeouts().unwrap();
     assert!(idle_close_calls(&harness).is_empty());
-    assert!(!router.state.idle_observations.contains_key("conversation-a"));
+    assert!(
+        !router
+            .state
+            .idle_observations
+            .contains_key("conversation-a")
+    );
 }
 
 #[test]
@@ -176,7 +188,7 @@ fn idle_timeout_unsafe_observation_discards_previously_elapsed_grace() {
 
 fn reopen_idle(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
     let mut router = reopen(directory, harness);
-    router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+    router.configure_idle_timeout(super::super::super::IdleTimeoutSettings {
         enabled: true,
         timeout_secs: 10,
     });
@@ -576,13 +588,21 @@ fn idle_timeout_input_backlog_postpones_expiry_until_queued_owner_prompt_is_clai
 }
 
 /// A marked send with one spoken note, for the generic harness.
-fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, text: Option<&str>) {
+fn spoken_marked(
+    router: &Router,
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+    text: Option<&str>,
+) {
     const VIDEO: &str = "m-3f2a9c0d4b1e8f7a6c5d4e3f2a1b0c9d";
     harness
         .lock()
         .voices
         .insert("spoken-clip".into(), tagged_wav(1));
-    let mut update = rich_update(sequence, router.state.topics[0].destination.clone().unwrap());
+    let mut update = rich_update(
+        sequence,
+        router.state.topics[0].destination.clone().unwrap(),
+    );
     update.text = text.map(str::to_owned);
     update.marks = Some(crate::marks::Pending {
         marks: vec![crate::app_wire::Mark {
@@ -615,7 +635,7 @@ fn spoken_marked(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64, 
         pictures: Vec::new(),
         clips: vec![crate::marks::Clip {
             mark: Some(1),
-            voice: super::super::RemoteVoice {
+            voice: super::super::super::RemoteVoice {
                 id: "spoken-clip".into(),
                 unique_id: "spoken-clip".into(),
                 size: None,
@@ -678,9 +698,11 @@ fn a_held_spoken_send_keeps_its_place_among_held_prompts() {
         .collect();
     assert!(sent[0].contains("Spoken note: \"slow down\""), "{sent:?}");
     assert_eq!(sent[1..], ["second B", "third C"]);
-    assert!(!harness.lock().sent.iter().any(|part| part["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("could not be completed"))));
+    assert!(!harness.lock().sent.iter().any(|part| {
+        part["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("could not be completed"))
+    }));
     assert!(router.state.held_inputs.is_empty());
 }
 
@@ -694,9 +716,13 @@ fn a_spoken_send_with_a_command_is_refused_before_transcription() {
     let _ = router.tick();
     assert!(threads.lock().is_empty(), "transcribed before refusing");
     assert!(mutations(&harness).is_empty());
-    assert!(harness.lock().sent.iter().any(|part| part["text"]
-        .as_str()
-        .is_some_and(|text| text.contains("Nothing was sent"))), "{:?}", harness.lock().sent);
+    assert!(
+        harness.lock().sent.iter().any(|part| part["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("Nothing was sent"))),
+        "{:?}",
+        harness.lock().sent
+    );
 }
 
 #[test]
@@ -767,7 +793,10 @@ fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() 
     let _ = router.tick();
     // The record keeps neither audio nor transcripts.
     let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
-    assert!(stored.contains("\"spoken\"") && !stored.contains("slow down"), "{stored}");
+    assert!(
+        stored.contains("\"spoken\"") && !stored.contains("slow down"),
+        "{stored}"
+    );
     // The router is rebuilt, as on a worker or plugin restart.
     drop(router);
     let mut router = reopen(&directory, &harness);
@@ -791,10 +820,14 @@ fn a_spoken_send_a_restart_interrupts_is_rejected_and_its_held_input_reported() 
         .filter_map(|part| part["text"].as_str().map(str::to_owned))
         .collect();
     assert!(
-        sent.iter().any(|text| text.starts_with("Vendetta restarted while it transcribed")),
+        sent.iter()
+            .any(|text| text.starts_with("Vendetta restarted while it transcribed")),
         "{sent:?}"
     );
-    assert!(sent.iter().any(|text| text.contains("1 unsent prompt(s)")), "{sent:?}");
+    assert!(
+        sent.iter().any(|text| text.contains("1 unsent prompt(s)")),
+        "{sent:?}"
+    );
     let stored = fs::read_to_string(directory.path().join("state.json")).unwrap();
     assert!(!stored.contains("\"spoken\""), "{stored}");
 }
@@ -867,7 +900,8 @@ fn a_spoken_send_whose_threads_cannot_start_fails_with_its_outcome() {
         .filter_map(|part| part["text"].as_str().map(str::to_owned))
         .collect();
     assert!(
-        sent.iter().any(|text| text.starts_with("Could not start transcribing")),
+        sent.iter()
+            .any(|text| text.starts_with("Could not start transcribing")),
         "{sent:?}"
     );
     assert!(router.spoken.is_empty() && router.state.spoken.is_empty());

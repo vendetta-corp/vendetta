@@ -1,4 +1,6 @@
-// Muted chats and references. Included by `router::tests`.
+//! Muted chats and references.
+
+use super::*;
 
 fn told(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool)> {
     harness
@@ -23,7 +25,8 @@ fn muted_flags_reach_the_transport_from_live_agents_and_from_history() {
     {
         let mut h = harness.lock();
         h.agents.clear();
-        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker","muted":true})];
+        h.history =
+            vec![json!({"conversation_key":"conversation-a","title":"Worker","muted":true})];
     }
     router.tick().unwrap();
     assert_eq!(told(&harness), [("conversation-a".to_owned(), true)]);
@@ -140,10 +143,10 @@ fn references_link_to_the_reply_where_the_transport_knows_it() {
         "See [the fix]({}), [the chat]({chat}), [older]({unknown}), and [another]({elsewhere}).",
         reference_to("The login fix is done.")
     );
-    harness
-        .lock()
-        .batches
-        .insert(Some("first".into()), batch("second", &[("reply-2", &text)], false));
+    harness.lock().batches.insert(
+        Some("first".into()),
+        batch("second", &[("reply-2", &text)], false),
+    );
     router.tick().unwrap();
     let base = format!("https://discord.com/channels/1/{thread}");
     let sent = sent_texts(&harness);
@@ -173,17 +176,17 @@ fn references_use_the_web_client_where_the_transport_has_no_message_links() {
     let (_directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     let text = format!("See [the fix]({}).", reference_to("Done."));
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("first", &[("reply-1", &text)], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("first", &[("reply-1", &text)], false),
+    );
     router.tick().unwrap();
     assert!(sent_texts(&harness).contains(&"See the fix.".to_owned()));
     router.configure_web_links(Some("wss://host.ts.net:8743/v1".into()));
-    harness
-        .lock()
-        .batches
-        .insert(Some("first".into()), batch("second", &[("reply-2", &text)], false));
+    harness.lock().batches.insert(
+        Some("first".into()),
+        batch("second", &[("reply-2", &text)], false),
+    );
     router.tick().unwrap();
     let web = format!(
         "See [the fix](https://host.ts.net:8743/?conversation={}&reply={}).",
@@ -248,7 +251,10 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
 #[test]
 fn app_final_replies_carry_their_anchor_live_and_in_history() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
-    let long = format!("{}\n\nThe end.", "A paragraph of the reply.\n\n".repeat(1600));
+    let long = format!(
+        "{}\n\nThe end.",
+        "A paragraph of the reply.\n\n".repeat(1600)
+    );
     harness.lock().transcript_history = vec![
         // The core cuts long history short; its anchor is over the whole reply.
         json!({"owner":false,"text":"Earlier answer, cut short…","ts_ms":1_700_000_000_000_i64,"key":1,
@@ -304,10 +310,10 @@ fn app_messages_list_references_with_their_chats() {
         None,
     );
     let text = format!("See [it]({reply}) and [that]({elsewhere}).");
-    harness
-        .lock()
-        .batches
-        .insert(Some("baseline".into()), batch("next", &[("m1", &text)], false));
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", &text)], false),
+    );
     router.tick().unwrap();
     let message = app_messages(&hub)
         .into_iter()
@@ -330,7 +336,12 @@ fn sent_with_quiet(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool)> {
         .sent
         .iter()
         .zip(&harness.sent_quiet)
-        .map(|(message, quiet)| (message["text"].as_str().unwrap_or_default().to_owned(), *quiet))
+        .map(|(message, quiet)| {
+            (
+                message["text"].as_str().unwrap_or_default().to_owned(),
+                *quiet,
+            )
+        })
         .collect()
 }
 
@@ -411,7 +422,10 @@ fn any_turns_progress_goes_quietly_and_its_reply_does_not() {
         .find(|(text, _)| text.contains("By V I'll take it you mean B"))
         .unwrap_or_else(|| panic!("{sent:?}"));
     assert!(progress.1, "a turn's in-between response notifies no one");
-    assert!(sent.contains(&("It means B.".to_owned(), false)), "{sent:?}");
+    assert!(
+        sent.contains(&("It means B.".to_owned(), false)),
+        "{sent:?}"
+    );
     assert!(!harness.lock().quiet, "the switch is off again");
 }
 

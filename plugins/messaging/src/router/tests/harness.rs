@@ -1,0 +1,1768 @@
+//! The shared harness: a scripted worker (`Harness`), the fake transport and transcribers, and fixtures every stage uses.
+
+use super::*;
+
+pub(super) fn hub_snapshot(generation: &str, count: usize) -> Value {
+    json!({"generation":generation,"complete":true,"errors":[],"timezone":"Europe/Athens",
+            "as_of":"2026-10-01T12:00:00Z","tasks":
+            (0..count).map(|index| json!({"id":format!("task-{index:04}"),
+                "title":format!("Private task {index}: **literal** {}", "x".repeat(160)),
+                "status":"pending","priority":"normal","project_ids":[]})).collect::<Vec<_>>()})
+}
+
+pub(super) fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+    harness.lock().hub_snapshot_path = Some(directory.path().join("snapshot.json"));
+    router.master_project = "project".into();
+    harness
+        .lock()
+        .services
+        .push(json!({"name": "tasks", "plugin": "hub", "methods": []}));
+    router.discover().unwrap();
+}
+
+#[derive(Default)]
+pub(super) struct Harness {
+    /// Voice downloads fail as too large for the transport to fetch.
+    pub(super) oversized_voice: bool,
+    /// The worker refuses every mutation with this text, for a machine.
+    pub(super) machine_refusal: Option<String>,
+    /// Pages a machine serves by name, and image files by path inside it.
+    pub(super) machine_pages: HashMap<String, Vec<u8>>,
+    pub(super) machine_files: HashMap<String, Vec<u8>>,
+    /// The receipt `resume_agent` gives instead of a host terminal's.
+    pub(super) resume_receipt: Option<Value>,
+    /// Listings `list_agents` gives first, one per call, before `agents`.
+    pub(super) listings: std::collections::VecDeque<Vec<Value>>,
+    /// Listings queued once `resume_agent` runs, as a lagging machine's.
+    pub(super) listings_after_resume: Vec<Vec<Value>>,
+    /// The worker refuses reading transcripts with this text.
+    pub(super) refuse_reads: Option<String>,
+    /// The worker's fired alerts, newest first.
+    pub(super) alerts: Vec<Value>,
+    /// The worker's notes for agents' chats, oldest first.
+    pub(super) notes: Vec<Value>,
+    /// Notes between people in the shared chat of `conversation-a`.
+    pub(super) person_notes: Vec<Value>,
+    /// The worker's tracked prompts, as `prompts` lists them.
+    pub(super) prompts: Vec<Value>,
+    pub(super) idle_activity: Option<String>,
+    pub(super) idle_eligible: bool,
+    pub(super) idle_state_path: Option<PathBuf>,
+    pub(super) status_enabled: bool,
+    pub(super) silent_renames: bool,
+    pub(super) started_agents: Option<Vec<Value>>,
+    pub(super) fail_master_start: bool,
+    pub(super) fail_list_sessions: bool,
+    pub(super) master_start_state: Option<PathBuf>,
+    pub(super) readiness_block: Option<String>,
+    pub(super) telegram: bool,
+    /// The transport says it is Discord.
+    pub(super) discord: bool,
+    pub(super) acknowledgments: Vec<(Destination, String, InputOutcome)>,
+    pub(super) acknowledgment_state_path: Option<PathBuf>,
+    pub(super) fail_acknowledgment: bool,
+    pub(super) fail_callback: bool,
+    pub(super) status_creates: Vec<(Destination, Value)>,
+    pub(super) status_reads: Vec<(Destination, String, Value)>,
+    pub(super) fail_status_create: bool,
+    pub(super) fail_status_before_dispatch: bool,
+    pub(super) defer_status_create: Option<Duration>,
+    pub(super) fail_status_read: bool,
+    pub(super) missing_status: bool,
+    pub(super) status_state_path: Option<PathBuf>,
+    pub(super) fail_interrupt: bool,
+    pub(super) refuse_interrupt: bool,
+    pub(super) agents: Vec<Value>,
+    pub(super) history: Vec<Value>,
+    pub(super) transcript_history: Vec<Value>,
+    pub(super) history_reads: usize,
+    pub(super) resumed_agents: Option<Vec<Value>>,
+    pub(super) fail_resume: bool,
+    pub(super) resume_state_path: Option<PathBuf>,
+    pub(super) after_read: Option<Vec<Value>>,
+    pub(super) fail_discovery: bool,
+    pub(super) fail_input: bool,
+    pub(super) reject_input: bool,
+    pub(super) input_receipt: Option<Value>,
+    pub(super) reset_state_path: Option<PathBuf>,
+    pub(super) after_reset: Option<Vec<Value>>,
+    pub(super) after_baseline: Option<Vec<Value>>,
+    pub(super) break_store_on_baseline: Option<PathBuf>,
+    pub(super) fail_create: bool,
+    pub(super) groups_projects: bool,
+    pub(super) group_creates: Vec<String>,
+    pub(super) fail_group: Option<String>,
+    pub(super) group_receipt: Option<String>,
+    pub(super) destination_group: Option<Option<String>>,
+    pub(super) group_state_path: Option<PathBuf>,
+    pub(super) stop_after_group: Option<Arc<AtomicBool>>,
+    pub(super) fail_send_at: Option<usize>,
+    pub(super) refuse_send_at: Option<(usize, Option<Duration>)>,
+    pub(super) stop_on_read: Option<Arc<AtomicBool>>,
+    pub(super) stop_after_input: Option<Arc<AtomicBool>>,
+    pub(super) break_store_after_input: Option<PathBuf>,
+    pub(super) stop_after_send: Option<Arc<AtomicBool>>,
+    pub(super) batches: HashMap<Option<String>, Value>,
+    pub(super) commentary: std::collections::VecDeque<Value>,
+    pub(super) todos: Option<Value>,
+    pub(super) after_todos: Option<Vec<Value>>,
+    pub(super) tracked: Vec<(Destination, String)>,
+    pub(super) edits: Vec<(Destination, String, Value)>,
+    pub(super) fail_edit: bool,
+    pub(super) fail_edit_only: bool,
+    pub(super) fail_edit_at: Option<usize>,
+    /// Edits fail as Telegram's do: "gone", "refused" (429), or "uncertain".
+    pub(super) edit_failure: Option<&'static str>,
+    pub(super) paginate_plain: bool,
+    pub(super) cleared_keyboards: Vec<(Destination, String)>,
+    pub(super) calls: Vec<(String, Value)>,
+    /// The worker refuses a history deletion's plan, so /delete deletes the topic alone.
+    pub(super) refuse_history_plan: bool,
+    /// What `process_gone` answers: proven gone, and because its project was removed.
+    pub(super) gone: (bool, bool),
+    pub(super) documents: HashMap<String, Vec<u8>>,
+    pub(super) document_downloads: usize,
+    pub(super) after_document: Option<Vec<Value>>,
+    pub(super) after_document_question: Option<Value>,
+    pub(super) updates: Vec<(i64, String, Destination, bool)>,
+    pub(super) rich_updates: Vec<Incoming>,
+    pub(super) photos: HashMap<String, Vec<u8>>,
+    pub(super) voices: HashMap<String, Vec<u8>>,
+    pub(super) photo_downloads: usize,
+    pub(super) voice_downloads: usize,
+    pub(super) transcriptions: usize,
+    pub(super) fail_transcription: bool,
+    pub(super) after_transcription: Option<Vec<Value>>,
+    pub(super) after_transcription_question: Option<Value>,
+    pub(super) questions: HashMap<String, Value>,
+    pub(super) native_images: HashSet<String>,
+    pub(super) reject_answer: bool,
+    pub(super) answer_receipt: Option<Value>,
+    pub(super) sent_images: Vec<(Destination, Vec<u8>, Option<String>)>,
+    pub(super) callbacks: Vec<(String, String)>,
+    pub(super) views: Vec<(String, Value)>,
+    pub(super) private_callbacks: HashSet<String>,
+    pub(super) fail_view: bool,
+    pub(super) stop_after_view: Option<Arc<AtomicBool>>,
+    pub(super) sent: Vec<Value>,
+    pub(super) send_attempts: usize,
+    pub(super) creates: usize,
+    pub(super) renamed: Vec<String>,
+    pub(super) rename_outcomes: std::collections::VecDeque<RenameOutcome>,
+    pub(super) fail_rename_read: bool,
+    pub(super) rename_reads: usize,
+    pub(super) confirmed_names: Vec<String>,
+    pub(super) remote_name: Option<String>,
+    pub(super) fail_confirm: bool,
+    pub(super) break_store_on_rename: Option<PathBuf>,
+    pub(super) stop_after_rename: Option<Arc<AtomicBool>>,
+    pub(super) deleted_topics: Vec<Destination>,
+    pub(super) fail_delete: bool,
+    pub(super) fail_close: bool,
+    pub(super) reject_close: bool,
+    pub(super) lifecycle: Vec<&'static str>,
+    pub(super) deletions: Vec<Deletion>,
+    pub(super) replaced: Vec<(String, String)>,
+    pub(super) hub_snapshot_path: Option<PathBuf>,
+    /// What `services` lists.
+    pub(super) services: Vec<Value>,
+    /// Schedule runs a plugin tracks: status and eligibility, by schedule.
+    pub(super) runs: HashMap<String, (String, bool)>,
+    /// The tracked messages the transport still shows, when it can tell.
+    pub(super) shown: Option<HashSet<String>>,
+    /// The transport offers Allow/Deny, as the app does.
+    pub(super) approval_buttons: bool,
+    /// The permission dialog open in the agent, as its bridge reads it.
+    pub(super) approval: Option<Value>,
+    /// The answer's receipt; else accepted for the open dialog.
+    pub(super) approval_receipt: Option<Value>,
+    /// How each settled permission dialog ended, by its message.
+    pub(super) settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
+    /// The chats the transport was last told of.
+    pub(super) chats: Option<Vec<crate::Chat>>,
+    /// A mute reaches listings only when the test says so.
+    pub(super) mute_lags: bool,
+    /// The transport's quiet switch, and its state at each send.
+    pub(super) quiet: bool,
+    pub(super) sent_quiet: Vec<bool>,
+}
+
+pub(super) struct FakeTransport(pub(super) Arc<Mutex<Harness>>);
+
+pub(super) struct FakeTranscriber {
+    pub(super) harness: Arc<Mutex<Harness>>,
+    pub(super) text: String,
+}
+
+impl vendetta_transcription::Transcriber for FakeTranscriber {
+    fn transcribe(
+        &self,
+        _audio: vendetta_transcription::Audio,
+        _stop: &AtomicBool,
+    ) -> Result<String> {
+        let mut harness = self.harness.lock();
+        harness.transcriptions += 1;
+        if let Some(agents) = harness.after_transcription.take() {
+            harness.agents = agents;
+        }
+        if let Some(question) = harness.after_transcription_question.take() {
+            harness.questions.insert("live-a".into(), question);
+        }
+        ensure!(
+            !harness.fail_transcription,
+            "Synthetic transcription failure"
+        );
+        Ok(self.text.clone())
+    }
+}
+
+impl Transport for FakeTransport {
+    fn acknowledge_input(
+        &mut self,
+        destination: &Destination,
+        message_id: &str,
+        outcome: InputOutcome,
+    ) -> Result<()> {
+        let mut harness = self.0.lock();
+        if let Some(path) = &harness.acknowledgment_state_path {
+            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            assert!(state.update.is_none());
+            assert!(state.offset.is_some());
+            assert!(
+                !state
+                    .topics
+                    .iter()
+                    .any(|topic| { matches!(topic.pending, Some(Pending::Input { .. })) })
+            );
+        }
+        harness
+            .acknowledgments
+            .push((destination.clone(), message_id.into(), outcome));
+        ensure!(!harness.fail_acknowledgment, "Reaction receipt lost");
+        Ok(())
+    }
+    fn bot_username(&self) -> Option<&str> {
+        Some("owned_bot")
+    }
+
+    fn status_root(&self) -> Option<Destination> {
+        self.0.lock().status_enabled.then(|| destination(None))
+    }
+    fn set_chats(&mut self, chats: &[crate::Chat]) {
+        self.0.lock().chats = Some(chats.to_vec());
+    }
+    fn set_quiet(&mut self, quiet: bool) {
+        self.0.lock().quiet = quiet;
+    }
+    fn silent_renames(&self) -> bool {
+        self.0.lock().silent_renames
+    }
+    fn status_link(&self, destination: &Destination, message_id: Option<&str>) -> Option<String> {
+        self.0.lock().status_enabled.then(|| {
+            format!(
+                "https://discord.com/channels/1/{}{}",
+                destination.thread.as_deref().unwrap_or("2"),
+                message_id.map(|id| format!("/{id}")).unwrap_or_default()
+            )
+        })
+    }
+    fn create_status(
+        &mut self,
+        destination: &Destination,
+        message: &super::super::super::Rendered,
+    ) -> Result<super::super::super::StatusCreateOutcome> {
+        let mut harness = self.0.lock();
+        if let Some(path) = &harness.status_state_path {
+            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            let receipt = if destination.thread.is_some() {
+                state
+                    .topics
+                    .iter()
+                    .find(|topic| topic.destination.as_ref() == Some(destination))
+                    .and_then(|topic| topic.card.as_ref())
+                    .unwrap()
+            } else {
+                &state
+                    .dashboard
+                    .iter()
+                    .find(|page| page.receipt.creating)
+                    .unwrap()
+                    .receipt
+            };
+            assert!(receipt.creating && receipt.message_id.is_none());
+        }
+        harness
+            .status_creates
+            .push((destination.clone(), message.payload.clone()));
+        ensure!(
+            !harness.fail_status_before_dispatch,
+            "Status request not dispatched"
+        );
+        if let Some(delay) = harness.defer_status_create {
+            return Ok(super::super::super::StatusCreateOutcome::Deferred(delay));
+        }
+        if harness.fail_status_create {
+            return Ok(super::super::super::StatusCreateOutcome::Uncertain);
+        }
+        Ok(super::super::super::StatusCreateOutcome::Created(format!(
+            "status-{}",
+            harness.status_creates.len()
+        )))
+    }
+    fn reconcile_status(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+        message: &super::super::super::Rendered,
+    ) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if let Some(path) = &harness.status_state_path {
+            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            assert!(
+                state
+                    .topics
+                    .iter()
+                    .filter_map(|topic| topic.card.as_ref())
+                    .chain(state.dashboard.iter().map(|page| &page.receipt))
+                    .any(|receipt| receipt.message_id.as_deref() == Some(id) && !receipt.creating)
+            );
+        }
+        harness
+            .status_reads
+            .push((destination.clone(), id.into(), message.payload.clone()));
+        ensure!(!harness.fail_status_read, "Status read unavailable");
+        Ok(!std::mem::take(&mut harness.missing_status))
+    }
+    fn platform(&self) -> &str {
+        let harness = self.0.lock();
+        if harness.telegram {
+            "telegram"
+        } else if harness.discord {
+            "discord"
+        } else {
+            "fake"
+        }
+    }
+    fn account(&self) -> &str {
+        "account"
+    }
+    fn owner(&self) -> &str {
+        "owner"
+    }
+    fn poll(
+        &mut self,
+        offset: Option<i64>,
+        _destinations: &[Destination],
+        _history: &[HistoryCursor],
+    ) -> Result<Vec<Incoming>> {
+        let harness = self.0.lock();
+        let text = harness
+            .updates
+            .iter()
+            .filter(|(sequence, _, _, _)| offset.is_none_or(|offset| *sequence >= offset))
+            .map(|(sequence, text, destination, authorized)| Incoming {
+                sequence: *sequence,
+                message_id: Some(format!("owner-message-{sequence}")),
+                text: Some(text.clone()),
+                authorized: *authorized,
+                ..Incoming::new(destination.clone())
+            });
+        Ok(text
+            .chain(
+                harness
+                    .rich_updates
+                    .iter()
+                    .filter(|update| offset.is_none_or(|offset| update.sequence >= offset))
+                    .cloned(),
+            )
+            .collect())
+    }
+    fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
+        None
+    }
+    fn groups_projects(&self) -> bool {
+        self.0.lock().groups_projects
+    }
+    fn create_group(&mut self, project: &str) -> Result<String> {
+        let mut harness = self.0.lock();
+        let path = harness.group_state_path.as_ref().expect("group state path");
+        let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();
+        assert!(
+            state
+                .projects
+                .iter()
+                .any(|group| group.project == project && group.id.is_none())
+        );
+        harness.group_creates.push(project.into());
+        if let Some(stop) = &harness.stop_after_group {
+            stop.store(true, Ordering::Release);
+        }
+        ensure!(
+            harness.fail_group.as_deref() != Some(project),
+            "lost category receipt"
+        );
+        Ok(harness
+            .group_receipt
+            .clone()
+            .unwrap_or_else(|| format!("group-{}", harness.group_creates.len())))
+    }
+    fn create(&mut self, _name: &str, group: Option<&str>) -> Result<Destination> {
+        let mut harness = self.0.lock();
+        if harness.groups_projects {
+            let path = harness.group_state_path.as_ref().expect("group state path");
+            let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();
+            assert!(group.is_some());
+            assert!(
+                state
+                    .projects
+                    .iter()
+                    .any(|entry| entry.id.as_deref() == group)
+            );
+        } else {
+            assert!(group.is_none());
+        }
+        harness.creates += 1;
+        ensure!(!harness.fail_create, "lost create receipt");
+        let mut destination = destination(Some(&harness.creates.to_string()));
+        destination.group = harness
+            .destination_group
+            .clone()
+            .unwrap_or_else(|| group.map(str::to_owned));
+        Ok(destination)
+    }
+    fn rename(&mut self, _destination: &Destination, name: &str) -> Result<RenameOutcome> {
+        let mut harness = self.0.lock();
+        harness.rename_reads += 1;
+        ensure!(!harness.fail_rename_read, "pre-dispatch read failed");
+        harness.renamed.push(name.into());
+        if let Some(path) = &harness.break_store_on_rename {
+            fs::write(path, b"external repair in progress").unwrap();
+        }
+        if let Some(stop) = &harness.stop_after_rename {
+            stop.store(true, Ordering::Release);
+        }
+        Ok(harness
+            .rename_outcomes
+            .pop_front()
+            .unwrap_or(RenameOutcome::Applied))
+    }
+    fn confirm_rename(&mut self, _destination: &Destination, name: &str) -> Result<bool> {
+        let mut harness = self.0.lock();
+        harness.confirmed_names.push(name.into());
+        ensure!(!harness.fail_confirm, "confirmation read failed");
+        Ok(harness.remote_name.as_deref() == Some(name))
+    }
+    fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
+        let mut harness = self.0.lock();
+        harness.deleted_topics.push(destination.clone());
+        harness.lifecycle.push("deleted");
+        ensure!(!harness.fail_delete, "lost topic deletion receipt");
+        Ok(())
+    }
+    fn render(&self, text: &str, format: Format) -> Result<Vec<super::super::super::Rendered>> {
+        if self.0.lock().status_enabled && text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let (parts, markdown): (Vec<_>, _) = match format {
+            Format::Plain if self.0.lock().paginate_plain => {
+                let mut parts = Vec::new();
+                let mut start = 0;
+                let mut units = 0;
+                for (offset, ch) in text.char_indices() {
+                    if units + ch.len_utf16() > 4096 {
+                        parts.push(&text[start..offset]);
+                        start = offset;
+                        units = 0;
+                    }
+                    units += ch.len_utf16();
+                }
+                parts.push(&text[start..]);
+                (parts, false)
+            }
+            Format::Plain | Format::Question => (vec![text], false),
+            Format::Markdown => (text.split('|').collect(), true),
+        };
+        Ok(parts
+            .into_iter()
+            .map(|text| super::super::super::Rendered {
+                payload: json!({"text": text, "markdown": markdown}),
+            })
+            .collect())
+    }
+    fn render_progress(&self, text: &str) -> Result<super::super::super::Rendered> {
+        Ok(super::super::super::Rendered {
+            payload: json!({"text":text,"markdown":false}),
+        })
+    }
+    fn send_tracked(
+        &mut self,
+        destination: &Destination,
+        message: &super::super::super::Rendered,
+    ) -> Result<String> {
+        self.send(destination, message)?;
+        let mut harness = self.0.lock();
+        let id = harness.send_attempts.to_string();
+        harness.tracked.push((destination.clone(), id.clone()));
+        Ok(id)
+    }
+    fn shows_message(&self, _destination: &Destination, id: &str) -> Option<bool> {
+        Some(self.0.lock().shown.as_ref()?.contains(id))
+    }
+    fn approval_buttons(&self) -> bool {
+        self.0.lock().approval_buttons
+    }
+    fn edit(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+        message: &super::super::super::Rendered,
+    ) -> Result<()> {
+        let mut harness = self.0.lock();
+        harness
+            .edits
+            .push((destination.clone(), id.into(), message.payload.clone()));
+        ensure!(
+            !harness.fail_edit
+                && !harness.fail_edit_only
+                && harness.fail_edit_at != Some(harness.edits.len()),
+            "lost edit receipt"
+        );
+        match harness.edit_failure {
+            Some("gone") => Err(anyhow::Error::new(crate::MessageGone)
+                .context("Telegram editMessageText refused (400): message to edit not found")),
+            Some("refused") => Err(anyhow::Error::new(crate::Refused {
+                retry_after: Some(Duration::from_secs(7)),
+            })
+            .context("Telegram editMessageText rate limited; not retried")),
+            Some(_) => {
+                bail!("Telegram editMessageText transport failure; outcome may be uncertain")
+            }
+            None => Ok(()),
+        }
+    }
+    fn settle_approval(
+        &mut self,
+        destination: &Destination,
+        id: &str,
+        decision: crate::app_wire::ApprovalDecision,
+    ) -> Result<()> {
+        self.0.lock().settled.push((id.into(), decision));
+        self.clear_keyboard(destination, id)
+    }
+    fn clear_keyboard(&mut self, destination: &Destination, id: &str) -> Result<()> {
+        let mut harness = self.0.lock();
+        harness
+            .cleared_keyboards
+            .push((destination.clone(), id.into()));
+        ensure!(!harness.fail_edit, "lost keyboard edit receipt");
+        Ok(())
+    }
+    fn send(
+        &mut self,
+        _destination: &Destination,
+        message: &super::super::super::Rendered,
+    ) -> Result<()> {
+        let mut harness = self.0.lock();
+        // Discord refuses a control it does not route, before any request.
+        if harness.discord {
+            for row in message.payload["reply_markup"]["inline_keyboard"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                for button in row.as_array().into_iter().flatten() {
+                    let id = button["callback_data"].as_str().unwrap_or_default();
+                    ensure!(
+                        crate::discord::callback_data(id),
+                        "Unexpected Discord action"
+                    );
+                }
+            }
+        }
+        harness.send_attempts += 1;
+        ensure!(
+            harness.fail_send_at != Some(harness.send_attempts),
+            "lost delivery receipt"
+        );
+        if let Some((attempt, retry_after)) = harness.refuse_send_at
+            && attempt == harness.send_attempts
+        {
+            return Err(crate::Refused { retry_after }.into());
+        }
+        harness.sent.push(message.payload.clone());
+        let quiet = harness.quiet;
+        harness.sent_quiet.push(quiet);
+        if let Some(stop) = &harness.stop_after_send {
+            stop.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+    fn download_document(
+        &mut self,
+        document: &super::super::super::RemoteDocument,
+    ) -> Result<Vec<u8>> {
+        let mut harness = self.0.lock();
+        harness.document_downloads += 1;
+        if let Some(agents) = harness.after_document.take() {
+            harness.agents = agents;
+        }
+        if let Some(question) = harness.after_document_question.take() {
+            harness.questions.insert("live-a".into(), question);
+        }
+        harness
+            .documents
+            .get(&document.id)
+            .cloned()
+            .context("Missing document")
+    }
+    fn download(
+        &mut self,
+        photo: &super::super::super::RemotePhoto,
+    ) -> Result<vendetta_media::Image> {
+        self.0.lock().photo_downloads += 1;
+        let bytes = self
+            .0
+            .lock()
+            .photos
+            .get(&photo.id)
+            .cloned()
+            .context("Unknown fixture photo")?;
+        vendetta_media::Image::from_bytes(bytes)
+    }
+    fn download_voice(
+        &mut self,
+        voice: &super::super::super::RemoteVoice,
+    ) -> Result<vendetta_transcription::Audio> {
+        let mut harness = self.0.lock();
+        harness.voice_downloads += 1;
+        if harness.oversized_voice {
+            return Err(super::super::super::OversizedVoice(
+                "This voice note is over 20 MB".into(),
+            )
+            .into());
+        }
+        let bytes = harness
+            .voices
+            .get(&voice.id)
+            .cloned()
+            .context("Unknown fixture voice")?;
+        vendetta_transcription::Audio::from_bytes(bytes)
+    }
+    fn send_image(
+        &mut self,
+        destination: &Destination,
+        image: &vendetta_media::Image,
+        caption: Option<&str>,
+    ) -> Result<()> {
+        let mut harness = self.0.lock();
+        harness.send_attempts += 1;
+        ensure!(
+            harness.fail_send_at != Some(harness.send_attempts),
+            "lost image receipt"
+        );
+        if let Some((attempt, retry_after)) = harness.refuse_send_at
+            && attempt == harness.send_attempts
+        {
+            return Err(crate::Refused { retry_after }.into());
+        }
+        harness.sent_images.push((
+            destination.clone(),
+            image.bytes().to_vec(),
+            caption.map(str::to_owned),
+        ));
+        Ok(())
+    }
+    fn answer_callback(&mut self, id: &str, text: &str) -> Result<()> {
+        self.0
+            .lock()
+            .callbacks
+            .push((id.to_owned(), text.to_owned()));
+        ensure!(!self.0.lock().fail_callback, "Callback acknowledgment lost");
+        Ok(())
+    }
+    fn is_private_view(&self, id: &str) -> bool {
+        self.0.lock().private_callbacks.contains(id)
+    }
+    fn answer_view(&mut self, id: &str, message: &super::super::super::Rendered) -> Result<()> {
+        let mut harness = self.0.lock();
+        if let Some(stop) = &harness.stop_after_view {
+            stop.store(true, Ordering::Release);
+        }
+        harness.views.push((id.to_owned(), message.payload.clone()));
+        ensure!(!harness.fail_view, "lost private view receipt");
+        Ok(())
+    }
+    fn request_reply(&mut self, destination: &Destination, text: &str) -> Result<String> {
+        self.send(
+            destination,
+            &super::super::super::Rendered {
+                payload: json!({"text":text,"force_reply":true}),
+            },
+        )?;
+        Ok(self.0.lock().send_attempts.to_string())
+    }
+}
+
+pub(super) fn destination(thread: Option<&str>) -> Destination {
+    Destination {
+        channel: "owner".into(),
+        thread: thread.map(str::to_owned),
+        group: None,
+    }
+}
+
+pub(super) fn agent(state: &str) -> Value {
+    json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
+            "session_id":"session-a","project":"project","title":"Worker","state":state,
+            "server_key":"server-exact","tmux_session_id":"$1","window":"@1","pane":"%1"})
+}
+
+pub(super) fn voice_fixture(state: &str, text: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = fixture(state);
+    router.tick().unwrap();
+    harness.lock().voices.insert(
+        "private-voice-file".into(),
+        STANDARD
+            .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+            .unwrap(),
+    );
+    router.transcriber = Some(Arc::new(FakeTranscriber {
+        harness: harness.clone(),
+        text: text.into(),
+    }));
+    (directory, harness, router)
+}
+
+pub(super) fn retry_button(harness: &Arc<Mutex<Harness>>) -> Option<String> {
+    harness.lock().sent.iter().rev().find_map(|message| {
+        let button = &message["reply_markup"]["inline_keyboard"][0][0];
+        (button["text"] == "Retry").then(|| button["callback_data"].as_str().unwrap().to_owned())
+    })
+}
+
+/// Ticks until no voice is being transcribed, as the plugin's loop does.
+pub(super) fn settle_voice(router: &mut Router) -> Result<()> {
+    let started = Instant::now();
+    let mut result = Ok(());
+    while !router.spoken.is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "Voice never settled"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+        result = result.and(router.tick());
+    }
+    result
+}
+
+/// One tick, then the voice it started, transcribed off the router thread.
+pub(super) fn tick_voice(router: &mut Router) -> Result<()> {
+    let first = router.tick();
+    first.and(settle_voice(router))
+}
+
+pub(super) fn queue_voice(router: &Router, harness: &Arc<Mutex<Harness>>, sequence: i64) {
+    let mut incoming = rich_update(
+        sequence,
+        router.state.topics[0].destination.clone().unwrap(),
+    );
+    incoming.voice = Some(super::super::super::RemoteVoice {
+        id: "private-voice-file".into(),
+        unique_id: "private-voice-identity".into(),
+        size: None,
+        duration: 1,
+    });
+    harness.lock().rich_updates.push(incoming);
+}
+
+pub(super) fn sent_texts(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+pub(super) fn local_request(
+    router: &mut Router,
+    harness: &Arc<Mutex<Harness>>,
+    state: DeletionState,
+) -> Deletion {
+    let topic = &router.state.topics[0];
+    let request = Deletion {
+        id: "1-1-1".into(),
+        provider: topic.provider.to_string(),
+        conversation_key: topic.conversation_key.clone(),
+        process_key: topic.process_key.clone(),
+        topics: vec![vendetta_protocol::TopicRef {
+            account: router.transport.account().into(),
+            owner: router.transport.owner().into(),
+            destination: topic.destination.clone().unwrap(),
+        }],
+        state,
+        process_exited: true,
+    };
+    harness.lock().deletions.push(request.clone());
+    request
+}
+
+pub(super) fn delete_click(router: &Router, yes: bool) -> Incoming {
+    let confirmation = router.delete_confirmations.values().next().unwrap();
+    let mut update = rich_update(100, confirmation.destination.clone());
+    update.message_id = None;
+    update.callback = Some(super::super::super::Callback {
+        id: "delete-callback".into(),
+        data: format!("{}:{}", confirmation.token, if yes { "yes" } else { "no" }),
+        message_id: confirmation.message_id.clone(),
+    });
+    update
+}
+
+pub(super) fn batch(cursor: &str, messages: &[(&str, &str)], more: bool) -> Value {
+    json!({"cursor":cursor,"supported":true,"has_more":more,"reset":false,"untrusted":true,
+            "messages":messages.iter().map(|(id,text)| json!({"id":id,"text":text})).collect::<Vec<_>>()})
+}
+
+pub(super) fn open(
+    path: PathBuf,
+    harness: Arc<Mutex<Harness>>,
+    master: &str,
+    stop: Arc<AtomicBool>,
+) -> Router {
+    let transport = Box::new(FakeTransport(harness.clone()));
+    open_with(path, harness, master, stop, transport)
+}
+
+pub(super) fn open_with(
+    path: PathBuf,
+    harness: Arc<Mutex<Harness>>,
+    master: &str,
+    stop: Arc<AtomicBool>,
+    transport: Box<dyn Transport>,
+) -> Router {
+    let control_harness = harness.clone();
+    let backend = Backend::script(move |name, args| {
+        let mut harness = control_harness.lock();
+        harness.calls.push((name.into(), args.clone()));
+        if let Some(refusal) = &harness.refuse_reads
+            && name == "read_agent_messages"
+        {
+            bail!("{refusal}");
+        }
+        if let Some(refusal) = &harness.machine_refusal
+            && matches!(
+                name,
+                "send_message"
+                    | "send_image"
+                    | "interrupt_agent"
+                    | "close_agent"
+                    | "resume_agent"
+                    | "create_agent"
+            )
+        {
+            bail!("{refusal}");
+        }
+        match name {
+            "read_agent_page" => {
+                let page = args["page"].as_str().unwrap_or_default();
+                let data = harness
+                    .machine_pages
+                    .get(page)
+                    .context("machine_unsupported: No such page in the machine.")?;
+                Ok(json!({"id":args["id"],"page":page,"data":STANDARD.encode(data)}))
+            }
+            "read_agent_file_image" => {
+                let path = args["path"].as_str().unwrap_or_default();
+                let data = harness.machine_files.get(path).context("No such image")?;
+                Ok(
+                    json!({"id":args["id"],"image":{"mime_type":"image/png","data":STANDARD.encode(data)}}),
+                )
+            }
+            "start_master" => {
+                // The worker starts what its own `[master.start]` says.
+                assert_eq!(args, json!({}));
+                if let Some(path) = &harness.master_start_state {
+                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    assert_eq!(state.offset, Some(2));
+                    assert_eq!(state.update.as_ref().unwrap().sequence, 1);
+                }
+                if let Some(agents) = harness.started_agents.take() {
+                    harness.agents = agents;
+                }
+                ensure!(!harness.fail_master_start, "Uncertain startup");
+                Ok(
+                    json!({"target":"$1:@1.%1","tmux_session_id":"$1","window":"@1",
+                        "pane":"%1","server_key":"server-exact","project":"project","created":true}),
+                )
+            }
+            "confirm_master_start" => Ok(json!({"confirmed":true})),
+            "report_shown" => Ok(json!({})),
+            "alerts" => Ok(json!({"alerts":harness.alerts})),
+            "live" => Ok(json!({"activities": []})),
+            "agent_notes" => Ok(json!({"notes":harness.notes})),
+            "people" => Ok(json!({"me": {"name": "ana", "display_name": "Ana"}, "people": []})),
+            "person_notes" if args["conversation_key"] == "conversation-a" => {
+                Ok(json!({"notes":harness.person_notes}))
+            }
+            "prompts" => Ok(json!({"prompts":harness.prompts})),
+            "deletions_list" => Ok(json!({"requests":harness.deletions})),
+            "deletions_transition" => {
+                let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;
+                let next: DeletionState = serde_json::from_value(args["next"].clone())?;
+                ensure!(
+                    matches!(
+                        (expected, next),
+                        (
+                            DeletionState::Prepared,
+                            DeletionState::Ready | DeletionState::Blocked
+                        ) | (
+                            DeletionState::Ready,
+                            DeletionState::Uncertain
+                                | DeletionState::Blocked
+                                | DeletionState::Deleted
+                        ) | (
+                            DeletionState::Uncertain,
+                            DeletionState::Deleted | DeletionState::Blocked
+                        )
+                    ),
+                    "Invalid deletion receipt transition"
+                );
+                let request = harness
+                    .deletions
+                    .iter_mut()
+                    .find(|request| request.id == args["id"])
+                    .context("Unknown deletion request")?;
+                ensure!(
+                    request.state == expected,
+                    "Deletion receipt changed; operation not replayed"
+                );
+                request.state = next;
+                Ok(json!({}))
+            }
+            "deletions_recover_prepared" => {
+                let request = harness
+                    .deletions
+                    .iter_mut()
+                    .find(|request| request.id == args["id"])
+                    .context("Unknown deletion request")?;
+                let recovered = request.state == DeletionState::Prepared && request.process_exited;
+                if recovered {
+                    request.state = DeletionState::Ready;
+                }
+                Ok(json!({"recovered":recovered}))
+            }
+            "process_replaced" => Ok(json!({"replaced":harness.replaced.contains(&(
+                args["previous"].as_str().unwrap().to_owned(),
+                args["current"].as_str().unwrap().to_owned(),
+            ))})),
+            "read_agent_history" => {
+                harness.history_reads += 1;
+                Ok(json!({"supported":true,"messages":harness.transcript_history}))
+            }
+            "services" => Ok(json!({"services": harness.services})),
+            "service_call" if args["method"] == "run_status" => {
+                let schedule = args["args"]["schedule"].as_str().unwrap();
+                Ok(match harness.runs.get(schedule) {
+                    Some((status, eligible)) => json!({"status": status, "eligible": eligible}),
+                    None => json!({"status": null}),
+                })
+            }
+            "service_call" if args["method"] == "run_receipt" => {
+                let schedule = args["args"]["schedule"].as_str().unwrap().to_owned();
+                let status = args["args"]["status"].as_str().unwrap().to_owned();
+                harness.runs.get_mut(&schedule).context("Unknown run")?.0 = status;
+                Ok(json!({}))
+            }
+            "service_call" if args["method"] == "projection" => {
+                let path = harness
+                    .hub_snapshot_path
+                    .clone()
+                    .context("Personal hub is disabled")?;
+                let value: Value = serde_json::from_slice(&fs::read(path)?)?;
+                ensure!(
+                    value.is_object() && value.get("error").is_none(),
+                    "Personal hub error"
+                );
+                Ok(value)
+            }
+            "list_agents" => {
+                ensure!(!harness.fail_discovery, "discovery unavailable");
+                if let Some(listing) = harness.listings.pop_front() {
+                    return Ok(json!({"agents":listing}));
+                }
+                Ok(json!({"agents":harness.agents}))
+            }
+            "idle_agent_status" => Ok(json!({
+                "id":args["id"], "eligible":harness.idle_eligible,
+                "reason":if harness.idle_eligible { "safely idle" } else { "unsupported or unsafe" },
+                "activity_key":harness.idle_activity.as_deref().unwrap_or("baseline"),
+            })),
+            "list_history" => Ok(json!({"entries":harness.history})),
+            "process_gone" => {
+                Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))
+            }
+            "plan_history_deletion" => {
+                ensure!(!harness.refuse_history_plan, "Refuses a live agent");
+                let entry = harness
+                    .history
+                    .iter()
+                    .find(|entry| entry["id"] == args["id"]);
+                let entry = entry.context("Unknown history handle")?;
+                Ok(json!({"plan": {"conversation_key": entry["conversation_key"]}}))
+            }
+            "delete_history" => {
+                harness.lifecycle.push("conversation deleted");
+                let key = args["plan"]["conversation_key"].clone();
+                harness
+                    .history
+                    .retain(|entry| entry["conversation_key"] != key);
+                Ok(json!({}))
+            }
+            "resume_agent" => {
+                if let Some(path) = &harness.resume_state_path {
+                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    assert!(matches!(
+                        state.topics[0].pending,
+                        Some(Pending::Resume { sequence: 1, .. })
+                    ));
+                    assert_eq!(state.offset, Some(2));
+                }
+                if let Some(agents) = harness.resumed_agents.take() {
+                    harness.agents = agents;
+                }
+                ensure!(!harness.fail_resume, "Lost restore receipt");
+                let lagging = std::mem::take(&mut harness.listings_after_resume);
+                harness.listings.extend(lagging);
+                if let Some(receipt) = &harness.resume_receipt {
+                    return Ok(receipt.clone());
+                }
+                Ok(json!({"target":"$1:@1.%1","server_key":"server-exact"}))
+            }
+            "read_agent" => {
+                // As the worker: an agent outside tmux has no terminal, so
+                // only a readiness check answers for it, with no text.
+                let terminal = harness
+                    .agents
+                    .iter()
+                    .find(|agent| agent["id"] == args["id"])
+                    .map(|agent| agent["pane"] != "");
+                ensure!(
+                    terminal == Some(true) || (terminal.is_some() && args["check_input"] == true),
+                    "This agent has no terminal that Vendetta can type into."
+                );
+                if let Some(agents) = harness.after_read.take() {
+                    harness.agents = agents;
+                }
+                if let Some(stop) = &harness.stop_on_read {
+                    stop.store(true, Ordering::Release);
+                }
+                let text = if terminal == Some(true) {
+                    "UNTRUSTED TERMINAL DATA"
+                } else {
+                    ""
+                };
+                let mut snapshot = json!({"id":args["id"],"text":text,"untrusted":true});
+                if args["check_input"] == true {
+                    snapshot["input_ready"] = json!(harness.readiness_block.is_none());
+                    snapshot["input_blocked_reason"] = json!(harness.readiness_block);
+                }
+                Ok(snapshot)
+            }
+            "read_agent_messages" | "prepare_agent_messages" => {
+                if name == "prepare_agent_messages"
+                    && let Some(agents) = harness.after_baseline.take()
+                {
+                    harness.agents = agents;
+                }
+                if name == "prepare_agent_messages"
+                    && let Some(path) = &harness.break_store_on_baseline
+                {
+                    fs::write(path, b"external repair in progress")?;
+                }
+                let cursor = args["cursor"].as_str().map(str::to_owned);
+                let mut result =
+                    harness.batches.get(&cursor).cloned().unwrap_or_else(|| {
+                        batch(cursor.as_deref().unwrap_or("baseline"), &[], false)
+                    });
+                result["id"] = args["id"].clone();
+                Ok(result)
+            }
+            "read_agent_progress" => {
+                let mut result = harness.commentary.pop_front().unwrap_or_else(|| {
+                    json!({
+                        "supported":false,"cursor":"","text":"","turn_id":null,"reset":false
+                    })
+                });
+                result["id"] = args["id"].clone();
+                Ok(result)
+            }
+            "read_agent_todos" => {
+                let result = json!({
+                    "id":args["id"], "supported":harness.todos.is_some(),
+                    "todos":harness.todos.clone().unwrap_or(Value::Null),
+                });
+                if let Some(agents) = harness.after_todos.take() {
+                    harness.agents = agents;
+                }
+                Ok(result)
+            }
+            "read_agent_approval" => {
+                Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
+            }
+            "answer_agent_approval" => {
+                if let Some(receipt) = &harness.approval_receipt {
+                    return Ok(receipt.clone());
+                }
+                let id = args["id"].as_str().unwrap();
+                if harness
+                    .approval
+                    .as_ref()
+                    .is_none_or(|open| open["id"] != args["approval_id"])
+                {
+                    return Ok(json!({"id":id,"answered":false,"rejected":true}));
+                }
+                harness.approval = None;
+                for agent in &mut harness.agents {
+                    if agent["id"] == id {
+                        agent["state"] = json!("running");
+                    }
+                }
+                Ok(json!({"id":id,"answered":true,"allow":args["allow"]}))
+            }
+            "read_agent_question" => Ok(json!({
+                "id":args["id"],"question":harness.questions.get(args["id"].as_str().unwrap()),
+                "images_supported":harness.native_images.contains(args["id"].as_str().unwrap()),
+            })),
+            "answer_agent_question" => {
+                ensure!(!harness.fail_input, "question receipt lost");
+                if let Some(receipt) = &harness.answer_receipt {
+                    return Ok(receipt.clone());
+                }
+                let id = args["id"].as_str().unwrap();
+                if harness.reject_answer
+                    || harness
+                        .questions
+                        .get(id)
+                        .is_none_or(|question| question["id"] != args["question_id"])
+                {
+                    return Ok(json!({"id":id,"submitted":false,"rejected":true}));
+                }
+                harness.questions.remove(id);
+                for agent in &mut harness.agents {
+                    if agent["id"] == id {
+                        agent["question_pending"] = json!(false);
+                        agent["state"] = json!(if args["cancel"] == true {
+                            "idle"
+                        } else {
+                            "running"
+                        });
+                    }
+                }
+                Ok(json!({"id":id,"submitted":true}))
+            }
+            "send_message" | "send_image" => {
+                if args["text"] == "/new" && args["require_idle"] == true {
+                    if let Some(path) = &harness.reset_state_path {
+                        let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                        assert!(matches!(
+                            state.topics[0].pending,
+                            Some(Pending::ConversationReset {
+                                sequence: 1,
+                                candidate: None,
+                                ..
+                            })
+                        ));
+                        assert_eq!(state.offset, Some(2));
+                        assert_eq!(state.topics[0].conversation_key, "conversation-a");
+                    }
+                    if let Some(agents) = harness.after_reset.take() {
+                        harness.agents = agents;
+                    }
+                }
+                ensure!(!harness.fail_input, "paste receipt lost");
+                if let Some(receipt) = &harness.input_receipt {
+                    return Ok(receipt.clone());
+                }
+                if harness.reject_input {
+                    return Ok(json!({"id":args["id"],"submitted":false,"rejected":true}));
+                }
+                if let Some(stop) = &harness.stop_after_input {
+                    stop.store(true, Ordering::Release);
+                }
+                if let Some(path) = &harness.break_store_after_input {
+                    fs::write(path, b"external repair in progress")?;
+                }
+                Ok(json!({"id":args["id"],"submitted":true,"completed":false}))
+            }
+            "interrupt_agent" => {
+                if let Some(path) = &harness.status_state_path {
+                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    assert!(matches!(
+                        state.topics[0].pending,
+                        Some(Pending::Interrupt { .. })
+                    ));
+                }
+                ensure!(!harness.fail_interrupt, "Lost interrupt receipt");
+                if harness.refuse_interrupt {
+                    return Ok(
+                        json!({"id":args["id"],"interrupt_sent":false,"rejected":true,"reason":"not_running"}),
+                    );
+                }
+                Ok(json!({"id":args["id"],"interrupt_sent":true}))
+            }
+            "mute_agents" => {
+                let muted = args["muted"].as_bool().context("Missing muted")?;
+                let keys: Vec<String> = args["agents"]
+                    .as_array()
+                    .context("Missing agents")?
+                    .iter()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect();
+                let harness = &mut *harness;
+                for entry in harness
+                    .agents
+                    .iter_mut()
+                    .chain(harness.history.iter_mut())
+                    .filter(|_| !harness.mute_lags)
+                {
+                    if keys.iter().any(|key| entry["conversation_key"] == **key) {
+                        entry["muted"] = json!(muted);
+                    }
+                }
+                Ok(json!({"agents":keys,"muted":muted}))
+            }
+            "keep_agents" => {
+                let kept = args["kept"].as_bool().context("Missing kept")?;
+                let keys: Vec<String> = args["agents"]
+                    .as_array()
+                    .context("Missing agents")?
+                    .iter()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect();
+                let harness = &mut *harness;
+                for entry in harness
+                    .agents
+                    .iter_mut()
+                    .chain(harness.history.iter_mut())
+                    .filter(|_| !harness.mute_lags)
+                {
+                    if keys.iter().any(|key| entry["conversation_key"] == **key) {
+                        entry["kept"] = json!(kept);
+                        if kept && let Some(entry) = entry.as_object_mut() {
+                            entry.remove("deletes_ms");
+                        }
+                    }
+                }
+                Ok(json!({"agents":keys,"kept":kept}))
+            }
+            "close_agent" | "close_idle_agent" => {
+                if name == "close_idle_agent"
+                    && let Some(path) = &harness.idle_state_path
+                {
+                    let state: Value = serde_json::from_slice(&fs::read(path)?)?;
+                    assert_eq!(state["idle_stops"][0]["phase"], "requested");
+                    assert_eq!(
+                        state["idle_stops"][0]["process_key"],
+                        harness.agents[0]["process_key"]
+                    );
+                }
+                ensure!(!harness.fail_close, "termination receipt lost");
+                if harness.reject_close {
+                    return Ok(json!({"id":args["id"],"terminated":false,"rejected":true}));
+                }
+                if let Some(mut entry) = harness
+                    .agents
+                    .iter()
+                    .find(|agent| agent["id"] == args["id"])
+                    .cloned()
+                {
+                    entry["exited"] = json!(true);
+                    entry["resumed"] = json!(false);
+                    harness.history.push(entry);
+                }
+                harness.agents.retain(|agent| agent["id"] != args["id"]);
+                harness.lifecycle.push("terminated");
+                Ok(json!({"id":args["id"],"terminated":true}))
+            }
+            _ => bail!("Unexpected control operation"),
+        }
+    });
+    Router::open(path, backend, transport, master.into(), stop, None).unwrap()
+}
+
+/// The router on the state file in `directory`, as the plugin opens it at each start.
+pub(super) fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
+    open(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+pub(super) fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    platform_fixture(state, false)
+}
+
+pub(super) fn platform_fixture(
+    state: &str,
+    telegram: bool,
+) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let harness = Arc::new(Mutex::new(Harness {
+        agents: vec![agent(state)],
+        telegram,
+        ..Harness::default()
+    }));
+    let router = reopen(&directory, &harness);
+    (directory, harness, router)
+}
+
+pub(super) fn status_click(router: &Router, action: &str) -> Incoming {
+    let topic = &router.state.topics[0];
+    let mut update = rich_update(500, topic.destination.clone().unwrap());
+    update.message_id = None;
+    update.callback = Some(super::super::super::Callback {
+        id: "status-callback".into(),
+        data: format!("s:{}:{action}", topic.control.as_ref().unwrap().token),
+        message_id: topic.card.as_ref().unwrap().message_id.clone().unwrap(),
+    });
+    update
+}
+
+pub(super) fn project_agent(project: &str, identity: &str) -> Value {
+    let mut value = agent("idle");
+    value["project"] = json!(project);
+    value["id"] = json!(format!("live-{identity}"));
+    value["process_key"] = json!(format!("process-{identity}"));
+    value["conversation_key"] = json!(format!("conversation-{identity}"));
+    value["session_id"] = json!(format!("session-{identity}"));
+    value
+}
+
+pub(super) fn update(
+    router: &mut Router,
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+    text: &str,
+    root: bool,
+) {
+    let destination = if root {
+        destination(None)
+    } else {
+        router.state.topics[0].destination.clone().unwrap()
+    };
+    harness
+        .lock()
+        .updates
+        .push((sequence, text.into(), destination, true));
+}
+
+pub(super) fn mutations(harness: &Arc<Mutex<Harness>>) -> Vec<(String, Value)> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "send_message" | "interrupt_agent" | "close_agent"
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+pub(super) fn historical_update(
+    sequence: i64,
+    destination: Destination,
+    message_id: u64,
+    text: &str,
+) -> Incoming {
+    let mut update = rich_update(sequence, destination.clone());
+    update.message_id = None;
+    update.text = Some(text.into());
+    update.history = Some(HistoryCursor {
+        destination,
+        message_id,
+    });
+    update
+}
+
+pub(super) fn replies(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|value| value["markdown"] == true)
+        .map(|value| value["text"].as_str().unwrap().into())
+        .collect()
+}
+
+pub(super) fn image_bytes() -> Vec<u8> {
+    STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap()
+}
+
+pub(super) fn pending_question(harness: &Arc<Mutex<Harness>>) {
+    let mut harness = harness.lock();
+    harness.agents[0]["question_pending"] = json!(true);
+    harness.questions.insert("live-a".into(), json!({
+            "id":"0123456789abcdef0123456789abcdef",
+            "questions":[{"id":"choice","question":"Confidential question sentinel",
+                "options":[{"label":"Choice A sentinel"},{"label":"Choice B sentinel"}],"custom":true}],
+        }));
+}
+
+pub(super) fn button(harness: &Arc<Mutex<Harness>>, label: &str) -> String {
+    let harness = harness.lock();
+    harness
+        .sent
+        .iter()
+        .rev()
+        .filter_map(|message| message["reply_markup"]["inline_keyboard"].as_array())
+        .flat_map(|rows| rows.iter().filter_map(Value::as_array).flatten())
+        .find(|button| button["text"] == label)
+        .unwrap()["callback_data"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+pub(super) fn rich_update(sequence: i64, destination: Destination) -> Incoming {
+    Incoming {
+        sequence,
+        message_id: Some(format!("owner-message-{sequence}")),
+        authorized: true,
+        ..Incoming::new(destination)
+    }
+}
+
+pub(super) fn remote_document(id: &str) -> super::super::super::RemoteDocument {
+    super::super::super::RemoteDocument {
+        id: id.into(),
+        unique_id: format!("{id}-unique"),
+        size: None,
+        file_name: Some("../../private \"file\"\n.zip".into()),
+        mime_type: Some("application/zip".into()),
+        kept: false,
+        video: false,
+    }
+}
+
+pub(super) fn document_paths(prompt: &str) -> Vec<PathBuf> {
+    prompt
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("Private local path (quoted): ")
+                .map(|path| serde_json::from_str(path).unwrap())
+        })
+        .collect()
+}
+
+pub(super) fn click(
+    harness: &Arc<Mutex<Harness>>,
+    sequence: i64,
+    destination: Destination,
+    data: &str,
+) {
+    let mut update = rich_update(sequence, destination);
+    update.message_id = None;
+    update.callback = Some(super::super::super::Callback {
+        id: format!("callback-{sequence}"),
+        data: data.into(),
+        message_id: harness.lock().tracked.last().unwrap().1.clone(),
+    });
+    harness.lock().rich_updates.push(update);
+}
+
+pub(super) fn native_answers(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "answer_agent_question")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+pub(super) fn todo_plan(text: &str, status: &str) -> Value {
+    json!({"phases":[{"name":"Implementation","items":[{"text":text,"status":status}]}]})
+}
+
+pub(super) fn commentary(harness: &Arc<Mutex<Harness>>, turn: &str, text: &str) {
+    let mut harness = harness.lock();
+    let cursor = format!("progress-{}", harness.calls.len());
+    harness.commentary.push_back(json!({
+        "supported":true,"cursor":cursor,"turn_id":turn,
+        "text":if text.is_empty() { String::new() } else { format!("\n\n{text}") },
+        "reset":false,
+    }));
+}
+
+pub(super) fn allow_progress_edit(router: &mut Router) {
+    for live in router.live_text.values_mut() {
+        live.next_edit = Some(Instant::now());
+        live.retry_at = None;
+    }
+}
+
+pub(super) fn prepare_dead_resume(harness: &Arc<Mutex<Harness>>) {
+    let mut h = harness.lock();
+    let mut resumed = h.agents[0].clone();
+    resumed["id"] = json!("resumed");
+    resumed["process_key"] = json!("process-resumed");
+    h.history = vec![json!({
+        "id":"archive-a", "provider":"omp", "conversation_key":"conversation-a",
+        "process_key":"process-a", "session_id":"session-a", "cwd":"/owned",
+        "exited":true, "resumed":false, "title":"Worker", "project":"project"
+    })];
+    h.resumed_agents = Some(vec![resumed]);
+    h.agents.clear();
+}
+
+pub(super) fn resume_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "resume_agent")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+pub(super) fn master_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = fixture("idle");
+    let mut ready = agent("idle");
+    ready["tmux_session_id"] = json!("$1");
+    ready["window"] = json!("@1");
+    ready["pane"] = json!("%1");
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.started_agents = Some(vec![ready]);
+        h.master_start_state = Some(directory.path().join("state.json"));
+    }
+    router.master_project = "project".into();
+    router.configure_master_start(true);
+    (directory, harness, router)
+}
+
+pub(super) fn master_launch_count(harness: &Arc<Mutex<Harness>>) -> usize {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "start_master")
+        .count()
+}
+
+pub(super) fn session_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    let backend = std::mem::replace(
+        &mut router.control,
+        Backend::script(|_, _| bail!("backend replaced")),
+    );
+    let shared = harness.clone();
+    let cwd = directory.path().to_owned();
+    let state_path = cwd.join("state.json");
+    router.control = Backend::script(move |name, args| match name {
+        "list_tmux_sessions" if shared.lock().fail_list_sessions => bail!("No host runs"),
+        "list_tmux_sessions" => Ok(json!({"sessions":[{
+            "id":"exact-local-handle","tmux_session_name":"existing","cwd":cwd,
+            "tmux_session_id":"$7","attached_clients":0
+        }]})),
+        "create_agent" => {
+            let state: Value = serde_json::from_slice(&fs::read(&state_path)?)?;
+            let launch = state["session_launches"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            assert!(launch["placement"].is_null());
+            assert_eq!(launch["profile"]["name"], args["session_profile"]["name"]);
+            let provider = args["provider"].clone();
+            let mut h = shared.lock();
+            h.calls.push((name.into(), args));
+            ensure!(!h.fail_master_start, "lost launch receipt");
+            Ok(
+                json!({"target":"$7:@9.%12","tmux_session_id":"$7","window":"@9","pane":"%12","provider":provider,"launch_token":"launch-exact","server_key":"server-exact"}),
+            )
+        }
+        "bind_session_profile" => {
+            assert_eq!(args["expected_launch_token"], "launch-exact");
+            assert_eq!(args["expected_server_key"], "server-exact");
+            shared.lock().calls.push((name.into(), args.clone()));
+            Ok(json!({"bound":true,"id":args["id"]}))
+        }
+        _ => backend.call(name, args),
+    });
+    (directory, harness, router)
+}
+
+pub(super) fn wizard_click(
+    harness: &Arc<Mutex<Harness>>,
+    destination: Destination,
+    label: &str,
+) -> Incoming {
+    let h = harness.lock();
+    let data = h
+        .sent
+        .iter()
+        .rev()
+        .filter_map(|message| message["reply_markup"]["inline_keyboard"].as_array())
+        .flat_map(|rows| rows.iter())
+        .filter_map(Value::as_array)
+        .flatten()
+        .find(|button| button["text"] == label)
+        .unwrap()["callback_data"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut update = rich_update(1, destination);
+    update.callback = Some(super::super::super::Callback {
+        id: "wizard-click".into(),
+        data,
+        message_id: h.tracked.last().unwrap().1.clone(),
+    });
+    update
+}
+
+pub(super) fn sent_text(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|value| value["text"].as_str().map(str::to_owned))
+        .collect()
+}
+
+pub(super) fn app_fixture(
+    state: &str,
+) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let harness = Arc::new(Mutex::new(Harness {
+        agents: vec![agent(state)],
+        ..Harness::default()
+    }));
+    let hub = Arc::new(crate::app::Hub::open(directory.path().to_path_buf()).unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let transport = Box::new(crate::app::App::with_hub(hub.clone(), stop.clone()));
+    let router = open_with(
+        directory.path().join("state.json"),
+        harness.clone(),
+        "",
+        stop,
+        transport,
+    );
+    (directory, harness, hub, router)
+}
+
+pub(super) fn app_topic(hub: &crate::app::Hub) -> Value {
+    let snapshot = hub.lock().snapshot_json();
+    let topics = snapshot["topics"].as_array().unwrap();
+    assert_eq!(topics.len(), 1, "{snapshot}");
+    topics[0].clone()
+}
+
+pub(super) fn app_messages(hub: &crate::app::Hub) -> Vec<Value> {
+    let state = hub.lock();
+    let mut messages: Vec<Value> = state
+        .messages
+        .values()
+        .flatten()
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect();
+    messages.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
+    messages
+}
+
+/// A tiny WAV whose one sample is `tag`, so a scripted transcriber knows it.
+pub(super) fn tagged_wav(tag: u16) -> Vec<u8> {
+    let mut wav = STANDARD
+        .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+        .unwrap();
+    let end = wav.len();
+    wav[end - 2..].copy_from_slice(&tag.to_le_bytes());
+    wav
+}
+
+/// Answers each recording as its tag says: what it heard, after the gate
+/// opens when it waits, or a failure. Counts how many run at once.
+pub(super) struct Scripted {
+    pub(super) says: HashMap<u16, Option<&'static str>>,
+    pub(super) waits: Vec<u16>,
+    pub(super) gate: Arc<AtomicBool>,
+    pub(super) running: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) most: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) threads: Arc<Mutex<HashSet<String>>>,
+}
+
+impl vendetta_transcription::Transcriber for Scripted {
+    fn transcribe(
+        &self,
+        audio: vendetta_transcription::Audio,
+        stop: &AtomicBool,
+    ) -> Result<String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let bytes = audio.into_bytes();
+        let tag = u16::from_le_bytes([bytes[bytes.len() - 2], bytes[bytes.len() - 1]]);
+        self.threads
+            .lock()
+            .insert(std::thread::current().name().unwrap_or_default().to_owned());
+        let now = self.running.fetch_add(1, SeqCst) + 1;
+        self.most.fetch_max(now, SeqCst);
+        if self.waits.contains(&tag) {
+            while !self.gate.load(SeqCst) && !stop.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.running.fetch_sub(1, SeqCst);
+        ensure!(!stop.load(SeqCst), "cancelled");
+        self.says[&tag]
+            .map(str::to_owned)
+            .context("scripted failure")
+    }
+
+    /// A text beginning `(cut) ` reports the recording ran past its limit.
+    fn transcribe_up_to(
+        &self,
+        audio: vendetta_transcription::Audio,
+        max_seconds: u32,
+        stop: &AtomicBool,
+    ) -> Result<vendetta_transcription::Transcript> {
+        let text = self.transcribe(audio, stop)?;
+        Ok(match text.strip_prefix("(cut) ") {
+            Some(text) => vendetta_transcription::Transcript {
+                text: text.into(),
+                seconds: max_seconds,
+                cut: true,
+            },
+            None => vendetta_transcription::Transcript {
+                text,
+                seconds: 1,
+                cut: false,
+            },
+        })
+    }
+}
+
+/// A reference the core could have issued for a final named `name`.
+pub(super) fn final_reference(directory: &Path, name: &str) -> vendetta_protocol::FinalReference {
+    vendetta_protocol::FinalReference {
+        provider: "omp".into(),
+        session_id: "session-a".into(),
+        conversation: "conversation-a".into(),
+        path: directory.join(format!("{name}.jsonl")),
+        record_id: name.into(),
+        digest: "0".repeat(64),
+        offset: 0,
+        device: 0,
+        inode: 0,
+        machine: None,
+        peer: None,
+    }
+}
