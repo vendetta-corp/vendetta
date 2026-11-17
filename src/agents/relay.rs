@@ -266,12 +266,13 @@ fn run<T>(
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
+    let window = crate::worker::timer("RELAY_WINDOW", WINDOW);
     loop {
         heartbeat.beat();
         let now = Instant::now();
         let wait = batches
             .iter()
-            .map(|batch| (batch.first + WINDOW).saturating_duration_since(now))
+            .map(|batch| (batch.first + window).saturating_duration_since(now))
             .min()
             .unwrap_or(Duration::from_secs(1))
             .min(Duration::from_secs(1));
@@ -318,7 +319,7 @@ fn run<T>(
         let now = Instant::now();
         let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut batches)
             .into_iter()
-            .partition(|batch| now >= batch.first + WINDOW);
+            .partition(|batch| now >= batch.first + window);
         batches = waiting;
         for batch in due {
             let ids: Vec<u64> = batch.events.iter().map(|told| told.id).collect();

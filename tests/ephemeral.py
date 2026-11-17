@@ -62,6 +62,8 @@ def main():
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(temp / 'config'), 'XDG_DATA_HOME': str(temp / 'data'),
                'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
+               # The worker's check of ephemeral conversations, every minute, shortened.
+               'VENDETTA_TEST_AUTO_DELETE_CHECK_MS': '5000',
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
         for name in ('TMUX', 'TMUX_PANE'):
             env.pop(name, None)

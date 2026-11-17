@@ -42,6 +42,7 @@ from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
+REPEAT = 3
 
 
 # A provider plugin of ana's own: connected, as the admin may see it.
@@ -87,8 +88,9 @@ def main():
     runtime_dir = short_runtime('mxs-')
     runtime_dirs = [runtime_dir]
     home = scratch / 'georgi'
+    # The alert repeat window, 20 s, shortened for these owned workers (people's inherit it).
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir))
+               XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_ALERT_REPEAT_MS=str(REPEAT * 1000))
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     envs, configs = {'georgi': env}, {}
@@ -389,9 +391,9 @@ for path in {paths!r}:
                     if n['event'] == event and n['project'] == name]
 
         def quiet(control):
-            """One alert per conversation in 20 s: waits that out after the newest."""
+            """One alert per conversation in the repeat window: waits that out after the newest."""
             newest = max([n['at_ms'] for n in control.call('notifications')['notifications']], default=0)
-            time.sleep(max(0, newest / 1000 + 21 - time.time()))
+            time.sleep(max(0, newest / 1000 + REPEAT + 1 - time.time()))
 
         def idle(process_key):
             return any(a['state'] == 'idle' for a in owner.call('list_agents')['agents']

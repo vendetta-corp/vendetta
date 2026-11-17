@@ -83,6 +83,8 @@ with open(temp / ("input-" + pane), "ab", buffering=0) as log:
 '''
 
 NOTICE = 'Vendetta team update'
+# The worker's relay window and alert repeat, 20 s each, shortened for this owned worker.
+WINDOW = 8
 
 
 def main():
@@ -109,7 +111,9 @@ def main():
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'),
-               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
+               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+               'VENDETTA_TEST_RELAY_WINDOW_MS': str(WINDOW * 1000),
+               'VENDETTA_TEST_ALERT_REPEAT_MS': str(WINDOW * 1000)}
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
         tmux = ['tmux', '-S', socket]
@@ -312,8 +316,8 @@ def main():
                                              'require_idle': False})
             assert sent['submitted'] is True, sent
             count = len(alerted('manager'))
-            # Alerts for one chat within 20 s of the last are one.
-            time.sleep(max(0, 21 - (time.monotonic() - flagged_at)))
+            # Alerts for one chat within the repeat window of the last are one.
+            time.sleep(max(0, WINDOW + 1 - (time.monotonic() - flagged_at)))
             manager_turn()
             assert quiet() is False
             wait_for(lambda: len(alerted('manager')) > count, 'The owner-started turn did not alert')
@@ -332,7 +336,7 @@ def main():
             assert read['messages'][-1]['text'] == second, read
             assert read['messages'][-1]['link'] == link(key['finisher'], second), read
             assert read['messages'][-1]['anchor'] == link(key['finisher'], second).rsplit('/', 1)[1]
-            time.sleep(relay_wait := 27)
+            time.sleep(relay_wait := WINDOW + 7)
             assert NOTICE not in typed(manager_pane)[len(before):], typed(manager_pane)[len(before):]
             assert not alerted('finisher'), notifications()
             print(f'PASS a reply the manager read is not relayed (waited {relay_wait} s)')
@@ -533,7 +537,7 @@ def main():
                               and typed(manager_pane)[len(before):],
                               'The manager was not reminded of what it did not act on', timeout=30)
             assert f'[reply]({link(key["finisher"], "RELAY_REMIND_ME")})' in update.split(reminded, 1)[1], update
-            time.sleep(8)
+            time.sleep(6)
             assert typed(manager_pane)[len(before):].count(reminded) == 1, \
                 f'Reminded more than once:\n{typed(manager_pane)[len(before):]}'
             print('PASS a manager that does not act on a member\'s finished turn is reminded once')
@@ -544,7 +548,7 @@ def main():
                      'The manager got no notice to act on', timeout=40)
             sent = run_as_manager('send', key['finisher'], 'RELAY_NEXT_TASK from the manager')
             assert sent['submitted'] is True, sent
-            time.sleep(10)
+            time.sleep(6)
             assert reminded not in typed(manager_pane)[len(before):], \
                 f'Reminded though it acted:\n{typed(manager_pane)[len(before):]}'
             print('PASS a manager that acts on a member\'s finished turn is not reminded of it')
