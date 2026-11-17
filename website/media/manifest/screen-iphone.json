@@ -1,0 +1,11 @@
+{
+  "slug": "screen-iphone",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/screen-iphone-dark.png",
+  "srcLight": "/media/screen-iphone-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The iPhone app's chat list for a developer: the Master on top, then atlas-api with one agent waiting on an approval, one asking whether to drop a table, one running, and one ready",
+  "frame": "phone"
+}

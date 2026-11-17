@@ -1,0 +1,10 @@
+{
+  "slug": "marks-video",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/marks-video-dark.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The marks editor on a video on iPhone: a box drawn around the logo on one frame, and an In and Out segment on the filmstrip, both listed as marks",
+  "frame": "phone"
+}

@@ -134,6 +134,8 @@
  ],
  "server": "wss://workstation.example.ts.net/v1",
  "project_files": [],
+ "tasks": [],
+ "schedules": [],
  "approvals": [
   {
    "key": "check",
@@ -162,6 +164,10 @@
  "blobs": {
   "b-voice-mara": {
    "file": "assets/voice-mara.m4a",
+   "mime": "audio/mp4"
+  },
+  "b-voice-flag": {
+   "file": "assets/voice-mara-flag.m4a",
    "mime": "audio/mp4"
   }
  },
@@ -367,18 +373,42 @@
    ]
   },
   {
+   "n": 20,
+   "topic": "t-checkout",
+   "from": "owner",
+   "min": -34,
+   "text": "The new checkout is ready for a first look. What's the safest way to ship it?"
+  },
+  {
+   "n": 21,
+   "topic": "t-checkout",
+   "from": "agent",
+   "min": -33,
+   "text": "Behind a flag, off by default, so it reaches production without changing anything for customers."
+  },
+  {
    "n": 12,
    "topic": "t-checkout",
    "from": "owner",
    "min": -30,
-   "text": "Put the new checkout flow behind a flag."
+   "text": "",
+   "kind": "voice",
+   "transcript": "Put the new checkout flow behind a flag, and keep the old one as the default until Friday.",
+   "blobs": [
+    {
+     "id": "b-voice-flag",
+     "mime": "audio/mp4",
+     "size": 24000,
+     "duration": 6
+    }
+   ]
   },
   {
    "n": 13,
    "topic": "t-checkout",
    "from": "agent",
    "min": -22,
-   "text": "The new flow is behind `checkout_v2`, off by default. Tests pass."
+   "text": "The new flow is behind `checkout_v2`, off by default, and the old one stays the default. I left a note in the release checklist to flip it on Friday. Tests pass."
   },
   {
    "n": 14,

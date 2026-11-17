@@ -7,9 +7,26 @@ import os, sys
 APP = sys.argv[1] + '/App/Sources/'
 SWAPS = {
     # The simulator draws `shippingbox` (the container mark) as two pieces, one of them floating
-    # over nearby text. Its filled form draws in one piece.
-    '"shippingbox"': '"' + os.environ.get('CAPTURE_BOX', 'shippingbox.fill') + '"',
+    # over nearby text. Its filled form does the same; `cube` draws in one piece.
+    '"shippingbox"': '"cube"',
+    '"shippingbox.fill"': '"cube"',
 }
+# The simulator's keyboard lies over the screen instead of pushing it up, and nothing dismisses it.
+# A new mark's note is not focused, so the editor stays in view. (No note can be typed in a capture.)
+EDITS = {
+    'Views/MarkEditor.swift': [('        writing = true\n', '        writing = false\n')],
+    # CAPTURE_NO_KEYBOARD=1: a composer that opens focused stays unfocused, for the same reason.
+    'Views/Composer.swift': [('        if focused, !view.isFirstResponder {',
+                              '        if focused, !view.isFirstResponder, ProcessInfo.processInfo.environment["CAPTURE_NO_KEYBOARD"] == nil {')],
+}
+for name, pairs in EDITS.items():
+    text = open(APP + name).read()
+    for old, to in pairs:
+        if old not in text:
+            raise SystemExit(f'scratch patch anchor missing in {name}: {old!r}')
+        text = text.replace(old, to)
+    open(APP + name, 'w').write(text)
+    print('patched', name)
 for root, _, files in os.walk(APP):
     for name in files:
         if not name.endswith('.swift'):

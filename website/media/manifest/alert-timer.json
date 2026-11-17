@@ -1,0 +1,11 @@
+{
+  "slug": "alert-timer",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/alert-timer-dark.png",
+  "srcLight": "/media/alert-timer-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "A chat on iPhone with a finished timer, an alarm alert saying the oven is hot, and a running countdown to baste the chicken with a cancel button",
+  "frame": "phone"
+}

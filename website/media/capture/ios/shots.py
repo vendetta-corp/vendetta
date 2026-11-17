@@ -52,3 +52,186 @@ shot("screen-iphone", "dev", """
 wait 4
 shot screen-iphone
 """)
+
+# --- Developer world ---------------------------------------------------------------
+shot("dev-chats", "dev", """
+wait 4
+openurl vendetta://topic/t-running
+wait 4
+shot working-line
+tapid working-bar
+wait 2
+shot still-ios-chat
+openurl vendetta://topic/t-question
+wait 4
+shot question-buttons
+openurl vendetta://topic/t-approval
+wait 4
+shot approval
+openurl vendetta://topic/t-checkout
+wait 4
+shot voice-note
+""")
+shot("voice-mode", "dev", """
+wait 4
+tapid voice-master
+wait 2
+tapid alert-Allow
+wait 4
+shot voice-mode
+""")
+shot("listen", "dev", """
+wait 4
+openurl vendetta://topic/t-review
+wait 4
+holdid message-{id 9 2.5} 1
+wait 2
+tap 60 416
+wait 6
+shot listen
+""", env={"MUX_NARRATION": os.path.join(ASSETS, "listen.mp3")})
+shot("simple-advanced", "dev", """
+wait 4
+shot simple-mode
+""", env={"MUX_SIMPLE": "1"})
+shot("advanced-mode", "dev", """
+wait 4
+shot advanced-mode
+""")
+
+# --- Family world ------------------------------------------------------------------
+shot("family", "family", """
+wait 4
+shot family-list
+openurl vendetta://topic/t-dinner
+wait 4
+shot alert-timer
+openurl vendetta://topic/t-grocery
+wait 5
+shot family-chat
+tapid pinned-pages
+wait 5
+shot page-pinned
+""", env=SHARING)
+
+# --- Company world -----------------------------------------------------------------
+shot("company", "company", """
+wait 4
+shot company-list
+openurl vendetta://topic/t-chief
+wait 4
+shot company-report
+openurl vendetta://topic/t-growth
+wait 5
+shot company-page
+""")
+
+# --- Friends world -----------------------------------------------------------------
+shot("friends", "friends", """
+wait 4
+shot friends-list
+openurl vendetta://topic/t-routes
+wait 5
+shot friends-chat
+openurl vendetta://people
+wait 4
+shot people
+""", env=SHARING)
+
+# --- Video world -------------------------------------------------------------------
+# --- The lock screen gallery -------------------------------------------------------
+shot("live-activity", None, """
+wait 4
+shot live-activity
+""", env={"MUX_LIVE_GALLERY": "demo"}, themes=("dark",))
+
+# The viewer on Lena's first cut. Taps on the filmstrip seek; the drag draws the box.
+shot("marks-video", "video-review", """
+wait 4
+openurl vendetta://topic/t-media
+wait 5
+tapid video-expand
+wait 4
+tapid viewer-mark
+wait 5
+shot cue-sheet
+tapid marks-cues-toggle
+wait 3
+tap 319 600
+wait 4
+drag 150 280 352 322 1
+wait 3
+tap 170 600
+wait 3
+tapid marks-in
+wait 2
+tap 271 600
+wait 3
+tapid marks-out
+wait 3
+tapid mark-row-2
+wait 4
+shot marks-video
+""", env=MEDIA, themes=("dark",))
+
+# --- Starting agents ---------------------------------------------------------------
+shot("new-agent", "dev", """
+wait 4
+tapid new-agent
+wait 4
+shot new-agent
+""", env={"CAPTURE_NO_KEYBOARD": "1"})
+shot("new-manager", "dev", """
+wait 4
+tapid new-agent
+wait 4
+tapid new-chat-kind
+wait 2
+tap 85 665
+wait 3
+shot new-manager
+""", env={"CAPTURE_NO_KEYBOARD": "1"})
+
+# --- People and sharing ------------------------------------------------------------
+shot("add-person", "family-new", """
+wait 4
+openurl vendetta://people
+wait 4
+tapid people-add
+wait 2
+tap 209 123
+wait 4
+tapid person-display-name
+wait 1
+type Ani
+wait 1
+shot add-person
+""", env=SHARING)
+shot("share-project", "friends-share", """
+wait 4
+openurl vendetta://project/trail-maps
+wait 4
+tapid project-actions
+wait 2
+tap 183 168
+wait 4
+tap 318 182
+wait 2
+tap 188 268
+wait 2
+shot share-project
+""", env=SHARING)
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if "--list" in sys.argv:
+        print("\n".join(SHOTS))
+        sys.exit(0)
+    theme = sys.argv[sys.argv.index("--theme") + 1] if "--theme" in sys.argv else "both"
+    args = [a for a in args if a not in ("dark", "light", "both")]
+    os.makedirs(os.path.join(S, "shots"), exist_ok=True)
+    for name in (SHOTS if "--all" in sys.argv else args):
+        for each in SHOTS[name]["themes"]:
+            if theme in ("both", each):
+                run(name, each)

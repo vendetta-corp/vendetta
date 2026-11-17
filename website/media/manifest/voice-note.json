@@ -1,0 +1,11 @@
+{
+  "slug": "voice-note",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/voice-note-dark.png",
+  "srcLight": "/media/voice-note-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "A sent voice note on iPhone with its waveform, length, and transcript, and the agent's reply to it",
+  "frame": "phone"
+}
