@@ -442,6 +442,12 @@ before = ["release"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_deploy.py"
+paths = ["src/claude/bridge.rs", "src/claude/install.rs", "integrations/claude/hooks/**", "src/worker/notifications.rs", "src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py"]
+before = ["release"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_upgrade.py"
 paths = ["src/claude/bridge.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["release"]
