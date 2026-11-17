@@ -31,10 +31,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
-from fixtures import anthropic_model  # noqa: E402
+from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 TITLE_ASK = 'Write a title of 3 to 6 words'
 MODEL = 'SYNTHETIC MODEL TURN held while the deploy runs'
