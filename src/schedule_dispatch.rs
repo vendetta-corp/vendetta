@@ -3,8 +3,8 @@
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
 use crate::{
+    control_methods::Control,
     host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
-    mcp_control::Control,
     scheduling::Schedule,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -797,7 +797,11 @@ fn await_startup(
                     Ok(status) => status,
                     // Listed as a wrapper that has since exec'd the provider,
                     // or gone: nothing was sent, so list again.
-                    Err(error) if error.downcast_ref::<crate::mcp_control::Stale>().is_some() => {
+                    Err(error)
+                        if error
+                            .downcast_ref::<crate::control_methods::Stale>()
+                            .is_some() =>
+                    {
                         last_reason = "the launched process changed before it took input".into();
                         ensure!(
                             Instant::now() < deadline,

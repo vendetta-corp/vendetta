@@ -4,7 +4,7 @@ use crate::{
     codex::{self, Agent, Discovered, Monitor, State},
     history,
     host::{Host, Input, LaunchDestination, Pane, TerminalRef},
-    mcp_messages,
+    transcripts,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -192,7 +192,7 @@ pub struct Control {
     transcript_paths: HashMap<String, PathBuf>,
     /// The overview's peeks at live agents' transcripts by agent handle, or
     /// when one was last not found.
-    peeks: HashMap<String, Result<mcp_messages::Peek, std::time::Instant>>,
+    peeks: HashMap<String, Result<transcripts::Peek, std::time::Instant>>,
     resumed: std::collections::HashSet<String>,
     next: u64,
     namespace: String,
@@ -2915,7 +2915,7 @@ impl Control {
                 let found = self
                     .message_target(&id)
                     .and_then(|(provider, session_id, _, hint)| {
-                        mcp_messages::peek(
+                        transcripts::peek(
                             &provider,
                             &session_id,
                             hint.as_deref(),

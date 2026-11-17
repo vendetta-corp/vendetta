@@ -12,7 +12,7 @@ use super::{
     identity::{Directory, Person},
     shares::{Share, Shares},
 };
-use crate::mcp_control::Control;
+use crate::control_methods::Control;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -869,7 +869,7 @@ impl Session {
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !crate::mcp_control::quits(text),
+                !crate::control_methods::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(

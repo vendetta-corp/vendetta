@@ -2,7 +2,7 @@
 
 use super::info::{self, ContextUse, Info, Limit, Model, Records, Tokens};
 use super::{ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity};
-use crate::mcp_messages::{
+use crate::transcripts::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_MESSAGE_ID_BYTES, Message,
     MessageImage,
 };

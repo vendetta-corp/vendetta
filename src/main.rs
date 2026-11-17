@@ -14,6 +14,7 @@ mod codex;
 mod config;
 mod config_reload;
 mod connections;
+mod control_methods;
 mod control_server;
 mod deletion;
 mod desktop;
@@ -32,14 +33,13 @@ mod live;
 mod machines;
 mod master_start;
 mod mcp_bridge;
-mod mcp_control;
-mod mcp_messages;
 mod mutes;
 mod names;
 mod navigation;
 mod peers;
 mod tailnet;
 mod teams;
+mod transcripts;
 use vendetta_media as media;
 mod host_calls;
 mod notifications;
@@ -555,7 +555,7 @@ fn main() -> Result<()> {
                     == Some(config.master.project.as_str()),
                 "Master startup requires the configured master socket"
             );
-            let receipt = mcp_control::Control::new(hosts.clone())
+            let receipt = control_methods::Control::new(hosts.clone())
                 .call("start_master", serde_json::json!({}))?;
             println!("{}", receipt);
             Ok(())

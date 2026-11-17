@@ -582,7 +582,7 @@ pub(crate) fn plan(
     let keys = |entry: &crate::history::Entry| {
         (
             crate::lifecycle::conversation(entry),
-            crate::mcp_control::process_key(
+            crate::control_methods::process_key(
                 &entry.boot,
                 &entry.provider,
                 entry.pid,
@@ -651,7 +651,7 @@ pub(crate) fn plan(
 /// stopped once idle. With `ephemeral_only`, only ephemeral ones. Returns
 /// the conversation keys it deleted.
 pub(crate) fn pass(
-    control: &mut crate::mcp_control::Control,
+    control: &mut crate::control_methods::Control,
     heartbeat: &vendetta_protocol::Heartbeat,
     limit: usize,
     ephemeral_only: bool,
@@ -725,7 +725,7 @@ pub(crate) fn pass(
             .filter(|entry| entry.exited)
             .find(|entry| {
                 let conversation = crate::lifecycle::conversation(entry);
-                let process = crate::mcp_control::process_key(
+                let process = crate::control_methods::process_key(
                     &entry.boot,
                     &entry.provider,
                     entry.pid,
@@ -768,7 +768,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
-            let mut control: Option<crate::mcp_control::Control> = None;
+            let mut control: Option<crate::control_methods::Control> = None;
             let mut next = Instant::now() + FIRST_PASS;
             let mut next_check = Instant::now() + FIRST_PASS;
             let mut seen = stamp().ok();
@@ -796,7 +796,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if control.is_none() {
                     control = crate::host::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::mcp_control::Control::new(host).local_only());
+                        .map(|host| crate::control_methods::Control::new(host).local_only());
                 }
                 let Some(control) = control.as_mut() else {
                     continue;

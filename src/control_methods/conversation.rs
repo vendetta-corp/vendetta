@@ -30,18 +30,18 @@ pub(super) const METHODS: &[Method] = &[
 /// What chats and the apps read beside the agent calls.
 fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadFinal = serde_json::from_value(arguments)?;
-    Ok(json!({"text":mcp_messages::read_final(&args.reference)?}))
+    Ok(json!({"text":transcripts::read_final(&args.reference)?}))
 }
 
 fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentHistory = serde_json::from_value(arguments)?;
     let (provider, session_id, _, hint) = control.message_target(&args.id)?;
-    let entries = mcp_messages::history_of(
+    let entries = transcripts::history_of(
         &provider,
         &session_id,
         hint.as_deref(),
-        args.limit.unwrap_or(mcp_messages::MAX_HISTORY_ENTRIES),
-        mcp_messages::HistoryContent {
+        args.limit.unwrap_or(transcripts::MAX_HISTORY_ENTRIES),
+        transcripts::HistoryContent {
             responses: args.responses,
             reasoning: args.reasoning,
         },
@@ -62,7 +62,7 @@ fn prepare_agent_messages(control: &mut Control, _name: &str, arguments: Value) 
     control.prompt_preflight(&args.id, true, false)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
     let cursor =
-        mcp_messages::prepare_input(&provider, &session_id, &conversation, hint.as_deref())?;
+        transcripts::prepare_input(&provider, &session_id, &conversation, hint.as_deref())?;
     control.resolve(&args.id)?;
     Ok(json!({"id": args.id, "cursor": cursor}))
 }
@@ -70,7 +70,7 @@ fn prepare_agent_messages(control: &mut Control, _name: &str, arguments: Value) 
 fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentMessages = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
-    let result = mcp_messages::read(
+    let result = transcripts::read(
         &provider,
         &session_id,
         &conversation,
@@ -178,7 +178,7 @@ fn read_agent_file(control: &mut Control, name: &str, arguments: Value) -> Resul
 fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentProgress = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
-    let result = mcp_messages::read_progress(
+    let result = transcripts::read_progress(
         &provider,
         &session_id,
         &conversation,
@@ -198,7 +198,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         && let Some(identity) = control.agents.get(&args.id)
     {
         let subagents = crate::interactive::read_tools(&agent, &identity.start);
-        tools = mcp_messages::with_subagent_tools(tools, subagents.unwrap_or_default());
+        tools = transcripts::with_subagent_tools(tools, subagents.unwrap_or_default());
     }
     Ok(json!({
         "id": args.id,

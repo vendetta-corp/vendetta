@@ -7,7 +7,7 @@
 //! untrusted: every key is wrapped with the link's own machine name.
 
 use super::link::{Lease, Link, Links};
-use crate::mcp_control::Control;
+use crate::control_methods::Control;
 use crate::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -653,7 +653,7 @@ fn agent_entry(
 fn master_title(machine: &str, entry: &mut Value) {
     if crate::person::is_person() && crate::master_start::project_name().as_deref() == Some(machine)
     {
-        entry["title"] = json!(crate::mcp_control::MASTER);
+        entry["title"] = json!(crate::control_methods::MASTER);
     }
 }
 

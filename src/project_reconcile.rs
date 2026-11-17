@@ -3,8 +3,8 @@
 //! with it, and keeps its declared agents running: started the first time,
 //! resumed whenever they exit, paced, and failed after a crash loop.
 use crate::{
+    control_methods::Control,
     host::Host,
-    mcp_control::Control,
     project_file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
 };
 use anyhow::{Context, Result};

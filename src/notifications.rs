@@ -1342,7 +1342,7 @@ fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(
     if session_id.is_empty() {
         return None;
     }
-    let entries = crate::mcp_messages::history(provider, session_id, hint, 1, false).ok()??;
+    let entries = crate::transcripts::history(provider, session_id, hint, 1, false).ok()??;
     let last = entries.last().filter(|entry| !entry.owner)?;
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
         return None;

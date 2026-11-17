@@ -6,8 +6,8 @@
 
 pub mod jobs;
 
+use crate::control_methods::Control;
 use crate::machines::container::{CREATE_STEPS, REMOVE_STEPS, Source};
-use crate::mcp_control::Control;
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;
 use serde_json::{Value, json};

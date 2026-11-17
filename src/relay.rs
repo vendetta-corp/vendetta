@@ -262,7 +262,7 @@ fn run<T>(
     giveback: &mpsc::Sender<T>,
 ) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Manager relay", Duration::from_secs(120));
-    let mut control: Option<crate::mcp_control::Control> = None;
+    let mut control: Option<crate::control_methods::Control> = None;
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
@@ -366,7 +366,7 @@ impl<T> Event<T> {
 /// in a notice it did not take, do not.
 fn deliver(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::mcp_control::Control>,
+    control: &mut Option<crate::control_methods::Control>,
     batch: Batch,
 ) -> Vec<u64> {
     let teams = crate::teams::current();
@@ -397,7 +397,7 @@ fn deliver(
         *control = crate::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::mcp_control::Control::new(host)
+                crate::control_methods::Control::new(host)
                     .for_relay()
                     .local_only()
             });
@@ -431,7 +431,7 @@ fn deliver(
 /// acted on since: those still in its team.
 fn remind(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::mcp_control::Control>,
+    control: &mut Option<crate::control_methods::Control>,
     manager: &str,
     events: Vec<Event<()>>,
 ) {
@@ -451,7 +451,7 @@ fn remind(
         *control = crate::host::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::mcp_control::Control::new(host)
+                crate::control_methods::Control::new(host)
                     .for_relay()
                     .local_only()
             });
