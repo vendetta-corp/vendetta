@@ -216,6 +216,8 @@ def machine_agents(control):
 # A container project's file: a lead with a member, a schedule for the lead,
 # and a reusing one.
 PROJECT_FILE = '''
+project = "Shop Company"
+
 [agents.lead]
 name = "Lead"
 provider = "claude"
@@ -264,16 +266,30 @@ def project_file_checks(owner, runtime, container, clone, name):
 
     found = wait(lambda: (lambda f: f and f['agents'] and f)(ours()), 'the machine\'s project file', timeout=120)
     assert found['state'] == 'untrusted' and found['project'] == name, found
+    assert '"Shop Company" is ignored' in found.get('note', ''), found
     assert states() == {'lead': 'untrusted', 'helper': 'untrusted'}, found
     assert 'LEAD BRIEF' not in json.dumps(found), found
     time.sleep(3)
     assert not declared('lead') and not declared('helper'), 'an untrusted file started agents'
     print('PASS the host reads a container project\'s vendetta.toml through its machine; untrusted, it runs nothing')
 
+    # An agent already doing the lead's work is adopted before trusting:
+    # trusting then starts none beside it.
+    owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(clone)}, timeout=240)
+    manual = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle' and a.get('session_id')),
+                               None), 'the agent to adopt', timeout=120)
+    adopted = owner.call('adopt_declared', {'folder': folder, 'id': 'lead', 'agent': manual['conversation_key'],
+                                            'hash': found['hash']})
+    assert adopted['conversation_key'] == manual['conversation_key'], adopted
+    assert states()['lead'] == 'untrusted', ours()
+    print('PASS the owner adopts a running agent as a declared one before trusting')
+
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
     wait(lambda: states() == {'lead': 'running', 'helper': 'running'},
          lambda: f'the declared agents to run: {ours()}', timeout=240)
     lead, helper = declared('lead'), declared('helper')
+    assert lead['conversation_key'] == manual['conversation_key'], (lead, manual)
+    assert len(machine_agents(owner)) == 2, machine_agents(owner)
     assert lead['machine']['name'] == name and helper['machine']['name'] == name, (lead, helper)
     assert lead['process_key'].startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), lead
 
@@ -285,7 +301,8 @@ def project_file_checks(owner, runtime, container, clone, name):
     lead = declared('lead')
     history = owner.call('read_agent_history', {'id': helper['id']})['messages']
     assert any('HELPER BRIEF' in m['text'] for m in history if m['owner']), history
-    print('PASS trusting it starts the declared agents in the machine, the member briefed and muted in its team')
+    print('PASS trusting it starts the declared agents in the machine, the adopted lead kept, the member briefed '
+          'and muted in its team')
 
     # The machine's own agents may not stop or delete a declared one.
     out = f'{clone}/.guard-out'
@@ -1185,8 +1202,12 @@ listen = "{relay_socket}"
         people = people_fixture.People(scratch, BINARY, env, config)
         stack.callback(people.stop)
         envs = {}
+        # Ana's own relay plugin: the test acts as her owner, as her app does.
+        ana_relay = runtime_dir / 'relay-ana.sock'
+        ana_extra = (f'\n[plugins.relay]\ncommand = ["{sys.executable}", "{scratch / "relay.py"}"]\n'
+                     f'listen = "{ana_relay}"\n')
         for person, shown in ((ana, 'Ana'), (bo, 'Bo')):
-            envs[person] = people.add(person, shown)
+            envs[person] = people.add(person, shown, extra=ana_extra if person == ana else '')
         # The first add built people's image in Podman, apart from the admin's own.
         tag = json.loads((scratch / 'state/vendetta/people/image.json').read_text())['tag']
         assert not (scratch / 'state/vendetta/machines/image.json').exists(), 'the admin\'s image was built'
@@ -1271,6 +1292,33 @@ listen = "{relay_socket}"
         person(ana, 'machine', 'start', 'demo')
         assert state(f'vendetta.{ana}.demo') == 'running' and state(f'vendetta.{bo}.demo') == 'running'
         print('PASS neither\'s worker acts on the other\'s container')
+
+        # Her own container project's vendetta.toml: hers to trust, the admin never asked.
+        her = f'vendetta.{ana}.demo'
+        clone = run([runtime, 'exec', her, 'sh', '-c', 'echo $VENDETTA_PROJECT_DIR']).stdout.strip()
+        run([runtime, 'exec', '-u', 'agent', '-i', her, 'sh', '-c', f'cat > {clone}/vendetta.toml'],
+            input='[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
+        folder = str(Path(clone).resolve())
+        hers = Owner(ana_relay)
+        file_of = lambda control: next((f for f in control.call('project_files')['files']
+                                        if f['folder'] == folder), None)
+        found = wait(lambda: file_of(hers), 'her project file', timeout=120)
+        assert found['state'] == 'untrusted' and found['project'] == 'demo', found
+        time.sleep(3)
+        solo = lambda: next((a for a in hers.call('list_agents')['agents']
+                             if (a.get('declared') or {}).get('id') == 'solo'), None)
+        assert not solo(), 'her untrusted file started an agent'
+        assert not file_of(owner), 'the admin was shown her project file'
+        hers.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+        started = wait(solo, 'her declared agent in her machine', timeout=240)
+        assert started['machine']['name'] == 'demo', started
+        assert not file_of(owner), 'the admin was shown her project file'
+        hers.call('trust_project', {'folder': folder, 'trusted': False})
+        hers.call('close_agent', {'id': started['id']}, timeout=120)
+        run([runtime, 'exec', '-u', 'agent', her, 'rm', '-f', f'{clone}/vendetta.toml'])
+        hers.close()
+        print('PASS her container project\'s file: untrusted runs nothing, she trusts it, its agent starts in '
+              'her machine, and the admin is never asked')
 
         # Inside ana's machine: her own target's socket, and nothing else.
         own = people.root(ana) / 'targets/machines/demo'

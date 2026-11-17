@@ -28,6 +28,7 @@ pub(super) const METHODS: &[Method] = &[
     ("approve_project_item", project_item),
     ("read_project_file", read_project_file),
     ("set_declared", set_declared),
+    ("adopt_declared", adopt_declared),
     ("wait_for_agent", wait_for_agent),
     ("list_history", list_history),
 ];
@@ -392,6 +393,43 @@ fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<V
     let args: Args = serde_json::from_value(arguments)?;
     crate::projects::file::set_machine_declared(args.keys)?;
     Ok(json!({}))
+}
+
+/// The owner binds a declared agent to one already running, by its handle,
+/// conversation key, or process key: trusting the folder then starts none
+/// beside it.
+fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    control.owner_check().map_err(|why| {
+        anyhow::anyhow!("owner_only: only the owner binds a declared agent to a running one: {why}")
+    })?;
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        folder: String,
+        id: String,
+        agent: String,
+        hash: String,
+    }
+    let args: Args = serde_json::from_value(arguments)?;
+    let listing = control.call("list_agents", json!({}))?;
+    let listed = listing["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|agent| {
+            ["id", "conversation_key", "process_key"]
+                .iter()
+                .any(|field| agent[*field] == args.agent.as_str())
+        })
+        .cloned()
+        .context("No running agent has that handle or key; see vendetta agent list")?;
+    crate::projects::file::adopt(
+        &args.folder,
+        &args.id,
+        &args.hash,
+        control.master_project(),
+        &listed,
+    )
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
