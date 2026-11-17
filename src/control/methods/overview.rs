@@ -34,6 +34,36 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
     Ok(overview)
 }
 
+/// The tasks plugin's projection, asked again only after it announced a
+/// change, or after [`TASKS_REUSE`] for a plugin that restarted silently.
+fn tasks_projection() -> Result<Value> {
+    static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
+        std::sync::Mutex::new(None);
+    let published = crate::control::server::tasks_published();
+    if let Some((at, when, projection)) = LAST
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && *at == published
+        && when.elapsed() < TASKS_REUSE
+    {
+        return Ok(projection.clone());
+    }
+    let projection = crate::plugins::services::call_as_worker(
+        vendetta_protocol::tasks::SERVICE,
+        vendetta_protocol::tasks::PROJECTION,
+        json!({}),
+        None,
+        Some(OVERVIEW_TASKS),
+        &std::sync::atomic::AtomicBool::new(false),
+    )?;
+    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some((published, std::time::Instant::now(), projection.clone()));
+    Ok(projection)
+}
+
+const TASKS_REUSE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The longest one overview answers callers while no event comes: what no
 /// event announces, such as a schedule's next run, waits this long at most.
 const OVERVIEW_REUSE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -51,14 +81,7 @@ fn build_overview(control: &mut Control) -> Result<Value> {
         .map(|config| config.master.project)
         .unwrap_or_default();
     // The tasks plugin's tasks, when one serves them.
-    let tasks = match crate::plugins::services::call_as_worker(
-        vendetta_protocol::tasks::SERVICE,
-        vendetta_protocol::tasks::PROJECTION,
-        json!({}),
-        None,
-        Some(OVERVIEW_TASKS),
-        &std::sync::atomic::AtomicBool::new(false),
-    ) {
+    let tasks = match tasks_projection() {
         Err(error) if error.to_string().starts_with("service_unknown") => {
             crate::agents::overview::no_tasks(None)
         }
