@@ -5,7 +5,7 @@ use super::payload::{has_any_controls, prepare_edit};
 use super::*;
 
 impl Discord {
-    pub(super) fn endpoint(&self) -> &str {
+    fn endpoint(&self) -> &str {
         #[cfg(test)]
         if let Some(endpoint) = &self.endpoint {
             return endpoint;
@@ -180,7 +180,7 @@ impl Discord {
         }
     }
 
-    pub(super) fn response(
+    fn response(
         &self,
         response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<Value> {

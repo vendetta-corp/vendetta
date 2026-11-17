@@ -1,4 +1,4 @@
-//! What arrives from Discord: Gateway events and history pages decoded into owner input and callbacks, and the attachments they reference.
+//! What arrives from Discord: Gateway events and history pages decoded into owner input, replies, and callbacks.
 
 use super::attachments::{gallery_attachment, valid_cdn_url};
 use super::payload::{
