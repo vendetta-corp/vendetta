@@ -1,0 +1,158 @@
+//! The router's chats on the app: project groups, creating, renaming, and
+//! deleting topics, and the bindings it lists.
+use super::*;
+
+impl App {
+    pub(super) fn create_group(&mut self, project: &str) -> Result<String> {
+        let mut state = self.hub.lock();
+        // A project has one group: the app may have made it already, as for a
+        // project shared with this person before any of its agents ran.
+        if let Some(id) = state.group_of(project) {
+            return Ok(id);
+        }
+        let id = format!("g{}", state.next_id());
+        state.persisted.groups.insert(id.clone(), project.into());
+        state.save()?;
+        let group = state.wire_group(&id, project);
+        state.emit(json!({"type": "group", "group": group}));
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(id)
+    }
+
+    pub(super) fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
+        let mut state = self.hub.lock();
+        ensure!(
+            state.persisted.topics.len() < MAX_TOPICS,
+            "App topic limit reached"
+        );
+        if let Some(group) = group {
+            ensure!(
+                state.persisted.groups.contains_key(group),
+                "Unknown app project group"
+            );
+        }
+        let id = format!("t{}", state.next_id());
+        let topic = TopicMeta {
+            id: id.clone(),
+            name: name.into(),
+            group: group.map(str::to_owned),
+            created_ms: crate::app_devices::now_ms(),
+            deleted: false,
+            read: 0,
+            avatar: None,
+            pins: Vec::new(),
+        };
+        state.persisted.topics.insert(id.clone(), topic.clone());
+        state.save()?;
+        state.emit_topic(&topic);
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(Destination {
+            channel: CHANNEL.into(),
+            thread: Some(id),
+            group: group.map(str::to_owned),
+        })
+    }
+
+    pub(super) fn rename(
+        &mut self,
+        destination: &Destination,
+        name: &str,
+    ) -> Result<RenameOutcome> {
+        let mut state = self.hub.lock();
+        let topic = Self::check(&state, destination)?.context("The root chat has no name")?;
+        let previous = state.persisted.topics.get(&topic).cloned();
+        let meta = state.persisted.topics.get_mut(&topic).expect("checked");
+        meta.name = name.into();
+        let meta = meta.clone();
+        if let Err(error) = state.save() {
+            // Nothing was published; restore the in-memory name.
+            if let Some(previous) = previous {
+                state.persisted.topics.insert(topic, previous);
+            }
+            return Err(error);
+        }
+        let previous_state = previous.map(|previous| parse_name(&previous.name).0);
+        let (current, _) = parse_name(name);
+        // A chat no longer running has nothing in flight, so its next turn starts empty.
+        if current != TopicState::Running {
+            state.tools.remove(&topic);
+        }
+        state.emit_topic(&meta);
+        state.observe_state(&topic, current);
+        if current == TopicState::Approval && previous_state != Some(TopicState::Approval) {
+            let notice = wire::Message::new(
+                String::new(),
+                Some(topic.clone()),
+                Sender::Agent,
+                crate::app_devices::now_ms(),
+                Kind::Text,
+                "Approval required. Review it in the provider terminal; the app cannot approve."
+                    .into(),
+            );
+            notify(&mut state, &notice);
+        }
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(RenameOutcome::Applied)
+    }
+
+    pub(super) fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool> {
+        let state = self.hub.lock();
+        let topic = Self::check(&state, destination)?.context("The root chat has no name")?;
+        Ok(state.topic(&topic).is_some_and(|topic| topic.name == name))
+    }
+
+    pub(super) fn delete_topic(&mut self, destination: &Destination) -> Result<()> {
+        let mut state = self.hub.lock();
+        let topic =
+            Self::check(&state, destination)?.context("Refusing to delete the root chat")?;
+        let meta = state.persisted.topics.get_mut(&topic).expect("checked");
+        meta.deleted = true;
+        let avatar = meta.avatar.take();
+        meta.pins.clear();
+        state
+            .persisted
+            .page_chats
+            .retain(|chat| chat.topic.as_deref() != Some(topic.as_str()));
+        state.save()?;
+        state.forget_avatar(avatar.as_ref());
+        state.messages.remove(&Some(topic.clone()));
+        state.tools.remove(&topic);
+        state.shown_pins.remove(&topic);
+        state.emit(json!({"type": "topic_deleted", "topic": topic}));
+        drop(state);
+        self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    pub(super) fn set_chats(&mut self, chats: &[crate::Chat]) {
+        let mut state = self.hub.lock();
+        let chats = chats
+            .iter()
+            .filter_map(|chat| {
+                let topic = Self::check(&state, &chat.destination).ok()??;
+                Some(BoundChat {
+                    topic,
+                    conversation_key: chat.conversation_key.clone(),
+                    muted: chat.muted,
+                    kept: chat.kept,
+                    ephemeral: chat.ephemeral,
+                    deletes_ms: chat.deletes_ms,
+                    machine: chat.machine.clone(),
+                    declared: chat.declared.clone(),
+                    shared: chat.shared.clone(),
+                    shared_key: chat.shared_key.clone(),
+                    shares: chat.shares.clone(),
+                    reload_pending: chat.reload_pending,
+                })
+            })
+            .collect();
+        state.set_chats(chats);
+        drop(state);
+        self.hub.changed.notify_all();
+        // A new agent's first message shows once its chat is there.
+        self.hub.show_firsts();
+    }
+}
