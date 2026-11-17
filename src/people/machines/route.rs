@@ -377,7 +377,7 @@ fn declared_guard(
     const KEPT: &str =
         "declared: its project's vendetta.toml keeps it running; only the owner stops it";
     let id = args["id"].clone();
-    let owner = control.owner_caller();
+    let owner = control.require_owner(method).is_ok();
     match method {
         "close_idle_agent" => Ok(Some(
             json!({"id": id, "terminated": false, "rejected": true}),
@@ -404,10 +404,9 @@ fn declared_guard(
             bail!("named_in_file: its project's vendetta.toml names it; rename it there")
         }
         "resume_agent" => {
-            ensure!(
-                owner,
-                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)"
-            );
+            control.require_owner(method).context(
+                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)",
+            )?;
             let claim = crate::projects::file::claim_owner_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
