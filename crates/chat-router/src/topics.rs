@@ -320,7 +320,14 @@ impl Router {
         } else {
             None
         };
-        let original_destination = self.session_destination(agent);
+        let original_destination = match self.session_destination(agent) {
+            Some(destination) => Some(destination),
+            None => match self.transport.opened_for(agent) {
+                crate::Opened::None => None,
+                crate::Opened::Hold => return Ok(()),
+                crate::Opened::Bind(destination) => Some(destination),
+            },
+        };
         ensure!(
             original_destination.as_ref().is_none_or(|destination| !self
                 .state

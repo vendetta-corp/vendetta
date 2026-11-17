@@ -27,6 +27,11 @@ Private-chat topic archive/resume is local routing state: preserve the topic
 and never call Telegram's supergroup-only close/reopen methods.
 Create new OMP/Codex/Claude topics only after a conversation ID is known; unidentified
 processes must not create orphan topics or duplicates during identity loss.
+A chat the platform opened for a new agent before it started (the app's Create, owner
+request 2026-11-18: open the chat at once) is the one exception: `Transport::opened_for`
+binds the agent there once discovered, matched exactly by its launch's server, pane,
+provider, and process or conversation key, never by name or folder, and holds adoption
+only while that launch has no receipt yet.
 Preserve existing bindings and process-only provider promotion. Never merge
 distinct conversations by project/title.
 Telegram topic status symbols lead the name and use observed agent state, not

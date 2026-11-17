@@ -792,6 +792,13 @@ pub trait Transport: Send {
         false
     }
     fn create_group(&mut self, project: &str) -> Result<String>;
+    /// A chat the platform opened for this agent before it started, as the
+    /// app opens a new agent's chat on Create: matched exactly by the
+    /// launch (its server, pane, provider, and process or conversation key),
+    /// never by name or folder.
+    fn opened_for(&mut self, _agent: &crate::router::Agent) -> Opened {
+        Opened::None
+    }
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination>;
     /// Errors guarantee that no rename mutation was attempted.
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
@@ -1121,3 +1128,14 @@ pub fn pages_directory() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+/// What [`Transport::opened_for`] says of an agent the router would give a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// No chat was opened for it: the router makes one.
+    None,
+    /// A launch that may be this agent's has no receipt yet: not now.
+    Hold,
+    /// Its chat: the router binds the agent there.
+    Bind(Destination),
+}
