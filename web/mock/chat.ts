@@ -134,7 +134,7 @@ export function handleSend(ws: any, frame: J) {
   // A conversation that exited in a stopped machine resumes, which starts the machine, as the worker does.
   const resumesMachine = !!topic && topics[topic]?.state === "exited" && machines[topic]?.state === "stopped";
   // While a new agent starts, a send is refused: the app queues instead.
-  if (topic && topics[topic]?.start) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "The agent is still starting; queue the message instead.", reason: "starting" }));
+  if (topic && topics[topic]?.start) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "This agent is still starting. Queue your message; it goes once the agent is up.", reason: "starting" }));
   const refused = sharing.refusal(topic, "shared") ?? (resumesMachine ? undefined : machineRefusal(topic ?? undefined));
   if (refused) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, ...refused }));
   if (marks.send(ws, frame)) return;

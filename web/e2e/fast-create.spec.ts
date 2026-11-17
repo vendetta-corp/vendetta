@@ -64,7 +64,8 @@ for (const size of [
       await expect(card(page)).toHaveAttribute("data-phase", "needs_you");
       await expect(card(page).locator(".start__title")).toHaveText("Answer the prompt in its terminal");
       await expect(card(page).locator(".start__detail")).toHaveText("Claude asks whether to trust this folder.");
-      await expect(card(page).locator(".start__mark")).toHaveClass(/tone-ask-text/);
+      await expect(card(page)).toHaveClass(/tone-ask/);
+      await expect(card(page).locator(".start-mark .spin")).toBeVisible();
       await shot(page, `start-needs-you-${size.name}`);
     });
 
@@ -114,11 +115,12 @@ test("the composer queues while the agent starts, and the queue goes after its f
   // No Send while it starts: Queue, which Enter presses too.
   await field.fill("Then run the linter");
   await expect(chatOf(page).getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
-  await expect(chatOf(page).getByRole("button", { name: "Queue for when it starts" })).toBeEnabled();
+  await expect(chatOf(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
+  await expect(chatOf(page).getByRole("button", { name: "Queue", exact: true })).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect(chatOf(page).getByRole("button", { name: /^1 queued Then run the linter/ })).toBeVisible();
   await field.fill("And the formatter");
-  await chatOf(page).getByRole("button", { name: "Queue for when it starts" }).click();
+  await chatOf(page).getByRole("button", { name: "Queue", exact: true }).click();
   await expect(chatOf(page).getByRole("button", { name: /^2 queued/ })).toBeVisible();
   await shot(page, "start-queued-desktop");
   // Nothing was sent: the queue holds both, and goes on once the agent's first turn is done.
