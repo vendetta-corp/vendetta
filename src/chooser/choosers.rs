@@ -17,10 +17,10 @@ use std::{
 /// A chooser that shows, as the worker saw its process when it announced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Record {
-    pub pid: u32,
-    pub start: String,
-    pub tty: PathBuf,
-    pub client: Option<String>,
+    pub(crate) pid: u32,
+    pub(crate) start: String,
+    pub(crate) tty: PathBuf,
+    pub(crate) client: Option<String>,
 }
 
 /// The choosers shown, by the connection that announced each.

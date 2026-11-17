@@ -26,7 +26,7 @@ impl Drop for Lock {
     }
 }
 
-pub use vendetta_protocol::history::{Activity, Entry};
+pub(crate) use vendetta_protocol::history::{Activity, Entry};
 
 /// What only the worker does with a recorded conversation: read its
 /// transcript, and whether its process is gone.
@@ -233,7 +233,7 @@ pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
 
 use vendetta_ui_common::process::boot_id;
 
-pub fn directory() -> PathBuf {
+pub(crate) fn directory() -> PathBuf {
     crate::agents::hooks::directory().join("history")
 }
 
@@ -246,7 +246,7 @@ fn in_a_host() -> bool {
         .any(|name| std::env::var_os(name).is_some())
 }
 
-pub fn record_hook(signal: &HookState) -> Result<()> {
+pub(crate) fn record_hook(signal: &HookState) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
@@ -383,7 +383,7 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-pub fn delete(entry: &Entry) -> Result<()> {
+pub(crate) fn delete(entry: &Entry) -> Result<()> {
     delete_from(&directory(), entry)
 }
 
@@ -783,7 +783,7 @@ fn own_session_file(
         .map(|entry| PathBuf::from(entry.session_file))
 }
 
-pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
+pub(crate) fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
     named(refresh_from(&dir, panes, unplaced, limit, now))
@@ -792,7 +792,11 @@ pub fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> Vec<Ent
 /// One conversation's entries as `refresh` lists them, from every journal of
 /// the last seven days rather than the newest a listing reads: a quiet
 /// conversation stays resumable after newer agents push it out of a listing.
-pub fn refresh_conversation(panes: &[Pane], unplaced: &[Discovered], key: &str) -> Vec<Entry> {
+pub(crate) fn refresh_conversation(
+    panes: &[Pane],
+    unplaced: &[Discovered],
+    key: &str,
+) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
     named(conversation_from(&dir, panes, unplaced, key, now))

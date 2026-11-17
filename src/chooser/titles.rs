@@ -10,7 +10,7 @@ use std::{
 use vendetta_protocol::Provider;
 
 #[derive(Default)]
-pub struct Titles {
+pub(crate) struct Titles {
     offset: u64,
     names: HashMap<String, String>,
 }
@@ -21,7 +21,12 @@ struct Entry {
     thread_name: String,
 }
 
-pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &str) -> String {
+pub(crate) fn choose(
+    terminal: &str,
+    conversation: Option<&str>,
+    project: &str,
+    cwd: &str,
+) -> String {
     let terminal = terminal
         .trim_start_matches(|c: char| c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c))
         .trim();
@@ -43,11 +48,11 @@ pub fn choose(terminal: &str, conversation: Option<&str>, project: &str, cwd: &s
     }
 }
 
-pub use vendetta_protocol::omp_title as omp;
+pub(crate) use vendetta_protocol::omp_title as omp;
 
 /// A pane's title as its program set it, or empty: tmux titles every pane
 /// with the host's name until its program sets one.
-pub fn terminal(title: &str) -> &str {
+pub(crate) fn terminal(title: &str) -> &str {
     let host = host_name();
     let trimmed = title.trim();
     if !host.is_empty() && (trimmed == host || host.split('.').next() == Some(trimmed)) {
@@ -57,7 +62,7 @@ pub fn terminal(title: &str) -> &str {
     }
 }
 
-pub(crate) fn host_name() -> &'static str {
+pub(super) fn host_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
         let mut buffer = [0u8; 256];
@@ -75,7 +80,7 @@ pub(crate) fn host_name() -> &'static str {
 
 /// Read only title/header metadata, after verifying the exact conversation on
 /// the same open file. A pane's OSC title is not conversation-owned metadata.
-pub(crate) fn conversation(
+pub(super) fn conversation(
     path: &Path,
     provider: Provider,
     id: &str,
@@ -99,7 +104,7 @@ pub(crate) fn conversation(
 }
 
 impl Titles {
-    pub fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
+    pub(crate) fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
         let mut file = File::open(path)?;
         if file.metadata()?.len() < self.offset {
             self.offset = 0;
@@ -129,7 +134,7 @@ impl Titles {
         Ok(())
     }
 
-    pub fn get(&self, id: &str) -> Option<&str> {
+    pub(crate) fn get(&self, id: &str) -> Option<&str> {
         self.names
             .get(id)
             .map(String::as_str)
