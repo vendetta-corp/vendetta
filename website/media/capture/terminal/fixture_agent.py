@@ -73,6 +73,11 @@ def draw():
     if spec.get('interactive'):
         row = len(lines) - len(foot) + 3
         out += f'\x1b[{row};3H{typed}\x1b[7m \x1b[0m'
+    else:
+        # A menu keeps the cursor on its selected option, as the providers do.
+        picked = [index for index, line in enumerate(lines) if '❯' in line]
+        if picked:
+            out += f'\x1b[{picked[-1] + 1};1H'
     sys.stdout.write(out)
     sys.stdout.flush()
 

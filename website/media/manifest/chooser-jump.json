@@ -1,0 +1,12 @@
+{
+  "slug": "chooser-jump",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/chooser-jump.mp4",
+  "poster": "/media/chooser-jump.jpg",
+  "width": 1920,
+  "height": 1308,
+  "seconds": 10.0,
+  "alt": "A terminal showing one agent; the chooser opens over it with projects, agents and jump hints, two hint keys select the agent that is asking a question, and Enter switches the terminal to that agent's pane",
+  "frame": "terminal"
+}
