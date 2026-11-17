@@ -23,10 +23,10 @@ final class NewAgentTests: XCTestCase {
     /// Names starting with the query lead, then names containing it, then
     /// folders containing it; each keeps the server's order.
     func testProjectsMatchNamesFirstThenFolders() {
-        XCTAssertEqual(ProjectSession.search(projects, "MUX").map(\.name), ["vendetta-wt", "Vendetta"])
-        XCTAssertEqual(ProjectSession.search(projects, "c").map(\.name), ["vendetta-wt", "peak-coach", "Vendetta"])
-        XCTAssertEqual(ProjectSession.search(projects, "sco").map(\.name), ["vendetta-wt", "Vendetta"])
-        XCTAssertEqual(ProjectSession.search(projects, "S").map(\.name), ["shop", "vendetta-wt", "Vendetta", "peak-coach"])
+        XCTAssertEqual(ProjectSession.search(projects, "VEN").map(\.name), ["vendetta-wt", "Vendetta"])
+        XCTAssertEqual(ProjectSession.search(projects, "t").map(\.name), ["dot", "vendetta-wt", "Vendetta", "peak-coach"])
+        XCTAssertEqual(ProjectSession.search(projects, "dett").map(\.name), ["vendetta-wt", "Vendetta"])
+        XCTAssertEqual(ProjectSession.search(projects, "S").map(\.name), ["shop", "vendetta-wt", "peak-coach", "Vendetta"])
         XCTAssertEqual(ProjectSession.search(projects, "coach").map(\.name), ["peak-coach"])
         XCTAssertEqual(ProjectSession.search(projects, "work").map(\.name), ["shop"])
         XCTAssertEqual(ProjectSession.search(projects, "projects/").map(\.name), ["vendetta-wt", "peak-coach", "Vendetta"])
