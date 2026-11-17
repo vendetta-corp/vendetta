@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -71,15 +71,38 @@ pub(crate) fn process_marker(pid: u32, start: &str) -> Option<String> {
     if start.is_empty() || crate::agents::discovery::process_start(pid) != start {
         return None;
     }
+    // A process's environment is the one it started with: read once per
+    // lifetime, not on every listing.
+    type Markers = HashMap<(u32, String), Option<String>>;
+    static MARKERS: std::sync::Mutex<Option<Markers>> = std::sync::Mutex::new(None);
+    let key = (pid, start.to_owned());
+    if let Some(marker) = MARKERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|markers| markers.get(&key))
+    {
+        return marker.clone();
+    }
     let raw = vendetta_protocol::process::environment(pid)?;
     if crate::agents::discovery::process_start(pid) != start {
         return None;
     }
     let prefix = format!("{MARKER}=");
-    raw.split(|b| *b == 0).find_map(|part| {
+    let marker = raw.split(|b| *b == 0).find_map(|part| {
         part.strip_prefix(prefix.as_bytes())
             .map(|value| String::from_utf8_lossy(value).into_owned())
-    })
+    });
+    let mut markers = MARKERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let markers = markers.get_or_insert_with(HashMap::new);
+    // Bounded: lifetimes that ended are forgotten all at once.
+    if markers.len() >= LIMIT {
+        markers.clear();
+    }
+    markers.insert(key, marker.clone());
+    marker
 }
 
 struct Store {

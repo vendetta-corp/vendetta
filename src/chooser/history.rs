@@ -464,7 +464,23 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
 
 // Each writer has a bounded journal. Atomic replacement keeps readers away from
 // partial JSON; a nonblocking lock coalesces concurrent hooks/chooser instances.
+/// What [`append`] did with an observation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Appended {
+    /// Its journal holds it now.
+    Written,
+    /// Its journal already said the same.
+    Unchanged,
+    /// Not recorded: its agent was deleted, or another writer held the journal.
+    Skipped,
+}
+
+/// Records `entry` in its journal; whether it wrote.
 fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
+    Ok(append_entry(dir, source, entry)? == Appended::Written)
+}
+
+fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -473,7 +489,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
     // lock. Lock the directory inode so cleanup cannot split a lock namespace.
     let directory_lock = fs::File::open(dir)?;
     if directory_lock.try_lock_shared().is_err() {
-        return Ok(false);
+        return Ok(Appended::Skipped);
     }
     let _directory_lock = Lock(directory_lock);
     let key = entry.agent_key();
@@ -482,7 +498,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         .iter()
         .any(|removed| removed.deleted_ms >= cutoff && removed.agent == key)
     {
-        return Ok(false);
+        return Ok(Appended::Skipped);
     }
     let name = format!(
         "{source}-{}-{}-{}",
@@ -500,7 +516,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
             break;
         }
         if attempt == 4 {
-            return Ok(false);
+            return Ok(Appended::Skipped);
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
@@ -523,7 +539,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
                 && last.session_file == entry.session_file
                 && last.managed == entry.managed
             {
-                return Ok(false);
+                return Ok(Appended::Unchanged);
             }
             // Metadata changes should not manufacture a new activity timestamp.
             entry.updated_ms = last.updated_ms;
@@ -531,7 +547,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
             entry.detail.clone_from(&last.detail);
             *last = entry;
             save(dir, &name, &entries)?;
-            return Ok(true);
+            return Ok(Appended::Written);
         }
     }
     entries.push(entry);
@@ -539,7 +555,47 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
         entries.drain(..entries.len() - JOURNAL_LIMIT);
     }
     save(dir, &name, &entries)?;
-    Ok(true)
+    Ok(Appended::Written)
+}
+
+/// Records a live agent's observation, as [`append`] does, unless its
+/// journal already holds this same observation: a listing reads, and only
+/// writes, locks, and parses journals when something changed.
+fn observe(dir: &Path, observation: &Entry) {
+    static RECORDED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+        std::sync::Mutex::new(None);
+    let name = format!(
+        "observed-{}-{}-{}",
+        observation.provider, observation.pid, observation.process_start
+    );
+    let fingerprint = serde_json::to_string(observation).unwrap_or_default();
+    let key = dir.join(&name).to_string_lossy().into_owned();
+    {
+        let recorded = RECORDED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The journal itself must still be there: expiry may have taken it.
+        if recorded
+            .as_ref()
+            .and_then(|recorded| recorded.get(&key))
+            .is_some_and(|last| *last == fingerprint)
+            && dir.join(format!("{name}.json")).exists()
+        {
+            return;
+        }
+    }
+    if let Ok(Appended::Written | Appended::Unchanged) = append_entry(dir, "observed", observation)
+    {
+        let mut recorded = RECORDED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let recorded = recorded.get_or_insert_with(std::collections::HashMap::new);
+        // Bounded: processes that ended are forgotten all at once.
+        if recorded.len() >= 4096 {
+            recorded.clear();
+        }
+        recorded.insert(key, fingerprint);
+    }
 }
 fn expired(modified: std::time::SystemTime) -> bool {
     modified
@@ -954,7 +1010,7 @@ fn refresh_journals(
         if observation.updated_ms == 0 {
             observation.updated_ms = now;
         }
-        let _ = append(dir, "observed", &observation);
+        observe(dir, &observation);
     }
     let exited: Vec<_> = saved.iter().map(Entry::process_exited).collect();
     // A monitored-out live process also suppresses its older conversation.
