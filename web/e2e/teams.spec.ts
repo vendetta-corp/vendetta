@@ -586,23 +586,23 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   expect((await names.allTextContents()).slice(0, 4)).toEqual(["vendetta", "peak-coach", "homelab", "dot"]);
   await expect(screen.getByRole("option", { name: /^peak-coach/ })).toContainText("~/projects/peak-coach");
   // Names starting with it, then names with it, then folders.
-  await find.fill("CO");
-  await expect(names).toHaveText(["coffee-roaster", "vendetta", "peak-coach"]);
-  await expect(highlighted).toHaveText("coffee-roaster");
+  await find.fill("PE");
+  await expect(names).toHaveText(["peak-coach", "recipes", "tax-2026"]);
+  await expect(highlighted).toHaveText("peak-coach");
   await find.fill("infra");
   await expect(names).toHaveText(["homelab", "router-firmware"]);
   await find.fill("~/notes");
   await expect(names).toHaveText(["kernel-notes", "recipes"]);
-  await find.fill("co");
+  await find.fill("pe");
   await find.press("ArrowDown");
   await find.press("ArrowDown");
-  await expect(highlighted).toHaveText("peak-coach");
+  await expect(highlighted).toHaveText("tax-2026");
   await find.press("ArrowUp");
-  await expect(highlighted).toHaveText("vendetta");
+  await expect(highlighted).toHaveText("recipes");
   await find.press("ArrowDown");
   await find.press("Enter");
   // Enter picks it; the menu closes and nothing starts until Send.
-  await expect(button).toHaveAccessibleName("Project: peak-coach");
+  await expect(button).toHaveAccessibleName("Project: tax-2026");
   await expect(find).toHaveCount(0);
   expect(await launched()).toEqual([]);
 });
