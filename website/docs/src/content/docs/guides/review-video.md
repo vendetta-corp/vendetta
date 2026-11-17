@@ -10,6 +10,8 @@ the agent gets numbered notes it can act on.
 The examples follow Lena, who has an agent cut a 40-second film in her project
 `launch-film`. Everything here works the same in the iPhone app and the web client.
 
+::clip{slug=marks-video-web}
+
 ## Review a cut
 
 ::::path
@@ -55,6 +57,8 @@ Scrub to where the slow part starts and tap **In**. Scrub to where it ends and t
 When the agent sends its narration and on-screen text as :term[tracks]{id=track}, the
 editor lists them under **Cues**, each line with a small frame from where it starts. With more than one
 track, **Track** switches between them.
+
+::clip{slug=cue-sheet-web}
 
 Open a cue's menu to:
 

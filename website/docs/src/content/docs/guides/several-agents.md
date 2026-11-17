@@ -11,6 +11,8 @@ The examples follow Mara, a backend developer with agents in `atlas-api`, `atlas
 `infra`, and `hub`. You need a [paired phone or browser](/start/connect/), with
 **Advanced** turned on in its Settings.
 
+::still{slug=still-overview}
+
 ## Find the agent that needs you
 
 Press :kbd[Alt+s] in tmux, or run `vendetta tui`. Each project shows

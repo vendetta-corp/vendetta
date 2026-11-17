@@ -9,6 +9,8 @@ looked, so a broken job never repeats unseen.
 
 The examples follow Mara, who wants a dependency check in `atlas-api` at 02:30.
 
+::clip{slug=schedule-history}
+
 ## Set it up
 
 ::::path

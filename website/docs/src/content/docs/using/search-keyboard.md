@@ -5,6 +5,8 @@ description: Find a message in a chat or across chats, and drive the web client 
 
 How to find things in the apps, and how to use the web client without the mouse, for anyone who uses them daily. Search works the same in the web client and the iPhone app; the keyboard section is for the web client.
 
+::clip{slug=search}
+
 ## Search in a chat
 
 Pick **Search in chat** from the chat's menu. In the web client in Advanced there is also a button in the chat's header.

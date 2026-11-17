@@ -118,14 +118,21 @@ By media slug (the list is in `../CONTRACT.md`):
 ```
 
 The text in brackets is an optional caption. The alt text, size, and frame come from
-`../media/manifest/<slug>.json`. A slug without a manifest renders nothing, and the
+`../media/manifest/<slug>.json`. A still swaps with the theme; a clip shows its poster,
+plays while in view, and waits for Play when the reader asked for reduced motion.
+
+Put one at the top of a Using it page or a guide when a capture shows what the page is
+about, and at most one more beside the section it shows. The content column is 720 px
+wide: use the focused capture (`still-chat-focus`, `search`), never the `-full` window. A slug without a manifest renders nothing, and the
 build lists it under "missing media", so a page can name its clip before the clip exists.
 Don't add screenshots by hand.
 
 ## Glossary words
 
 `:term[person]` links the word to its entry in `/start/glossary/` with a dotted
-underline. When the word in the sentence differs from the entry, name the entry:
+underline, and shows the entry's first sentence in a small card on hover and on keyboard
+focus (the second too when the first is short). So an entry has to define its term in
+its opening. When the word in the sentence differs from the entry, name the entry:
 `:term[people]{id=person}`. In the glossary, an entry is a paragraph that opens with the
 term in bold (`**Person.** Someone the admin adds…`); its anchor is the term in lower
 case with hyphens.

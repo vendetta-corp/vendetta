@@ -7,6 +7,8 @@ Where to look to see what an agent is doing without reading every line it writes
 
 Most of this is in Advanced. [Simple](/using/simple-advanced/) folds in-between responses and hides thinking, tool calls, usage, and the terminal view.
 
+::clip{slug=working-line-web}
+
 ## The working line
 
 While an agent works, a line sits above the message box:
@@ -81,6 +83,8 @@ An agent can show an activity of its own with `vendetta live start`: a title, a 
 ### One chat's figures
 
 **Usage & Context** in a chat's menu opens that agent's figures, read from the agent's own records on your computer:
+
+::clip{slug=usage}
 
 | Section | Shows |
 | --- | --- |

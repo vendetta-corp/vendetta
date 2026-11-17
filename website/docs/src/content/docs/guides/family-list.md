@@ -97,6 +97,8 @@ The agent's reply ends with a link, and the page opens inside the chat. Choose *
 to chat** on the open page: it stays above the messages, and a chat holds up to ten
 pinned pages.
 
+::clip{slug=page-pinned-web}
+
 :::caution
 Each person's copy of the page keeps its own ticks. What Peter ticks at the shop
 does not show on Ani's phone. The list both of you see is the agent's: tell it what

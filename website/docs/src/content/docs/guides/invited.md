@@ -61,6 +61,8 @@ If there is no microphone, voice isn't set up on their computer. Type your messa
 When the agent needs a decision, the chat shows a card with choices. Tap one. To
 answer in your own words, choose **Other / custom** and reply.
 
+::clip{slug=question-buttons-web}
+
 ## Start something new
 
 Tap **New Agent**, pick a project, write what it should do, and tap **Start**.

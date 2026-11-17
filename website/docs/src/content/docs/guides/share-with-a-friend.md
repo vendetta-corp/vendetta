@@ -47,6 +47,8 @@ In the app or the web client, open **Settings**, then **People**, and choose **A
 person**. Fill in **Name** (lowercase, such as `tom`) and **Display name** (what the
 others see, such as `Tom`). The app shows each step as your worker runs it.
 
+::still{slug=still-settings-people-focus}
+
 From a shell, the same is:
 
 ```sh
@@ -105,6 +107,8 @@ Container projects run Claude Code only.
 
 On the project's screen choose **Share** (on iPhone, **Share…** in the project's
 menu). Pick the person and confirm. Repeat for the second friend.
+
+::clip{slug=share-project-web}
 
 ```sh
 vendetta share people                         # who you can share with
