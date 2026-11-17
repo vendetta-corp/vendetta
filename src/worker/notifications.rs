@@ -53,16 +53,16 @@ const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub desktop: bool,
-    pub label: String,
-    pub include_title: bool,
+pub(crate) struct Settings {
+    pub(super) desktop: bool,
+    pub(super) label: String,
+    pub(super) include_title: bool,
     /// Finished-turn alerts show the start of the agent's final reply.
-    pub include_reply: bool,
+    pub(super) include_reply: bool,
 }
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Start one detached worker for this state directory.
     Start,
     /// Request a clean stop, without signalling a PID.
@@ -84,7 +84,7 @@ fn visible(character: char) -> bool {
         && !matches!(character, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
-pub fn validate(settings: &Settings) -> Result<()> {
+pub(crate) fn validate(settings: &Settings) -> Result<()> {
     ensure!(
         (settings.label.is_empty() || !settings.label.trim().is_empty())
             && settings.label.chars().count() <= 64
@@ -94,7 +94,7 @@ pub fn validate(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
-pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     let paths = Paths::new()?;
     match command {
         Command::Stop => stop(&paths),

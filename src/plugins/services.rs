@@ -87,7 +87,7 @@ fn publisher() -> &'static Mutex<Option<Publish>> {
 }
 
 /// Where the worker's own calls publish their events: its control server.
-pub fn install(publish: Publish) {
+pub(crate) fn install(publish: Publish) {
     *publisher().lock().unwrap() = Some(publish);
 }
 
@@ -224,7 +224,7 @@ fn service(declared: &ServiceDeclaration) -> Result<Service> {
 
 /// A plugin's services, replacing what it declared before. Names and the
 /// events they raise are each one plugin's.
-pub fn set(connection: u64, plugin: &str, services: &Value) -> Result<()> {
+pub(crate) fn set(connection: u64, plugin: &str, services: &Value) -> Result<()> {
     let declared: Vec<ServiceDeclaration> =
         serde_json::from_value(services.clone()).context("services is a list of services")?;
     ensure!(
@@ -269,7 +269,7 @@ pub fn set(connection: u64, plugin: &str, services: &Value) -> Result<()> {
 }
 
 /// A plugin's connection ended: its services go, and its calls fail.
-pub fn forget(connection: u64) -> bool {
+pub(crate) fn forget(connection: u64) -> bool {
     let mut registry = registry().lock().unwrap();
     registry.calls.retain(|_, call| {
         if call.owner == connection {
@@ -286,7 +286,7 @@ pub fn forget(connection: u64) -> bool {
 
 /// Every service, by name: its plugin, its methods and who may call them,
 /// and the events it raises.
-pub fn list() -> Value {
+pub(crate) fn list() -> Value {
     let registry = registry().lock().unwrap();
     let mut services: Vec<Value> = registry
         .plugins
@@ -316,19 +316,19 @@ pub fn list() -> Value {
 }
 
 /// Who may call a method, besides the worker.
-pub fn callers(service: &str, method: &str) -> Result<Vec<CallerKind>> {
+pub(crate) fn callers(service: &str, method: &str) -> Result<Vec<CallerKind>> {
     let registry = registry().lock().unwrap();
     let (_, found) = find(&registry, service, method)?;
     Ok(found.callers.clone())
 }
 
 /// Whether a plugin of this worker serves the method.
-pub fn declares(service: &str, method: &str) -> bool {
+pub(crate) fn declares(service: &str, method: &str) -> bool {
     find(&registry().lock().unwrap(), service, method).is_ok()
 }
 
 /// How people may use this worker's copy of a method, if they may.
-pub fn people(service: &str, method: &str) -> Option<PeopleDeclaration> {
+pub(crate) fn people(service: &str, method: &str) -> Option<PeopleDeclaration> {
     find(&registry().lock().unwrap(), service, method)
         .ok()
         .and_then(|(_, method)| method.people)
@@ -336,7 +336,7 @@ pub fn people(service: &str, method: &str) -> Option<PeopleDeclaration> {
 
 /// What people may call of this worker's services: `{services: [{name,
 /// methods: [{name, people}]}]}`, only the methods that declare `people`.
-pub fn shared() -> Value {
+pub(crate) fn shared() -> Value {
     let registry = registry().lock().unwrap();
     let mut services: Vec<Value> = registry
         .plugins
@@ -378,7 +378,7 @@ fn find<'a>(registry: &'a Registry, service: &str, method: &str) -> Result<(u64,
 }
 
 /// Whether the plugin on `connection` serves a service that raises `event`.
-pub fn raises(connection: u64, event: &str) -> bool {
+pub(crate) fn raises(connection: u64, event: &str) -> bool {
     registry()
         .lock()
         .unwrap()
@@ -463,7 +463,7 @@ fn cancel(call: u64) -> bool {
 }
 
 /// The owning plugin reads a call announced to it, once.
-pub fn take(connection: u64, call: u64) -> Result<Value> {
+pub(crate) fn take(connection: u64, call: u64) -> Result<Value> {
     let mut registry = registry().lock().unwrap();
     let entry = registry
         .calls
@@ -484,7 +484,7 @@ pub fn take(connection: u64, call: u64) -> Result<Value> {
 
 /// The owning plugin answers a call it read. A result over the method's bound
 /// fails the call instead, and the plugin hears so.
-pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
+pub(crate) fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
     let mut registry = registry().lock().unwrap();
     let owned = registry
         .calls
@@ -510,7 +510,7 @@ pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Resul
 /// Calls a service as `caller` and waits for its answer: until the deadline,
 /// or until `stop` says the caller went. Either cancels the call, never
 /// resent. `publish` announces it to the plugin.
-pub fn call(
+pub(crate) fn call(
     publish: &dyn Fn(&Event),
     service: &str,
     method: &str,
@@ -552,7 +552,7 @@ pub fn call(
 }
 
 /// The worker's own call, on behalf of `on_behalf` if given.
-pub fn call_as_worker(
+pub(crate) fn call_as_worker(
     service: &str,
     method: &str,
     args: Value,

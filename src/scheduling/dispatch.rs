@@ -26,7 +26,7 @@ const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 /// Persist this context with a failed occurrence. It is not proof of delivery.
 #[derive(Debug)]
 pub(crate) struct DispatchUncertain {
-    pub receipt: Value,
+    pub(super) receipt: Value,
     source: anyhow::Error,
 }
 
@@ -107,7 +107,7 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 
 /// The configured Master's live agent in `agents`: one process and pane,
 /// with its durable conversation, or none; never a guess among several.
-pub(crate) fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'a Value>> {
+pub(super) fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'a Value>> {
     ensure!(
         !project.is_empty(),
         "There is no Master here: no [master] project is set"
@@ -296,7 +296,7 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     Ok(result)
 }
 
-pub(crate) fn validate_prompt(prompt: &str) -> Result<()> {
+pub(super) fn validate_prompt(prompt: &str) -> Result<()> {
     ensure!(
         !prompt.trim().is_empty()
             && prompt.len() <= 64 * 1024
@@ -365,7 +365,7 @@ fn gone(provider: Provider, session_id: &str, hint: Option<&Path>) -> Result<Opt
 /// The transcript of a conversation a reusing schedule may take on: one the
 /// owner has not deleted, whose transcript is where it was (`hint`) or where
 /// its provider keeps them, and which ran in the schedule's folder.
-pub(crate) fn reusable(
+pub(super) fn reusable(
     schedule: &Schedule,
     session_id: &str,
     hint: Option<&Path>,
@@ -393,7 +393,7 @@ pub(crate) fn reusable(
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
-pub(crate) fn dispatch(
+pub(super) fn dispatch(
     host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
 ) -> Result<Value> {

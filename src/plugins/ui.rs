@@ -29,19 +29,19 @@ const MAX_KEY: usize = 200;
 const MAX_ARGS: usize = 4 * 1024;
 const MAX_LOG: usize = 64;
 /// Where an action's answer comes.
-pub type Answer = Receiver<Result<Value, String>>;
+pub(super) type Answer = Receiver<Result<Value, String>>;
 /// How long an action waits for its plugin.
-pub const CALL_TIME: Duration = Duration::from_secs(10);
+pub(super) const CALL_TIME: Duration = Duration::from_secs(10);
 /// How long a `new_project` source's list waits: a search can be slow.
-pub const LIST_TIME: Duration = Duration::from_secs(30);
+pub(super) const LIST_TIME: Duration = Duration::from_secs(30);
 /// The name the worker publishes its own UI under; no plugin may take it.
-pub const WORKER: &str = "vendetta";
+pub(crate) const WORKER: &str = "vendetta";
 /// The worker's own "connection", which no socket ever has.
 const WORKER_CONNECTION: u64 = u64::MAX;
 /// How long a plugin command waits for its plugin.
-pub const COMMAND_TIME: Duration = Duration::from_secs(30);
+pub(crate) const COMMAND_TIME: Duration = Duration::from_secs(30);
 /// How long opening a page built on request waits for it.
-pub const WANTED_TIME: Duration = Duration::from_secs(8);
+pub(crate) const WANTED_TIME: Duration = Duration::from_secs(8);
 const MODES: [&str; 2] = ["simple", "advanced"];
 
 /// A page as published, with the patches that led to it.
@@ -384,7 +384,7 @@ fn prefixes_of(value: &Value) -> Result<Vec<String>> {
 /// Replaces a plugin's contributions and the page prefixes it builds on
 /// request, `fresh` those built again on each whole read; whether the
 /// contributions changed.
-pub fn set_contributions(
+pub(crate) fn set_contributions(
     connection: u64,
     plugin: &str,
     list: &Value,
@@ -417,7 +417,7 @@ pub fn set_contributions(
 }
 
 /// Replaces one of a plugin's pages; whether it changed.
-pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
+pub(crate) fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
     let id = params["page"]
         .as_str()
         .filter(|id| word(id))
@@ -479,7 +479,7 @@ pub fn set_page(connection: u64, plugin: &str, params: &Value) -> Result<bool> {
 }
 
 /// Removes one of a plugin's pages; whether it had it.
-pub fn remove_page(connection: u64, plugin: &str, page: &str) -> bool {
+pub(crate) fn remove_page(connection: u64, plugin: &str, page: &str) -> bool {
     let mut registry = registry().lock().unwrap();
     registry
         .plugins
@@ -490,7 +490,7 @@ pub fn remove_page(connection: u64, plugin: &str, page: &str) -> bool {
 
 /// A plugin's connection ended: what it published goes, and its calls fail.
 /// The plugin's name when it had published anything.
-pub fn forget(connection: u64) -> Option<String> {
+pub(crate) fn forget(connection: u64) -> Option<String> {
     let mut registry = registry().lock().unwrap();
     registry
         .calls
@@ -505,7 +505,7 @@ pub fn forget(connection: u64) -> Option<String> {
 }
 
 /// Every contribution, each with its plugin, by slot, order, plugin, id.
-pub fn contributions() -> Value {
+pub(crate) fn contributions() -> Value {
     let registry = registry().lock().unwrap();
     let mut all: Vec<Value> = registry
         .plugins
@@ -534,7 +534,7 @@ pub fn contributions() -> Value {
 
 /// A page: the patches since `since` when the log still reaches it, else
 /// the whole page.
-pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> {
+pub(crate) fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> {
     let registry = registry().lock().unwrap();
     let held = registry
         .plugins
@@ -566,7 +566,7 @@ pub fn read_page(plugin: &str, page: &str, since: Option<u64>) -> Result<Value> 
 /// The worker's own contributions and pages, as a plugin's would be,
 /// replacing what it published before; whether anything changed. Its nodes
 /// call no action.
-pub fn publish_worker(
+pub(crate) fn publish_worker(
     contributions: &Value,
     on_demand: &Value,
     pages: &[(String, Value)],
@@ -602,7 +602,7 @@ pub fn publish_worker(
 /// Each plugin's (not the worker's) `connections` contribution with the
 /// `provider` node of its page, as `(contribution id, node)`: what a person
 /// connected, as the admin may see it.
-pub fn connected_providers() -> Vec<(String, Value)> {
+pub(crate) fn connected_providers() -> Vec<(String, Value)> {
     let registry = registry().lock().unwrap();
     let mut found = Vec::new();
     for (plugin, published) in &registry.plugins {
@@ -639,7 +639,7 @@ pub fn connected_providers() -> Vec<(String, Value)> {
 
 /// For a published page of one of `plugin`'s `fresh` prefixes: how many
 /// times it was set so far, so a reader can wait for the next.
-pub fn fresh(plugin: &str, page: &str) -> Option<u64> {
+pub(crate) fn fresh(plugin: &str, page: &str) -> Option<u64> {
     let registry = registry().lock().unwrap();
     let published = registry.plugins.get(plugin)?;
     if !published
@@ -653,12 +653,12 @@ pub fn fresh(plugin: &str, page: &str) -> Option<u64> {
 }
 
 /// Whether a plugin of that name is connected here and publishes UI.
-pub fn runs(plugin: &str) -> bool {
+pub(crate) fn runs(plugin: &str) -> bool {
     registry().lock().unwrap().plugins.contains_key(plugin)
 }
 
 /// Whether `plugin` builds `page` on request and has not published it.
-pub fn wanted(plugin: &str, page: &str) -> bool {
+pub(crate) fn wanted(plugin: &str, page: &str) -> bool {
     let registry = registry().lock().unwrap();
     registry
         .plugins
@@ -668,7 +668,7 @@ pub fn wanted(plugin: &str, page: &str) -> bool {
 
 /// Starts a plugin's own command (`vendetta diff …`): `action` and `args`
 /// as its caller gave them, with who the caller is, as the worker found it.
-pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answer)> {
+pub(crate) fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answer)> {
     let plugin = params["plugin"]
         .as_str()
         .context("plugin_call names a plugin")?;
@@ -709,7 +709,7 @@ pub fn begin_command(params: &Value, caller: Value) -> Result<(u64, String, Answ
 /// `actions`, `choice` one of its (or that action's) `ask.choices`. The
 /// plugin reads who asks as `caller`, as a command's. With how long to wait
 /// for it.
-pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Duration)> {
+pub(crate) fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Duration)> {
     let plugin = params["plugin"]
         .as_str()
         .context("ui_call names a plugin")?;
@@ -784,7 +784,7 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
 
 /// A `ui_call` on one of the worker's own nodes: its page, and the action
 /// and arguments it published, which the worker then runs itself.
-pub fn worker_action(params: &Value) -> Result<(String, String, Value)> {
+pub(crate) fn worker_action(params: &Value) -> Result<(String, String, Value)> {
     let node = params["node"].as_str().context("ui_call names a node")?;
     let page = params["page"]
         .as_str()
@@ -815,12 +815,12 @@ pub fn worker_action(params: &Value) -> Result<(String, String, Value)> {
 }
 
 /// The owning plugin reads an action announced to it.
-pub fn take(connection: u64, call: u64) -> Result<Value> {
+pub(crate) fn take(connection: u64, call: u64) -> Result<Value> {
     registry().lock().unwrap().calls.take(connection, call)
 }
 
 /// The owning plugin answers an action it read.
-pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
+pub(crate) fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Result<()> {
     registry()
         .lock()
         .unwrap()
@@ -829,7 +829,7 @@ pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Resul
 }
 
 /// Waits for an action's answer; past `time` it is dropped.
-pub fn wait(call: u64, answer: &Answer, time: Duration) -> Result<Value> {
+pub(crate) fn wait(call: u64, answer: &Answer, time: Duration) -> Result<Value> {
     crate::plugins::calls::wait(
         answer,
         time,

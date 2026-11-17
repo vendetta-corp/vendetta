@@ -17,7 +17,7 @@ use std::time::Duration;
 use vendetta_protocol::services::{ENDPOINT, Endpoint};
 
 /// Where the owner approves a service's host.
-pub const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
+pub(super) const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
 /// Where an app endpoint's address went, in a worker's state directory: the
 /// admin's worker writes its own and each person's.
 const MOVED: &str = "app-address.json";
@@ -28,12 +28,12 @@ const ENDPOINT_DEADLINE: Duration = Duration::from_secs(2);
 
 /// One app endpoint the plugin serves: on its port, and at its own name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Target {
+pub(super) struct Target {
     /// `admin`, or `instance:NAME`.
-    pub id: String,
+    pub(super) id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
-    pub port: u16,
+    pub(super) instance: Option<String>,
+    pub(super) port: u16,
 }
 
 /// An address moved from an endpoint's own `public_url`, kept while that
@@ -41,8 +41,8 @@ pub struct Target {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Moved {
-    pub from: String,
-    pub url: String,
+    pub(crate) from: String,
+    pub(crate) url: String,
 }
 
 /// The address in use for an endpoint whose own address is `public_url`.
@@ -80,7 +80,7 @@ struct Served {
 /// This worker's app endpoint: as the plugin serving `endpoint` says, or,
 /// while that plugin is down but still enabled, as it last said. Only in
 /// the worker; elsewhere [`app_address`] through it.
-pub(crate) fn endpoint() -> Option<Endpoint> {
+pub(super) fn endpoint() -> Option<Endpoint> {
     let state = vendetta_protocol::state_directory();
     let path = state.join(SERVED);
     let kept: Option<Served> = std::fs::read(&path)
@@ -148,7 +148,7 @@ pub(crate) fn endpoint() -> Option<Endpoint> {
 
 /// `app_address`: this worker's app endpoint's address in use and its port,
 /// each null without an endpoint.
-pub fn app_address() -> Value {
+pub(crate) fn app_address() -> Value {
     let Some(endpoint) = endpoint() else {
         return json!({"url": null, "port": null});
     };
@@ -158,7 +158,7 @@ pub fn app_address() -> Value {
 
 /// The app endpoint's address in use and its port, asked of this user's
 /// worker from any process; nulls without one.
-pub fn ask_app_address() -> (Option<String>, Option<u16>) {
+pub(crate) fn ask_app_address() -> (Option<String>, Option<u16>) {
     let answer = vendetta_protocol::socket_path()
         .and_then(|socket| vendetta_protocol::Client::connect(&socket, "app-address"))
         .and_then(|client| client.call_timeout("app_address", json!({}), Duration::from_secs(5)));
@@ -174,7 +174,7 @@ pub fn ask_app_address() -> (Option<String>, Option<u16>) {
 }
 
 /// This worker's endpoint, then every instance not being removed.
-pub fn current_targets() -> Result<Vec<Target>> {
+pub(super) fn current_targets() -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     if let Some(port) = endpoint().as_ref().and_then(Endpoint::port) {
         targets.push(Target {
@@ -197,7 +197,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     Ok(targets)
 }
 
-pub fn targets_value() -> Result<Value> {
+pub(crate) fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
@@ -237,7 +237,7 @@ fn valid(report: &Value) -> bool {
 }
 
 /// The plugin's report, kept until the next.
-pub fn report(report: Value) -> Result<()> {
+pub(crate) fn report(report: Value) -> Result<()> {
     ensure!(valid(&report), "expose_report takes {{node, targets}}");
     *reports().lock().unwrap() = Some(report.clone());
     std::thread::Builder::new()
@@ -251,13 +251,13 @@ pub fn report(report: Value) -> Result<()> {
 }
 
 /// The plugin ended: its report goes with it.
-pub fn forget() {
+pub(crate) fn forget() {
     reports().lock().unwrap().take();
 }
 
 /// `tailnet`: the latest report, each target with its addresses and a
 /// sentence for the owner, or that the plugin is not running.
-pub fn status() -> Value {
+pub(crate) fn status() -> Value {
     let Some(mut report) = reports().lock().unwrap().clone() else {
         return json!({"plugin": "unavailable", "node": null, "targets": []});
     };
@@ -283,7 +283,7 @@ pub fn status() -> Value {
 /// The tailnet policy that approves this machine as every current name's host
 /// and lets members reach them, to add once: `autoApprovers.services` for
 /// each, and one grant. `None` without names or a tag.
-pub fn policy(report: &Value) -> Option<String> {
+pub(super) fn policy(report: &Value) -> Option<String> {
     let tag = report["node"]["tags"]
         .as_array()
         .and_then(|tags| tags.first())
@@ -314,7 +314,7 @@ pub fn policy(report: &Value) -> Option<String> {
 
 /// The status as a client reads it: from this worker, or `None` without
 /// one or without the plugin.
-pub fn read() -> Option<Value> {
+pub(crate) fn read() -> Option<Value> {
     let client =
         vendetta_protocol::Client::connect(&vendetta_protocol::socket_path().ok()?, "tailnet")
             .ok()?;
@@ -323,7 +323,7 @@ pub fn read() -> Option<Value> {
 }
 
 /// One target's entry in a status from [`status`] or [`read`].
-pub fn target<'a>(status: &'a Value, id: &str) -> Option<&'a Value> {
+pub(crate) fn target<'a>(status: &'a Value, id: &str) -> Option<&'a Value> {
     status["targets"]
         .as_array()?
         .iter()
@@ -332,21 +332,21 @@ pub fn target<'a>(status: &'a Value, id: &str) -> Option<&'a Value> {
 
 /// What a target's address is and what the owner should know.
 #[derive(Debug, PartialEq)]
-pub struct Address {
+pub(super) struct Address {
     /// `wss://NODE:PORT/v1`.
-    pub port_url: Option<String>,
+    pub(super) port_url: Option<String>,
     /// `wss://NAME.TAILNET/v1`.
-    pub service_url: Option<String>,
+    pub(super) service_url: Option<String>,
     /// The one in use: the name once it answers, else the port.
-    pub url: Option<String>,
-    pub note: String,
+    pub(crate) url: Option<String>,
+    pub(super) note: String,
 }
 
 fn web(url: &str) -> String {
     vendetta_protocol::web_base(url).unwrap_or_else(|| url.to_owned())
 }
 
-pub fn address(node: &Value, target: &Value) -> Address {
+pub(super) fn address(node: &Value, target: &Value) -> Address {
     let node_host = node["host"].as_str().filter(|host| !host.is_empty());
     let port = target["port"].as_u64();
     let port_served = target["port_state"] == "served";
@@ -416,7 +416,7 @@ pub fn address(node: &Value, target: &Value) -> Address {
 /// The address a `current` public_url should become, if any: only between
 /// this target's port and name addresses, so a `public_url` set by hand to
 /// anything else stays.
-pub fn switch_to(current: &str, address: &Address) -> Option<String> {
+pub(super) fn switch_to(current: &str, address: &Address) -> Option<String> {
     let wanted = address.url.as_deref()?;
     let ours = [address.port_url.as_deref(), address.service_url.as_deref()];
     (current != wanted && ours.contains(&Some(current))).then(|| wanted.to_owned())

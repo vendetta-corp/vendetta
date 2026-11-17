@@ -22,7 +22,7 @@ struct Call {
 }
 
 /// The calls of one kind, with the words its errors start with.
-pub struct Calls {
+pub(super) struct Calls {
     calls: HashMap<u64, Call>,
     next: u64,
     /// What errors start with: `ui` reads `ui_busy`, `ui_timeout`, ….
@@ -30,7 +30,7 @@ pub struct Calls {
 }
 
 impl Calls {
-    pub fn new(prefix: &'static str) -> Self {
+    pub(super) fn new(prefix: &'static str) -> Self {
         Self {
             calls: HashMap::new(),
             next: 0,
@@ -41,7 +41,7 @@ impl Calls {
     /// Starts a call to connection `owner`: its number, for the event, and
     /// where its answer comes. Refused while a call with the same `busy` key
     /// is under way. `payload` is what `take` gives, with `call` added.
-    pub fn begin(
+    pub(super) fn begin(
         &mut self,
         owner: u64,
         busy: String,
@@ -70,12 +70,12 @@ impl Calls {
     }
 
     /// A call no answer came for in time: dropped, never resent.
-    pub fn abandon(&mut self, call: u64) {
+    pub(super) fn abandon(&mut self, call: u64) {
         self.calls.remove(&call);
     }
 
     /// The owning connection reads a call announced to it, once.
-    pub fn take(&mut self, connection: u64, call: u64) -> Result<Value> {
+    pub(super) fn take(&mut self, connection: u64, call: u64) -> Result<Value> {
         let prefix = self.prefix;
         let entry = self
             .calls
@@ -90,7 +90,7 @@ impl Calls {
     }
 
     /// The owning connection answers a call it read.
-    pub fn reply(
+    pub(super) fn reply(
         &mut self,
         connection: u64,
         call: u64,
@@ -111,7 +111,7 @@ impl Calls {
     }
 
     /// A connection ended: its calls fail with `gone`.
-    pub fn forget(&mut self, connection: u64, gone: &str) {
+    pub(super) fn forget(&mut self, connection: u64, gone: &str) {
         self.calls.retain(|_, call| {
             if call.owner == connection {
                 let _ = call.reply.try_send(Err(gone.to_owned()));
@@ -125,7 +125,7 @@ impl Calls {
 
 /// Waits for a call's answer within `time`; past it `abandon` drops the
 /// call and the caller hears `timeout`.
-pub fn wait(
+pub(super) fn wait(
     answer: &Receiver<Result<Value, String>>,
     time: Duration,
     abandon: impl FnOnce(),

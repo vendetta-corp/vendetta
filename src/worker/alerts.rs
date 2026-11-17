@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 
 /// Alerts waiting to fire.
-pub(crate) const MAX_PENDING: usize = 64;
+pub(super) const MAX_PENDING: usize = 64;
 /// Fired or cancelled alerts `alerts` lists, the newest first.
 const MAX_ENDED: usize = 64;
 /// What `vendetta timer` says without text of its own.
 const TIMER_TEXT: &str = "Time's up";
-pub(crate) const MAX_TEXT_CHARS: usize = 300;
+pub(super) const MAX_TEXT_CHARS: usize = 300;
 /// The furthest ahead an alert may be set.
 const MAX_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
 /// A time this little in the past, as from a slow caller, fires at once.
@@ -34,7 +34,7 @@ pub(crate) enum Sound {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum AlertState {
+pub(super) enum AlertState {
     Pending,
     Fired,
     Cancelled,
@@ -43,17 +43,17 @@ pub(crate) enum AlertState {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Alert {
     /// Unique and increasing in the order alerts were set, across restarts.
-    pub id: u64,
-    pub text: String,
-    pub sound: Sound,
+    pub(crate) id: u64,
+    pub(super) text: String,
+    pub(super) sound: Sound,
     /// The conversation of the agent that set it; `null` for the root chat.
-    pub conversation_key: Option<String>,
-    pub set_ms: i64,
-    pub at_ms: i64,
-    pub state: AlertState,
+    pub(crate) conversation_key: Option<String>,
+    pub(super) set_ms: i64,
+    pub(crate) at_ms: i64,
+    pub(super) state: AlertState,
     /// When it fired or was cancelled.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended_ms: Option<i64>,
+    pub(super) ended_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -176,7 +176,7 @@ pub(crate) fn time(at_ms: Option<i64>, now_ms: i64) -> Result<i64> {
 }
 
 /// A duration such as `90s`, `5m`, `1h30m`, or `2h15m10s`.
-pub(crate) fn duration(text: &str) -> Result<Span> {
+pub(super) fn duration(text: &str) -> Result<Span> {
     let invalid = || format!("Invalid duration {text:?}; use a form like 90s, 5m, or 1h30m");
     let mut total = 0i64;
     let mut number = String::new();
@@ -218,7 +218,7 @@ pub(crate) fn duration(text: &str) -> Result<Span> {
 
 /// A time: `HH:MM` today in local time, or tomorrow once it has passed
 /// today, or an RFC 3339 instant.
-pub(crate) fn clock(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>> {
+pub(super) fn clock(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>> {
     let text = text.trim();
     if let Ok(instant) = DateTime::parse_from_rfc3339(text) {
         return Ok(instant.with_timezone(&Local));
@@ -241,7 +241,7 @@ pub(crate) fn clock(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>>
 }
 
 /// When `vendetta alert` fires: `--in` a duration, `--at` a time, or now.
-pub(crate) fn when(
+pub(super) fn when(
     after: Option<&str>,
     at: Option<&str>,
     now: DateTime<Local>,
@@ -292,13 +292,13 @@ pub(crate) fn caller(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
-    pub text: String,
+    pub(crate) text: String,
     #[serde(default, rename = "in")]
-    pub after: Option<String>,
+    pub(crate) after: Option<String>,
     #[serde(default)]
-    pub at: Option<String>,
+    pub(crate) at: Option<String>,
     #[serde(default)]
-    pub sound: Sound,
+    pub(crate) sound: Sound,
 }
 
 /// Arguments of `vendetta timer`: an alert set
@@ -306,11 +306,11 @@ pub(crate) struct Request {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Timer {
-    pub duration: String,
+    pub(crate) duration: String,
     #[serde(default)]
-    pub text: Option<String>,
+    pub(crate) text: Option<String>,
     #[serde(default)]
-    pub sound: Sound,
+    pub(crate) sound: Sound,
 }
 
 impl From<Timer> for Request {
@@ -327,7 +327,7 @@ impl From<Timer> for Request {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Cancel {
-    pub id: u64,
+    pub(crate) id: u64,
 }
 
 fn worker() -> Result<vendetta_protocol::Client> {
@@ -337,7 +337,7 @@ fn worker() -> Result<vendetta_protocol::Client> {
 }
 
 /// Sets an alert through the worker, which routes it to the caller's chat.
-pub(crate) fn request(request: &Request) -> Result<Value> {
+pub(super) fn request(request: &Request) -> Result<Value> {
     let text = text(&request.text)?;
     let at_ms = when(
         request.after.as_deref(),
@@ -351,7 +351,7 @@ pub(crate) fn request(request: &Request) -> Result<Value> {
 }
 
 /// Cancels a pending alert through the worker.
-pub(crate) fn cancel(cancel: &Cancel) -> Result<Value> {
+pub(super) fn cancel(cancel: &Cancel) -> Result<Value> {
     worker()?.call("cancel_alert", json!({"id": cancel.id}))
 }
 

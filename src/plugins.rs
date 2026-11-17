@@ -7,7 +7,7 @@
 //! it shares with providers (`calls`), and the tailnet plugin's endpoints
 //! (`tailnet`).
 
-pub(crate) mod calls;
+mod calls;
 pub(crate) mod commands;
 pub(crate) mod services;
 pub(crate) mod tailnet;

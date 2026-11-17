@@ -10,33 +10,33 @@ use std::collections::BTreeMap;
 /// A command as a plugin's table declares it (docs/plugins.md).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Declared {
-    pub name: String,
-    pub description: String,
+pub(crate) struct Declared {
+    pub(super) name: String,
+    pub(super) description: String,
     /// Fixed arguments after the plugin's own argv.
     #[serde(default)]
-    pub args: Vec<String>,
+    pub(super) args: Vec<String>,
 }
 
 /// A command Vendetta's own plugins register, in its manifest: the name, its
 /// one-line description, and the fixed arguments after the plugin's argv.
-pub(crate) type Shipped = (&'static str, &'static str, &'static [&'static str]);
+pub(super) type Shipped = (&'static str, &'static str, &'static [&'static str]);
 
 /// A command `vendetta` runs for a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Registered {
-    pub name: String,
-    pub description: String,
-    pub plugin: String,
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) plugin: String,
     /// What runs, before the global options and the rest of the arguments.
-    pub argv: Vec<String>,
+    pub(super) argv: Vec<String>,
 }
 
 /// The commands the config's enabled plugins register, and why any were not.
 #[derive(Debug, Default)]
 pub(crate) struct Commands {
-    pub registered: Vec<Registered>,
-    pub refused: Vec<String>,
+    pub(super) registered: Vec<Registered>,
+    pub(super) refused: Vec<String>,
 }
 
 impl Commands {
@@ -136,7 +136,7 @@ pub(crate) fn report(config: &Config) {
 
 /// A command's name: lowercase letters, digits, and hyphens, starting with a
 /// letter, up to 64 characters.
-pub(crate) fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_lowercase())

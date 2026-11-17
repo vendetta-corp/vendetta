@@ -25,13 +25,13 @@ const LONGEST_BURST: Duration = Duration::from_secs(5);
 /// such as an edit through a symlink to another directory, is found by then.
 const BACKSTOP: Duration = Duration::from_secs(5);
 /// How long `config_reload` waits for the worker's loop to apply the file.
-pub(crate) const ASKED_WAIT: Duration = Duration::from_secs(30);
+pub(super) const ASKED_WAIT: Duration = Duration::from_secs(30);
 /// Sections every plugin may read besides its own table: a change to one
 /// restarts them all.
 const SHARED: [&str; 2] = ["master", "icons"];
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Parse and validate the config file without applying it.
     Check,
     /// Have the worker read and apply the config file now; it also does
@@ -39,7 +39,7 @@ pub enum Command {
     Reload,
 }
 
-pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     match command {
         Command::Check => {
             let path = match config {
@@ -69,14 +69,14 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
 }
 
 /// The config file as read: parsed and validated, and its tables as written.
-pub(crate) struct Loaded {
-    pub config: Config,
-    pub raw: toml::Table,
+pub(super) struct Loaded {
+    pub(super) config: Config,
+    pub(super) raw: toml::Table,
 }
 
 impl Loaded {
     /// The file at `path`, or the defaults while there is none.
-    pub(crate) fn read(path: &Path) -> Result<Self> {
+    pub(super) fn read(path: &Path) -> Result<Self> {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -97,21 +97,21 @@ impl Loaded {
 
 /// What applying a new config changes, section by section.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Plan {
+pub(super) struct Plan {
     /// Why only a restart of the worker applies it, when that is so.
-    pub restart: Option<String>,
+    pub(super) restart: Option<String>,
     /// A section every plugin reads changed: they all restart.
-    pub shared: bool,
-    pub notifications: bool,
-    pub master: bool,
-    pub harnesses: bool,
-    pub launch: bool,
+    pub(super) shared: bool,
+    pub(super) notifications: bool,
+    pub(super) master: bool,
+    pub(super) harnesses: bool,
+    pub(super) launch: bool,
     /// Every top-level section that changed, as written.
-    pub sections: BTreeSet<String>,
+    pub(super) sections: BTreeSet<String>,
 }
 
 impl Plan {
-    pub(crate) fn new(old: &Loaded, new: &Loaded) -> Self {
+    pub(super) fn new(old: &Loaded, new: &Loaded) -> Self {
         let sections: BTreeSet<String> = old
             .raw
             .keys()
@@ -141,17 +141,17 @@ impl Plan {
 
 /// What a reload did, for the log and for `vendetta config reload`.
 #[derive(Debug, Default)]
-pub(crate) struct Outcome {
-    pub sections: BTreeSet<String>,
-    pub plugins: crate::plugins::Changes,
+pub(super) struct Outcome {
+    pub(super) sections: BTreeSet<String>,
+    pub(super) plugins: crate::plugins::Changes,
     /// Plugins that could not be started or restarted.
-    pub errors: Vec<String>,
+    pub(super) errors: Vec<String>,
     /// Why the worker restarts to apply it.
-    pub restart: Option<String>,
+    pub(super) restart: Option<String>,
 }
 
 impl Outcome {
-    pub(crate) fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         if self.sections.is_empty() {
             return "Config unchanged".to_owned();
         }
@@ -177,7 +177,7 @@ impl Outcome {
         format!("Config reloaded: {}", parts.join("; "))
     }
 
-    pub(crate) fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         json!({
             "changed": self.sections,
             "started": self.plugins.started,
@@ -192,7 +192,7 @@ impl Outcome {
 
 /// The owner's alert text for a file that was not applied: one line, short
 /// enough for an alert.
-pub(crate) fn alert_text(error: &anyhow::Error) -> String {
+pub(super) fn alert_text(error: &anyhow::Error) -> String {
     let flat = format!("{error:#}")
         .split(|character: char| character.is_whitespace() || character.is_control())
         .filter(|word| !word.is_empty())
@@ -206,7 +206,7 @@ pub(crate) fn alert_text(error: &anyhow::Error) -> String {
 }
 
 /// Why the worker's loop reads the file again.
-pub(crate) enum Trigger {
+pub(super) enum Trigger {
     /// The file changed and then stayed quiet.
     Changed,
     /// `config_reload` asked; the reply is the outcome or the error.
@@ -216,7 +216,7 @@ pub(crate) enum Trigger {
 static ASKS: Mutex<Option<Sender<Trigger>>> = Mutex::new(None);
 
 /// Watches `path` and takes `config_reload` requests; the loop receives both.
-pub(crate) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
+pub(super) fn start(path: PathBuf) -> Result<Receiver<Trigger>> {
     let (sender, receiver) = mpsc::channel();
     *ASKS.lock().unwrap() = Some(sender.clone());
     thread::Builder::new()
