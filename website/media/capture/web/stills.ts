@@ -1,5 +1,5 @@
 // The web stills, dark and light: bun media/capture/web/stills.ts [slug-part]
-import { DESKTOP, MAIN, SMALL, type Meta, type OpenOptions, checkLeaks, down, launch, still, up } from "./lib";
+import { DESKTOP, MAIN, PHONE, SMALL, type Meta, type OpenOptions, checkLeaks, down, launch, still, up } from "./lib";
 const only = process.argv[2];
 const want = (slug: string) => !only || slug.includes(only);
 const browser = await launch();
@@ -30,6 +30,22 @@ await both("still-tasks", "Tasks grouped by project, with due dates, priorities,
 if (want("still-settings-people")) {
   await up("friends");
   await both("still-settings-people", "People: Tom and Rui each have their own Vendetta on this computer, with a pairing code, the skills shared with them, and a button to remove them", "#/people", MAIN, false);
+}
+// For the use case films: one view each of the other worlds, dark only.
+const phone = { surface: "web-phone", frame: "phone" } as const;
+const PHONE_STILL = { ...PHONE, route: "" };
+const extra: [string, string, Meta, OpenOptions, string, ((page: any) => Promise<void>)?][] = [
+  ["friends-chat-web", "friends", { ...phone, alt: "A shared chat in the web client on a phone: Dessi, Tom, and Rui each ask the same agent for changes to a hiking route, each message under its sender's name, and the agent answers them by name" }, PHONE_STILL, "#/topic/tm1"],
+  ["family-chat-web", "family", { ...phone, alt: "The shopping list chat on a phone: the list pinned at the top, Ani's voice note with its transcript asking for olive oil and lemons, and the agent's reply with the list as a page" }, PHONE_STILL, "#/topic/gr1", async (page) => { await page.getByText("out of olive oil").first().scrollIntoViewIfNeeded(); }],
+  ["family-people-web", "family", { ...phone, alt: "People in Settings on a phone: Ani has her own Vendetta on Peter's computer and the groceries project shared with her" }, PHONE_STILL, "#/people"],
+  ["company-pricing-web", "company", { ...phone, alt: "The growth lead's chat on a phone: it compared three ways to price the team plan and answered with a page of the options" }, PHONE_STILL, "#/topic/growth"],
+  ["company-overview", "company", { ...web, alt: "The overview of a company's agents: a chief of staff, three leads, and their members in lanes by what they need, one of them asking a question" }, MAIN, "#/p/dashboard/overview"],
+];
+let world = "";
+for (const [slug, of, meta, view, route, arrange] of extra) {
+  if (!want(slug)) continue;
+  if (world !== of) await up((world = of));
+  await still(browser, slug, meta, { ...view, route }, arrange, ["dark"]);
 }
 await browser.close();
 down();

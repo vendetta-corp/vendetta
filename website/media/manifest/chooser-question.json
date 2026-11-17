@@ -1,0 +1,16 @@
+{
+  "slug": "chooser-question",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/chooser-question.mp4",
+  "poster": "/media/chooser-question.jpg",
+  "width": 2028,
+  "height": 1560,
+  "seconds": 13.3,
+  "alt": "The chooser's compact layout: four projects with state counts above the list of eight agents; the agent adding rate limiting changes from working to asking a question, and back to working once it is answered",
+  "frame": "terminal",
+  "marks": {
+    "asked": 3.48,
+    "answered": 8.8
+  }
+}

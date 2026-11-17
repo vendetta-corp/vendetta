@@ -1,0 +1,16 @@
+{
+  "slug": "agent-question",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/agent-question.mp4",
+  "poster": "/media/agent-question.jpg",
+  "width": 1824,
+  "height": 1992,
+  "seconds": 11.9,
+  "alt": "An agent in its own terminal pane: it reads a deploy file, asks where the limiter should keep its counters with three options, and once Redis is answered it writes the limiter",
+  "frame": "terminal",
+  "marks": {
+    "asked": 2.74,
+    "answered": 7.41
+  }
+}

@@ -110,6 +110,16 @@ Added by the web capture (`media/README.md`):
   `still-chat`, `still-question`, `still-approval`, `still-schedules`, `still-tasks`,
   `still-settings-people`.
 
+Added for the films (`media/films`, `media/README.md`):
+
+- Four takes of one question, with `marks` in their manifests: `chooser-question`,
+  `agent-question` (terminal), `question-arrives-web`, `question-elsewhere` and
+  `question-elsewhere-full` (web).
+- Stills of the other worlds: `friends-chat-web`, `family-chat-web`, `family-people-web`,
+  `company-pricing-web`, `company-overview`.
+- Vertical cuts, 1080×1920: `hero-vertical`, `tour-vertical`. A captioned film's manifest
+  has `captions`, the path of its `.onscreen.srt`.
+
 A capture agent may add slugs; it adds them to this list.
 
 ## Rules that hold everywhere

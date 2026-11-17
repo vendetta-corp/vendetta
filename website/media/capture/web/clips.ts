@@ -1,5 +1,5 @@
 // The web clips, recorded frame by frame: bun media/capture/web/clips.ts [slug ...]
-import { Clip, FULL, MAIN, PHONE, SMALL, type OpenOptions, checkLeaks, down, launch, up, beat, hook, sleep } from "./lib";
+import { Clip, FULL, MAIN, PHONE, SMALL, type OpenOptions, checkLeaks, down, launch, open, up, beat, hook, sleep } from "./lib";
 
 const web = { surface: "web", frame: "browser" } as const;
 const phone = { surface: "web-phone", frame: "phone" } as const;
@@ -609,6 +609,58 @@ clips["cue-sheet-web"] = {
     await c.run(0.3);
     c.hold(1.6);
     await c.finish({ ...phone, alt: "A video's narration opens as a list of cues, each with its frame and times; the third line is rewritten and saved as a suggestion for the agent" }, { poster: 5 });
+  },
+};
+
+
+// For the films: the rate limiting agent's chat from before its question to after the answer.
+clips["question-arrives-web"] = {
+  world: "dev-hero",
+  async run(browser, slug, v) {
+    const c = await Clip.start(browser, slug, { ...v, route: "#/topic/t2" });
+    await c.run(0.3);
+    c.hold(2);
+    await beat("ask");
+    const redis = c.page.getByRole("radio", { name: /Redis/ });
+    await c.untilVisible(redis, 6);
+    const asked = c.now;
+    await c.run(0.6);
+    c.hold(2.5);
+    await c.click(redis, 1);
+    const tapped = c.now;
+    await c.untilVisible(c.page.getByRole("main").getByText("Redis it is"), 6);
+    const answered = c.now;
+    await c.pointer(false);
+    await c.untilGone(c.page.getByText("Answer submitted."));
+    await c.run(0.8);
+    c.hold(2.5);
+    await c.finish({ ...phone, alt: "In the web client on a phone, an agent that was working asks where the limiter should keep its counters; Redis is tapped and the agent works on" }, { poster: asked + 1, marks: { asked, tapped, answered } });
+  },
+};
+
+// The same chat in a browser while the answer is given on another device.
+clips["question-elsewhere"] = {
+  world: "dev-hero",
+  focus: SMALL,
+  async run(browser, slug, v) {
+    const c = await Clip.start(browser, slug, { ...v, route: "#/topic/t2" });
+    await c.pointer(false);
+    const other = await open(browser, { ...PHONE, scale: 1, route: "#/topic/t2" });
+    await c.run(0.3);
+    c.hold(2);
+    await beat("ask");
+    await c.untilVisible(c.page.getByRole("radio", { name: /Redis/ }), 6);
+    const asked = c.now;
+    await c.run(0.6);
+    c.hold(2.5);
+    await other.getByRole("radio", { name: /Redis/ }).click();
+    await c.untilGone(c.page.getByRole("radio", { name: /Redis/ }), 6);
+    const answered = c.now;
+    await c.untilVisible(c.page.getByRole("main").getByText("Redis it is"), 6);
+    await c.run(0.8);
+    c.hold(2.5);
+    await other.context().close();
+    await c.finish({ ...web, alt: "An agent's chat in the browser: it asks where the limiter should keep its counters, the answer is given on a phone, and the card here shows Redis as the agent works on" }, { poster: asked + 1, marks: { asked, answered } });
   },
 };
 

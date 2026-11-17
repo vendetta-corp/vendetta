@@ -267,10 +267,57 @@ TRANSCRIPTS['images'] = '''
 TRANSCRIPTS['rate-working'] = TRANSCRIPTS['rate'][:TRANSCRIPTS['rate'].index(' The API runs as three replicas')] + \
     ' §C⠹§0 §BReading the deploy config…§0 §K1m 04s · esc to interrupt§0\n'
 
+# The same agent in a 48-column pane, for the films: working, asking, and after the
+# answer. The web world media/worlds/dev-hero.ts says the same words.
+NARROW_HEAD = '''
+§W> Add rate limiting to the public API,§0
+§W  per API key.§0
+
+ §C●§0 read §Ksrc/http/router.rs§0
+ §C●§0 read §Kdeploy/compose.yaml§0
+
+ The API runs as three replicas, so a limit
+ kept in memory would be three times the
+ configured rate.
+'''
+TRANSCRIPTS['rate-n-working'] = NARROW_HEAD + '''
+ §C⠹§0 §BReading the deploy config…§0 §K1m 04s§0
+'''
+TRANSCRIPTS['rate-n'] = NARROW_HEAD + '''
+ I need one decision before writing it.
+
+ §Y?§0 §BWhere should the limiter keep its§0
+   §Bcounters?§0
+
+   §C❯ 1. Redis§0 §K(recommended)§0
+        §KShared by all replicas§0
+     2. Postgres
+        §KNo new service§0
+     3. In process
+        §KSimplest, per replica§0
+
+ §K↑↓ choose · enter confirm · esc cancel§0
+'''
+TRANSCRIPTS['rate-n-answered'] = NARROW_HEAD + '''
+ I need one decision before writing it.
+
+ §G✓§0 §BWhere should the limiter keep its§0
+   §Bcounters?§0 §CRedis§0
+
+ Redis it is. I'm writing the limiter layer
+ with a sliding window per key now.
+
+ §C●§0 edit §Ksrc/http/middleware/limit.rs§0 §G+86§0
+
+ §C⠹§0 §BWriting the limiter…§0 §K8s§0
+'''
+NARROW_FOOT = ['', '§K π atlas-api · {branch}§0', '§C›§0 ']
+
 FOOTS = {
     'auth': CLAUDE_FOOT, 'checkout': [], 'audit': CLAUDE_FOOT, 'master': CLAUDE_FOOT,
     'rate': [], 'pg': OMP_FOOT, 'prs': CODEX_FOOT, 'react': CODEX_FOOT, 'images': CODEX_FOOT,
     'rate-working': OMP_FOOT,
+    'rate-n-working': NARROW_FOOT, 'rate-n': [], 'rate-n-answered': NARROW_FOOT,
 }
 
 
