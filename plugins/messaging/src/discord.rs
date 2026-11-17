@@ -1,3 +1,5 @@
+//! The Discord adapter: one bot, the owner, a private control channel, and a private category of conversation channels per project.
+
 use super::{
     Callback, Destination, DiscordSettings, Format, HistoryCursor, Incoming, RemotePhoto,
     RemoteVoice, RenameOutcome, Rendered, ReplyPhoto, ReplyText, StatusCreateOutcome, Transport,
@@ -24,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod attachments;
 mod channels;
 #[path = "discord_gateway.rs"]
 mod gateway;
