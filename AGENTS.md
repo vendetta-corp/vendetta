@@ -82,8 +82,9 @@ Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed 
 
 `python3 tests/run.py --changed [BASE]` lists every check a diff needs, from
 `tests/map.toml`, with what each needs first; `--run` runs them through `tests/slot`,
-which has checkouts take turns at builds and integration tests. A new test gets an
-entry in the map.
+which shares build and integration slots between checkouts, runs integration tests
+several at once, and times each check. A new test gets an entry in the map, marked
+`exclusive` if it holds the desktop, a fixed port, the container runtime, or timing.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
 detach their client before removing the owned session. Wait for rendered state
