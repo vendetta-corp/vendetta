@@ -229,7 +229,7 @@ export function ToolIcon({ name, className, size = 13 }: { name: string; classNa
   return <Icon className={className} size={size} strokeWidth={2} aria-hidden data-kind={kindOf(name)} />;
 }
 
-export function ToolLine({ name, detail, more = 0, done, title, className }: { name: string; detail?: string; more?: number; done?: boolean; title?: string; className?: string }) {
+export function ToolLine({ name, detail, done, title, className }: { name: string; detail?: string; done?: boolean; title?: string; className?: string }) {
   return (
     <span className={cx("tool-line", done && "is-done", className)} title={title ?? (detail ? `${name}(${detail})` : name)}>
       <ToolIcon name={name} className="tool-line__icon" />
@@ -242,12 +242,6 @@ export function ToolLine({ name, detail, more = 0, done, title, className }: { n
       {!!detail && (
         <span className="tool-line__detail">
           ({detail}){done && <span className="visually-hidden">, done</span>}
-        </span>
-      )}
-      {more > 0 && (
-        <span className="tool-line__more num">
-          +{more}
-          <span className="visually-hidden"> more</span>
         </span>
       )}
     </span>

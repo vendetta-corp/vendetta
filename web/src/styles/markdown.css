@@ -216,12 +216,6 @@
   white-space: nowrap;
   min-width: 0;
 }
-.tool-line__more {
-  flex: none;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  color: var(--color-muted);
-}
 /* A turn's tool lines in a reply: under a hairline rule, the verb in ink and its argument in mono. */
 .md > .tool-line {
   /* The reply's own size, so pulling up by the block gap joins the rule. */

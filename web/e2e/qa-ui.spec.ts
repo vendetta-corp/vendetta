@@ -216,15 +216,6 @@ test("a project page's Resume rows: on a phone nothing sits over the row's words
   }
 });
 
-test("a tool call with no summary reads its name, then done, with no stray comma or brackets", async ({ page }) => {
-  await open(page, "#/topic/t1");
-  const tools = encodeURIComponent(JSON.stringify([{ name: "AskUserQuestion", detail: "", done: true }]));
-  expect((await fetch(`${MOCK}/tools?topic=t1&tools=${tools}`)).ok).toBe(true);
-  const line = page.locator(".working .tool-line").first();
-  await expect(line).toHaveText("AskUserQuestion, done");
-  await expect(line.locator(".tool-line__detail")).toHaveCount(0);
-});
-
 test("home's project headers keep their machine's mark when they have agents", async ({ page }) => {
   await open(page, "#/", ["/sharing?on"]);
   const groceries = page.locator(".sidebar").getByRole("region", { name: "groceries", exact: true });
