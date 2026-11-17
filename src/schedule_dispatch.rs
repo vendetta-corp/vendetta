@@ -3,7 +3,7 @@
 //! propagated: the durable scheduler must retain its claim and never replay them.
 
 use crate::{
-    control_methods::Control,
+    control::methods::Control,
     host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
     scheduling::Schedule,
 };
@@ -799,7 +799,7 @@ fn await_startup(
                     // or gone: nothing was sent, so list again.
                     Err(error)
                         if error
-                            .downcast_ref::<crate::control_methods::Stale>()
+                            .downcast_ref::<crate::control::methods::Stale>()
                             .is_some() =>
                     {
                         last_reason = "the launched process changed before it took input".into();

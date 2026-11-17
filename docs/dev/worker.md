@@ -6,7 +6,7 @@ The worker's control socket, plugin supervision, services, alerts, and the plugi
 
 - `src/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status.
 - `src/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `vendetta config check`/`reload`.
-- `src/control_server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
+- `src/control/server.rs`: the worker's private control socket, change events, and who may call: supervised plugins by pid and start time, the owner as any peer no agent runs.
 - `src/choosers.rs`: the full choosers that said they show (`chooser_shown`), until their connection ends, for `window_viewports` and the Master key (`chooser_focus_master`, then `focus_master` to the chooser).
 - `crates/ui-common`: what the worker, chooser, and plugins draw alike, tied to no terminal library: glyphs, ranking, team tags (worded by the kit), Hyprland access, runtime files, and the plugin feed.
 - `src/plugin_commands.rs`: the `vendetta` commands plugins register (`vendetta tui`, `vendetta messaging`, a table's `[[plugins.NAME.commands]]`), resolved from the config on disk, built-ins first, clashes reported and never registered; exec'd in place.

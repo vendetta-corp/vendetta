@@ -3,7 +3,7 @@
 //! with it, and keeps its declared agents running: started the first time,
 //! resumed whenever they exit, paced, and failed after a crash loop.
 use crate::{
-    control_methods::Control,
+    control::methods::Control,
     host::Host,
     project_file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
 };
@@ -22,7 +22,7 @@ use vendetta_protocol::Provider;
 pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Starts watching the worker's agent listings; dropping the receiver ends it.
-pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::control_server::Listing> + Send + Sync>;
+pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::control::server::Listing> + Send + Sync>;
 
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
@@ -72,7 +72,7 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
             let mut reconciler = Reconciler::new(tmux_socket, alert);
             // Agent listings keep the worker scanning: only while a trusted
             // file declares an agent.
-            let mut listings: Option<Receiver<crate::control_server::Listing>> = None;
+            let mut listings: Option<Receiver<crate::control::server::Listing>> = None;
             loop {
                 heartbeat.beat();
                 if reconciler.declares() {
@@ -143,7 +143,7 @@ struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
     control: Option<(Control, Arc<crate::host::Hosts>)>,
-    live: Option<crate::control_server::Listing>,
+    live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
     known_as: HashMap<String, String>,

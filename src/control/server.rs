@@ -3,7 +3,7 @@
 //! behave exactly as they do for an in-process caller.
 
 use crate::{
-    control_methods::Control,
+    control::methods::Control,
     host::{Host, Hosts},
     media::Image,
     plugins::Manifest,
@@ -165,7 +165,7 @@ struct Hub {
     /// What became of the prompts each connection's `send_message` accepted.
     prompts: Arc<Mutex<crate::prompts::Prompts>>,
     /// The newest scan of any connection, which other connections' reads reuse.
-    scans: crate::control_methods::SharedScan,
+    scans: crate::control::methods::SharedScan,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -2118,7 +2118,7 @@ fn transcript_path(
     provider: vendetta_protocol::Provider,
     session_id: &str,
 ) -> Option<PathBuf> {
-    let (server, _, pid, start) = crate::control_methods::process_identity(process_key)?;
+    let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
     crate::history::session_file(server, provider.as_str(), pid, start, session_id).or_else(|| {
         crate::providers::resolve_session_file(provider, session_id, None)
             .ok()

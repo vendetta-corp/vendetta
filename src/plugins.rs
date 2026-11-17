@@ -1,7 +1,7 @@
 //! `[plugins.<name>]` tables and their supervision. The core reads only
 //! `command` and `enabled`; every other key belongs to the plugin, which parses
 //! its own table.
-use crate::{codex, config::Config, control_server::Supervision};
+use crate::{codex, config::Config, control::server::Supervision};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{

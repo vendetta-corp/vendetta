@@ -2,7 +2,7 @@
 
 use crate::{
     config::Config,
-    control_server::{Server, Supervision},
+    control::server::{Server, Supervision},
     history::{self, Activity, Entry},
     plugins::Supervisor,
     relay::{self, Relay},

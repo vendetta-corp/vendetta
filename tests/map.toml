@@ -87,7 +87,7 @@ note = "Also with `--socket` on the live server after installing its documented 
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/overview.rs", "src/control_methods/overview.rs", "src/project_colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/overview.rs", "src/control/methods/overview.rs", "src/project_colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
 before = ["release"]
 
 [[test]]
@@ -114,18 +114,18 @@ note = "The worker's and messaging's costs under an owned load, after cargo buil
 
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
-paths = ["src/control_methods.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
+paths = ["src/control/methods.rs", "src/interactive.rs", "src/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/codex.rs", "src/providers/**", "src/control_methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "src/terminal.rs"]
+paths = ["src/codex.rs", "src/providers/**", "src/control/methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "src/terminal.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/codex.rs", "src/providers/**", "src/control_methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "crates/tmux/**"]
+paths = ["src/codex.rs", "src/providers/**", "src/control/methods.rs", "src/agent_cli.rs", "src/interactive.rs", "src/host.rs", "src/launch.rs", "crates/tmux/**"]
 before = ["release"]
 
 [[test]]
@@ -156,7 +156,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/app_create_attachments.py"
-paths = ["src/control_methods/launch.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs"]
+paths = ["src/control/methods/launch.rs", "plugins/messaging/src/app_server/agents.rs", "plugins/messaging/src/app_server/handle.rs"]
 before = ["release"]
 
 [[test]]
@@ -498,7 +498,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
-paths = ["plugins/shortcuts/**", "src/shortcut.rs", "src/desktop.rs", "src/control_methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
+paths = ["plugins/shortcuts/**", "src/shortcut.rs", "src/desktop.rs", "src/control/methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
 before = ["release"]
 
 [[test]]
@@ -528,7 +528,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_hud_kitty.py"
-paths = ["plugins/hud-kitty/**", "crates/ui-common/**", "crates/tmux/src/lib.rs", "src/control_methods/desktop.rs", "src/open.rs", "src/choosers.rs"]
+paths = ["plugins/hud-kitty/**", "crates/ui-common/**", "crates/tmux/src/lib.rs", "src/control/methods/desktop.rs", "src/open.rs", "src/choosers.rs"]
 before = ["release"]
 
 [[test]]
@@ -540,7 +540,7 @@ note = "`--snapshots DIR` keeps a picture of each card."
 
 [[test]]
 run = "python3 tests/dictation.py"
-paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**", "src/control_methods/agents.rs"]
+paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**", "src/control/methods/agents.rs"]
 before = ["release"]
 needs = "PipeWire"
 
@@ -645,7 +645,7 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
-paths = ["src/plugins.rs", "src/control_server.rs", "crates/protocol/**", "docs/plugins.md"]
+paths = ["src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md"]
 before = ["release"]
 
 [[test]]
@@ -701,5 +701,5 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_prompt.py"
-paths = ["src/control_server.rs", "src/control_methods.rs", "src/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py"]
+paths = ["src/control/server.rs", "src/control/methods.rs", "src/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py"]
 before = ["release"]
