@@ -1,3 +1,4 @@
+use super::channels::channel_name;
 use super::*;
 use base64::Engine;
 use parking_lot::Mutex;
