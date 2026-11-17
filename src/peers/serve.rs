@@ -12,7 +12,7 @@ use super::{
     identity::{Directory, Person},
     shares::{Share, Shares},
 };
-use crate::control_methods::Control;
+use crate::control::methods::Control;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -648,7 +648,7 @@ impl Session {
                     "admin_only: only the admin shares its services"
                 );
                 let (person, watched) = (&self.person, &self.watched);
-                crate::control_server::while_connected(watched, &AtomicBool::new(false), |stop| {
+                crate::control::server::while_connected(watched, &AtomicBool::new(false), |stop| {
                     crate::shared_services::serve(person, method, params, stop)
                 })
                 .expect("a method for people's services")
@@ -869,7 +869,7 @@ impl Session {
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !crate::control_methods::quits(text),
+                !crate::control::methods::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(

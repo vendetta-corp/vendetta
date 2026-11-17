@@ -6,7 +6,7 @@
 
 pub mod jobs;
 
-use crate::control_methods::Control;
+use crate::control::methods::Control;
 use crate::machines::container::{CREATE_STEPS, REMOVE_STEPS, Source};
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;

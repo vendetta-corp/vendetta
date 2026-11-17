@@ -13,7 +13,7 @@ use super::{
     serve,
     shares::{self, Share},
 };
-use crate::control_methods::Control;
+use crate::control::methods::Control;
 use crate::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};

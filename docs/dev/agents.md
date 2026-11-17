@@ -1,6 +1,6 @@
 # Agents, launches, and teams
 
-Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/providers/`, `src/launch.rs`, `src/control_methods.rs`, `src/agent_cli.rs`, `src/interactive.rs`, `src/hooks.rs`, `integrations/`), teams and mutes, auto-delete, schedules, and webhooks.
+Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/providers/`, `src/launch.rs`, `src/control/methods.rs`, `src/agent_cli.rs`, `src/interactive.rs`, `src/hooks.rs`, `integrations/`), teams and mutes, auto-delete, schedules, and webhooks.
 
 ## Files
 
@@ -9,12 +9,12 @@ Rules for discovering, launching, and controlling agents (`src/codex.rs`, `src/p
 - `src/terminal.rs`: `[launch] terminal` launches outside tmux.
 - `src/providers/`: per-provider modules (`codex`, `omp`, `claude`, `opencode`) for session roots and headers, resume arguments, transcript records, and progress; `detect` identifies provider processes; `sessions.rs` finds a conversation's session file and the provider executable; `mod.rs` dispatches by `Provider`. What a provider can do (exact transcripts, the Claude Mod, native interaction, reports, images, resets) is a capability method on `Provider` in `crates/protocol/src/provider.rs`; code outside `src/providers/` asks it rather than naming providers.
 - `src/hooks.rs` and `integrations/omp.ts`: observer integrations and status records.
-- `src/control_methods.rs` and `src/transcripts.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/control_methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
+- `src/control/methods.rs` and `src/transcripts.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
 - `src/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
-  new manager's brief; `src/control_methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
+  new manager's brief; `src/control/methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
   `src/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/relay.rs` tells a manager of its muted
   members' events. `src/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
 - `src/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
