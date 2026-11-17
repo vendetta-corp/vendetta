@@ -84,86 +84,98 @@ const heroTall: Shot[] = [
 
 // MARK: Films with captions
 
-const phoneShot = (slug: string, from: number, dur: number, caption: string, more: Partial<Item> = {}, rate = 1): Shot => ({ dur, caption, items: [{ slug, from, rate, ...more }] });
-const clip = phoneShot;
-/** A phone in a wide film: larger than the stage, its top or bottom past the edge, so its text reads. `focus` is the part kept (0 top, 1 bottom). Tall films show it whole. */
-const ph = (slug: string, from: number, dur: number, caption: string, focus: number, rate = 1, zoom = 1.36): Shot => ({ dur, caption, items: [{ slug, from, rate, zoom, focus }] });
-const phStill = (slug: string, dur: number, caption: string, focus: number, shot: Partial<Shot> = {}): Shot => still(slug, dur, caption, { zoom: 1.36, focus }, shot);
-const still = (slug: string, dur: number, caption: string, more: Partial<Item> = {}, shot: Partial<Shot> = {}): Shot => ({ dur, caption, items: [{ slug, ...more }], push: 0.035, ...shot });
+// Phone shots name the web client's takes (`-web`) outright: the iPhone captures that exist are simulator rehearsals.
+type Part = [number, number, number, number];
+/** A wide capture alone: it spans the frame; `focus` is the part of its height that shows (0 top, 1 bottom). */
+const clip = (slug: string, from: number, dur: number, caption: string, focus = 0, rate = 1, more: Partial<Item> = {}): Shot => ({ dur, caption, items: [{ slug, from, rate, focus, ...more }] });
+/** A phone alone: whole at the left, the caption beside it, and `detail` (x, y, width, height of its screen) again, larger. */
+const ph = (slug: string, from: number, dur: number, caption: string, detail: Part, rate = 1): Shot => ({ dur, caption, items: [{ slug, from, rate, detail }], push: 0.025 });
+const still = (slug: string, dur: number, caption: string, focus = 0, more: Partial<Item> = {}): Shot => ({ dur, caption, items: [{ slug, focus, ...more }], push: 0.03 });
+const phStill = (slug: string, dur: number, caption: string, detail: Part): Shot => ({ dur, caption, items: [{ slug, detail }], push: 0.03 });
 const HEADLINE = "Remote control for the agents\non your computer";
 const endCard = (dur: number): Shot => ({ dur, say: "Free and open source", title: { headline: HEADLINE, lines: ["Free and open source"], mono: "vendetta.sh" } });
 const askedPhone = marks(PHONE).asked;
+const CARD: Part = [0, 0.185, 1, 0.25];
 
 const developers: Shot[] = [
-  clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent"),
-  clip("chooser-jump", 5.5, 4, "Jump to the one that is asking"),
+  clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent", 0),
+  clip("chooser-jump", 5.5, 4, "Jump to the one that is asking", 0.55),
   still("screen-terminal-full", 3.5, "The overview sorts them by what they need"),
-  ph(PHONE, askedPhone - 1, 6.5, "Away from the desk, its question arrives", 0.05),
-  ph("approval", 1.5, 6.5, "Read the command, allow it once", 0.12),
-  clip("change-diff", 2.2, 7, "Read the diff and mark a line", {}, 1.5),
-  clip("marks-photo", 4.0, 6, "Box what looks wrong in a screenshot", {}, 1.4),
-  ph("new-agent", 2.6, 6, "Start a new agent from the phone", 0, 1.6),
-  clip("restore", 1.0, 6, "Enter reopens an ended conversation"),
-  clip("schedule-history", 2.0, 6, "A failed run pauses until you look", {}, 1.6),
-  clip(PANE, marks(PANE).answered - 1, 4, "At the desk, the answer is in its terminal"),
+  ph(PHONE, askedPhone - 1, 6.5, "Away from the desk, its question arrives", CARD),
+  ph("approval-web", 1.5, 3.6, "Read the command, allow it once", [0, 0.385, 1, 0.25]),
+  ph("approval-web", 5.1, 2.9, "Read the command, allow it once", [0, 0.2, 1, 0.25]),
+  clip("change-diff", 2.2, 3.5, "Read the diff and mark a line", 0.45, 1.5),
+  clip("change-diff", 7.45, 3.5, "Read the diff and mark a line", 1, 1.5),
+  clip("marks-photo", 4.0, 6, "Box what looks wrong in a screenshot", 0.35, 1.4),
+  ph("new-agent-web", 2.6, 6, "Start a new agent from the phone", [0, 0, 1, 0.25], 1.6),
+  clip("restore", 1.0, 3.2, "Enter reopens an ended conversation", 0),
+  clip("restore", 4.2, 2.8, "Enter reopens an ended conversation", 0),
+  clip("schedule-history", 2.0, 6, "A failed run pauses until you look", 0, 1.6),
+  { dur: 4, caption: "At the desk, the answer is in its terminal", items: [{ slug: PANE, from: marks(PANE).answered - 1, side: true }] },
 ];
 
 const tour: Shot[] = [
   { dur: 5, caption: "Answer your coding agents from your phone", layout: "desk", items: [{ slug: CHOOSER, map: later(heroChooser, 1.5) }, { slug: PHONE, map: later(heroPhone, 1.5) }] },
-  clip("tab-labels", 0.8, 6, "One is waiting in a tab you can't see"),
-  { ...clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent"), vertical: [{ slug: "chooser-compact", from: 0.5 }] },
-  { ...clip("chooser-jump", 5.5, 4.5, "Jump to the one that is asking"), vertical: [{ slug: "chooser-compact", from: 5 }] },
-  ph(PHONE, askedPhone - 1, 6, "Its question arrives as buttons", 0.05),
-  ph("approval", 1.5, 6, "Approve a command from anywhere", 0.12),
-  ph("voice-note", 2.6, 4.5, "Send a voice note", 0.95, 1.8),
-  ph("listen", 3.5, 4, "Hear the reply read aloud", 0.8, 1.3),
-  ph("marks-video", 2.0, 5, "Box the frame that's wrong", 0.4, 1.3, 1.2),
-  clip("team-tree", 2.5, 7, "A manager agent leads a team"),
-  clip("webhook-run", 4.0, 5, "A webhook starts a run", {}, 1.4),
-  ph("share-project", 2.5, 6.5, "Share a project with someone", 1, 1.3),
-  phStill("friends-chat", 4, "Every message says who sent it", 0.5),
-  still("screen-terminal", 2, "On every screen you own", {}, { push: 0.01 }),
-  still("screen-browser", 2, "On every screen you own", {}, { push: 0.01 }),
-  ph("page-pinned", 3, 2, "On every screen you own", 0),
-  still("screen-desktop", 2, "On every screen you own", {}, { push: 0.01 }),
+  clip("tab-labels", 0.8, 6, "One is waiting in a tab you can't see", 1),
+  { ...clip("chooser-jump", 1.0, 4.5, "The chooser lists every agent", 0), vertical: [{ slug: "chooser-compact", from: 0.5 }] },
+  { ...clip("chooser-jump", 5.5, 4.5, "Jump to the one that is asking", 0.55), vertical: [{ slug: "chooser-compact", from: 5 }] },
+  ph(PHONE, askedPhone - 1, 6, "Its question arrives as buttons", CARD),
+  ph("approval-web", 1.5, 3.6, "Approve a command from anywhere", [0, 0.385, 1, 0.25]),
+  ph("approval-web", 5.1, 2.4, "Approve a command from anywhere", [0, 0.2, 1, 0.25]),
+  ph("voice-note-web", 2.6, 4.5, "Send a voice note", [0, 0.62, 1, 0.27], 1.8),
+  ph("listen-web", 3.5, 4, "Hear the reply read aloud", [0, 0.66, 1, 0.25], 1.3),
+  ph("marks-video-web", 2.0, 5, "Box the frame that's wrong", [0, 0.2, 1, 0.27], 1.3),
+  clip("team-tree", 2.5, 3.5, "A manager agent leads a team", 0.1),
+  clip("team-tree", 6.0, 3.5, "A manager agent leads a team", 0.1),
+  clip("webhook-run", 4.0, 5, "A webhook starts a run", 0, 1.4),
+  ph("share-project-web", 2.5, 6.5, "Share a project with someone", [0, 0.52, 1, 0.27], 1.3),
+  phStill("friends-chat-web", 4, "Every message says who sent it", [0, 0.33, 1, 0.25]),
+  { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "screen-browser" }, { slug: "page-pinned-web", from: 3 }] },
+  { dur: 4, caption: "On every screen you own", push: 0.015, items: [{ slug: "still-chooser" }, { slug: "screen-desktop" }] },
   { dur: 8, caption: "One conversation on every screen", push: 0, items: one[0].items!.map((item) => ({ ...item, map: later(item.map!, 1.5) })) },
   endCard(6),
 ];
 
 const video: Shot[] = [
-  ph("voice-note", 0.5, 8, "Ask for the cut in a voice note", 0.95, 1.25),
-  ph("working-line", 2.0, 6, "See which step it is on", 0.75),
-  ph("marks-video", 1.5, 7, "Box a frame and say what is wrong", 0.4, 1, 1.2),
-  ph("marks-video", 8.8, 6, "Mark a stretch to cut", 0.4, 1, 1.2),
-  ph("cue-sheet", 4.5, 8, "Rewrite a line of the narration", 0.85, 1.2, 1.2),
-  clip("marks-audio", 3.0, 8, "Mark the loud moment on its waveform", {}, 1.4),
+  ph("voice-note-web", 0.5, 8, "Ask for the cut in a voice note", [0, 0.62, 1, 0.27], 1.25),
+  ph("working-line-web", 2.0, 6, "See which step it is on", [0, 0.56, 1, 0.27]),
+  ph("marks-video-web", 1.5, 7, "Box a frame and say what is wrong", [0, 0.2, 1, 0.27]),
+  ph("marks-video-web", 8.8, 6, "Mark a stretch to cut", [0, 0.46, 1, 0.26]),
+  ph("cue-sheet-web", 4.5, 8, "Rewrite a line of the narration", [0, 0.52, 1, 0.27], 1.2),
+  clip("marks-audio", 3.0, 8, "Mark the loud moment on its waveform", 0.3, 1.4),
 ];
 
 const founders: Shot[] = [
-  still("company-overview", 5, "One project, ten agents with roles"),
-  clip("team-tree", 1.5, 9, "The chief of staff's team opens as a tree"),
-  clip("webhook-run", 2.5, 9.5, "A support ticket starts a triage run"),
-  ph("listen", 1.5, 8.5, "Monday's report, read aloud", 0.6),
-  phStill("company-pricing", 5, "A lead answers with options on a page", 0.35),
-  still("company-overview", 4.5, "A refund waits for the owner's answer", { crop: [0, 0, 0.56, 0.62] }),
+  still("company-overview", 5, "One project, ten agents with roles", 0),
+  clip("team-tree", 1.5, 4.5, "The chief of staff's team opens as a tree", 0.1),
+  clip("team-tree", 6.0, 4.5, "A member's question opens from the tree", 0.1),
+  clip("webhook-run", 2.5, 5, "A support ticket starts a triage run", 0.3),
+  clip("webhook-run", 7.5, 4.5, "A new agent takes the ticket", 0),
+  ph("listen-web", 1.5, 3.5, "Monday's report arrives from the chief", [0, 0.1, 1, 0.26]),
+  ph("listen-web", 5.0, 5, "Listen reads it aloud", [0, 0.66, 1, 0.25]),
+  phStill("company-pricing-web", 5, "A lead answers with options on a page", [0, 0.2, 1, 0.27]),
+  still("company-overview", 4.5, "A refund waits for the owner's answer", 0, { crop: [0, 0, 0.56, 0.7] }),
 ];
 
 const friends: Shot[] = [
-  still("still-settings-people-focus", 5, "Dessi adds Tom and Rui as people"),
-  clip("container-project", 1.5, 8, "The project runs in a container", {}, 1.4),
-  ph("share-project", 2.0, 5, "She shares it with each of them", 1),
-  ph("share-project", 7.0, 5, "She shares it with each of them", 1),
-  phStill("friends-chat", 4, "Every message says who sent it", 0.5),
-  phStill("friends-chat", 4, "The agent answers each of them by name", 0.5, { cam: 1.035, push: 0.03 }),
+  still("still-settings-people-focus", 5, "Dessi adds Tom and Rui as people", 0.15),
+  clip("container-project", 1.5, 4, "The project runs in a container", 0.2, 1.4),
+  clip("container-project", 7.1, 4, "The project runs in a container", 0.2, 1.4),
+  ph("share-project-web", 2.0, 5, "She shares it with each of them", [0, 0.52, 1, 0.27]),
+  ph("share-project-web", 7.0, 5, "She shares it with each of them", [0, 0.52, 1, 0.27]),
+  phStill("friends-chat-web", 4, "Every message says who sent it", [0, 0.33, 1, 0.25]),
+  phStill("friends-chat-web", 4, "The agent answers each of them by name", [0, 0.62, 1, 0.25]),
 ];
 
 const families: Shot[] = [
-  phStill("family-people", 4.5, "Peter adds Ani as a person", 0),
-  ph("simple-advanced", 0, 4, "Simple mode shows only the chats", 0, 0.5),
-  phStill("family-chat", 6, "Ani asks for olive oil in a voice note", 0.2),
-  ph("page-pinned", 0.5, 3.5, "The list is a page pinned in the chat", 0, 0.6),
-  ph("page-pinned", 2.6, 6, "Tick items as you shop", 0),
-  ph("simple-advanced", 4.2, 7, "Advanced adds the overview and schedules", 0.3, 1.25),
+  phStill("family-people-web", 4, "Peter adds Ani as a person", [0, 0.18, 1, 0.26]),
+  ph("simple-advanced-web", 0, 4, "Simple mode shows only the chats", [0, 0.02, 1, 0.26], 0.5),
+  phStill("family-chat-web", 3.5, "Ani asks for olive oil in a voice note", [0, 0.38, 1, 0.24]),
+  phStill("family-chat-web", 3.5, "The agent adds it and answers with the list", [0, 0.56, 1, 0.22]),
+  ph("page-pinned-web", 0.5, 3, "The list is a page pinned in the chat", [0, 0.02, 1, 0.25], 0.6),
+  ph("page-pinned-web", 2.6, 6, "Tick items as you shop", [0, 0.05, 1, 0.25]),
+  ph("simple-advanced-web", 4.2, 3.5, "Advanced is one switch in Settings", [0, 0.05, 1, 0.25], 1.25),
+  ph("simple-advanced-web", 8.6, 3.5, "It adds the overview and schedules", [0, 0.02, 1, 0.26], 1.25),
 ];
 
 const film = (id: string, shots: Shot[], alt: string, posterAt: number, maxBytes = 10 * MB): Film => ({ id, width: 1920, height: 1080, shots, alt, posterAt, maxBytes });

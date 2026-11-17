@@ -4,7 +4,7 @@ import React from "react";
 import { AbsoluteFill, Freeze, Img, OffthreadVideo, Sequence, continueRender, delayRender, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import "../../../shared/product-tokens.css";
 import sources from "./sources.json";
-import { type Crop, type Item, type Kind, type Shot, type Title, FPS, captions, clipTime } from "./shots";
+import { type Crop, type Item, type Kind, type Shot, type Title, FPS, clipTime } from "./shots";
 export * from "./shots";
 
 
@@ -42,9 +42,9 @@ export interface Source {
   edge?: string;
 }
 const ALL = sources as Record<string, Source>;
-/** A capture by slug. A phone slug without `-web` is the iPhone take when there is one, else the web client at phone width. */
+/** A capture by its exact slug. */
 export function source(slug: string): Source {
-  const found = ALL[slug] ?? ALL[`${slug}-web`];
+  const found = ALL[slug];
   if (!found) throw new Error(`no capture ${slug}`);
   return found;
 }
@@ -159,62 +159,134 @@ const TitleCard: React.FC<{ title: Title; tall: boolean }> = ({ title, tall }) =
   );
 };
 
-/** The captures of one shot, laid out in a row (or a column when the film is tall), pushed in slowly. */
-const ShotView: React.FC<{ shot: Shot; w: number; h: number }> = ({ shot, w, h }) => {
+const isPhone = (item: Item) => (item.kind ?? kindOf(source(item.slug))) === "phone";
+/** A phone, or something that stands like one, alone in a wide film: it gets the frame's height and the caption sits beside it. */
+export const standsAlone = (shot: Shot, tall: boolean) => !tall && !shot.title && shot.layout !== "desk" && shot.items?.length === 1 && !shot.items[0].zoom && (isPhone(shot.items[0]) || shot.items[0].side === true);
+
+export const CAPTION_BAR = 150;
+export const CAPTION_BAR_TALL = 260;
+
+const Caption: React.FC<{ text: string; size: number; fresh: boolean }> = ({ text, size, fresh }) => {
+  const frame = useCurrentFrame();
+  return <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.12, letterSpacing: "-0.015em", color: "var(--color-ink)", opacity: fresh ? Math.min(1, (frame + 1) / 6) : 1 }}>{text}</div>;
+};
+
+/** One shot: its captures laid out for the frame, pushed in slowly, with its caption. `fresh` is false when the shot before had the same caption. */
+const ShotView: React.FC<{ shot: Shot; w: number; h: number; fresh: boolean }> = ({ shot, w, h: full, fresh }) => {
   const frame = useCurrentFrame();
   const t = frame / FPS;
-  const tall = h > w;
+  const tall = full > w;
   const items = (tall && shot.vertical) || shot.items || [];
   const scale = (shot.cam ?? 1) * (1 + ((shot.push ?? 0.02) * frame) / (shot.dur * FPS));
   const origin = `${(shot.origin?.[0] ?? 0.5) * 100}% ${(shot.origin?.[1] ?? 0.5) * 100}%`;
   if (shot.title) return <TitleCard title={shot.title} tall={tall} />;
-  if (shot.layout === "desk" && !tall && items.length === 2) {
-    // The wide capture as large as the stage allows on the left, the phone flat on the right, both on one baseline of margins.
-    const m = 56;
-    const phoneW = fitWidth(items[1].slug, w * 0.23, h - 2 * m, items[1].kind);
-    const phone = deviceSize(items[1].slug, phoneW, items[1].kind);
-    const deskW = fitWidth(items[0].slug, w - 3 * m - phoneW, h - 2 * m, items[0].kind, items[0].crop);
-    const desk = deviceSize(items[0].slug, deskW, items[0].kind, items[0].crop);
-    const left = (w - deskW - phoneW - m) / 2;
+  const dev = (item: Item, width: number, crop = item.crop) => <Device slug={item.slug} at={clipTime(item, t)} w={width} kind={item.kind} crop={crop} label={item.label} />;
+
+  if (standsAlone(shot, tall)) {
+    // The phone whole at the left; beside it the caption and, under that, part of the same screen again, larger.
+    const item = items[0];
+    const side = 112;
+    const phone = deviceSize(item.slug, fitWidth(item.slug, w * 0.4, full * 0.88, item.kind, item.crop), item.kind, item.crop);
+    const columnW = w - 2 * side - phone.w - 88;
+    const d = item.detail;
+    const src = source(item.slug);
+    const lines = shot.caption ? Math.ceil((shot.caption.length * 68 * 0.5) / columnW) : 0;
+    const detailH = d ? Math.min(phone.h - lines * 76 - 56, (columnW * src.height * d[3]) / (src.width * d[2])) : 0;
+    const detailW = d ? (detailH * src.width * d[2]) / (src.height * d[3]) : 0;
     return (
-      <AbsoluteFill style={{ overflow: "hidden" }}>
-        <AbsoluteFill style={{ scale: String(scale), transformOrigin: origin }}>
-          <div style={{ position: "absolute", left, top: (h - desk.h) / 2 }}>
-            <Device slug={items[0].slug} at={clipTime(items[0], t)} w={deskW} kind={items[0].kind} crop={items[0].crop} label={items[0].label} />
-          </div>
-          <div style={{ position: "absolute", left: left + deskW + m, top: (h - phone.h) / 2 }}>
-            <Device slug={items[1].slug} at={clipTime(items[1], t)} w={phoneW} kind={items[1].kind} />
-          </div>
-        </AbsoluteFill>
+      <AbsoluteFill style={{ flexDirection: "row", alignItems: "center", paddingLeft: side, gap: 88 }}>
+        <div style={{ flex: "none", scale: String(scale), transformOrigin: "50% 50%" }}>{dev(item, phone.w)}</div>
+        <div style={{ width: columnW, display: "flex", flexDirection: "column", gap: 56 }}>
+          {shot.caption && <Caption text={shot.caption} size={68} fresh={fresh} />}
+          {d && (
+            <div style={{ width: detailW, height: detailH, borderRadius: 10, overflow: "hidden", boxShadow: "0 0 0 1px var(--color-rule-2)", position: "relative", background: "var(--color-paper-2)" }}>
+              <div style={{ position: "absolute", width: detailW / d[2], height: detailH / d[3], left: (-d[0] * detailW) / d[2], top: (-d[1] * detailH) / d[3], scale: String(scale), transformOrigin: `${(d[0] + d[2] / 2) * 100}% ${(d[1] + d[3] / 2) * 100}%` }}>
+                <Media slug={item.slug} at={clipTime(item, t)} />
+              </div>
+            </div>
+          )}
+        </div>
       </AbsoluteFill>
     );
   }
-  const isPhone = (item: Item) => (item.kind ?? kindOf(source(item.slug))) === "phone";
-  const margin = tall ? 44 : 40;
-  const gap = tall ? 40 : 56;
+
+  const bar = shot.caption || tall ? (tall ? CAPTION_BAR_TALL : CAPTION_BAR) : 0;
+  const h = full - bar;
+  const under = (stage: React.ReactNode) => (
+    <AbsoluteFill>
+      <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: h, overflow: "hidden" }}>{stage}</div>
+      {bar > 0 && (
+        <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: bar, boxSizing: "border-box", display: "flex", alignItems: "center", padding: tall ? "0 56px" : `0 ${Math.round(w * 0.05)}px` }}>
+          {shot.caption && <Caption text={shot.caption} size={tall ? 60 : 64} fresh={fresh} />}
+        </div>
+      )}
+    </AbsoluteFill>
+  );
+
+  if (shot.layout === "desk" && !tall && items.length === 2) {
+    // The wide capture as large as the stage allows on the left, the phone flat on the right; nothing in the outer 4%.
+    const mx = Math.round(w * 0.042);
+    const my = Math.round(full * 0.045);
+    const phoneW = fitWidth(items[1].slug, w * 0.23, h - 2 * my, items[1].kind);
+    const phone = deviceSize(items[1].slug, phoneW, items[1].kind);
+    const deskW = fitWidth(items[0].slug, w - 2 * mx - 56 - phoneW, h - 2 * my, items[0].kind, items[0].crop);
+    const desk = deviceSize(items[0].slug, deskW, items[0].kind, items[0].crop);
+    const left = (w - deskW - phoneW - 56) / 2;
+    return under(
+      <AbsoluteFill style={{ scale: String(scale), transformOrigin: origin }}>
+        <div style={{ position: "absolute", left, top: (h - desk.h) / 2 }}>{dev(items[0], deskW)}</div>
+        <div style={{ position: "absolute", left: left + deskW + 56, top: (h - phone.h) / 2 }}>{dev(items[1], phoneW)}</div>
+      </AbsoluteFill>,
+    );
+  }
+
+  const margin = tall ? 44 : 36;
+  const gap = tall ? 40 : 36;
   const boxW = w - 2 * margin;
   const boxH = h - 2 * margin;
-  // Every capture as wide as it can be at one shared height (row) or width (column), then all scaled to fit.
-  let sizes: { w: number; h: number }[];
+
+  if (!tall && items.length === 1 && items[0].zoom) {
+    const item = items[0];
+    const fit = deviceSize(item.slug, fitWidth(item.slug, boxW, boxH, item.kind, item.crop), item.kind, item.crop);
+    const big = deviceSize(item.slug, Math.round(fit.w * item.zoom!), item.kind, item.crop);
+    return under(
+      <AbsoluteFill style={{ scale: String(scale), transformOrigin: origin }}>
+        <div style={{ position: "absolute", left: (w - big.w) / 2, top: margin - (big.h - fit.h) * (item.focus ?? 0.5) }}>{dev(item, big.w)}</div>
+      </AbsoluteFill>,
+    );
+  }
+  if (!tall && items.length === 1) {
+    // A wide capture alone spans nine tenths of the frame; when it is taller than the stage, the part `focus` names shows.
+    const item = items[0];
+    const base = item.crop ?? [0, 0, 1, 1];
+    const width = Math.min(Math.round(w * 0.9), fitWidth(item.slug, w * 0.9, 100000, item.kind, base));
+    const whole = deviceSize(item.slug, width, item.kind, base);
+    const chromeH = whole.h - Math.round((width * source(item.slug).height * base[3]) / (source(item.slug).width * base[2]));
+    const keep = Math.min(1, (boxH - chromeH) / (whole.h - chromeH));
+    const crop: Crop = [base[0], base[1] + (item.focus ?? 0) * (1 - keep) * base[3], base[2], base[3] * keep];
+    return under(
+      <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", scale: String(scale), transformOrigin: origin }}>{dev(item, width, crop)}</AbsoluteFill>,
+    );
+  }
+
   if (tall && items.length === 3 && !isPhone(items[0]) && isPhone(items[1]) && !isPhone(items[2])) {
     // Three screens in a tall film: the last across the bottom, the first beside the phone above it.
     const below = deviceSize(items[2].slug, boxW, items[2].kind, items[2].crop);
     const rowH = boxH - below.h - gap;
     const phone = deviceSize(items[1].slug, fitWidth(items[1].slug, boxW * 0.42, rowH, items[1].kind), items[1].kind);
     const first = deviceSize(items[0].slug, fitWidth(items[0].slug, boxW - phone.w - gap, rowH, items[0].kind, items[0].crop), items[0].kind, items[0].crop);
-    const dev = (i: number, w: number) => <Device slug={items[i].slug} at={clipTime(items[i], t)} w={w} kind={items[i].kind} crop={items[i].crop} label={items[i].label} />;
-    return (
-      <AbsoluteFill style={{ overflow: "hidden" }}>
-        <AbsoluteFill style={{ flexDirection: "column", alignItems: "center", justifyContent: "center", gap, scale: String(scale), transformOrigin: origin }}>
-          <div style={{ display: "flex", gap, alignItems: "center" }}>
-            {dev(0, first.w)}
-            {dev(1, phone.w)}
-          </div>
-          {dev(2, below.w)}
-        </AbsoluteFill>
-      </AbsoluteFill>
+    return under(
+      <AbsoluteFill style={{ flexDirection: "column", alignItems: "center", justifyContent: "center", gap, scale: String(scale), transformOrigin: origin }}>
+        <div style={{ display: "flex", gap, alignItems: "center" }}>
+          {dev(items[0], first.w)}
+          {dev(items[1], phone.w)}
+        </div>
+        {dev(items[2], below.w)}
+      </AbsoluteFill>,
     );
   }
+
+  let sizes: { w: number; h: number }[];
   if (tall) {
     // Wide captures take the width; phones share the height that is left.
     const wide = items.map((item) => (isPhone(item) ? null : deviceSize(item.slug, fitWidth(item.slug, boxW, boxH, item.kind, item.crop), item.kind, item.crop)));
@@ -230,49 +302,20 @@ const ShotView: React.FC<{ shot: Shot; w: number; h: number }> = ({ shot, w, h }
     const k = (room - gap * (items.length - 1)) / (along - gap * (items.length - 1));
     sizes = items.map((item, i) => deviceSize(item.slug, Math.floor(sizes[i].w * k), item.kind, item.crop));
   }
-  return (
-    <AbsoluteFill style={{ overflow: "hidden" }}>
-      <AbsoluteFill style={{ flexDirection: tall ? "column" : "row", alignItems: "center", justifyContent: "center", gap, scale: String(scale), transformOrigin: origin }}>
-        {items.map((item, i) => {
-          const zoom = tall ? 1 : (item.zoom ?? 1);
-          const size = deviceSize(item.slug, Math.round(sizes[i].w * zoom), item.kind, item.crop);
-          const over = size.h - sizes[i].h;
-          return (
-            <div key={i} style={{ width: size.w, height: sizes[i].h, flex: "none", position: "relative" }}>
-              <div style={{ position: "absolute", left: 0, top: -over * (item.focus ?? 0.5) }}>
-                <Device slug={item.slug} at={clipTime(item, t)} w={size.w} kind={item.kind} crop={item.crop} label={item.label} />
-              </div>
-            </div>
-          );
-        })}
-      </AbsoluteFill>
-    </AbsoluteFill>
+  return under(
+    <AbsoluteFill style={{ flexDirection: tall ? "column" : "row", alignItems: "center", justifyContent: "center", gap, scale: String(scale), transformOrigin: origin }}>
+      {items.map((item, i) => (
+        <div key={i} style={{ flex: "none" }}>{dev(item, sizes[i].w)}</div>
+      ))}
+    </AbsoluteFill>,
   );
 };
 
-export const CAPTION_BAR = 136;
-export const CAPTION_BAR_TALL = 260;
-
-const CaptionBar: React.FC<{ shots: Shot[]; height: number; tall: boolean }> = ({ shots, height, tall }) => {
-  const frame = useCurrentFrame();
-  const now = captions(shots.map((shot) => ({ ...shot, say: undefined }))).find((c) => frame >= Math.round(c.from * FPS) && frame < Math.round(c.to * FPS));
-  const age = now ? frame - Math.round(now.from * FPS) : 0;
-  return (
-    <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height, boxSizing: "border-box", borderTop: "1px solid var(--color-rule)", background: "var(--color-paper)", display: "flex", alignItems: "center", padding: tall ? "0 56px" : "0 96px" }}>
-      <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: tall ? 60 : 52, lineHeight: 1.15, letterSpacing: "-0.01em", color: "var(--color-ink)", opacity: Math.min(1, (age + 1) / 6) }}>{now?.text ?? ""}</div>
-    </div>
-  );
-};
-
-/** A film: its shots end to end with cuts between, and one caption bar under them when any shot has a caption. */
+/** A film: its shots end to end with cuts between. A loop's last frames dissolve into its first. */
 export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, loop }) => {
   const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
+  const { width, height, durationInFrames } = useVideoConfig();
   const TAIL = 10;
-  const { width, height } = useVideoConfig();
-  const tall = height > width;
-  const captioned = shots.some((shot) => shot.caption);
-  const bar = captioned ? (tall ? CAPTION_BAR_TALL : CAPTION_BAR) : 0;
   let at = 0;
   return (
     <AbsoluteFill style={{ background: "var(--color-paper)" }}>
@@ -280,19 +323,18 @@ export const Timeline: React.FC<{ shots: Shot[]; loop?: boolean }> = ({ shots, l
         const from = Math.round(at * FPS);
         at += shot.dur;
         return (
-          <Sequence key={i} from={from} durationInFrames={Math.round(at * FPS) - from} name={shot.caption ?? shot.title?.headline ?? `shot ${i}`} style={{ height: height - bar }}>
-            <ShotView shot={shot} w={width} h={height - bar} />
+          <Sequence key={i} from={from} durationInFrames={Math.round(at * FPS) - from} name={shot.caption ?? shot.title?.headline ?? `shot ${i}`}>
+            <ShotView shot={shot} w={width} h={height} fresh={i === 0 || shots[i - 1].caption !== shot.caption} />
           </Sequence>
         );
       })}
       {loop && frame >= durationInFrames - TAIL && (
-        <AbsoluteFill style={{ height: height - bar, background: "var(--color-paper)", opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
+        <AbsoluteFill style={{ background: "var(--color-paper)", opacity: (frame - (durationInFrames - TAIL) + 1) / (TAIL + 1) }}>
           <Freeze frame={0}>
-            <ShotView shot={shots[0]} w={width} h={height - bar} />
+            <ShotView shot={shots[0]} w={width} h={height} fresh={false} />
           </Freeze>
         </AbsoluteFill>
       )}
-      {captioned && <CaptionBar shots={shots} height={bar} tall={tall} />}
     </AbsoluteFill>
   );
 };

@@ -26,9 +26,14 @@ export interface Item {
   /** Or an exact mapping of the shot's seconds to the clip's. */
   map?: TimeMap;
   crop?: Crop;
-  /** Larger than fitting, clipped by the stage; `focus` says which part stays in view (0 top, 1 bottom). */
+  /** Alone and larger than the stage, centred, its top or bottom past the edge; `focus` says which part stays (the hero's close look at the phone). */
   zoom?: number;
+  /** A wide capture alone spans the frame and shows as much of its height as fits; `focus` says which part (0 top, 1 bottom). */
   focus?: number;
+  /** A phone alone stands whole at the left with its caption beside it; `detail` is the part of its screen shown again, larger, under the caption. */
+  detail?: Crop;
+  /** Stands like a phone (whole, at the left) though it is not one. */
+  side?: boolean;
   label?: string;
 }
 export interface Title {
