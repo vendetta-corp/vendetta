@@ -1,0 +1,11 @@
+{
+  "slug": "still-overview-full",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-overview-full-dark.png",
+  "srcLight": "/media/still-overview-full-light.png",
+  "width": 2880,
+  "height": 1800,
+  "alt": "The overview: agents in four lanes, Needs you, Working, Ready, and Ended today, with a question and an approval that can be answered on their cards",
+  "frame": "browser"
+}

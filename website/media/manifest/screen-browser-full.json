@@ -1,0 +1,11 @@
+{
+  "slug": "screen-browser-full",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/screen-browser-full-dark.png",
+  "srcLight": "/media/screen-browser-full-light.png",
+  "width": 2880,
+  "height": 1800,
+  "alt": "Vendetta's web client in a browser: the list of agents by project on the left, a running agent's conversation with its tool calls in the middle, and its plan, model, and context on the right",
+  "frame": "browser"
+}
