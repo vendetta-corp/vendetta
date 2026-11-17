@@ -12,6 +12,7 @@ final set; the scripts' worlds and shot lists carry over.
 python3 worlds.py              # writes worlds/*.json
 ./build.sh --kit               # Rust kit, then the shimmed app copy; plain ./build.sh after app changes
 python3 shots.py --all         # every still, dark and light, into ~/.cache/vendetta-site-ios/shots
+python3 clip.py NAME...        # clips, into ~/.cache/vendetta-site-ios/clips (clip.py --list)
 python3 publish.py --all       # copies into site/public/media and writes media/manifest/<slug>.json
 ```
 
@@ -40,24 +41,63 @@ under a `MemoryMax=8G` scope, one simulator at a time.
 | `scratch_patch.py` | Capture-only changes to the scratch copy, each working around a simulator drawing fault |
 | `run.sh`, `live.sh` | One scripted run; a simulator that stays up for trying things |
 | `worlds.py`, `worlds/` | The demo worlds and their media |
-| `shots.py`, `clip.py`, `publish.py` | Stills, clips, and the copy into the site |
+| `shots.py`, `clip.py` with `clips.py`, `publish.py` | Stills, clips, and the copy into the site |
+| `fps.sh` | How fast the simulator saves screenshots |
+
+## Symbol substitutions
+
+The simulator has no glyph for these SF Symbols and draws a dashed box. `scratch_patch.py` swaps each,
+in the scratch copy only, for the nearest symbol the simulator draws. A capture shows the right-hand
+glyph where the phone shows the left-hand one. (`CAPTURE_SYMBOLS=a,b,c MUX_LIVE_GALLERY=quiet` lists
+symbols on screen, to try others.)
+
+| In the app | In captures | Where |
+| --- | --- | --- |
+| `gobackward.15`, `goforward.15` | `arrow.counterclockwise`, `arrow.clockwise` | Listen bar, video player: skip back and forward |
+| `backward.frame.fill`, `forward.frame.fill` | `chevron.left`, `chevron.right` | Video player and marks editor: frame steps |
+| `captions.bubble`, `captions.bubble.fill` | `text.bubble` | Captions switch |
+| `checkmark.message` | `envelope.open` | Mark all as read |
+| `checklist` | `list.bullet` | Tasks |
+| `calendar.badge.clock` | `calendar` | Schedules, a schedule's prompt |
+| `arrow.triangle.branch` | `doc.on.doc` | Changes, in the dock |
+| `shippingbox`, `shippingbox.fill` | `server.rack` | Container mark (drawn, as is `archivebox`, but in two pieces, one floating over text) |
+| `hand.point.up.left`, `plus.viewfinder`, `rectangle.dashed` | `square.on.square`, `plus`, `square` | Marks editor's tools |
+| `apple.terminal` | `terminal` | Terminal view, an agent's prompt |
+| `plus.bubble` | `bubble.left` | New Agent Here |
+| `doc.text.magnifyingglass` | `doc.text` | Open in Reader |
+| `gauge.with.dots.needle.50percent` | `chart.bar` | Usage and context |
+| `rectangle.expand.vertical` | `arrow.up.left.and.arrow.down.right` | In-between responses |
+| `person.2.badge.gearshape` | `person.2` | Managers |
+| `circle.lefthalf.filled` | `sun.max` | Appearance |
+| `platter.filled.bottom.iphone` | `iphone` | Live Activities setting |
+| `list.bullet.indent` | `list.bullet` | Tree layout, tool calls |
+| `chevron.left.forwardslash.chevron.right` | `terminal` | Composer: code |
+| `text.quote` | `text.bubble` | Composer: quote |
+| `curlybraces` | `text.alignleft` | Composer: code block |
+
+Other capture-only changes in `scratch_patch.py`: a new mark's note is set from `CAPTURE_NOTES` instead of
+typed, `CAPTURE_DRAFT` fills the new chat composer, and `CAPTURE_NO_KEYBOARD=1` keeps it unfocused. The
+simulator's keyboard lies over the screen and nothing dismisses it.
+
+## Clips
+
+`fps.sh SCALE EXT` measures back-to-back screenshots: about 100 a second at 1x (402 x 874), 28 at 2x,
+13 at 3x; the file is a PNG whatever its extension, and tmpfs is no faster than disk. A `wait` between
+screenshots costs far more than the screenshot. `clip.py` takes one 3x screenshot at each state of an
+interaction, with animations off, and joins them at 30 fps with 150 ms cross-fades (`clips.py` holds
+the scripts). A clip shows true states in order, not the app's own motion.
+
+- `tapid` finds no `option-1`: the simulator's view tree lacks the first option's identifier (it has
+  `option-2`, `option-3`). An identifier with a space (`approval-Allow once`) is not found either. Both
+  are tapped by place.
+- The simulator draws an orange ring where a haptic fires, for about a second. Wait three seconds
+  after an event before a screenshot.
+- A toast draws under the Dynamic Island, clipped. The worlds' steps send none.
 
 ## Simulator limits
 
 - Script commands are separated by newlines or `;`, never spaces.
 - `drag` over a chat's message list hangs the simulator; worlds are arranged so the wanted
   message is on screen without scrolling.
-- `shippingbox`, the container mark, draws as two pieces with one floating over nearby text.
-  Its filled form does the same. `scratch_patch.py` swaps both for `cube` in the scratch copy, which
-  the simulator has no glyph for and draws as a dashed box: wrong, but in place.
-- Symbols with no substitute draw as dashed boxes: `checkmark.message`, `checklist`,
-  `calendar.badge.clock`, and others the simulator's log names.
 - Pages do not draw: this install has no web engine (`isim-webkit`), and the notice it shows in
   their place names a home path. No still of an open page is published.
-- A typed note on a mark cannot be shown: the keyboard lies over the editor and nothing dismisses it.
-  `scratch_patch.py` leaves a new mark's note unfocused; `CAPTURE_NO_KEYBOARD=1` does the same for
-  the new chat composer.
-- Recordings: `clip.py` saves screenshots in a loop and joins them at their real times. At 3x the
-  simulator takes 3 to 5 a second, too few for motion, and `tapid` on a question's option or an
-  approval's button did nothing in those runs. No clip is published; `publish.py` can take one
-  (`CLIPS`) once the Mac runner records them.

@@ -40,7 +40,17 @@ ASSETS = {
     "family-list": "The chat list on Peter's iPhone with the groceries container project, shared with one person, and its two chats",
 }
 # slug: (alt text, seconds). Clips have <slug>.mp4 and <slug>.jpg in $S/clips.
-CLIPS = {}
+CLIPS = {
+    "question-arrives": "On iPhone, an agent adding rate limiting is working; it asks where the limiter should keep its counters, Redis is chosen, and it works on. Shown as a sequence of states.",
+    "question-buttons": "On iPhone, an agent cleaning up old tables asks whether to drop sessions_old; Drop it is chosen and the agent continues. Shown as a sequence of states.",
+    "approval": "On iPhone, an approval card shows the migration command an agent wants to run on staging; after Allow once the card reads Allowed and the agent reports the result. Shown as a sequence of states.",
+    "working-line": "On iPhone, the working line above the composer opens to the command running now and the agent's plan. Shown as a sequence of states.",
+    "listen": "On iPhone, a reply is held, Listen is chosen from its menu, and the player bar reads it aloud. Shown as a sequence of states.",
+    "marks-video": "On iPhone, a video opens in the marks editor: a box is drawn around the misspelt logo with a note, then an In and Out segment is marked with a second note. Shown as a sequence of states.",
+    "share-project": "On iPhone, the trail-maps project's menu opens the Share sheet; Rui is chosen and shared with, and appears under Shared with beside Tom. Shown as a sequence of states.",
+    "simple-advanced": "On iPhone, the chat list in Simple mode, then Settings where Advanced is switched on, then the same list with counts, history, and the full dock. Shown as a sequence of states.",
+    "screen-iphone": "On iPhone, the chat list while an agent is working; it turns to a question, and the list shows the question and the count of agents that need you. Shown as a sequence of states.",
+}
 
 
 def size(path):
@@ -68,21 +78,24 @@ def still(slug):
 
 
 def clip(slug):
-    alt, seconds = CLIPS[slug]
+    info = json.load(open(os.path.join(S, "clips", f"{slug}.json")))
     video, poster = os.path.join(S, "clips", f"{slug}.mp4"), os.path.join(S, "clips", f"{slug}.jpg")
     shutil.copyfile(video, os.path.join(MEDIA, f"{slug}.mp4"))
     shutil.copyfile(poster, os.path.join(MEDIA, f"{slug}.jpg"))
     width, height = size(poster)
-    return {"slug": slug, "kind": "clip", "surface": "iphone", "src": f"/media/{slug}.mp4", "poster": f"/media/{slug}.jpg",
-            "width": width, "height": height, "seconds": seconds, "alt": alt, "frame": "phone"}
+    manifest = {"slug": slug, "kind": "clip", "surface": "iphone", "src": f"/media/{slug}.mp4", "poster": f"/media/{slug}.jpg",
+                "width": width, "height": height, "seconds": info["seconds"], "alt": CLIPS[slug], "frame": "phone"}
+    if info["marks"]:
+        manifest["marks"] = info["marks"]
+    return manifest
 
 
 def main():
-    names = list(ASSETS) + list(CLIPS) if sys.argv[1:] == ["--all"] else sys.argv[1:]
+    names = list(ASSETS) + list(CLIPS) if sys.argv[1:] == ["--all"] else [a for a in sys.argv[1:] if not a.startswith("--")]
     os.makedirs(MEDIA, exist_ok=True)
     os.makedirs(MANIFEST, exist_ok=True)
     for slug in names:
-        manifest = clip(slug) if slug in CLIPS else still(slug)
+        manifest = clip(slug) if slug in CLIPS and "--still" not in sys.argv else still(slug)
         with open(os.path.join(MANIFEST, slug + ".json"), "w") as f:
             json.dump(manifest, f, indent=2, ensure_ascii=False)
             f.write("\n")

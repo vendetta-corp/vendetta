@@ -242,17 +242,7 @@
    "topic": "t-question",
    "from": "owner",
    "min": 3,
-   "text": "",
-   "kind": "voice",
-   "transcript": "The schema still has tables from the old login flow. Clean up whatever nothing reads any more.",
-   "blobs": [
-    {
-     "id": "b-voice-mara",
-     "mime": "audio/mp4",
-     "size": 24000,
-     "duration": 7
-    }
-   ]
+   "text": "The schema still has tables from the old login flow. Clean up whatever nothing reads any more."
   },
   {
    "n": 6,
@@ -449,6 +439,35 @@
    ]
   },
   {
+   "n": 22,
+   "topic": "t-postgres",
+   "from": "agent",
+   "min": 1.5,
+   "text": "The snapshot is restored: the upgrade check can start.",
+   "format": "plain",
+   "alert": "chime"
+  },
+  {
+   "n": 23,
+   "topic": "t-postgres",
+   "from": "owner",
+   "min": 2,
+   "text": "Good. Give it 25 minutes, then tell me how the check went."
+  },
+  {
+   "n": 24,
+   "topic": "t-postgres",
+   "from": "agent",
+   "min": 2.2,
+   "text": "Look at the upgrade check",
+   "format": "plain",
+   "timer": {
+    "id": "timer-check",
+    "ends_in": 1368,
+    "state": "running"
+   }
+  },
+  {
    "n": 18,
    "topic": "t-audit",
    "from": "owner",
@@ -468,10 +487,35 @@
   }
  ],
  "on": {
-  "press:q:demo:0:pick-0:0": [
+  "press:a:deploy:allow": [
    {
-    "toast": "Answer submitted."
+    "after": 0.4,
+    "state": {
+     "t-approval": "running"
+    },
+    "tools": {
+     "t-approval": [
+      {
+       "name": "Bash",
+       "detail": "sqlx migrate run --source migrations"
+      }
+     ]
+    },
+    "lanes": true
    },
+   {
+    "after": 8,
+    "message": {
+     "topic": "t-approval",
+     "from": "agent",
+     "format": "progress",
+     "responses": [
+      "The migration ran on staging: 48,210 sessions copied into `sessions_v2` in three batches. Checking the counts match."
+     ]
+    }
+   }
+  ],
+  "press:q:demo:0:pick-0:0": [
    {
     "cleared": [
      7,
@@ -488,11 +532,11 @@
       "cancelled": false,
       "items": [
        {
-        "header": "Cleanup",
         "question": "Drop sessions_old? It has 0 rows.",
         "choices": [
          "Drop it"
-        ]
+        ],
+        "header": "Cleanup"
        }
       ]
      }

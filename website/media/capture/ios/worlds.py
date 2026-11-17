@@ -22,9 +22,9 @@ def topic(id, title, state, group, read=True, **extra):
     return value
 
 
-def question(n, topic, minute, token, header, prompt, options, recommended=0):
+def question(n, topic, minute, token, header, prompt, options, recommended=0, **extra):
     """A one-question card that submits on a pick. Options are (label, detail)."""
-    text = f"Question 1 of 1\n{header}\n{prompt}\n\nChoose one option.\n"
+    text = f"Question 1 of 1\n{header}\n{prompt}\n\nChoose one option.\n".replace("\n\n" + prompt, "\n" + prompt)
     cards, rows = [], []
     for index, (label, detail) in enumerate(options):
         data = f"q:{token}:0:pick-0:{index}"
@@ -36,13 +36,16 @@ def question(n, topic, minute, token, header, prompt, options, recommended=0):
                {"text": "Cancel", "data": f"q:{token}:0:cancel-0", "role": "cancel"}]
     rows += [[actions[0]], [actions[1]]]
     return msg(n, topic, "agent", minute, text, format="question", buttons=rows, question={
-        "step": 1, "steps": 1, "review": False, "prompt": f"{header}\n{prompt}", "multi": False, "freeform": False,
-        "options": cards, "actions": actions, "extras": [], "submits_on_pick": True})
+        "step": 1, "steps": 1, "review": False, "prompt": f"{header}\n{prompt}".strip(), "multi": False, "freeform": False,
+        "options": cards, "actions": actions, "extras": [], "submits_on_pick": True}, **extra)
 
 
 def answered(topic, header, prompt, choice):
+    item = {"question": prompt, "choices": [choice]}
+    if header:
+        item["header"] = header
     return {"topic": topic, "from": "agent", "format": "plain", "text": f"Question answered.\n\nQuestion 1\n{header}\n{prompt}\nChoice: {choice}\n",
-            "answered": {"cancelled": False, "items": [{"header": header, "question": prompt, "choices": [choice]}]}}
+            "answered": {"cancelled": False, "items": [item]}}
 
 
 def plan(done, items, title="Todo", phase="Plan"):
@@ -119,7 +122,7 @@ dev = {
             "```rust\nlet lease = store.acquire(id).await?;\n// Arm once the lease is stored.\ntimer.arm(lease.expires_at());\n```\n\n⏺ Edit(crates/auth/src/session.rs)",
         ], plan=dev_steps),
         # atlas-api: the question.
-        voice(5, "t-question", 3, "b-voice-mara", 7, "The schema still has tables from the old login flow. Clean up whatever nothing reads any more."),
+        msg(5, "t-question", "owner", 3, "The schema still has tables from the old login flow. Clean up whatever nothing reads any more."),
         progress(6, "t-question", 4, [
             "Three tables have no readers left: `login_tokens`, `sessions_tmp`, and `sessions_old`. The first two are already empty and unreferenced, so I dropped them in a migration.",
             "`sessions_old` still has a foreign key from `audit_log`, though no rows point at it.",
@@ -143,12 +146,19 @@ dev = {
         # infra.
         msg(16, "t-postgres", "owner", -2, "Rehearse the Postgres 17 upgrade on last night's staging snapshot."),
         progress(17, "t-postgres", 1, ["Restoring the snapshot.", "Restored into a scratch cluster; running the upgrade check."]),
+        msg(22, "t-postgres", "agent", 1.5, "The snapshot is restored: the upgrade check can start.", format="plain", alert="chime"),
+        msg(23, "t-postgres", "owner", 2, "Good. Give it 25 minutes, then tell me how the check went."),
+        msg(24, "t-postgres", "agent", 2.2, "Look at the upgrade check", format="plain", timer={"id": "timer-check", "ends_in": 1368, "state": "running"}),
         msg(18, "t-audit", "owner", -52, "Audit the dependencies for new advisories.", origin={"kind": "schedule", "name": "nightly-audit"}),
         msg(19, "t-audit", "agent", -48, "No new advisories; two minor updates are ready in a branch."),
     ],
     "on": {
+        "press:a:deploy:allow": [
+            {"after": 0.4, "state": {"t-approval": "running"}, "tools": {"t-approval": [{"name": "Bash", "detail": "sqlx migrate run --source migrations"}]}, "lanes": True},
+            {"after": 8, "message": {"topic": "t-approval", "from": "agent", "format": "progress", "responses": [
+                "The migration ran on staging: 48,210 sessions copied into `sessions_v2` in three batches. Checking the counts match."]}},
+        ],
         "press:q:demo:0:pick-0:0": [
-            {"toast": "Answer submitted."},
             {"cleared": [7, 4.5]},
             {"message": answered("t-question", DROP[0], DROP[1], "Drop it")},
             {"state": {"t-question": "running"}, "tools": {"t-question": [{"name": "Bash", "detail": "sqlx migrate add drop_sessions_old"}]}, "lanes": True},
@@ -377,6 +387,50 @@ company = {
     "rename": COMMON_RENAME + [['"mock-device"', '"Ilya’s iPhone"']],
 }
 
+# The developer world a moment earlier, for clips: the cleanup agent is still working, and asks 14 seconds in.
+def asking(world, title, messages, card, token, header, prompt, choice, then, tool):
+    """`world` with t-question working on `messages`; its `card` arrives 14 s after the app connects."""
+    out = dict(world)
+    out["topics"] = [dict(t, title=title, state="running", read=READ) if t["id"] == "t-question" else t for t in world["topics"]]
+    out["messages"] = [m for m in world["messages"] if m["topic"] != "t-question"] + messages + [dict(card, hidden=True)]
+    out["tools"] = dict(world["tools"], **{"t-question": [tool]})
+    out["on"] = dict(world["on"])
+    out["on"]["connect"] = [{"after": 14, "show": [card["n"], card["min"]], "state": {"t-question": "question"}, "lanes": True}]
+    out["on"][f"press:q:{token}:0:pick-0:0"] = [
+        {"cleared": [card["n"], card["min"]]},
+        {"message": answered("t-question", header, prompt, choice)},
+        {"state": {"t-question": "running"}, "tools": {"t-question": [tool]}, "lanes": True},
+        {"after": 16, "message": {"topic": "t-question", "from": "agent", "format": "progress", "responses": [then]}},
+    ]
+    return out
+
+
+dev_ask = asking(
+    dev, "Clean up old tables", [m for m in dev["messages"] if m["topic"] == "t-question" and m["n"] != 7],
+    question(7, "t-question", 9.9, "demo", DROP[0], DROP[1],
+             [("Drop it", "Removes the table and the unused foreign key"), ("Keep it", "Leave it for the next cleanup")]),
+    "demo", DROP[0], DROP[1], "Drop it",
+    "Dropping `sessions_old` and its foreign key in one migration.\n\n⏺ Bash(sqlx migrate add drop_sessions_old)",
+    {"name": "Grep", "detail": "sessions_old in crates/"})
+# The hero film's take, in the web take's words (media/worlds/dev-hero.ts).
+RATE = "Where should the limiter keep its counters?"
+dev_hero = asking(
+    dev, "Add rate limiting", [
+        msg(5, "t-question", "owner", 4, "Add rate limiting to the public API, per API key."),
+        msg(6, "t-question", "agent", 5, "The API runs as three replicas, so a limit kept in memory would be three times the configured rate."),
+    ],
+    question(7, "t-question", 9.9, "rate", "", RATE,
+             [("Redis", "Shared by all replicas"), ("Postgres", "No new service"), ("In process", "Simplest, per replica")]),
+    "rate", "", RATE, "Redis", "Redis it is. I'm writing the limiter layer with a sliding window per key now.",
+    {"name": "Read", "detail": "deploy/compose.yaml"})
+dev_hero["messages"] = [dict(m, text=m["text"].replace("**Clean up old tables** asks whether to drop `sessions_old`", "**Add rate limiting** is reading the deploy config")) if m["topic"] == "t-master" else m for m in dev_hero["messages"]]
+
+# Before the voice note about the flag, for recording one. The mock transcribes every note alike.
+FLAG = "Put the new checkout flow behind a flag, and keep the old one as the default until Friday."
+dev_voice = dict(dev, messages=[m for m in dev["messages"] if not (m["topic"] == "t-checkout" and m["n"] in (12, 13))],
+                 rename=dev["rename"] + [["Please check why the scheduler retries twice", FLAG],
+                                         ["Got it: **voice**", "The new flow is behind `checkout_v2`, off by default, and the old one stays the default until Friday."]])
+
 # The same conversation when the first cut has just arrived, for the viewer shots.
 video_review = dict(video, messages=[m for m in video["messages"] if not (m["topic"] == "t-media" and m["n"] > 4)], tools={},
                     topics=[topic("t-master", "Master", "idle", "g-hub", master=True), topic("t-media", "Teaser cut", "idle", "g-film"),
@@ -389,7 +443,7 @@ friends_share = dict(friends, given=friends["given"][:1],
 family_new = dict(family, people=family["people"][:1], given=[], instances=[],
                   projects={"peter": [container("groceries", "peter", agents=2)]}, shared_projects={})
 
-WORLDS = {"family-new": family_new, "dev": dev, "family": family, "friends": friends, "friends-share": friends_share, "video": video,
+WORLDS = {"family-new": family_new, "dev": dev, "dev-ask": dev_ask, "dev-voice": dev_voice, "dev-hero": dev_hero, "family": family, "friends": friends, "friends-share": friends_share, "video": video,
           "video-review": video_review, "company": company}
 
 

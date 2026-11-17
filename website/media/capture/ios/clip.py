@@ -1,128 +1,99 @@
 #!/usr/bin/env python3
-"""Records a short clip: plays a simulator script that saves a screenshot every few frames, then joins
-the screenshots at the times they were really taken into an H.264 MP4 with a poster.
+"""Makes a short clip by stepped capture: the app is driven through an interaction with its
+animations off, one screenshot is taken at each state, and the states are joined at 30 fps, each held
+for the time the script gives it, with a 150 ms cross-fade between them. The simulator cannot be
+recorded in real time (fps.sh measures it), so a clip shows true states, not the app's own motion.
 
-  clip.py NAME [NAME...]        clip.py --list
+  clip.py NAME [NAME...]        clip.py --list        clip.py --join NAME   (join frames already taken)
 
-In a script, `frames N` saves N screenshots as fast as the simulator takes them (about a tenth of a
-second apart); other lines are simulator commands. Output: $S/clips/<slug>.mp4 and <slug>.jpg."""
-import glob, os, re, subprocess, sys, time
+In a script, `state SECONDS` takes a frame and holds it that long; `mark NAME [+S]` names the time reached
+so far (plus S), for the manifest; `{id N MIN}` is a world message's ID; other lines are simulator commands.
+Output: $S/clips/<slug>.mp4, <slug>.jpg (the poster) and <slug>.json (length and marks)."""
+import glob, json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 S = os.environ.get("S", os.path.expanduser("~/.cache/vendetta-site-ios"))
 ASSETS = os.path.join(HERE, "worlds", "assets")
+MEDIA = {"MUX_MEDIA": "file://" + ASSETS}
+FADE = 0.15
 CLIPS = {}
 
 
-def clip(name, world, script, env=None, dark=True, poster=0.5, gap=0.07):
-    CLIPS[name] = {"world": world, "script": script.strip().splitlines(), "env": env or {}, "dark": dark, "poster": poster, "gap": gap}
+def clip(name, world, script, env=None, dark=True, poster=0):
+    CLIPS[name] = {"world": world, "script": script.strip().splitlines(), "env": env or {}, "dark": dark, "poster": poster}
 
 
-def record(name):
-    spec = CLIPS[name]
-    frames = os.path.join(S, "frames", name)
-    os.makedirs(frames, exist_ok=True)
-    for old in glob.glob(os.path.join(frames, "*.png")):
-        os.remove(old)
+def plan(name):
+    """The simulator script, each state's hold, and the marks, from a clip's script."""
+    spec, frames = CLIPS[name], os.path.join(S, "frames", name)
     base = int(time.time() * 1000) - 600_000
-    lines, count = [], 0
+    lines, holds, marks = [], [], {}
     for line in spec["script"]:
         line = line.strip()
         line = re.sub(r"\{id (\d+) (-?[\d.]+)\}", lambda m: str(int(base + float(m.group(2)) * 60_000) * 1000 + int(m.group(1))), line)
-        if line.startswith("frames "):
-            for _ in range(int(line.split()[1])):
-                count += 1
-                lines += [f"shot {frames}/f{count:04d}.png", f"wait {spec['gap']}"]
-        elif line:
+        if line.startswith("state "):
+            holds.append(float(line.split()[1]))
+            lines.append(f"shot {frames}/s{len(holds):02d}.png")
+        elif line.startswith("mark "):
+            parts = line.split()
+            marks[parts[1]] = round(sum(holds) + (float(parts[2]) if len(parts) > 2 else 0), 2)
+        elif line and not line.startswith("#"):
             lines.append(line)
-    env = dict(os.environ, MUX_BASE=str(base), ISIM_ANIMATIONS="1", ISIM_TIMEOUT="200", **spec["env"])
+    return base, "\n".join(lines + ["quit"]), holds, marks
+
+
+def record(name):
+    spec, frames = CLIPS[name], os.path.join(S, "frames", name)
+    os.makedirs(frames, exist_ok=True)
+    for old in glob.glob(os.path.join(frames, "*.png")):
+        os.remove(old)
+    base, script, holds, marks = plan(name)
+    env = dict(os.environ, MUX_BASE=str(base), ISIM_TIMEOUT="230", **spec["env"])
     if spec["world"]:
         env["WORLD"] = spec["world"]
-    args = [os.path.join(HERE, "run.sh"), "\n".join(lines + ["quit"])] + (["--dark"] if spec["dark"] else [])
-    subprocess.run(args, env=env, capture_output=True, text=True)
-    shots = sorted(glob.glob(os.path.join(frames, "*.png")))
-    if len(shots) < 2:
-        raise SystemExit(f"{name}: {len(shots)} frames saved")
-    times = [os.stat(p).st_mtime for p in shots]
-    seconds = times[-1] - times[0]
-    listing = os.path.join(frames, "frames.txt")
-    with open(listing, "w") as f:
-        for index, path in enumerate(shots):
-            length = times[index + 1] - times[index] if index + 1 < len(shots) else 0.5
-            f.write(f"file '{path}'\nduration {length:.4f}\n")
-        f.write(f"file '{shots[-1]}'\n")
+    result = subprocess.run([os.path.join(HERE, "run.sh"), script] + (["--dark"] if spec["dark"] else []), env=env, capture_output=True, text=True)
+    out = result.stdout + result.stderr
+    missing = sorted(set(re.findall(r"SF Symbol '([^']+)' has no substitute", out)))
+    with open(os.path.join(S, "placeholders.log"), "a") as f:
+        f.write(f"clip {name}: {' '.join(missing)}\n")
+    for line in out.splitlines():
+        if "bad script" in line or "FATAL" in line:
+            print("  " + line)
+    join(name)
+
+
+def join(name):
+    spec, frames = CLIPS[name], os.path.join(S, "frames", name)
+    _, _, holds, marks = plan(name)
+    shots = sorted(glob.glob(os.path.join(frames, "s*.png")))
+    if len(shots) != len(holds):
+        raise SystemExit(f"{name}: {len(shots)} of {len(holds)} states saved")
+    args, chain, last = [], [], "0:v"
+    for index, (path, hold) in enumerate(zip(shots, holds)):
+        args += ["-loop", "1", "-t", f"{hold + (FADE if index + 1 < len(shots) else 0):.3f}", "-r", "30", "-i", path]
+    for index in range(1, len(shots)):
+        chain.append(f"[{last}][{index}:v]xfade=transition=fade:duration={FADE}:offset={sum(holds[:index]):.3f}[v{index}]")
+        last = f"v{index}"
+    chain.append(f"[{last}]format=yuv420p[out]")
     out = os.path.join(S, "clips")
     os.makedirs(out, exist_ok=True)
     video = os.path.join(out, name + ".mp4")
-    subprocess.run(["nice", "-n", "15", "ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing,
-                    "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-crf", "20", "-preset", "slow", "-movflags", "+faststart", "-an", video],
-                   check=True)
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{seconds * spec['poster']:.2f}", "-i", video, "-frames:v", "1", "-q:v", "3",
-                    os.path.join(out, name + ".jpg")], check=True)
-    print(f"{name}: {len(shots)} frames over {seconds:.1f} s ({len(shots) / seconds:.1f} a second) -> {video}", flush=True)
+    subprocess.run(["nice", "-n", "15", "ffmpeg", "-loglevel", "error", "-y", *args, "-filter_complex", ";".join(chain), "-map", "[out]",
+                    "-r", "30", "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-movflags", "+faststart", "-an", video], check=True)
+    subprocess.run(["magick", shots[spec["poster"]], "-quality", "88", os.path.join(out, name + ".jpg")], check=True)
+    seconds = round(sum(holds), 2)
+    with open(os.path.join(out, name + ".json"), "w") as f:
+        json.dump({"seconds": seconds, "marks": marks, "states": len(shots)}, f)
+    print(f"{name}: {len(shots)} states, {seconds} s" + (f", marks {marks}" if marks else ""), flush=True)
 
-
-# A quick measure of how fast the simulator takes screenshots.
-clip("rate-test", "dev", """
-wait 4
-openurl vendetta://topic/t-question
-frames 40
-""")
-
-clip("question-buttons", "dev", """
-wait 4
-openurl vendetta://topic/t-question
-wait 3
-frames 22
-tapid option-1
-frames 75
-""", poster=0.15)
-clip("approval", "dev", """
-wait 4
-openurl vendetta://topic/t-approval
-wait 3
-frames 25
-tapid approval-Allow once
-frames 60
-""", poster=0.15)
-clip("working-line", "dev", """
-wait 4
-openurl vendetta://topic/t-running
-wait 3
-frames 22
-tapid working-bar
-frames 35
-tapid working-bar
-frames 35
-""", poster=0.5)
-clip("marks-video", "video-review", """
-wait 4
-openurl vendetta://topic/t-media
-wait 5
-tapid video-expand
-wait 4
-tapid viewer-mark
-wait 5
-tapid marks-cues-toggle
-wait 3
-frames 10
-tap 319 600
-frames 18
-drag 150 280 352 322 1
-frames 18
-tap 170 600
-frames 12
-tapid marks-in
-frames 10
-tap 271 600
-frames 12
-tapid marks-out
-frames 25
-""", env={"MUX_MEDIA": "file://" + ASSETS}, poster=0.95)
 
 if __name__ == "__main__":
+    exec(open(os.path.join(HERE, "clips.py")).read())
     if "--list" in sys.argv:
         print("\n".join(CLIPS))
-        sys.exit(0)
-    for name in sys.argv[1:]:
-        record(name)
+    elif "--join" in sys.argv:
+        for name in sys.argv[2:]:
+            join(name)
+    else:
+        for name in sys.argv[1:]:
+            record(name)
