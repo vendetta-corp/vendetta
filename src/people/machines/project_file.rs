@@ -85,6 +85,8 @@ pub(crate) struct View {
     clones: HashMap<String, (String, bool)>,
     /// The running machines' agents, keys wrapped as the host lists them.
     pub(crate) live: Vec<Value>,
+    /// Each running machine member's managers, keys wrapped, oldest first.
+    managers: HashMap<String, Vec<String>>,
 }
 
 impl View {
@@ -102,14 +104,39 @@ impl View {
             };
             let up = running(&link);
             if up {
-                for mut entry in link.snapshot().agents {
+                let snapshot = link.snapshot();
+                for mut entry in snapshot.agents {
                     super::route::wrap(&link.machine.name, &mut entry);
                     view.live.push(entry);
                 }
+                let mut teams = json!({"teams": snapshot.teams});
+                super::route::wrap(&link.machine.name, &mut teams);
+                view.add_teams(&teams["teams"]);
             }
             view.clones.insert(clone, (link.machine.name.clone(), up));
         }
         view
+    }
+
+    fn add_teams(&mut self, teams: &Value) {
+        for team in teams.as_array().into_iter().flatten() {
+            let Some(manager) = team["manager"].as_str() else {
+                continue;
+            };
+            for member in team["members"].as_array().into_iter().flatten() {
+                if let Some(member) = member.as_str() {
+                    self.managers
+                        .entry(member.to_owned())
+                        .or_default()
+                        .push(manager.to_owned());
+                }
+            }
+        }
+    }
+
+    /// A running machine member's managers, as its machine's teams list them.
+    pub(crate) fn managers_of(&self, member: &str) -> &[String] {
+        self.managers.get(member).map_or(&[], Vec::as_slice)
     }
 
     /// The machine whose clone `folder` is, and whether it runs.
@@ -123,6 +150,19 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_members_managers_come_from_its_teams() {
+        let mut view = View::default();
+        view.add_teams(&json!([
+            {"manager": "m1", "members": ["a", "b"]},
+            {"manager": "m2", "members": ["a"]},
+            {"members": ["c"]},
+        ]));
+        assert_eq!(view.managers_of("a"), ["m1", "m2"]);
+        assert_eq!(view.managers_of("b"), ["m1"]);
+        assert!(view.managers_of("c").is_empty());
+    }
 
     #[test]
     fn a_machines_answer_is_text_or_none_and_bounded() {

@@ -1138,17 +1138,29 @@ impl Reconciler {
             let Some((spec, _, _)) = self.spec_of(declared) else {
                 continue;
             };
-            // A machine's teams are its own worker's.
-            if self.view.of(&declared.folder).is_some() {
+            // A machine's teams and names are its own worker's, reached
+            // through its routing while it runs.
+            let machine = self.view.of(&declared.folder).map(|(_, up)| up);
+            if machine == Some(false) {
                 continue;
             }
+            let in_machine = machine.is_some();
             let run_key = (declared.folder.clone(), declared.id.clone());
             // Its name, from the file.
             if let Some(name) = &spec.name
-                && names.get(&key) != Some(name)
+                && (in_machine || names.get(&key) != Some(name))
                 && self.runs.get(&run_key).and_then(|run| run.named.as_ref())
                     != Some(&(key.clone(), name.clone()))
-                && crate::agents::names::set(&key, name).is_ok()
+                && if in_machine {
+                    self.routed()?
+                        .call(
+                            "rename_agent",
+                            json!({"conversation_key": key, "name": name}),
+                        )
+                        .is_ok()
+                } else {
+                    crate::agents::names::set(&key, name).is_ok()
+                }
             {
                 self.runs.entry(run_key.clone()).or_default().named =
                     Some((key.clone(), name.clone()));
@@ -1162,11 +1174,15 @@ impl Reconciler {
                     })
                     .and_then(|agent| agent.key().map(str::to_owned))
             });
-            let current: Vec<String> = teams
-                .managers_of(&key)
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
+            let current: Vec<String> = if in_machine {
+                self.view.managers_of(&key).to_vec()
+            } else {
+                teams
+                    .managers_of(&key)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            };
             // A declared manager the file no longer pairs it with: out of
             // that team. Managers the owner added stay.
             let dropped: Vec<String> = current
@@ -1180,7 +1196,11 @@ impl Reconciler {
                 .cloned()
                 .collect();
             if !dropped.is_empty() {
-                let (control, _) = self.control()?;
+                let control = if in_machine {
+                    self.routed()?
+                } else {
+                    &mut self.control()?.0
+                };
                 for manager in dropped {
                     let _ = control.request(&vendetta_protocol::rpc::teams::ReleaseAgents {
                         agents: vec![key.clone()],
@@ -1198,7 +1218,11 @@ impl Reconciler {
                 }
                 run.team_tried = Some(pair);
                 heartbeat.beat();
-                let (control, _) = self.control()?;
+                let control = if in_machine {
+                    self.routed()?
+                } else {
+                    &mut self.control()?.0
+                };
                 let note = place_in_team(control, &manager, &key)
                     .err()
                     .map(|error| format!("team: {error:#}"));
