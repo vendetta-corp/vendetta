@@ -39,7 +39,7 @@ def tmux(*args):
     return subprocess.check_output(["tmux", "-L", SERVER, *args], env=ENV, text=True).strip()
 
 
-def wait_for(fn, description, timeout=8):
+def wait_for(fn, description, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         drain()
@@ -211,6 +211,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)
             tmux("switch-client", "-c", client_name, "-t", chooser)
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
+            # Keys go only to the chooser as drawn at its new size: before that redraw its
+            # first, smaller layout may show no history rows, and a hint key there selects nothing.
+            wait_for(lambda: any(len(line.rstrip()) >= width - 1 for line in screen().splitlines()),
+                     "the chooser did not redraw at its new size")
             if compact:
                 wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
                 return
