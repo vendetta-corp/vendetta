@@ -73,9 +73,10 @@ export default function friends(m: Mock) {
   w.sharing.arrange({
     me: { name: "dessi", display_name: "Dessi" },
     people: [{ name: "dessi", display_name: "Dessi", admin: true, me: true, state: "linked" }, person("tom", "Tom"), person("rui", "Rui")],
+    // FRIENDS_BEFORE_RUI: the day Dessi shares the project with Rui.
     given: [
       { id: "s-trail-tom", project: "trail-maps", person: "tom", name: "Tom", created_ms: now - 3 * 24 * hour },
-      { id: "s-trail-rui", project: "trail-maps", person: "rui", name: "Rui", created_ms: now - 3 * 24 * hour },
+      ...(process.env.FRIENDS_BEFORE_RUI ? [] : [{ id: "s-trail-rui", project: "trail-maps", person: "rui", name: "Rui", created_ms: now - 3 * 24 * hour }]),
     ],
     instances: [instance("tom", "Tom", 8744), instance("rui", "Rui", 8745, { capabilities: capabilities({ master: { on: false }, "git-proxy": { on: false } }) })],
     projects: {

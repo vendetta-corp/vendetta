@@ -135,7 +135,7 @@ export default function dev(m: Mock) {
     { schedule: t.job("deploy-review", "atlas-api", "A deploy finished. Read its log and tell me if anything looks off.", { new: undefined, reuse: true }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 3 * hour, occurrence: "webhook:deploy:run-41" } },
   ]);
   const run = (id: string, occurrence: string, started: number, status: string, extra: J = {}) => ({ id, occurrence, status, started_ms: started, finished_ms: started + 3000, ...extra });
-  m.custom.scheduleHistory = (id: string) => {
+  const runsOf = (id: string) => {
     const session = w.schedules.find((r: J) => r.schedule.id === id)?.schedule.tmux_session;
     const receipt = { receipt: { action: "new", tmux_session: session } };
     if (id === "nightly-audit") return [0, 1, 2, 3, 4, 5, 6].map((d) => run(id, `minute:${30 - d}`, at("0 3", d), "submitted", { ...receipt, ...(d === 0 ? { topic: "t7" } : {}) }));
@@ -269,4 +269,6 @@ export default function dev(m: Mock) {
     deploys = true;
     m.engine.emit({ type: "topic", topic: w.topics.master });
   };
+  // The scheduler lists runs oldest first.
+  m.custom.scheduleHistory = (id: string) => [...runsOf(id)].reverse();
 }

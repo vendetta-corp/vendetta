@@ -96,6 +96,7 @@ export function tools(m: Mock) {
 
 /** The connections Settings lists, the same in every world. */
 export function connections(m: Mock, account: string) {
+  m.custom.device = "Chrome on Linux";
   m.world.connections.arrange([
     { plugin: "acme", page: "acme", name: "GitHub", description: "Your repositories, as a source for new projects", icon: { symbol: "code" }, origin: "own", state: { status: "connected", account }, actions: ["disconnect"] },
   ], "Skills and MCP servers");

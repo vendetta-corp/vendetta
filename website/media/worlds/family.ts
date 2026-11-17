@@ -66,7 +66,7 @@ export default function family(m: Mock) {
   w.setSchedules([
     { schedule: t.job("weekend-list", "groceries", "Ask Peter and Ani: anything for the weekend?", { cron: "0 17 * * 5", new: undefined, reuse: true }), recovery_needed: false, last_outcome: { status: "submitted", at_ms: now - 4 * 24 * hour, occurrence: "minute:8" } },
   ]);
-  m.custom.scheduleHistory = (id: string) => [4, 11, 18].map((d) => ({ id, occurrence: `minute:${20 - d}`, status: "submitted", started_ms: now - d * 24 * hour, finished_ms: now - d * 24 * hour + 2000, receipt: { action: "prompted", tmux_session: "groceries" } }));
+  const runsOf = (id: string) => [4, 11, 18].map((d) => ({ id, occurrence: `minute:${20 - d}`, status: "submitted", started_ms: now - d * 24 * hour, finished_ms: now - d * 24 * hour + 2000, receipt: { action: "prompted", tmux_session: "groceries" } }));
   w.setTasks([t.task("task-1", "Book the boiler service", { deadline: { date: w.day(9), zone: w.tasksZone } }), t.task("task-2", "Pick up the parcel", { scheduled: { date: w.day(0), zone: w.tasksZone } })]);
 
   w.sharing.arrange({
@@ -87,4 +87,6 @@ export default function family(m: Mock) {
     }, 1800);
     return true;
   };
+  // The scheduler lists runs oldest first.
+  m.custom.scheduleHistory = (id: string) => [...runsOf(id)].reverse();
 }

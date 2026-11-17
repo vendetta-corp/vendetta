@@ -4,8 +4,8 @@
   "surface": "web",
   "src": "/media/overview-answer.mp4",
   "poster": "/media/overview-answer.jpg",
-  "width": 2160,
-  "height": 1350,
+  "width": 1838,
+  "height": 1280,
   "seconds": 10.5,
   "alt": "On the overview, a question card in the Needs you lane is answered with one click and the agent moves to Working",
   "frame": "browser"

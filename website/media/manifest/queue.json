@@ -1,0 +1,12 @@
+{
+  "slug": "queue",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/queue.mp4",
+  "poster": "/media/queue.jpg",
+  "width": 1840,
+  "height": 1240,
+  "seconds": 13.2,
+  "alt": "Three messages wait for the end of an agent's turn; the queue opens and the last message is moved to the top",
+  "frame": "browser"
+}

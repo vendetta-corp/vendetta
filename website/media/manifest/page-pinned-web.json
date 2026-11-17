@@ -1,0 +1,12 @@
+{
+  "slug": "page-pinned-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/page-pinned-web.mp4",
+  "poster": "/media/page-pinned-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 9.7,
+  "alt": "A shopping list an agent made as a page sits pinned at the top of the chat; three items are ticked and the count of what is left goes down",
+  "frame": "phone"
+}

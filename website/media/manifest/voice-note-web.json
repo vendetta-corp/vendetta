@@ -1,0 +1,12 @@
+{
+  "slug": "voice-note-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/voice-note-web.mp4",
+  "poster": "/media/voice-note-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 10.9,
+  "alt": "The microphone is held to record a voice note; on release it is sent, its transcript appears under the waveform, and the agent answers",
+  "frame": "phone"
+}
