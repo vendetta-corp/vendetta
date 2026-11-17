@@ -719,7 +719,22 @@ export function createSharing(d: SharingDeps) {
     before = undefined;
   }
 
-  return { off, install, installEmpty, adopt, topicFields, history, refusal, agentsRefusal, handle, route: (url: URL, reset: () => void) => peopleWorld.route(url) ?? route(url, reset), isShared: (topic: string) => on && !!sharedTopics[topic] };
+  /** A world from outside (mock/custom.ts): sharing on, with its own people, shares, projects. */
+  function arrange(next: J) {
+    on = true;
+    world();
+    Object.assign(ME, next.me ?? {});
+    people = next.people ?? people;
+    given = next.given ?? [];
+    received = next.received ?? [];
+    projects = next.projects ?? {};
+    Object.assign(sharedTopics, next.sharedTopics ?? {});
+    Object.assign(RECEIVED_PEOPLE, next.receivedPeople ?? {});
+    if (next.admin === false) delete d.features.admin;
+    else d.features.admin = true;
+  }
+
+  return { arrange, off, install, installEmpty, adopt, topicFields, history, refusal, agentsRefusal, handle, route: (url: URL, reset: () => void) => peopleWorld.route(url) ?? route(url, reset), isShared: (topic: string) => on && !!sharedTopics[topic] };
 }
 
 const mealPlanPage = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meal plan</title><style>:root{--bg:#fff;--fg:#111}@media (prefers-color-scheme: dark){:root{--bg:#111;--fg:#eee}}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui}li{padding:4px 0}</style></head><body><h1>Meal plan</h1><ol><li>Monday: lentil curry</li><li>Tuesday: pasta e fagioli</li><li>Wednesday: shakshuka</li><li>Thursday: tofu stir-fry</li><li>Friday: pizza</li></ol></body></html>`;

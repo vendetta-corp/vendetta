@@ -41,6 +41,7 @@ function initial(): J[] {
 
 export function createProviders() {
   let providers = initial();
+  let toolsLabel = "Workshop tools";
   /** `/providers/none`: no plugin offers a connection. */
   let none = false;
   /** Called when what is published changed: open pages get their patches. */
@@ -133,5 +134,11 @@ export function createProviders() {
     providers = initial();
     none = false;
   }
-  return { contributions, page, act, owns, route, reset, hooks };
+  /** A world from outside (mock/custom.ts) offers its own connections. */
+  function arrange(list: J[], tools = toolsLabel) {
+    providers = list;
+    toolsLabel = tools;
+    hooks.changed();
+  }
+  return { arrange, contributions, page, act, owns, route, reset, hooks };
 }
