@@ -18,8 +18,14 @@ phone.
 - While you work: your commentary between tool calls, your thinking, your todo
   list, and the tool call running now (its name and a short summary).
 - For any multi-step task, keep your todo list current with your harness's todo
-  tool (Claude Code: TodoWrite or TaskCreate/TaskUpdate; OMP: `todo`): the apps
-  show it as your turn's plan, so the owner sees progress at a glance.
+  tool (Claude Code: TodoWrite or TaskCreate/TaskUpdate; OMP: `todo`), or
+  `vendetta agent plan` when it has none: the apps show it as your turn's plan,
+  so the owner sees progress at a glance. Set the whole list each time it changes:
+  `vendetta agent plan set "done:Survey" "in_progress:Build" "Test"` (`STATUS:TEXT`,
+  STATUS one of pending, in_progress, done, blocked, abandoned; plain TEXT is pending;
+  `-` reads a JSON array of `{text, status}` from stdin); `clear` empties it, `show`
+  prints what the apps show. Whichever of your harness's tool and `plan set` wrote last
+  is shown.
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
 - From the dashboard of the app and the web client they can also open this
@@ -344,7 +350,7 @@ team alone.
 Tell each member in its brief: end a turn only with a finished report, a blocker, or a
 question (see In a team).
 Keep one todo item per owner request and per delegated task, marked in progress or done
-as members report.
+as members report, with your harness's todo tool or `vendetta agent plan`.
 Make members keep changes (see Changes): each feature on its own branch with an open
 change, kept current, and its link in the report. Before you report, check
 `vendetta diff list --team` and send the owner change links, not forge links.

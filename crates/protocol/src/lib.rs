@@ -14,6 +14,7 @@ pub mod overview;
 mod pages;
 pub mod pane;
 mod photo;
+pub mod plan;
 pub mod process;
 pub mod project_file;
 mod provider;

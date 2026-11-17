@@ -263,6 +263,20 @@ pub(crate) fn caller(
     agents: &[Value],
     start: impl Fn(u32) -> String,
 ) -> Option<String> {
+    caller_entry(pid, processes, agents, start)?["conversation_key"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+}
+
+/// The listing entry of the nearest agent among `pid` and its ancestors, as
+/// [`caller`] finds it.
+pub(crate) fn caller_entry<'a>(
+    pid: u32,
+    processes: &HashMap<u32, (u32, String)>,
+    agents: &'a [Value],
+    start: impl Fn(u32) -> String,
+) -> Option<&'a Value> {
     let mut current = pid;
     for _ in 0..128 {
         let matching = agents.iter().find(|agent| {
@@ -273,11 +287,8 @@ pub(crate) fn caller(
                     agent_pid == current && agent_start == start(current)
                 })
         });
-        if let Some(agent) = matching {
-            return agent["conversation_key"]
-                .as_str()
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned);
+        if matching.is_some() {
+            return matching;
         }
         let (parent, _) = processes.get(&current)?;
         if *parent <= 1 || *parent == current {

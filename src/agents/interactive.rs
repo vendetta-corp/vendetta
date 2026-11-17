@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
-    Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Provider, Question, SizeLimit, valid_nonce,
+    Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Provider, Question, valid_nonce,
 };
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
@@ -45,53 +45,9 @@ pub(crate) struct Inspection {
 }
 
 // Native plans remain memory-only, including their serializable transport form.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TodoSnapshot {
-    pub(super) phases: Vec<TodoPhase>,
-}
-
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TodoPhase {
-    pub(super) name: String,
-    pub(super) items: Vec<TodoItem>,
-}
-
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TodoItem {
-    pub(super) text: String,
-    pub(super) status: TodoStatus,
-}
-
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum TodoStatus {
-    Pending,
-    InProgress,
-    Done,
-    Blocked,
-    Abandoned,
-}
-
-impl TodoSnapshot {
-    pub(crate) fn validate(&self) -> Result<()> {
-        ensure!(
-            self.phases.len() <= 256
-                && self
-                    .phases
-                    .iter()
-                    .map(|phase| phase.items.len())
-                    .sum::<usize>()
-                    <= 256,
-            "Native todo count exceeds limit"
-        );
-        serde_json::to_writer(SizeLimit::new(64 * 1024), self)
-            .map_err(|_| anyhow!("Native todo payload exceeds limit"))?;
-        Ok(())
-    }
-}
+pub(crate) use vendetta_protocol::plan::TodoSnapshot;
+#[cfg(test)]
+use vendetta_protocol::plan::TodoStatus;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -961,40 +917,6 @@ mod tests;
 mod todo_tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn native_todos_enforce_complete_count_and_payload_boundaries() {
-        let mut snapshot = TodoSnapshot {
-            phases: vec![TodoPhase {
-                name: String::new(),
-                items: vec![
-                    TodoItem {
-                        text: String::new(),
-                        status: TodoStatus::Pending
-                    };
-                    256
-                ],
-            }],
-        };
-        assert!(snapshot.validate().is_ok());
-        snapshot.phases[0].items.push(TodoItem {
-            text: "overflow".into(),
-            status: TodoStatus::Blocked,
-        });
-        assert!(snapshot.validate().is_err());
-        snapshot.phases[0].items.truncate(1);
-        let overhead = serde_json::to_vec(&snapshot).unwrap().len();
-        snapshot.phases[0].items[0].text = "x".repeat(64 * 1024 - overhead);
-        assert!(snapshot.validate().is_ok());
-        snapshot.phases[0].items[0].text.push('x');
-        assert!(snapshot.validate().is_err());
-        assert!(
-            serde_json::from_value::<TodoSnapshot>(json!({
-                "phases":[{"name":"phase","items":[{"text":"task","status":"completed"}]}]
-            }))
-            .is_err()
-        );
-    }
 
     #[test]
     fn native_todos_distinguish_missing_snapshot_from_explicit_clear() {
