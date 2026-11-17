@@ -15,13 +15,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import teams  # noqa: E402
 
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 MINUTE = 60 * 1000
 HOUR = 60 * MINUTE
@@ -39,7 +40,7 @@ def private(path, value):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-ephemeral-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')

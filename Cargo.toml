@@ -76,6 +76,15 @@ tempfile.workspace = true
 strip = true
 lto = "thin"
 
+# What the integration tests run (tests/fixtures/build.py): release code, without the link-time
+# optimisation and stripping that only shipped binaries need, so a change rebuilds quickly.
+[profile.itest]
+inherits = "release"
+lto = false
+strip = false
+incremental = true
+codegen-units = 256
+
 # The kit's WebAssembly for the web client: small over fast.
 [profile.wasm]
 inherits = "release"

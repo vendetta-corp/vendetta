@@ -7,7 +7,7 @@ Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed
 from a copy of the binaries in the test's own folder, and a synthetic loopback
 model. Nothing touches the terminal.
 
-Usage: tests/claude_activity_time.py [BINARY_DIR] (defaults to this tree's target/release).
+Usage: tests/claude_activity_time.py [BINARY_DIR] (defaults to this tree's target/itest).
 """
 import json
 import os
@@ -21,10 +21,10 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
-from fixtures import anthropic_model  # noqa: E402
+from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-RELEASE = Path(__file__).resolve().parents[1] / 'target/release'
+RELEASE = build.BIN
 BINARIES = ('vendetta', 'vendetta-host-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC PROMPT before the restart'
@@ -54,7 +54,7 @@ def main():
         return
     binaries = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else RELEASE
     for name in BINARIES:
-        assert (binaries / name).is_file(), f'Build the release binaries first: {binaries / name}'
+        assert (binaries / name).is_file(), f'Build the test binaries first: {binaries / name}'
     root = Path(tempfile.mkdtemp(prefix='vendetta-claude-activity-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')

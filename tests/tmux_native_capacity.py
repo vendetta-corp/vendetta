@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Isolated native placement capacity/failure atomicity; harmless executable, no model traffic.
 
-Run: python3 tests/tmux_native_capacity.py --binary target/release/vendetta
+Run: python3 tests/tmux_native_capacity.py --binary target/itest/vendetta
 This checks native tmux geometry, not OMP scrolling (see tmux_native.py).
 """
 import argparse

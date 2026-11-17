@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app transport with a real project machine, on owned containers only.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_machine_live.py [--runtime docker|podman] [--keep]
 An owned worker on an owned tmux server links an owned machine
 (`vendetta-test-*` container, volumes, and image, as tests/machines.py builds
@@ -133,7 +133,7 @@ def main():
     options = parser.parse_args()
     runtime = options.runtime
     plugin = BINARY.parent / 'vendetta-app'
-    assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'shop'

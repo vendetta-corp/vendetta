@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKPOINT = 'messaging-telegram-123-42.json'
@@ -118,7 +119,7 @@ def assert_retired(before, after, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-telegram')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-telegram')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-notification-recovery-') as temporary:

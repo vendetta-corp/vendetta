@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Owned OMP lifecycle through the real router/control and loopback Telegram adapter.
 
-After cargo test --locked and cargo build --release --locked:
+After cargo test --locked and cargo build --profile itest --locked:
     python3 tests/tmux_telegram_lifecycle.py
 No credentials, real Telegram calls, or user tmux servers are used.
 Image-content checks require ImageMagick's magick when OMP re-encodes images.

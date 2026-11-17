@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Videos, audio files, and marks through the app endpoint, against real OMP.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_media.py
 An owned worker supervises the real messaging plugin and the tmux host for an
 owned tmux server, where real OMP runs with an isolated configuration and an
@@ -41,6 +41,7 @@ import threading
 import time
 
 from app_transport import Client, free_port, png, wait_for
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
@@ -100,7 +101,7 @@ def clock(ms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)

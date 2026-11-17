@@ -15,11 +15,12 @@ import tempfile
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory(prefix='vendetta-cron-ui-') as temporary:

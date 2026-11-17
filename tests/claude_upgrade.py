@@ -10,7 +10,7 @@ moved over the old), then the owned worker restarts. Nothing touches the
 terminal.
 
 Usage: tests/claude_upgrade.py [NEW_BINARY_DIR [OLD_BINARY_DIR]]
-(both default to this tree's target/release).
+(both default to this tree's target/itest).
 """
 import json
 import os
@@ -23,10 +23,10 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
-from fixtures import anthropic_model  # noqa: E402
+from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-RELEASE = Path(__file__).resolve().parents[1] / 'target/release'
+RELEASE = build.BIN
 BINARIES = ('vendetta', 'vendetta-host-tmux')
 KEY = 'sk-ant-api03-' + 'x' * 80
 BEFORE = 'SYNTHETIC PROMPT before the reinstall'
@@ -64,7 +64,7 @@ def main():
     old = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else new
     for directory in {new, old}:
         for name in BINARIES:
-            assert (directory / name).is_file(), f'Build the release binaries first: {directory / name}'
+            assert (directory / name).is_file(), f'Build the test binaries first: {directory / name}'
     root = Path(tempfile.mkdtemp(prefix='vendetta-claude-upgrade-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')

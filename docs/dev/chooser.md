@@ -122,7 +122,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 ## Validation
 
 For navigation, input handling, or terminal rendering, build with
-`cargo build --release --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
+`cargo build --profile itest --locked` and run `python3 tests/tmux_smoke.py` and `python3 tests/tmux_history.py`.
 Preview changes also run `python3 tests/tmux_preview.py`; use `--socket` for an
 owned-session animation check on the live server and `--fps` to check overrides.
 Input changes run `python3 tests/tmux_input.py`, also with `--socket` on the live

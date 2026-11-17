@@ -11,7 +11,7 @@ owned state directory and sent again with `retry`. The user's audio defaults,
 clipboard, windows, and agents are untouched, and the loopback is removed
 afterwards.
 
-Run: python3 tests/dictation.py [--binary target/release/vendetta]
+Run: python3 tests/dictation.py [--binary target/itest/vendetta]
 """
 import argparse
 import contextlib
@@ -34,6 +34,7 @@ import wave
 
 import owned_worker
 from stand_in_hyprland import Hyprland
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -524,7 +525,7 @@ def smoke(owned, binary, sink, work, master, focus):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
     dictation = binary.with_name('vendetta-dictation')

@@ -38,9 +38,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import RELAY, Owner, git_fixture, proxy_fixture, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 
 # A provider plugin of ana's own: connected, as the admin may see it.
@@ -73,7 +74,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     pid = os.getpid()
     prefix = f'vendetta-test-{pid}-'

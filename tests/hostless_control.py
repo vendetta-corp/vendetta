@@ -11,10 +11,10 @@ import tempfile
 import time
 
 import owned_worker
-from fixtures import waiting  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
 
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 
 # Detach twice so no tmux server is an ancestor, then hold a pty for the agent.
@@ -61,7 +61,7 @@ def wait_for(predicate, message, timeout=10):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     env = {**os.environ}
     for key in ('TMUX', 'TMUX_PANE'):
         env.pop(key, None)

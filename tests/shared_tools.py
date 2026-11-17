@@ -43,10 +43,11 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
-PROXY = ROOT / 'target/release/vendetta-claude-proxy'
+BINARY = build.BIN / 'vendetta'
+PROXY = build.BIN / 'vendetta-claude-proxy'
 STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 MARK = 'ADMIN-ONLY-MARK-' + 'm' * 16
 BEARER = 'ADMIN-ONLY-BEARER-' + 'b' * 16
@@ -174,7 +175,7 @@ def inside(target, path):
 
 def main():
     for binary in (BINARY, PROXY):
-        assert binary.is_file(), f'Build the release binaries first: {binary}'
+        assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxshare-'))
     runtime_dir = short_runtime('mxs-')
     admin = scratch / 'admin'

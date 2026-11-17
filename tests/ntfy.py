@@ -18,6 +18,7 @@ import time
 import uuid
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = 'tk_owned' + uuid.uuid4().hex
@@ -32,11 +33,11 @@ def wait_for(predicate, message, timeout=30):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     binary = args.binary.resolve()
     assert binary.is_file() and (binary.parent / 'vendetta-ntfy').is_file(), \
-        'Build the release binaries first'
+        'Build the test binaries first'
     posts = []
     answer = {'status': 200}
     lock = threading.Lock()

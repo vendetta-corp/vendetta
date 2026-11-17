@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -45,8 +46,8 @@ from machines import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
-MESSAGING = ROOT / 'target/release/vendetta-app'
+BINARY = build.BIN / 'vendetta'
+MESSAGING = build.BIN / 'vendetta-app'
 KEY = 'SYNTHETIC-elevenlabs-key-' + 'k' * 24
 VOICE = 'TestVoice123'
 HEARD = 'the admin heard ana'
@@ -113,7 +114,7 @@ def speak(owner, method, args=None, **kwargs):
 
 def main():
     for binary in (BINARY, MESSAGING, BINARY.with_name('vendetta-speech')):
-        assert binary.is_file(), f'Build the release binaries first: {binary}'
+        assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='vendetta-voice-'))
     speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Speech)
     threading.Thread(target=speech.serve_forever, daemon=True).start()

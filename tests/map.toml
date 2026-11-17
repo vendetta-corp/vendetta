@@ -9,8 +9,9 @@
 # [helpers] are modules tests import: a change to one needs every test that imports it.
 
 [before]
+itest = "cargo build --profile itest --locked"
+hud = "cargo build --profile itest --locked -p vendetta-hud"
 release = "cargo build --release --locked"
-hud = "cargo build --release --locked -p vendetta-hud"
 debug = "cargo build --locked"
 test-binary = "cargo test --workspace --locked --no-run"
 bun = "bun install --frozen-lockfile --ignore-scripts"
@@ -29,6 +30,7 @@ files = [
   "tests/kitty_key.py",
   "tests/web_push_browser.ts",
   "tests/fixtures/waiting.py",
+  "tests/fixtures/build.py",
   "tests/fixtures/anthropic_model.py",
   "tests/fixtures/openai_model.py",
 ]
@@ -66,39 +68,39 @@ note = "Also an owned real `aider-chat==0.86.2` smoke run, with model traffic on
 [[test]]
 run = "python3 tests/tmux_smoke.py"
 paths = ["apps/tui/src/ui.rs", "apps/tui/src/*_ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs", "src/chooser/history.rs", "apps/tui/src/chooser_layout.rs", "apps/tui/src/dialog.rs", "apps/tui/src/graphics.rs", "src/chooser/titles.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "apps/tui/src/server.rs", "src/hosts/host.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_history.py"
 paths = ["apps/tui/src/ui.rs", "src/chooser/navigation.rs", "apps/tui/src/keys.rs", "src/chooser/history.rs", "src/agents/lifecycle.rs", "src/agents/deletion.rs", "src/agents/launch.rs", "apps/tui/src/chooser_layout.rs", "src/chooser/titles.rs", "crates/ui-common/**", "crates/tmux/**", "plugins/host-tmux/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_preview.py"
 paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "crates/tmux/src/backend.rs"]
-before = ["release"]
+before = ["itest"]
 note = "Add `--socket` for an owned-session animation check on the live server and `--fps` to check overrides."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
 paths = ["apps/tui/src/preview.rs", "apps/tui/src/ui.rs", "apps/tui/src/keys.rs", "crates/tmux/src/input.rs"]
-before = ["release"]
+before = ["itest"]
 note = "Also with `--socket` on the live server after installing its documented extended-key settings. Never type into user panes."
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
 paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/agents/overview.rs", "src/control/methods/overview.rs", "src/projects/colors.rs", "src/plugins/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_session_ui.py"
 paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/hosts/host.rs", "crates/tmux/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_master_focus.py"
 paths = ["src/chooser/navigation.rs", "src/chooser/choosers.rs", "apps/tui/src/host.rs", "apps/tui/src/config.rs", "src/agents/master_start.rs", "apps/tui/src/ui/event_loop.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_live.py"
@@ -115,228 +117,228 @@ note = "The worker's and messaging's costs under an owned load, after cargo buil
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
 paths = ["src/control/methods.rs", "src/agents/interactive.rs", "src/agents/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/hostless_control.py"
 paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
 paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
 paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/agents/hooks.rs", "src/listing.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_native.py"
 paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs", "src/agents/session_profiles.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_native_capacity.py"
 paths = ["src/agents/launch.rs", "crates/tmux/src/managed.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_managed_ui.py"
 paths = ["apps/tui/src/launch_ui.rs", "src/agents/launch.rs", "crates/tmux/src/managed.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/auto_delete.py"
 paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_create_attachments.py"
 paths = ["src/control/methods/launch.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/agent_plan.py"
 paths = ["src/agents/plans.rs", "src/control/methods/conversation.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/worker/alerts.rs", "crates/protocol/src/plan.rs", "crates/protocol/src/rpc/conversation.rs", "tests/agent_plan.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/ephemeral.py"
 paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "src/agents/prompts.rs", "src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "tests/ephemeral.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/teams.py"
 paths = ["src/agents/teams.rs", "integrations/manager-prompt.md"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_teams.py"
 paths = ["src/agents/teams.rs", "apps/tui/src/ui.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_relay.py"
 paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/project_file.py"
 paths = ["src/projects/file.rs", "src/projects/reconcile.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_project_file.py"
 paths = ["src/projects/file.rs", "apps/tui/src/project_file_ui.rs"]
-before = ["release"]
+before = ["itest"]
 note = "`--screens` prints the views."
 
 [[test]]
 run = "python3 tests/agent_cli.py"
 paths = ["src/agents/agent_cli.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule.py"
 paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/tmux_schedule_control.py --binary target/release/vendetta"
+run = "python3 tests/tmux_schedule_control.py --binary target/itest/vendetta"
 paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agents/agent_cli.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_schedule_ui.py"
 paths = ["apps/tui/src/scheduling_ui.rs", "src/scheduling.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/webhooks.py"
 paths = ["plugins/webhooks/**"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/claude_master.py"
 paths = ["src/agents/master_start.rs", "integrations/claude-master"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/master_launcher.py"
 paths = ["src/agents/master_start.rs", "integrations/omp-master", "integrations/omp-master-start"]
-before = ["release"]
+before = ["itest"]
 
 # Messaging and apps (crates/chat-router/AGENTS.md, plugins/telegram/AGENTS.md, plugins/discord/AGENTS.md, docs/dev/apps.md)
 
 [[test]]
 run = "python3 tests/tmux_telegram_lifecycle.py"
 paths = ["plugins/telegram/**", "crates/chat-router/**", "plugins/speech/**", "src/agents/deletion.rs", "src/agents/lifecycle.rs", "src/worker/notifications.rs"]
-before = ["release", "test-binary"]
+before = ["itest", "test-binary"]
 needs = "omp, magick"
 
 [[test]]
 run = "python3 tests/tmux_idle_timeout.py"
 paths = ["crates/chat-router/src/idle_timeout.rs", "crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs"]
-before = ["release", "test-binary"]
+before = ["itest", "test-binary"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
 paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "tests/tmux_message_resume.py"]
-before = ["release", "test-binary"]
+before = ["itest", "test-binary"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/notification_recovery.py"
 paths = ["crates/chat-router/src/recovery.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/page_template.py"
 paths = ["integrations/skills/vendetta-pages/**", "src/agents/pages.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
 paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_live_activity.py"
 paths = ["plugins/app/src/live_activity.rs", "plugins/app/src/live_activity/**", "plugins/app/src/app/live.rs", "crates/chat-router/src/live.rs", "plugins/app/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/web_push.py"
 paths = ["plugins/app/src/web_push.rs", "web/public/sw.js"]
-before = ["release"]
+before = ["itest"]
 needs = "bun"
 
 [[test]]
 run = "python3 tests/app_media.py"
 paths = ["plugins/app/src/media_store.rs", "plugins/app/src/app_media.rs", "crates/chat-router/src/marks.rs", "crates/media/**", "plugins/speech/**"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_media_link.py"
 paths = ["plugins/app/src/app_media.rs", "plugins/app/src/app_media/**", "plugins/app/src/app_server/serve.rs", "tests/app_media_link.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_person_notes.py"
 paths = ["crates/chat-router/src/person_notes.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/apns.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "bun"
 
 [[test]]
 run = "python3 tests/app_jobs.py"
 paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/session.rs", "plugins/app/src/app_server/sharing.rs", "crates/app-wire/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_question.py"
 paths = ["crates/chat-router/src/asking.rs", "crates/chat-router/src/topics.rs",
          "crates/chat-router/src/router.rs", "crates/chat-router/src/input.rs",
          "crates/chat-router/src/events.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_machine.py"
 paths = ["crates/chat-router/src/machines.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_machine_live.py"
 paths = ["crates/chat-router/src/machines.rs", "src/people/machines/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/app_resume.py"
 paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "src/agents/launch.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/app_mute_references.py"
 paths = ["src/agents/mutes.rs", "crates/chat-router/src/references.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/sharing_app.py"
 paths = ["plugins/app/src/app_server/sharing.rs", "src/people/peers/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
 
@@ -410,96 +412,96 @@ note = "Each case is its own isim process under MemoryMax=8G."
 [[test]]
 run = "python3 tests/claude_trust.py"
 paths = ["src/agents/launch.rs", "src/claude/install.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_continue.py"
 paths = ["integrations/claude/hooks/continuation.js", "integrations/claude/hooks/bridge.js"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_subagent.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_rename.py"
 paths = ["integrations/claude/hooks/titles.js"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_reload.py"
 paths = ["integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_idle_reload.py"
 paths = ["integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "src/claude/bridge.rs", "tests/claude_idle_reload.py"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_deploy.py"
 paths = ["src/claude/bridge.rs", "src/claude/install.rs", "integrations/claude/hooks/**", "src/worker/notifications.rs", "src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
 paths = ["src/claude/bridge.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_activity_time.py"
 paths = ["src/claude/bridge.rs", "src/agents/hooks.rs", "integrations/claude/hooks/bridge.js", "tests/claude_activity_time.py"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_owner_note.py"
 paths = ["src/claude/install.rs", "integrations/claude/**", "integrations/skills/vendetta/**"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_held.py"
 paths = ["integrations/claude/hooks/bridge.js"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_approval.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_permission.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_background.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_usage.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_interrupt.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 # Hosts and keys (crates/host/AGENTS.md)
@@ -507,29 +509,29 @@ needs = "claude"
 [[test]]
 run = "python3 tests/no_tmux.py"
 paths = ["src/hosts/host.rs", "crates/host/**", "crates/tmux/**", "plugins/host-tmux/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/shortcuts.py"
 paths = ["plugins/shortcuts/**", "src/hosts/shortcut.rs", "src/hosts/desktop.rs", "src/control/methods/desktop.rs", "crates/host/src/keys.rs", "crates/ui-common/src/hyprland.rs", "crates/protocol/src/rpc/desktop.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_keys.py"
 paths = ["crates/host/src/keys.rs", "plugins/host-tmux/**", "src/hosts/shortcut.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/kitty_host.py"
 paths = ["crates/host/**", "src/hosts/host.rs", "src/hosts/shortcut.rs", "plugins/host-kitty/**", "plugins/host-tmux/**", "apps/tui/src/ui.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = true  # the real display
 
 [[test]]
 run = "python3 tests/kitty_input.py --to unix:/path/to/kitty.sock"
 paths = ["integrations/kitty.conf", "integrations/tmux-master.conf", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "an owned hidden Kitty loading only `integrations/kitty.conf`, launched with `TMUX` and `KITTY_*` unset"
 note = "Add `--socket` for the live tmux server."
 exclusive = true  # an owned Kitty on the real display
@@ -537,20 +539,20 @@ exclusive = true  # an owned Kitty on the real display
 [[test]]
 run = "python3 tests/tmux_tabs.py"
 paths = ["plugins/host-tmux/src/labels.rs", "integrations/tmux-tabs.conf", "crates/ui-common/**"]
-before = ["release"]
+before = ["itest"]
 
 # HUDs and dictation
 
 [[test]]
 run = "python3 tests/tmux_hud_kitty.py"
 paths = ["plugins/hud-kitty/**", "crates/ui-common/**", "crates/tmux/src/lib.rs", "src/control/methods/desktop.rs", "src/chooser/open.rs", "src/chooser/choosers.rs"]
-before = ["release"]
+before = ["itest"]
 exclusive = true  # the real display
 
 [[test]]
 run = "python3 tests/hyprland_panels.py"
 paths = ["plugins/hud/**", "crates/hyprland-ui/**", "crates/ui-common/**", "crates/tmux/src/lib.rs"]
-before = ["release", "hud"]
+before = ["itest", "hud"]
 needs = "a Hyprland session"
 note = "`--snapshots DIR` keeps a picture of each card."
 exclusive = true  # the real Hyprland session
@@ -558,7 +560,7 @@ exclusive = true  # the real Hyprland session
 [[test]]
 run = "python3 tests/dictation.py"
 paths = ["plugins/dictation/**", "plugins/dictation-hyprland/**", "crates/dictation/**", "crates/transcription/**", "plugins/speech/**", "src/control/methods/agents.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "PipeWire"
 exclusive = true  # PipeWire
 
@@ -573,14 +575,14 @@ note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 [[test]]
 run = "python3 tests/sharing.py"
 paths = ["src/people/peers/**", "src/people/capabilities.rs", "src/people/connections.rs", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/tmux_sharing.py"
 paths = ["src/people/peers/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/instances.py"
@@ -591,73 +593,73 @@ exclusive = true  # port 8743
 [[test]]
 run = "python3 tests/machines.py --runtime podman --people"
 paths = ["src/people/person.rs", "src/people/machines/**", "src/people/instances/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Podman"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/machines.py"
 paths = ["src/people/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/container_projects.py"
 paths = ["src/people/machines/**", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/tmux_machines.py"
 paths = ["src/people/machines/**", "apps/tui/src/machines_ui.rs", "src/people/remote.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
 
 [[test]]
 run = "python3 tests/providers.py"
 paths = ["src/people/connections.rs", "src/plugins/calls.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_ui.py"
 paths = ["src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/app/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/github.py"
 paths = ["plugins/github/**", "crates/git-proxy/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/voice_people.py"
 paths = ["src/people/shared_services.rs", "src/people/capabilities.rs", "src/people/instances/**", "plugins/speech/**", "crates/voice/**"]
-before = ["release"]
+before = ["itest"]
 
 # Proxy and tailscale
 
 [[test]]
 run = "python3 tests/claude_proxy.py"
 paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/git_proxy.py"
 paths = ["crates/git-proxy/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/shared_tools.py"
 paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
 paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
-before = ["release"]
+before = ["itest"]
 needs = "claude"
 
 [[test]]
@@ -670,38 +672,38 @@ before = ["debug"]
 [[test]]
 run = "python3 tests/plugin_supervision.py"
 paths = ["src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
 paths = ["src/plugins/commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/config_reload.py"
 paths = ["src/worker/config_reload.rs", "src/config.rs", "src/plugins.rs", "src/worker/notifications.rs", "src/worker/file_wake.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/services.py"
 paths = ["src/plugins/services.rs", "src/scheduling.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/ntfy.py"
 paths = ["plugins/ntfy/**", "src/worker/alerts.rs", "src/worker/notifications.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_hub.py"
 paths = ["plugins/personal-hub/**", "src/scheduling/dispatch.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/hub_poll.py"
 paths = ["plugins/personal-hub/**", "src/scheduling.rs"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/install_binary.py"
@@ -717,14 +719,14 @@ exclusive = true  # timings other tests would skew
 [[test]]
 run = "python3 tests/diff.py"
 paths = ["plugins/diff/**", "src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/app/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/app/src/app_server/ui.rs", "tests/diff.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_diff_pages.py"
 paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/keys.rs", "crates/kit/src/diffs.rs", "crates/kit/src/page_marks.rs", "plugins/diff/**", "tests/tmux_diff_pages.py"]
-before = ["release"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/plugin_prompt.py"
 paths = ["src/control/server.rs", "src/control/methods.rs", "src/agents/prompts.rs", "crates/protocol/src/rpc/conversation.rs", "tests/plugin_prompt.py"]
-before = ["release"]
+before = ["itest"]

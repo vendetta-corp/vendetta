@@ -8,8 +8,8 @@ logs it and tells the owner, and `vendetta config check` and `config reload`
 fail with it; rapid edits are one reload; `vendetta config reload` applies the
 file at once; a tmux socket change restarts the worker in place.
 
-After cargo build --release --locked:
-    python3 tests/config_reload.py [--binary target/release/vendetta]
+After cargo build --profile itest --locked:
+    python3 tests/config_reload.py [--binary target/itest/vendetta]
 """
 import argparse
 import json
@@ -23,7 +23,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import waiting  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = r'''
@@ -52,7 +52,7 @@ def call(env, method, params=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-config-reload-', dir='/tmp') as temporary:
         root = Path(temporary)

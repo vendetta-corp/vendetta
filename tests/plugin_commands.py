@@ -15,9 +15,10 @@ import tempfile
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 PLUGIN = '''import json, sys
 if sys.argv[1:2] == ["cmd"]:
@@ -38,7 +39,7 @@ def wait_for(predicate, description, timeout=15):
 
 
 def main():
-    assert BINARY.is_file() and BINARY.with_name('vendetta-tui').is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and BINARY.with_name('vendetta-tui').is_file(), 'Build the test binaries first'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-commands-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items()

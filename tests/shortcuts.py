@@ -12,12 +12,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 import owned_worker
 from stand_in_hyprland import Hyprland, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 # A plugin that offers one action, which writes the app in front and its key to
 # `ran`, and offers none once `quiet` exists.
@@ -263,7 +264,7 @@ def macos():
 
 
 def main():
-    assert BINARY.is_file() and BINARY.with_name('vendetta-shortcuts').is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and BINARY.with_name('vendetta-shortcuts').is_file(), 'Build the test binaries first'
     hyprland()
     absent()
     macos()

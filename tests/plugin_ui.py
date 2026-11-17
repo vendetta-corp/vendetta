@@ -12,7 +12,7 @@ device's) and the chat's conversation; a chat the device doesn't have is
 refused; a closed page gets no more patches; and a plugin's end takes its
 contributions and pages, open ones closing on the device.
 
-Usage, after cargo build --release --locked: tests/plugin_ui.py
+Usage, after cargo build --profile itest --locked: tests/plugin_ui.py
 """
 import json
 import os
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -30,7 +31,7 @@ from app_transport import LAUNCHER, Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 NOTES = r'''
 import json, os, socket, sys, threading, time
@@ -99,7 +100,7 @@ def pid_of(script):
 
 
 def main():
-    assert BINARY.exists(), 'Build first: cargo build --release --locked'
+    assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     for name in ('app', 'dashboard'):
         assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-ui-', dir='/tmp') as temporary:

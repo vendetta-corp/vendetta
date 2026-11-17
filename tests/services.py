@@ -32,10 +32,10 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import waiting  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 AUDIO = 16 * 1024 * 1024
 
 COMMON = r'''
@@ -201,7 +201,7 @@ def events_of(env, topics, until, timeout=15):
 
 
 def main():
-    assert BINARY.exists(), 'Build first: cargo build --release --locked'
+    assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     root = Path(tempfile.mkdtemp(prefix='mxs-svc-'))
     tmux_socket = str(root / 'tmux.sock')
     try:

@@ -31,10 +31,11 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
-PLUGIN = ROOT / 'target/release/vendetta-github'
+BINARY = build.BIN / 'vendetta'
+PLUGIN = build.BIN / 'vendetta-github'
 TOKEN = 'gho_SYNTHETIC' + 'x' * 30
 LOGIN = 'octotest'
 CODE = 'WDJB-MJHT'
@@ -142,7 +143,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
 
 def main():
     for binary in (BINARY, PLUGIN):
-        assert binary.exists(), f'Build first: cargo build --release --locked ({binary.name})'
+        assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
     root = Path(tempfile.mkdtemp(prefix='mxs-gh-'))
     state['root'] = root / 'forge'
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)

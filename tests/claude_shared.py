@@ -157,7 +157,7 @@ def main():
         print('SKIP claude is not installed')
         return
     for binary in (BINARY, PROXY):
-        assert binary.is_file(), f'Build the release binaries first: {binary}'
+        assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='mxcs-'))
     model = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()

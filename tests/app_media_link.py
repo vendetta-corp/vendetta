@@ -2,7 +2,7 @@
 """Stream a large media copy from a real worker-supervised plugin over a slow,
 flaky link, as a phone's player and its kept-copy download read it.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_media_link.py
 Uses isolated state, loopback ports, and no credentials or network. Pairs a
 device, sends an 8 MiB owner photo (the same media URLs serve videos), and
@@ -30,6 +30,7 @@ import zlib
 
 from app_transport import Client, wait_for
 from fixtures.waiting import free_port
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -123,7 +124,7 @@ def get(address, url, headers=None, timeout=60):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     plugin = binary.parent / 'vendetta-app'
     assert plugin.is_file(), 'Build vendetta-app beside vendetta'

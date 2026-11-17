@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shares in the apps: the real messaging plugin on two owned workers.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/sharing_app.py [--runtime docker|podman] [--keep]
 Two people on this computer: the admin (the test's login name, shown as
 Georgi), whose owned worker has its own state and tmux server, and ana, added by
@@ -65,7 +65,7 @@ def main():
     options = parser.parse_args()
     runtime = options.runtime
     plugin = BINARY.parent / 'vendetta-app'
-    assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
     assert shutil.which('bun'), 'bun is needed for the stand-in browser'
     pid = os.getpid()

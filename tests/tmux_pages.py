@@ -6,7 +6,7 @@ opens its pane; a scripted plugin's `nav` page sits beside it as a tab, and
 its button's action reaches the plugin through `ui_call`, its notice shown;
 narrow, the lanes are tabs that Left and Right switch.
 
-Usage, after cargo build --release --locked: tests/tmux_pages.py
+Usage, after cargo build --profile itest --locked: tests/tmux_pages.py
 """
 import contextlib
 import fcntl
@@ -23,6 +23,7 @@ import termios
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 # A plugin with a page of its own beside the overview: a button whose action
 # it answers with a notice.
@@ -75,7 +76,7 @@ while True:
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 SERVER = f'codex-tui-vendetta-pages-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
@@ -126,7 +127,7 @@ def stat_start(pid):
 
 
 for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard'):
-    assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --release --locked'
+    assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --profile itest --locked'
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 200, 0, 0))
 client = None

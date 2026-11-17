@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pair and talk to the native app transport of a real worker-supervised plugin.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_transport.py
 Uses isolated state, a loopback port, and no credentials, tmux server, or
 network. Pairs with the CLI, resumes with the issued token, sends a root
@@ -33,7 +33,7 @@ import tempfile
 import time
 import zlib
 from fixtures.waiting import free_port  # noqa: E402
-from fixtures import waiting  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -739,7 +739,7 @@ def owner_upload(port, token, epoch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     plugin = binary.parent / 'vendetta-app'
     assert plugin.is_file(), 'Build vendetta-app beside vendetta'

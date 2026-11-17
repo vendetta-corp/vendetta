@@ -16,9 +16,10 @@ import time
 
 import hostless_control
 import owned_worker
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/vendetta"
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 SERVER = f"vendetta-master-focus-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}

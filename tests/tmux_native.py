@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native Agents-tab smoke with real OMP and owned loopback model traffic.
 
-Run: python3 tests/tmux_native.py --binary target/release/vendetta --omp /path/to/omp
+Run: python3 tests/tmux_native.py --binary target/itest/vendetta --omp /path/to/omp
 No provider credentials, Telegram, production sockets, or synthetic output proof.
 """
 import argparse

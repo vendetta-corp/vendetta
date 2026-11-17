@@ -22,10 +22,10 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from fixtures import anthropic_model  # noqa: E402
+from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 # A synthetic subscription login: Claude reports limits only for one. The
 # token only ever reaches the loopback model.
 TOKEN = 'sk-ant-oat01-' + 'x' * 80

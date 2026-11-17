@@ -20,8 +20,9 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import RELAY, Owner  # noqa: E402
+from fixtures import build  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 # A fake omp: a new conversation, or the one `--resume FILE` names, kept as
 # an omp session file; reports itself idle, logs its input, runs the argv a
@@ -143,7 +144,7 @@ def wait_for(predicate, message, timeout=60):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-project-') as temporary:
         temp = Path(temporary).resolve()
         socket = temp / 'tmux.sock'

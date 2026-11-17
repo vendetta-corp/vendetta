@@ -19,12 +19,13 @@ import termios
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path,
-                        default=Path(__file__).resolve().parents[1] / 'target/release/vendetta')
+                        default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve()
     with tempfile.TemporaryDirectory(prefix='vendetta-session-ui-') as temporary:
         root = Path(temporary)
