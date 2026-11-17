@@ -1,11 +1,12 @@
 {
   "slug": "share-project",
-  "kind": "still",
+  "kind": "clip",
   "surface": "iphone",
-  "src": "/media/share-project-dark.png",
-  "srcLight": "/media/share-project-light.png",
+  "src": "/media/share-project.mp4",
+  "poster": "/media/share-project.jpg",
   "width": 1206,
   "height": 2622,
-  "alt": "The Share sheet for the trail-maps project on iPhone: Rui chosen as the person to share with, and Tom listed under Shared with",
+  "seconds": 10.0,
+  "alt": "On iPhone, the trail-maps project's menu opens the Share sheet; Rui is chosen as the person to share with, above Tom who has it already. Shown as a sequence of states.",
   "frame": "phone"
 }

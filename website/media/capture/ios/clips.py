@@ -111,10 +111,8 @@ wait 2
 state 1.2
 tap 188 268
 wait 2
-state 1.6
-tap 200 225
-wait 8
-state 3.0
+# Share itself is not shown: neither a tap on it nor its identifier got an answer from the mock.
+state 3.6
 """, env={"MUX_SHARING": "1"}, poster=4)
 clip("simple-advanced", "dev", """
 wait 4
@@ -141,17 +139,16 @@ clip("voice-note", "dev-voice", """
 wait 3
 openurl vendetta://topic/t-checkout
 wait 5
-state 2.5
+state 3.5
 holdid record 1
 wait 2
 tapid alert-Allow
 wait 2
 holdid record 4
-wait 4
-state 2.5
-wait 9
-state 4.0
-""", env={"ISIM_AUDIO_INPUT": os.path.join(ASSETS, "voice-mara-flag.wav")}, poster=2)
+# No state while it sends: the simulator's haptic ring and an unloaded play glyph are on screen then.
+wait 13
+state 5.5
+""", env={"ISIM_AUDIO_INPUT": os.path.join(ASSETS, "voice-mara-flag.wav")}, poster=1)
 clip("cue-sheet", "video-review", """
 wait 3
 openurl vendetta://topic/t-media

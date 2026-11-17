@@ -1,0 +1,11 @@
+{
+  "slug": "simple-mode",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/simple-mode-dark.png",
+  "srcLight": "/media/simple-mode-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The chat list in Simple mode on iPhone: chats by project with their state, and only chats and settings in the dock",
+  "frame": "phone"
+}
