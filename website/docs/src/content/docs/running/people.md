@@ -2,7 +2,7 @@
 title: "People"
 description: "A person is a Vendetta of their own on this computer: their own worker, Master, schedules, app/web endpoint, and paired devices, running under your account."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/instances.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-17
 lead: false
 ---
 
@@ -165,7 +165,7 @@ failed one shows its output and Retry runs it again from its checks. `remove` sh
 plan first, and goes only while nothing in it changed.
 
 A paired device of yours can add and remove people and their containers. Revoke a lost
-device at once: `vendetta messaging app devices`, then `vendetta messaging app revoke ID`.
+device at once: `vendetta app devices`, then `vendetta app revoke ID`.
 
 People see each other's names only. You also see each person's project names and machine
 states, and can start, stop, fetch, recreate, and remove their container projects, and

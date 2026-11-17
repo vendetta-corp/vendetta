@@ -2,7 +2,7 @@
 title: "Install"
 description: "Requires Linux or macOS and a stable Rust toolchain."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-17
 lead: false
 ---
 
@@ -27,7 +27,7 @@ bash install.sh
 
 `install.sh` puts these in `~/.local/bin`:
 
-- `vendetta`, `vendetta-messaging`, `vendetta-host-tmux`, `vendetta-host-kitty`,
+- `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
   `vendetta-hud-kitty`, and `vendetta-dictation`, with the `vendetta-aider` and `claude-master` launchers;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
