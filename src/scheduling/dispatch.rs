@@ -613,7 +613,11 @@ fn reuse_in_machine(
     receipt["mode"] = json!("resumed");
     // A refusal is certain; an ended connection may have resumed it.
     client
-        .call_timeout("resume_agent", json!({"id": entry["id"]}), Duration::from_secs(240))
+        .call_timeout(
+            "resume_agent",
+            json!({"id": entry["id"]}),
+            Duration::from_secs(240),
+        )
         .map_err(|error| {
             if vendetta_protocol::uncertain(&error) {
                 uncertain(error, receipt.clone())
@@ -623,7 +627,8 @@ fn reuse_in_machine(
         })?;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
-        let listed = machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
+        let listed =
+            machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
         if let Some(agent) = listed
             .into_iter()
             .find(|agent| ours(agent) && agent["state"] == "idle")
@@ -676,7 +681,8 @@ fn new_in_machine(
     receipt["launch"] = created;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let agent = loop {
-        let fresh = machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
+        let fresh =
+            machine_agents(client, machine).map_err(|error| uncertain(error, receipt.clone()))?;
         // The agent this run's create_agent started: its pane in the machine.
         let started = receipt["launch"]["machine"]["pane"]
             .as_str()

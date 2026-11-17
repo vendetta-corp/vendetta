@@ -745,9 +745,13 @@ impl Reconciler {
         let choice = choice_for(spec, store, &declared.folder);
         let result = match (&declared.session_id, &machine) {
             (Some(_), Some(machine)) => self.resume_in_machine(declared, spec, machine, heartbeat),
-            (None, Some(machine)) => {
-                self.fresh_in_machine(spec, machine, &choice, heartbeat, &(folder.clone(), id.clone(), claimed))
-            }
+            (None, Some(machine)) => self.fresh_in_machine(
+                spec,
+                machine,
+                &choice,
+                heartbeat,
+                &(folder.clone(), id.clone(), claimed),
+            ),
             (Some(session), None) => {
                 self.resume(declared, spec, project, &choice, session, heartbeat)
             }
@@ -1286,8 +1290,10 @@ impl Reconciler {
             if !due {
                 continue;
             }
-            if let Some(link) = crate::people::machines::link::links().and_then(|links| links.get(&name))
-                && let Err(error) = crate::people::machines::project_file::tell_declared(&link, &keys)
+            if let Some(link) =
+                crate::people::machines::link::links().and_then(|links| links.get(&name))
+                && let Err(error) =
+                    crate::people::machines::project_file::tell_declared(&link, &keys)
             {
                 eprintln!("Project files: {name}: declared agents not told: {error:#}");
             }
@@ -1298,11 +1304,7 @@ impl Reconciler {
 
     /// The host's agents and the running machines'.
     fn everyone(&self) -> Vec<Value> {
-        let mut live: Vec<Value> = self
-            .live
-            .as_deref()
-            .cloned()
-            .unwrap_or_default();
+        let mut live: Vec<Value> = self.live.as_deref().cloned().unwrap_or_default();
         live.extend(self.view.live.iter().cloned());
         live
     }
@@ -1555,10 +1557,7 @@ fn await_listed(
     loop {
         heartbeat.beat();
         let agent = listed(control).into_iter().find(|agent| matches(agent));
-        if here
-            && agent.is_none()
-            && seen.as_deref().is_some_and(|key| !process_alive(Some(key)))
-        {
+        if here && agent.is_none() && seen.as_deref().is_some_and(|key| !process_alive(Some(key))) {
             anyhow::bail!(
                 "The started agent exited before it {}",
                 if ready { "took input" } else { "settled" }
@@ -1625,7 +1624,12 @@ fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
         .agents
         .iter()
         .filter(|agent| agent.active() && agent.folder == folder)
-        .flat_map(|agent| [agent.conversation_key.as_deref(), agent.process_key.as_deref()])
+        .flat_map(|agent| {
+            [
+                agent.conversation_key.as_deref(),
+                agent.process_key.as_deref(),
+            ]
+        })
         .flatten()
         .filter_map(vendetta_protocol::machine_identity)
         .filter(|(machine, _)| *machine == name)

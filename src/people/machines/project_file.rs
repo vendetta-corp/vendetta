@@ -73,8 +73,7 @@ fn text_of(answer: &Value) -> Result<Option<String>> {
             );
             Ok(Some(text.clone()))
         }
-        _ => Err(anyhow::anyhow!("The machine answered no file text"))
-            .context("read_project_file"),
+        _ => Err(anyhow::anyhow!("The machine answered no file text")).context("read_project_file"),
     }
 }
 
@@ -199,7 +198,9 @@ mod tests {
     fn a_machines_answer_is_text_or_none_and_bounded() {
         assert_eq!(text_of(&json!({"text": null})).unwrap(), None);
         assert_eq!(
-            text_of(&json!({"text": "[agents.a]\n"})).unwrap().as_deref(),
+            text_of(&json!({"text": "[agents.a]\n"}))
+                .unwrap()
+                .as_deref(),
             Some("[agents.a]\n")
         );
         assert!(text_of(&json!({"text": 3})).is_err());

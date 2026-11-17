@@ -370,14 +370,20 @@ fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Resul
 /// Inside a machine, its project's file for its host, which never opens the clone.
 fn read_project_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    ensure!(control.machine_link, "{name} is only for this machine's host");
+    ensure!(
+        control.machine_link,
+        "{name} is only for this machine's host"
+    );
     Ok(json!({"text": crate::projects::file::read_in_machine()?}))
 }
 
 /// Inside a machine, which of its agents its host's project file declares,
 /// by this worker's own keys: its guards then keep them from its agents.
 fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    ensure!(control.machine_link, "{name} is only for this machine's host");
+    ensure!(
+        control.machine_link,
+        "{name} is only for this machine's host"
+    );
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Args {
