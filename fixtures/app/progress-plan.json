@@ -254,7 +254,7 @@
         ],
         "text": "Progress 0/5\n▶ Fix login token refresh\n○ Tests for expired tokens\n○ Update the auth docs\n○ Review the members' changes\n○ Ship to the phone build",
         "topic": "t-lead",
-        "ts": 1700000100000
+        "ts": 1700000201000
       },
       "seq": 12,
       "type": "message"
@@ -395,7 +395,7 @@
         ],
         "text": "Progress 1/5 · ✓ Fix login token refresh · ▶ Tests for expired tokens",
         "topic": "t-lead",
-        "ts": 1700000101000
+        "ts": 1700000202000
       },
       "seq": 14,
       "type": "message"
@@ -412,7 +412,7 @@
         ],
         "text": "Go on",
         "topic": "t-lead",
-        "ts": 1700000102000
+        "ts": 1700000203000
       },
       "seq": 15,
       "type": "message"
@@ -540,7 +540,7 @@
         ],
         "text": "Progress 1/6 · + Migrate stored sessions",
         "topic": "t-lead",
-        "ts": 1700000102000
+        "ts": 1700000204000
       },
       "seq": 17,
       "type": "message"
@@ -627,7 +627,7 @@
     },
     {
       "message": {
-        "edited": 1700000103000,
+        "edited": 1700000501000,
         "format": "progress_update",
         "from": "agent",
         "id": "204",
@@ -677,7 +677,7 @@
         ],
         "text": "Progress 2/5 · ✓ Tests for expired tokens · + Migrate stored sessions · − Update the auth docs",
         "topic": "t-lead",
-        "ts": 1700000102000
+        "ts": 1700000204000
       },
       "seq": 20,
       "type": "edit"
@@ -748,7 +748,7 @@
     },
     {
       "message": {
-        "edited": 1700000104000,
+        "edited": 1700000502000,
         "format": "progress_update",
         "from": "agent",
         "id": "204",
@@ -814,7 +814,7 @@
         ],
         "text": "Progress 5/5 · ✓ Tests for expired tokens · + Migrate stored sessions · ✓ Review the members' changes · ✓ Ship to the phone build · − Update the auth docs",
         "topic": "t-lead",
-        "ts": 1700000102000
+        "ts": 1700000204000
       },
       "seq": 22,
       "type": "edit"
@@ -836,7 +836,7 @@
         ],
         "text": "Did you also cover the expired-token case?",
         "topic": "t-lead",
-        "ts": 1700000105000
+        "ts": 1700000205000
       },
       "seq": 23,
       "type": "message"
@@ -1340,7 +1340,7 @@
             ],
             "text": "Progress 0/5\n▶ Fix login token refresh\n○ Tests for expired tokens\n○ Update the auth docs\n○ Review the members' changes\n○ Ship to the phone build",
             "topic": "t-lead",
-            "ts": 1700000100000
+            "ts": 1700000201000
           },
           "type": "message"
         }
@@ -1490,7 +1490,7 @@
             ],
             "text": "Progress 1/5 · ✓ Fix login token refresh · ▶ Tests for expired tokens",
             "topic": "t-lead",
-            "ts": 1700000101000
+            "ts": 1700000202000
           },
           "type": "message"
         }
@@ -1518,7 +1518,7 @@
             ],
             "text": "Go on",
             "topic": "t-lead",
-            "ts": 1700000102000
+            "ts": 1700000203000
           },
           "type": "message"
         },
@@ -1644,7 +1644,7 @@
             ],
             "text": "Progress 1/6 · + Migrate stored sessions",
             "topic": "t-lead",
-            "ts": 1700000102000
+            "ts": 1700000204000
           },
           "type": "message"
         },
@@ -1740,7 +1740,7 @@
         },
         {
           "message": {
-            "edited": 1700000103000,
+            "edited": 1700000501000,
             "format": "progress_update",
             "from": "agent",
             "id": "204",
@@ -1790,7 +1790,7 @@
             ],
             "text": "Progress 2/5 · ✓ Tests for expired tokens · + Migrate stored sessions · − Update the auth docs",
             "topic": "t-lead",
-            "ts": 1700000102000
+            "ts": 1700000204000
           },
           "type": "edit"
         }
@@ -1871,7 +1871,7 @@
         },
         {
           "message": {
-            "edited": 1700000104000,
+            "edited": 1700000502000,
             "format": "progress_update",
             "from": "agent",
             "id": "204",
@@ -1937,7 +1937,7 @@
             ],
             "text": "Progress 5/5 · ✓ Tests for expired tokens · + Migrate stored sessions · ✓ Review the members' changes · ✓ Ship to the phone build · − Update the auth docs",
             "topic": "t-lead",
-            "ts": 1700000102000
+            "ts": 1700000204000
           },
           "type": "edit"
         }
@@ -1981,7 +1981,7 @@
             ],
             "text": "Did you also cover the expired-token case?",
             "topic": "t-lead",
-            "ts": 1700000105000
+            "ts": 1700000205000
           },
           "type": "message"
         },
