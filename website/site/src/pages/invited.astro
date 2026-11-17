@@ -3,7 +3,7 @@ import Base from "../layouts/Base.astro";
 import Media from "../components/Media.astro";
 import { hasMedia } from "../lib/media";
 import { TESTFLIGHT_URL } from "../lib/site";
-const shots = ["screen-iphone", "still-question"].filter((slug) => hasMedia(slug, Astro.url.pathname));
+const shots = ["screen-iphone", "still-question-focus"].filter((slug) => hasMedia(slug, Astro.url.pathname));
 ---
 <Base
   bare
@@ -37,10 +37,29 @@ const shots = ["screen-iphone", "still-question"].filter((slug) => hasMedia(slug
     margin-top: 32px;
     color: var(--color-ink);
   }
+  /* The screenshots run wider than the text, so their own text stays readable. */
   .shots {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
     gap: var(--s-gap);
+    align-items: flex-start;
     margin-top: 56px;
+    width: min(880px, 100vw - 2 * var(--s-gutter));
+    margin-left: 50%;
+    transform: translateX(-50%);
+  }
+  .shots :global(.media) {
+    flex: 1;
+  }
+  .shots :global(.media-phone) {
+    flex: 0 1 240px;
+  }
+  @media (max-width: 760px) {
+    .shots {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .shots :global(.media-phone) {
+      flex: none;
+    }
   }
 </style>

@@ -74,7 +74,7 @@ export const groups: Group[] = [
       { title: "Schedules", slug: "schedule-history", docs: "using/scheduling", text: "Cron, once, or on demand, to a new agent, the same agent, or one exact conversation. History keeps 1,000 runs, and a failed run stops until you look. In a container project every run starts a new agent." },
       { title: "Webhooks", slug: "webhook-run", docs: "using/webhooks", text: "A URL that runs a schedule when a service calls it. Requests are signed, from GitHub, Forgejo, or any HMAC sender." },
       { title: "Project file", docs: "running/project-file", text: "<code>vendetta.toml</code> declares a project's always-running agents, teams, and schedules. Nothing runs until you trust it." },
-      { title: "Tasks", slug: "still-tasks", docs: "using/tasks", text: "Tasks from any plugin that serves them, such as an Obsidian vault. A list and a week calendar, with snooze and priority, in the terminal, the apps, and the HUD." },
+      { title: "Tasks", slug: "still-tasks-focus", docs: "using/tasks", text: "Tasks from any plugin that serves them, such as an Obsidian vault. A list and a week calendar, with snooze and priority, in the terminal, the apps, and the HUD." },
       { title: "Housekeeping", docs: "using/agents", text: "Auto-delete for stopped conversations, with a dry run. An idle timeout pauses agents, and a message resumes them." },
     ],
   },
