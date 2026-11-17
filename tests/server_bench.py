@@ -628,9 +628,18 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                 latencies.append(1000 * (time.perf_counter() - started))
             except AssertionError:
                 latencies.append(float('inf'))
+        # Keep reading, pongs included, so a long window does not end the
+        # connection as idle and every frame is counted.
+        while not windowed.is_set():
+            try:
+                live.until(lambda f: False, 'more frames', timeout=1)
+            except AssertionError:
+                pass
+    windowed = threading.Event()
     timer = threading.Thread(target=replies, daemon=True)
     timer.start()
     window(f'{args.running} running')
+    windowed.set()
     timer.join()
     print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
     try:
