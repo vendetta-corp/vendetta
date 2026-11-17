@@ -1,0 +1,447 @@
+//! Core change events. A read is repeated only after the core reports a
+//! change that could alter its answer; without an inbox (scripted control)
+//! every read happens on every tick, as before.
+
+use super::{Agent, Router, chats::Flags};
+use crate::inbox::Inbox;
+use anyhow::Result;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use vendetta_protocol::Event;
+
+#[derive(Default)]
+pub(super) struct Observed {
+    inbox: Option<Arc<Inbox>>,
+    /// The last discovery, valid until an agents event.
+    agents: Option<Vec<Agent>>,
+    /// Process keys whose transcript, progress, todo, and question reads are
+    /// current. An agents event clears those of agents whose listing changed,
+    /// whose state can change what they return; a resync clears all.
+    current: HashSet<String>,
+    /// The discovery before an agents event, to tell which agents changed.
+    previous: Option<Vec<super::Agent>>,
+    /// Reads that failed this tick; their keys never become current.
+    failed: HashSet<String>,
+    /// Inactivity inspections by conversation key, with the process they
+    /// describe. Activity is transcripts and typed input, both of which emit
+    /// events; an agents event keeps those of unchanged agents, as `carried`.
+    idle: HashMap<String, Idle>,
+    /// No local deletion request needed work at the last check.
+    deletions_settled: bool,
+    /// Deletion requests were read under the creation lock since the last
+    /// agents event.
+    bindings_checked: bool,
+    /// What `list_history` last listed; valid until a history event.
+    history: Option<History>,
+    /// Process keys whose transcripts grew since their chats last synced:
+    /// those chats go first. Agents events keep it; only a sync clears one.
+    written: HashSet<String>,
+}
+
+/// One agent's inactivity inspection.
+pub(super) struct Idle {
+    process_key: String,
+    status: super::idle_timeout::IdleStatus,
+    at: Instant,
+    /// An agents event came since: typed input may have changed it, so it is
+    /// asked again once it is [`IDLE_RECHECK`] old.
+    carried: bool,
+}
+
+/// How long an inspection survives agents events while its agent's listing
+/// stays the same. Every change while any agent runs is an agents event; a
+/// stop is guarded by the worker's own fresh inspection either way.
+const IDLE_RECHECK: Duration = Duration::from_secs(10);
+
+/// What the router reads from `list_history`.
+pub(super) struct History {
+    /// Names the owner gave conversations, by conversation key.
+    names: HashMap<String, String>,
+    /// The conversations whose agent is muted.
+    muted: HashSet<String>,
+    /// The conversations the owner keeps from auto-delete.
+    kept: HashSet<String>,
+    /// The conversations that go once idle.
+    ephemeral: HashSet<String>,
+    /// When auto-delete will remove each stopped conversation it would.
+    deletes: HashMap<String, i64>,
+    /// The project machine of each conversation that ran in one.
+    machines: HashMap<String, crate::app_wire::AgentMachine>,
+    /// The project file that declares each declared conversation.
+    declared: HashMap<String, crate::app_wire::Declared>,
+    /// Each conversation another person shares with this one, and the
+    /// sharer's own key for it.
+    shared: HashMap<String, (crate::app_wire::SharedFrom, String)>,
+    /// Who sees each conversation this person shares.
+    shares: HashMap<String, Vec<crate::app_wire::ShareTo>>,
+}
+
+impl Observed {
+    pub(super) fn inbox(&self) -> Option<&Arc<Inbox>> {
+        self.inbox.as_ref()
+    }
+}
+
+impl Router {
+    pub fn set_inbox(&mut self, inbox: Arc<Inbox>) {
+        self.transport.set_inbox(inbox.clone());
+        self.observed = Observed {
+            inbox: Some(inbox),
+            ..Observed::default()
+        };
+    }
+
+    pub(super) fn apply_events(&mut self) {
+        let Some(inbox) = &self.observed.inbox else {
+            return;
+        };
+        for event in inbox.take() {
+            match event {
+                Event::Agents | Event::Resync => {
+                    let inbox = self.observed.inbox.take();
+                    let written = std::mem::take(&mut self.observed.written);
+                    let current = std::mem::take(&mut self.observed.current);
+                    let history = self.observed.history.take();
+                    let mut idle = std::mem::take(&mut self.observed.idle);
+                    let previous = self
+                        .observed
+                        .agents
+                        .take()
+                        .or_else(|| self.observed.previous.take());
+                    self.observed = Observed {
+                        inbox,
+                        written,
+                        ..Observed::default()
+                    };
+                    // Reads stay current for agents the next discovery finds unchanged,
+                    // and history until it changes.
+                    if event == Event::Agents {
+                        self.observed.current = current;
+                        self.observed.previous = previous;
+                        self.observed.history = history;
+                        for entry in idle.values_mut() {
+                            entry.carried = true;
+                        }
+                        self.observed.idle = idle;
+                    }
+                    // A lost event may have been an alert or a prompt's fate.
+                    self.alerts.due |= event == Event::Resync;
+                    self.live.due |= event == Event::Resync;
+                    self.live.overview_due = true;
+                    self.notes.due |= event == Event::Resync;
+                    if event == Event::Resync {
+                        self.person_notes.reread_all();
+                    }
+                    self.receipts.due |= event == Event::Resync;
+                }
+                Event::Alerts => self.alerts.due = true,
+                Event::Live => self.live.due = true,
+                Event::Notes => self.notes.due = true,
+                Event::Prompts => self.receipts.due = true,
+                Event::Shares => {
+                    self.shared.due = true;
+                    self.person_notes.reread_all();
+                }
+                Event::PersonNotes { conversation_key } => {
+                    self.person_notes.changed(conversation_key);
+                }
+                // A link came up or went: a note written meanwhile has no event here.
+                Event::People => self.person_notes.reread_all(),
+                Event::Transcript { process_key } => {
+                    self.observed.current.remove(&process_key);
+                    self.observed.written.insert(process_key.clone());
+                    self.observed
+                        .idle
+                        .retain(|_, idle| idle.process_key != process_key);
+                }
+                Event::History | Event::Deletions => {
+                    self.observed.deletions_settled = false;
+                    self.observed.history = None;
+                }
+                Event::Tasks
+                | Event::Dictation
+                | Event::Notifications
+                | Event::Canvas
+                | Event::Teams
+                | Event::Actions
+                | Event::Machines
+                | Event::ProjectFiles
+                | Event::Jobs
+                | Event::ProxyTargets
+                | Event::ClaudeLogin
+                | Event::ExposeTargets
+                | Event::Services
+                | Event::ServiceCall { .. }
+                | Event::ServiceCancelled { .. }
+                | Event::Ui { .. }
+                | Event::UiCall { .. }
+                | Event::UiWanted { .. }
+                | Event::HostCall { .. }
+                | Event::FocusMaster { .. }
+                | Event::Choosers => {}
+            }
+        }
+    }
+
+    /// Discovery for periodic work: reuses the last result until the core
+    /// reports a change. Guarded actions keep calling `discover` directly.
+    pub(super) fn discover_observed(&mut self) -> Result<Vec<Agent>> {
+        self.apply_events();
+        if self.observed.inbox.is_some()
+            && let Some(agents) = self.observed.agents.clone()
+        {
+            self.personal_master = self
+                .master(&agents)
+                .map(|master| (master.conversation_key.clone(), master.process_key.clone()));
+            return Ok(agents);
+        }
+        self.discover()
+    }
+
+    /// The name the owner gave a conversation, if any.
+    pub(super) fn owner_name(&mut self, conversation_key: &str) -> Option<String> {
+        self.history()?.names.get(conversation_key).cloned()
+    }
+
+    /// Every name the owner gave, while events keep the history current;
+    /// without them, `None` rather than a read each call.
+    pub(super) fn owner_names(&mut self) -> Option<HashMap<String, String>> {
+        self.observed.inbox.as_ref()?;
+        Some(self.history()?.names.clone())
+    }
+
+    /// What history lists for each conversation's chat (muted, kept, and
+    /// when auto-delete removes it); `None` when it cannot be read.
+    pub(super) fn history_flags(&mut self) -> Option<HashMap<String, Flags>> {
+        let history = self.history()?;
+        let keys = history
+            .muted
+            .iter()
+            .chain(&history.kept)
+            .chain(&history.ephemeral)
+            .chain(history.deletes.keys())
+            .chain(history.machines.keys())
+            .chain(history.declared.keys())
+            .chain(history.shared.keys())
+            .chain(history.shares.keys());
+        Some(
+            keys.map(|key| {
+                let flags = Flags {
+                    muted: history.muted.contains(key),
+                    kept: history.kept.contains(key),
+                    ephemeral: history.ephemeral.contains(key),
+                    deletes_ms: history.deletes.get(key).copied(),
+                    machine: history.machines.get(key).cloned(),
+                    declared: history.declared.get(key).cloned(),
+                    shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
+                    shared_key: history.shared.get(key).map(|(_, key)| key.clone()),
+                    shares: history.shares.get(key).cloned().unwrap_or_default(),
+                    // Exited: nothing to reload.
+                    reload_pending: false,
+                };
+                (key.clone(), flags)
+            })
+            .collect(),
+        )
+    }
+
+    /// History read once per history change (on every call without events).
+    fn history(&mut self) -> Option<&History> {
+        self.apply_events();
+        if self.observed.history.is_none() || self.observed.inbox.is_none() {
+            let listed = self.call("list_history", serde_json::json!({})).ok()?;
+            let entries = listed["entries"].as_array()?;
+            let key =
+                |entry: &serde_json::Value| entry["conversation_key"].as_str().map(str::to_owned);
+            self.observed.history = Some(History {
+                names: entries
+                    .iter()
+                    .filter(|entry| entry["named"] == true)
+                    .filter_map(|entry| Some((key(entry)?, entry["title"].as_str()?.to_owned())))
+                    .collect(),
+                muted: entries
+                    .iter()
+                    .filter(|entry| entry["muted"] == true)
+                    .filter_map(key)
+                    .collect(),
+                kept: entries
+                    .iter()
+                    .filter(|entry| entry["kept"] == true)
+                    .filter_map(key)
+                    .collect(),
+                ephemeral: entries
+                    .iter()
+                    .filter(|entry| entry["ephemeral"] == true)
+                    .filter_map(key)
+                    .collect(),
+                deletes: entries
+                    .iter()
+                    .filter_map(|entry| Some((key(entry)?, entry["deletes_ms"].as_i64()?)))
+                    .collect(),
+                machines: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((key(entry)?, crate::app_wire::machine_from_entry(entry)?))
+                    })
+                    .collect(),
+                declared: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((key(entry)?, crate::app_wire::declared_from_entry(entry)?))
+                    })
+                    .collect(),
+                shared: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let shared = crate::app_wire::shared_from_entry(entry)?;
+                        let own = entry["shared"]["key"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        Some((key(entry)?, (shared, own)))
+                    })
+                    .collect(),
+                shares: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let shares = crate::app_wire::shares_from_entry(entry);
+                        (!shares.is_empty()).then(|| Some((key(entry)?, shares)))?
+                    })
+                    .collect(),
+            });
+        }
+        self.observed.history.as_ref()
+    }
+
+    /// Remember a successful discovery; a later event invalidates it.
+    pub(super) fn observe_agents(&mut self, agents: &[Agent]) {
+        if let Some(previous) = &self.observed.previous {
+            // An inspection outlives an agents event only for an agent the
+            // event did not change.
+            self.observed.idle.retain(|_, idle| {
+                let listed = |agents: &[Agent]| {
+                    agents
+                        .iter()
+                        .find(|agent| agent.process_key == idle.process_key)
+                        .cloned()
+                };
+                !idle.carried
+                    || matches!((listed(agents), listed(previous)),
+                        (Some(now), Some(then)) if now == then)
+            });
+        }
+        if let Some(previous) = self.observed.previous.take() {
+            self.observed.current.retain(|process_key| {
+                let now = agents
+                    .iter()
+                    .find(|agent| &agent.process_key == process_key);
+                let then = previous
+                    .iter()
+                    .find(|agent| &agent.process_key == process_key);
+                matches!((now, then), (Some(now), Some(then)) if now == then)
+            });
+        }
+        if self.observed.inbox.is_some() {
+            self.observed.agents = Some(agents.to_vec());
+        }
+    }
+
+    /// Whether this agent's reads must run: always without events.
+    pub(super) fn read_due(&self, process_key: &str) -> bool {
+        self.observed.inbox.is_none() || !self.observed.current.contains(process_key)
+    }
+
+    pub(super) fn read_failed(&mut self, process_key: &str) {
+        self.observed.failed.insert(process_key.to_owned());
+    }
+
+    /// Whether this agent wrote to its transcript since its chat last synced;
+    /// without events, any agent may have.
+    pub(super) fn wrote(&self, process_key: &str) -> bool {
+        self.observed.inbox.is_none() || self.observed.written.contains(process_key)
+    }
+
+    /// Its chat synced: what it wrote has been read.
+    pub(super) fn synced(&mut self, process_key: &str) {
+        self.observed.written.remove(process_key);
+    }
+
+    /// Forgets what agents no longer live wrote.
+    pub(super) fn keep_written(&mut self, live: &HashSet<&str>) {
+        self.observed
+            .written
+            .retain(|process_key| live.contains(process_key.as_str()));
+    }
+
+    /// Mark an agent's reads current after a complete, successful sync.
+    pub(super) fn reads_complete(&mut self, process_key: &str) {
+        if self.observed.inbox.is_some() && !self.observed.failed.remove(process_key) {
+            self.observed.current.insert(process_key.to_owned());
+        }
+    }
+
+    pub(super) fn begin_reads(&mut self, process_key: &str) {
+        self.observed.failed.remove(process_key);
+    }
+
+    pub(super) fn cached_idle(&self, agent: &Agent) -> Option<super::idle_timeout::IdleStatus> {
+        self.observed.inbox.as_ref()?;
+        self.observed
+            .idle
+            .get(&agent.conversation_key)
+            .filter(|idle| idle.process_key == agent.process_key)
+            .filter(|idle| !idle.carried || idle.at.elapsed() < IDLE_RECHECK)
+            .map(|idle| idle.status.clone())
+    }
+
+    pub(super) fn remember_idle(
+        &mut self,
+        agent: &Agent,
+        status: &super::idle_timeout::IdleStatus,
+    ) {
+        if self.observed.inbox.is_some() {
+            self.observed.idle.insert(
+                agent.conversation_key.clone(),
+                Idle {
+                    process_key: agent.process_key.clone(),
+                    status: status.clone(),
+                    at: Instant::now(),
+                    carried: false,
+                },
+            );
+        }
+    }
+
+    pub(super) fn deletions_due(&mut self) -> bool {
+        self.apply_events();
+        self.observed.inbox.is_none() || !self.observed.deletions_settled
+    }
+
+    pub(super) fn deletions_settled(&mut self, settled: bool) {
+        self.observed.deletions_settled = settled && self.observed.inbox.is_some();
+    }
+
+    /// Whether reconciliation must reread deletion requests under the
+    /// creation lock: a deletion is confirmed before its agent exits, so after
+    /// any change to the agents (always, without events), and while a
+    /// conversation lacks a topic and could gain one.
+    pub(super) fn bindings_due(&mut self, agents: &[Agent]) -> bool {
+        self.apply_events();
+        self.observed.inbox.is_none()
+            || !self.observed.bindings_checked
+            || agents.iter().any(|agent| {
+                !self
+                    .state
+                    .topics
+                    .iter()
+                    .any(|topic| topic.conversation_key == agent.conversation_key)
+            })
+    }
+
+    pub(super) fn bindings_checked(&mut self) {
+        self.observed.bindings_checked = self.observed.inbox.is_some();
+    }
+}

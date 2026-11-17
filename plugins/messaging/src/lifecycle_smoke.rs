@@ -1,6 +1,34 @@
 //! Driven only by tests/tmux_telegram_lifecycle.py on its private owned socket. The
 //! test process is the supervised plugin of an owned worker serving that socket.
-use super::*;
+#[allow(unused_imports)]
+use anyhow::{Context, Result, bail, ensure};
+#[allow(unused_imports)]
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[allow(unused_imports)]
+use serde_json::{Value, json};
+#[allow(unused_imports)]
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use vendetta_chat_router::router::*;
+#[allow(unused_imports)]
+use vendetta_chat_router::{
+    Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
+    backend::Backend,
+};
+#[allow(unused_imports)]
+use vendetta_media::Image;
+#[allow(unused_imports)]
+use vendetta_protocol::{Deletion, DeletionState, Provider};
 
 /// The owned worker passes its control socket to the plugin it supervises.
 pub(super) fn owned_backend() -> Backend {
@@ -36,13 +64,13 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         .unwrap();
     let state_path = directory.join("messaging-telegram-123-42.json");
     let stop = Arc::new(AtomicBool::new(false));
-    let settings = super::super::TelegramSettings {
+    let settings = crate::TelegramSettings {
         owner_id: 42,
         token: vendetta_credentials::TokenSource::Env {
             env: "UNUSED_SYNTHETIC_LIFECYCLE_TOKEN".into(),
         },
     };
-    let transport = super::super::telegram::Telegram::connect_for_test(
+    let transport = crate::telegram::Telegram::connect_for_test(
         &settings,
         stop.clone(),
         &get("VENDETTA_LIFECYCLE_API"),
@@ -73,9 +101,9 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let options = worker
         .call("launch_options", serde_json::json!({}))
         .unwrap();
-    router.configure_default_provider(crate::default_provider(&options));
+    router.configure_default_provider(vendetta_chat_router::run::default_provider(&options));
     router.configure_master_start(options["master_start"] == true);
-    router.configure_launch_providers(crate::launch_providers(&options));
+    router.configure_launch_providers(vendetta_chat_router::run::launch_providers(&options));
     (owned, router)
 }
 
@@ -282,7 +310,7 @@ fn telegram_owned_idle_timeout_smoke() {
     let mut rejected_offsets = Vec::new();
     while !owned.join("idle-finish").exists() {
         assert!(Instant::now() < deadline, "Idle timeout driver timed out");
-        router.configure_idle_timeout(super::super::IdleTimeoutSettings {
+        router.configure_idle_timeout(crate::IdleTimeoutSettings {
             enabled: owned.join("idle-enabled").exists(),
             timeout_secs: 4,
         });

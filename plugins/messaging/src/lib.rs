@@ -8,34 +8,25 @@ mod app_media;
 mod app_server;
 mod app_upload;
 mod app_web;
-mod app_wire;
-mod backend;
 pub mod config;
 mod discord;
 mod discord_components;
-mod inbox;
+#[cfg(test)]
+mod lifecycle_smoke;
 mod live_activity;
-mod marks;
 mod media_store;
 mod narration;
 mod page_marks;
-mod photo_cache;
 mod presentation;
-mod questions;
-mod references;
-mod replies;
-pub mod router;
-mod run;
-mod spoken;
-pub use run::Runtime;
 #[cfg(test)]
-pub(crate) use run::{default_provider, launch_providers};
-mod transport;
-pub(crate) use transport::*;
-pub use transport::{IdleTimeoutSettings, VoiceSettings};
-pub mod service;
+mod router_tests;
 mod telegram;
 mod web_push;
+
+// The router and everything it shares with its transports.
+pub use vendetta_chat_router::run::Runtime;
+pub(crate) use vendetta_chat_router::*;
+pub use vendetta_chat_router::{IdleTimeoutSettings, VoiceSettings};
 
 use vendetta_credentials::TokenSource;
 
@@ -257,7 +248,7 @@ pub fn start(options: Options) -> Result<Option<Runtime>> {
                 }),
             )
         }))
-        .map(|platform| run::Platform {
+        .map(|platform| vendetta_chat_router::run::Platform {
             name: platform.name(),
             progress: platform.progress(settings.progress),
             connect: Box::new(move |stop| platform.connect(stop)),
@@ -265,7 +256,7 @@ pub fn start(options: Options) -> Result<Option<Runtime>> {
         .collect();
     let runtime = Runtime::start(
         platforms,
-        run::Shared {
+        vendetta_chat_router::run::Shared {
             plugin: "messaging",
             master,
             directory,

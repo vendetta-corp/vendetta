@@ -11,7 +11,7 @@ messaging is explicitly configured.
 
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
-- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
+- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `vendetta` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the messaging plugin's app transport.
@@ -23,8 +23,9 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 
 | Touching | Read first |
 |---|---|
-| `plugins/messaging` (not the app transport), Telegram, Discord | `plugins/messaging/AGENTS.md` |
-| app transport (`plugins/messaging/src/app*.rs`, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `plugins/messaging/AGENTS.md` |
+| `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
+| `plugins/messaging` (not the app transport), Telegram, Discord | `plugins/messaging/AGENTS.md` and `crates/chat-router/AGENTS.md` |
+| app transport (`plugins/messaging/src/app*.rs`, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `crates/chat-router/AGENTS.md` |
 | `integrations/claude`, `src/claude/` | `integrations/claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |

@@ -6,7 +6,8 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_messaging::{Options, Runtime, app_pairing, config, router::recovery, service};
+use vendetta_chat_router::{router::recovery, service};
+use vendetta_messaging::{Options, Runtime, app_pairing, config};
 use vendetta_protocol::{Client, SOCKET_ENV, services::Endpoint};
 
 #[derive(Parser)]

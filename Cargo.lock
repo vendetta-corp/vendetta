@@ -3859,6 +3859,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-chat-router"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "libc",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vendetta-app-wire",
+ "vendetta-kit",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-transcription",
+]
+
+[[package]]
 name = "vendetta-claude-proxy"
 version = "0.1.0"
 dependencies = [
@@ -4144,6 +4167,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "vendetta-app-wire",
+ "vendetta-chat-router",
  "vendetta-credentials",
  "vendetta-http",
  "vendetta-kit",

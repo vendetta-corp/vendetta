@@ -31,6 +31,7 @@ toml.workspace = true
 tungstenite.workspace = true
 ureq.workspace = true
 vendetta-app-wire = { path = "../../crates/app-wire" }
+vendetta-chat-router = { path = "../../crates/chat-router" }
 vendetta-credentials = { path = "../../crates/credentials" }
 vendetta-http = { path = "../../crates/http" }
 vendetta-kit = { path = "../../crates/kit" }
@@ -39,6 +40,7 @@ vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
+vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
 image-webp.workspace = true
 png.workspace = true
 parking_lot.workspace = true

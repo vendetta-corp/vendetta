@@ -1,0 +1,36 @@
+[package]
+name = "vendetta-chat-router"
+version = "0.1.0"
+edition = "2024"
+description = "Routing between Vendetta's agents and a chat platform, shared by its chat plugins"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "vendetta_chat_router"
+
+[features]
+# The router's test harness, for platform plugins' own router tests.
+testing = ["dep:parking_lot", "dep:tempfile"]
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+libc.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+vendetta-app-wire = { path = "../app-wire" }
+vendetta-kit = { path = "../kit" }
+vendetta-media = { path = "../media" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-transcription = { path = "../transcription" }
+parking_lot = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+parking_lot.workspace = true
+png.workspace = true
+tempfile.workspace = true

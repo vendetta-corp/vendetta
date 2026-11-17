@@ -1,0 +1,228 @@
+//! App chats through the router: muted and kept chats, references, quiet turns, and auto-delete.
+
+use super::*;
+
+#[test]
+fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["muted"], false);
+    harness.lock().agents[0]["muted"] = json!(true);
+    router.tick().unwrap();
+    let topic = app_topic(&hub);
+    assert_eq!(topic["muted"], true);
+    assert!(
+        hub.lock().recorded().iter().any(|(_, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            event["type"] == "topic" && event["topic"]["muted"] == true
+        }),
+        "every device hears of it"
+    );
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "Finished quietly.")], false),
+    );
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "Finished quietly.")
+    );
+    assert!(receiver.try_recv().is_err(), "no push for a muted chat");
+    assert_eq!(hub.lock().unread(), 0, "the badge leaves it out");
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    router
+        .transport
+        .alert(
+            Some(&destination),
+            7,
+            "Time to look",
+            crate::app_wire::AlertSound::Bell,
+        )
+        .unwrap();
+    let alert = receiver.try_recv().expect("an alert still sounds");
+    assert_eq!(alert.badge, 0);
+    harness.lock().agents[0]["muted"] = json!(false);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["muted"], false);
+    assert!(hub.lock().unread() > 0, "unmuted, its unread counts again");
+}
+
+#[test]
+fn app_final_replies_carry_their_anchor_live_and_in_history() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let long = format!(
+        "{}\n\nThe end.",
+        "A paragraph of the reply.\n\n".repeat(1600)
+    );
+    harness.lock().transcript_history = vec![
+        // The core cuts long history short; its anchor is over the whole reply.
+        json!({"owner":false,"text":"Earlier answer, cut short…","ts_ms":1_700_000_000_000_i64,"key":1,
+            "anchor":vendetta_protocol::reference::reply_anchor("Earlier answer.")}),
+        json!({"owner":true,"text":"Earlier question?","ts_ms":1_700_000_000_001_i64,"key":2}),
+    ];
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", &format!("  {long}  "))], false),
+    );
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let messages = app_messages(&hub);
+    let earlier = messages
+        .iter()
+        .find(|message| message["text"] == "Earlier answer, cut short…")
+        .unwrap();
+    assert_eq!(earlier["history"], true);
+    assert_eq!(
+        earlier["anchor"],
+        vendetta_protocol::reference::reply_anchor("Earlier answer.")
+    );
+    assert!(
+        messages
+            .iter()
+            .find(|message| message["text"] == "Earlier question?")
+            .unwrap()
+            .get("anchor")
+            .is_none()
+    );
+    let live: Vec<&Value> = messages
+        .iter()
+        .filter(|message| message["format"] == "markdown" && message.get("history").is_none())
+        .collect();
+    assert!(live.len() > 1, "a long reply comes in parts");
+    assert_eq!(
+        live[0]["anchor"],
+        vendetta_protocol::reference::reply_anchor(&long)
+    );
+    assert!(live[1..].iter().all(|part| part.get("anchor").is_none()));
+}
+
+#[test]
+fn app_messages_list_references_with_their_chats() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let reply = reference_to("Done.");
+    let elsewhere = vendetta_protocol::reference::link(
+        &vendetta_protocol::reference::conversation_hash("conversation-z"),
+        None,
+    );
+    let text = format!("See [it]({reply}) and [that]({elsewhere}).");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", &text)], false),
+    );
+    router.tick().unwrap();
+    let message = app_messages(&hub)
+        .into_iter()
+        .find(|message| message["text"] == text)
+        .unwrap();
+    assert_eq!(
+        message["refs"],
+        json!([
+            {"link": reply, "topic": topic,
+             "anchor": vendetta_protocol::reference::reply_anchor("Done.")},
+            {"link": elsewhere},
+        ])
+    );
+    assert_eq!(message["links"], Value::Null, "not web links");
+}
+
+#[test]
+fn app_quiet_turns_push_nothing_for_their_reply_but_do_for_their_question() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    router.tick().unwrap();
+    harness.lock().agents[0]["quiet"] = json!(true);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "Quiet relay reply.")], false),
+    );
+    router.tick().unwrap();
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["text"] == "Quiet relay reply."),
+        "the reply shows"
+    );
+    assert!(receiver.try_recv().is_err(), "no push for a quiet reply");
+    assert!(hub.lock().unread() > 0, "it still counts unread");
+    harness.lock().agents[0]["state"] = json!("input");
+    pending_question(&harness);
+    router.tick().unwrap();
+    let push = receiver.try_recv().expect("a quiet turn's question pushes");
+    assert!(push.question, "{push:?}");
+}
+
+#[test]
+fn auto_delete_removes_the_app_chat_as_a_manual_delete_does() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history = vec![json!({"conversation_key":"conversation-a","title":"Worker",
+            "exited":true,"kept":false,"deletes_ms":1_700_000_000_000_i64})];
+    }
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["deletes_ms"], 1_700_000_000_000_i64);
+    assert_eq!(app_topic(&hub)["kept"], false);
+    let cursor = hub.lock().seq;
+    harness.lock().history.clear();
+    local_request(&mut router, &harness, DeletionState::Ready);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+    let state = hub.lock();
+    assert!(state.topic(&topic).is_none());
+    assert!(state.recorded().iter().any(|(seq, event)| {
+        let event: Value = serde_json::from_str(event).unwrap();
+        *seq > cursor && event["type"] == "topic_deleted" && event["topic"] == topic
+    }));
+}
+
+#[test]
+fn app_chats_show_kept_and_when_auto_delete_removes_them() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["kept"], false);
+    assert!(app_topic(&hub).get("deletes_ms").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["kept"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["kept"], true);
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["kept"] == true
+        }),
+        "every device hears of it"
+    );
+}
+
+#[test]
+fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], false);
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["reload_pending"] = json!(true);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], true);
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["reload_pending"] == true
+        }),
+        "every device hears of it"
+    );
+    harness.lock().agents[0]["reload_pending"] = json!(false);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["reload_pending"], false);
+}
