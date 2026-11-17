@@ -685,8 +685,8 @@ pub fn machine_clashes(names: &Value) -> Value {
     Value::Object(machines)
 }
 
-fn clash_set(value: &Value) -> crate::shared_tools::Set {
-    crate::shared_tools::Set {
+fn clash_set(value: &Value) -> crate::claude_proxy::shared_tools::Set {
+    crate::claude_proxy::shared_tools::Set {
         skills: names(&value["skills"]),
         mcp: names(&value["mcp"]),
     }
@@ -746,7 +746,7 @@ pub fn provider(admin: &str) -> Option<Value> {
         ));
     }
     Some(json!({
-        "id": crate::shared_tools::PROVIDER,
+        "id": crate::claude_proxy::shared_tools::PROVIDER,
         "name": format!("Shared by {admin}"),
         "description": "Skills and MCP servers your agents can use",
         "icon": {"symbol": "box"},
@@ -786,7 +786,7 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                 std::thread::sleep(Duration::from_secs(15));
                 let (mut people, mut targets) = (false, false);
                 // Items the admin deleted lose their picks.
-                match crate::shared_tools::prune() {
+                match crate::claude_proxy::shared_tools::prune() {
                     Ok(pruned) => (people, targets) = (pruned, pruned),
                     Err(error) => eprintln!("Shared tools: unpicking deleted items: {error:#}"),
                 }
@@ -798,7 +798,7 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                         if link.state() != crate::people::peers::link::State::Linked {
                             continue;
                         }
-                        let picked = crate::shared_tools::requested_for(&person.name);
+                        let picked = crate::claude_proxy::shared_tools::requested_for(&person.name);
                         let Ok(said) = link.call(
                             &peers,
                             "shared_status",
@@ -807,18 +807,21 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                         ) else {
                             continue;
                         };
-                        targets |= crate::shared_tools::set_clashes(
+                        targets |= crate::claude_proxy::shared_tools::set_clashes(
                             &person.name,
                             clash_set(&said["clashes"]),
                         );
                         for (machine, clashes) in said["machines"].as_object().into_iter().flatten()
                         {
-                            targets |= crate::shared_tools::set_clashes(
-                                &crate::shared_tools::machine_key(&person.name, machine),
+                            targets |= crate::claude_proxy::shared_tools::set_clashes(
+                                &crate::claude_proxy::shared_tools::machine_key(
+                                    &person.name,
+                                    machine,
+                                ),
                                 clash_set(clashes),
                             );
                         }
-                        people |= crate::shared_tools::set_status(
+                        people |= crate::claude_proxy::shared_tools::set_status(
                             &person.name,
                             json!({"stale": said["stale"], "pending": said["pending"]}),
                         );
@@ -826,7 +829,9 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                 }
                 if let Some(links) = crate::people::machines::link::links() {
                     let (mut stale, mut pending) = (0, 0);
-                    let picked = crate::shared_tools::requested_for(crate::shared_tools::MACHINES);
+                    let picked = crate::claude_proxy::shared_tools::requested_for(
+                        crate::claude_proxy::shared_tools::MACHINES,
+                    );
                     for link in links.all() {
                         if let Ok(said) = link.call(
                             "shared_reload_status",
@@ -835,17 +840,17 @@ pub fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>
                         ) {
                             stale += said["stale"].as_u64().unwrap_or(0);
                             pending += said["pending"].as_u64().unwrap_or(0);
-                            targets |= crate::shared_tools::set_clashes(
-                                &crate::shared_tools::machine_key(
-                                    crate::shared_tools::MACHINES,
+                            targets |= crate::claude_proxy::shared_tools::set_clashes(
+                                &crate::claude_proxy::shared_tools::machine_key(
+                                    crate::claude_proxy::shared_tools::MACHINES,
                                     &link.machine.name,
                                 ),
                                 clash_set(&said["clashes"]),
                             );
                         }
                     }
-                    people |= crate::shared_tools::set_status(
-                        crate::shared_tools::MACHINES,
+                    people |= crate::claude_proxy::shared_tools::set_status(
+                        crate::claude_proxy::shared_tools::MACHINES,
                         json!({"stale": stale, "pending": pending}),
                     );
                 }

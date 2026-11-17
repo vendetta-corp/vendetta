@@ -9,15 +9,12 @@ mod config;
 mod control;
 mod hosts;
 mod listing;
-mod mcp_bridge;
 mod people;
 mod projects;
 mod worker;
 use vendetta_media as media;
 mod plugins;
 mod scheduling;
-mod shared_reload;
-mod shared_tools;
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -416,7 +413,7 @@ fn main() -> Result<()> {
         return claude_proxy::forward(listen, socket);
     }
     if let Some(Action::McpBridge { socket }) = &cli.command {
-        return mcp_bridge::run(socket);
+        return claude_proxy::mcp_bridge::run(socket);
     }
     if let Some(Action::Project { command }) = cli.command {
         return projects::file::command(command);

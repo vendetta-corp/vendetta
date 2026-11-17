@@ -576,7 +576,7 @@ needs = "Podman"
 
 [[test]]
 run = "python3 tests/machines.py"
-paths = ["src/people/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/shared_tools.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
+paths = ["src/people/machines/**", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
 before = ["release"]
 needs = "Docker or Podman"
 
@@ -627,12 +627,12 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/shared_tools.py"
-paths = ["src/shared_tools.rs", "src/shared_reload.rs", "src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
-paths = ["src/shared_tools.rs", "src/shared_reload.rs", "src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
 before = ["release"]
 needs = "claude"
 

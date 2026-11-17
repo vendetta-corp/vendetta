@@ -444,7 +444,7 @@ fn given() -> Vec<(String, Value)> {
         ),
     ];
     // What the admin picked for this person: each shared skill and server.
-    if let Some(shared) = crate::shared_reload::provider(&admin) {
+    if let Some(shared) = crate::claude_proxy::shared_reload::provider(&admin) {
         let mut shared_node = node(
             shared["name"].as_str().unwrap_or_default(),
             shared["description"].as_str().unwrap_or_default(),
@@ -452,7 +452,10 @@ fn given() -> Vec<(String, Value)> {
             shared["state"].clone(),
         );
         shared_node["items"] = shared["items"].clone();
-        nodes.push((crate::shared_tools::PROVIDER.to_owned(), shared_node));
+        nodes.push((
+            crate::claude_proxy::shared_tools::PROVIDER.to_owned(),
+            shared_node,
+        ));
     }
     nodes
 }

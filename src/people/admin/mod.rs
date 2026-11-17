@@ -159,7 +159,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "share_items" => {
             require_owner(control, name)?;
             require_admin(name)?;
-            Ok(crate::shared_tools::listing())
+            Ok(crate::claude_proxy::shared_tools::listing())
         }
         // One person's picker (or the admin's container projects'): each
         // skill and server with its state and switch, which the Claude
@@ -171,17 +171,17 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
                 .as_str()
                 .context("share_picker names a person")?;
             ensure!(
-                person == crate::shared_tools::MACHINES
+                person == crate::claude_proxy::shared_tools::MACHINES
                     || crate::people::instances::valid_name(person),
                 "share_picker names a person or {}",
-                crate::shared_tools::MACHINES
+                crate::claude_proxy::shared_tools::MACHINES
             );
-            Ok(crate::shared_tools::provider(person))
+            Ok(crate::claude_proxy::shared_tools::provider(person))
         }
         "instance_share_item" => {
             require_owner(control, name)?;
             require_admin(name)?;
-            let result = crate::shared_tools::share_call(args)?;
+            let result = crate::claude_proxy::shared_tools::share_call(args)?;
             publish(Event::ProxyTargets);
             publish(Event::People);
             if args["reload"].as_bool() == Some(true) {
@@ -214,10 +214,10 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
             require_admin(name)?;
             let person = text(args, "name")?;
             ensure!(
-                person == crate::shared_tools::MACHINES
+                person == crate::claude_proxy::shared_tools::MACHINES
                     || crate::people::instances::valid_name(person),
                 "name is a person or {}",
-                crate::shared_tools::MACHINES
+                crate::claude_proxy::shared_tools::MACHINES
             );
             reload(person)
         }
@@ -327,7 +327,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 fn reload(person: &str) -> Result<Value> {
     // The plugin delivers at its next pass; the reload must find it there.
     std::thread::sleep(Duration::from_millis(1500));
-    if person == crate::shared_tools::MACHINES {
+    if person == crate::claude_proxy::shared_tools::MACHINES {
         let links = crate::people::machines::link::links().context("No machines")?;
         let from = crate::people::peers::peers().map(|peers| peers.directory().me.display_name);
         let mut sessions = Vec::new();

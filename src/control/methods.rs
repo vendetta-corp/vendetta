@@ -1955,7 +1955,7 @@ impl Control {
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
             "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start),
-            "reload_pending":crate::shared_reload::pending(&process_key)});
+            "reload_pending":crate::claude_proxy::shared_reload::pending(&process_key)});
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),

@@ -269,7 +269,7 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
 fn start_failed(shared: &Shared, message: &Value) {
     let name = message["params"]["server"]
         .as_str()
-        .filter(|name| crate::shared_tools::valid_item_name(name))
+        .filter(|name| crate::claude_proxy::shared_tools::valid_item_name(name))
         .unwrap_or("This server");
     let text = format!("{name} couldn't start on {}'s side", admin_name());
     let mut state = shared.state.lock().unwrap();
