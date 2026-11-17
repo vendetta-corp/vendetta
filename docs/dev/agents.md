@@ -20,7 +20,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
   (`auto_delete_plan`), and the worker's watched pass, through `src/agents/deletion.rs`'s confirmed-deletion path.
 - `src/agents/interactive.rs` and `integrations/.vendetta/interactive.ts`: exact-process native question/image IPC.
-- `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`), served by `read_agent_todos`.
+- `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
 ## Behavior to preserve
@@ -90,8 +90,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   other: setting one clears the other. A check runs every minute while any is ephemeral,
   at most 4 deletions a check. `create_agent {ephemeral}` may come from any caller;
   `ephemeral_agents` is the owner's alone; the Master refuses both.
-- An agent sets only its own plan; the newer of it and the harness's list shows. It
-  lives in memory while its process runs that conversation, never on disk.
+- An agent sets only its own plan; it or the harness's list, whichever is newer, shows,
+  kept in memory while its process runs that conversation.
 - A reusing schedule (`reuse`) prompts the conversation its first run started: in place
   while live, resumed once exited, and replaced only after the owner deleted it or its
   provider no longer has it. Webhooks listen only on loopback, answer before the run,
@@ -131,8 +131,7 @@ owned worker and server and sees the declared team start (`--screens` prints the
 with the CLI, answering its native questions, using an isolated model configuration and
 synthetic loopback model traffic.
 
-Plan changes also run `python3 tests/agent_plan.py`: a fixture agent sets and clears its
-plan through an owned worker; limits, refusals, and lifetime.
+Plan changes also run `python3 tests/agent_plan.py` (a fixture agent's plan, owned worker).
 
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
