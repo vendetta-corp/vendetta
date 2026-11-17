@@ -87,7 +87,8 @@ such as "Finish the 2.4 release", and start it.
 
 The three fold under the manager in the chat list. They are muted from then on:
 their finished turns and questions go to the manager, and the manager tells you what
-matters, with links into each agent's reply. Approvals still come to you.
+matters, with links into each agent's reply. An approval still needs you: the manager
+reports it, and it shows under **Needs you** in the overview.
 
 In the chooser, tag the agents with <kbd>t</kbd> and press <kbd>n</kbd> for the same
 thing. More in [Master, managers, teams](/using/master/).

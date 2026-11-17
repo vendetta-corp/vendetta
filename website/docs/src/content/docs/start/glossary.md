@@ -52,7 +52,7 @@ timers still sound. Agents a manager starts begin muted.
 **Scheduler.** The process that runs schedules at their time. `install.sh` sets it to run at login.
 
 **Chooser.** The screen in your terminal that lists projects and agents and jumps to any of them:
-`vendetta tui`, or <kbd>Alt</kbd>+<kbd>S</kbd> in tmux.
+`vendetta tui`, or <kbd>Alt</kbd>+<kbd>S</kbd> in tmux once you bind it.
 
 **Overview.** The dashboard of four lanes: Needs you, Working, Ready, and Ended today. It is in
 the chooser (<kbd>w</kbd>), the web client, and the iPhone app.
