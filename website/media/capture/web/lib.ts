@@ -270,9 +270,8 @@ export class Clip {
         }
       }
     }, dt);
-    const { data } = await this.cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true });
     const file = join(this.dir, `f${String(this.n++).padStart(5, "0")}.png`);
-    writeFileSync(file, Buffer.from(data, "base64"));
+    await this.page.screenshot({ path: file, animations: "allow", caret: "initial", scale: "device" });
     this.frames.push(file);
   }
   /** Lets time run, a frame at a time. */
@@ -291,6 +290,11 @@ export class Clip {
     const locator = typeof selector === "string" ? this.page.locator(selector).first() : selector;
     await this.until(() => locator.isVisible(), max);
   }
+  /** Runs until nothing of this kind shows any more: a toast, a spinner. */
+  async untilGone(selector: string | any, max = 8) {
+    const locator = typeof selector === "string" ? this.page.locator(selector) : selector;
+    await this.until(async () => (await locator.count()) === 0 || !(await locator.first().isVisible()), max);
+  }
   /** Rests on the newest frame without moving time. */
   hold(seconds: number) {
     const last = this.frames.at(-1);
@@ -305,7 +309,7 @@ export class Clip {
     if (typeof target === "object" && "x" in target) return target;
     const locator = typeof target === "string" ? this.page.locator(target).first() : target;
     await locator.scrollIntoViewIfNeeded().catch(() => {});
-    const box = await locator.boundingBox();
+    const box = await locator.boundingBox({ timeout: 3000 });
     if (!box) throw new Error(`${this.slug}: nothing to point at: ${target}`);
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   }
