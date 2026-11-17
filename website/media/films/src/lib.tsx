@@ -150,7 +150,7 @@ const TitleCard: React.FC<{ title: Title; tall: boolean }> = ({ title, tall }) =
   return (
     <AbsoluteFill style={{ justifyContent: "center", padding: tall ? 80 : 200, gap: 36 }}>
       <Wordmark height={tall ? 110 : 120} />
-      <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.05, letterSpacing: "-0.02em", color: "var(--color-ink)", maxWidth: width * 0.8, whiteSpace: "pre-line" }}>{title.headline}</div>
+      <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.05, letterSpacing: "-0.02em", color: "var(--color-ink)", maxWidth: width * 0.8, whiteSpace: "pre-line" }}>{tall ? title.headline.replace("\n", " ") : title.headline}</div>
       {title.lines?.map((line) => (
         <div key={line} style={{ fontFamily: SANS, fontSize: 44, lineHeight: 1.3, color: "var(--color-ink-2)" }}>{line}</div>
       ))}
@@ -189,13 +189,32 @@ const ShotView: React.FC<{ shot: Shot; w: number; h: number }> = ({ shot, w, h }
       </AbsoluteFill>
     );
   }
+  const isPhone = (item: Item) => (item.kind ?? kindOf(source(item.slug))) === "phone";
   const margin = tall ? 44 : 40;
   const gap = tall ? 40 : 56;
   const boxW = w - 2 * margin;
   const boxH = h - 2 * margin;
   // Every capture as wide as it can be at one shared height (row) or width (column), then all scaled to fit.
-  const isPhone = (item: Item) => (item.kind ?? kindOf(source(item.slug))) === "phone";
   let sizes: { w: number; h: number }[];
+  if (tall && items.length === 3 && !isPhone(items[0]) && isPhone(items[1]) && !isPhone(items[2])) {
+    // Three screens in a tall film: the last across the bottom, the first beside the phone above it.
+    const below = deviceSize(items[2].slug, boxW, items[2].kind, items[2].crop);
+    const rowH = boxH - below.h - gap;
+    const phone = deviceSize(items[1].slug, fitWidth(items[1].slug, boxW * 0.42, rowH, items[1].kind), items[1].kind);
+    const first = deviceSize(items[0].slug, fitWidth(items[0].slug, boxW - phone.w - gap, rowH, items[0].kind, items[0].crop), items[0].kind, items[0].crop);
+    const dev = (i: number, w: number) => <Device slug={items[i].slug} at={clipTime(items[i], t)} w={w} kind={items[i].kind} crop={items[i].crop} label={items[i].label} />;
+    return (
+      <AbsoluteFill style={{ overflow: "hidden" }}>
+        <AbsoluteFill style={{ flexDirection: "column", alignItems: "center", justifyContent: "center", gap, scale: String(scale), transformOrigin: origin }}>
+          <div style={{ display: "flex", gap, alignItems: "center" }}>
+            {dev(0, first.w)}
+            {dev(1, phone.w)}
+          </div>
+          {dev(2, below.w)}
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
   if (tall) {
     // Wide captures take the width; phones share the height that is left.
     const wide = items.map((item) => (isPhone(item) ? null : deviceSize(item.slug, fitWidth(item.slug, boxW, boxH, item.kind, item.crop), item.kind, item.crop)));

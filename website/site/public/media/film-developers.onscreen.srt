@@ -1,0 +1,43 @@
+1
+00:00:00,000 --> 00:00:04,500
+The chooser lists every agent
+
+2
+00:00:04,500 --> 00:00:08,500
+Jump to the one that is asking
+
+3
+00:00:08,500 --> 00:00:12,000
+The overview sorts them by what they need
+
+4
+00:00:12,000 --> 00:00:18,500
+Away from the desk, its question arrives
+
+5
+00:00:18,500 --> 00:00:25,000
+Read the command, allow it once
+
+6
+00:00:25,000 --> 00:00:32,000
+Read the diff and mark a line
+
+7
+00:00:32,000 --> 00:00:38,000
+Box what looks wrong in a screenshot
+
+8
+00:00:38,000 --> 00:00:44,000
+Start a new agent from the phone
+
+9
+00:00:44,000 --> 00:00:50,000
+Enter reopens an ended conversation
+
+10
+00:00:50,000 --> 00:00:56,000
+A failed run pauses until you look
+
+11
+00:00:56,000 --> 00:01:00,000
+At the desk, the answer is in its terminal
