@@ -1,0 +1,64 @@
+# vendetta.sh
+
+The marketing site: a static Astro project, deployed to Cloudflare Pages.
+
+## Commands
+
+Run these in `site/`.
+
+| Command | Does |
+| --- | --- |
+| `bun install` | Installs dependencies |
+| `bun run dev` | Dev server on http://localhost:4400 |
+| `bun run build` | Builds into `dist/` and prints the missing-media list |
+| `bun run preview` | Serves `dist/` on http://localhost:4401 |
+| `bun run check:media` | Builds, then exits non-zero while any page asks for media that isn't there |
+| `bun run og` | Renders the link preview images into `public/og/` (needs Chrome; set `CHROME` to its path) |
+
+## Deploy
+
+```sh
+bun run build
+bunx wrangler pages deploy dist --project-name vendetta-site
+```
+
+Before the first deploy, create the waitlist store and paste its id into `wrangler.toml`:
+
+```sh
+bunx wrangler kv namespace create WAITLIST
+```
+
+The form posts to `/api/waitlist` (`functions/api/waitlist.ts`), which stores each
+address in the KV namespace bound as `WAITLIST`: the key is the address, the value the
+time it was sent. Read them with `bunx wrangler kv key list --binding WAITLIST`.
+
+To try the function locally: `bunx wrangler pages dev dist --kv WAITLIST`.
+
+## Media
+
+Pages ask for captures by slug: `<Media slug="question-buttons" />`. The component reads
+`../media/manifest/<slug>.json` at build and draws the frame the manifest names (phone,
+browser, terminal, or none). Files live in `public/media/`, which the media agents write.
+
+A slug with no manifest, or whose file is absent, renders nothing. The section lays
+itself out without it, and the build lists the slug with the pages that asked for it.
+
+Clips loop muted while in view and pause out of it. Films show controls. With reduced
+motion a clip stays on its poster behind a Play button.
+
+In cards and on `/features` and `/tour`, a phone clip shows the top 300 to 340 px of the
+phone. Shoot those with the action in the upper half, or with `"frame": "none"`.
+
+## Where things are
+
+| Path | Holds |
+| --- | --- |
+| `src/lib/site.ts` | The GitHub address, `TESTFLIGHT_URL`, `CONTACT_EMAIL`, docs links, navigation |
+| `src/data/` | Use cases, features, FAQ, changelog entries |
+| `src/styles/global.css` | The site's type scale, layout, and components, over `shared/product-tokens.css` |
+| `src/components/` | Media, Split, Path, Code, and the drawn diagrams |
+| `functions/api/waitlist.ts` | The waitlist Pages Function |
+| `TODO.md` | Copy that waits on a fact or a check |
+
+`GITHUB_STARS=1 bun run build` fetches the repository's star count for the nav. Leave
+it off until the repository is public.
