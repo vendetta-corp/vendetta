@@ -26,6 +26,7 @@ pub(super) const METHODS: &[Method] = &[
     ("trust_project", project_item),
     ("start_declared", project_item),
     ("approve_project_item", project_item),
+    ("read_project_file", read_project_file),
     ("wait_for_agent", wait_for_agent),
     ("list_history", list_history),
 ];
@@ -362,6 +363,13 @@ fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) ->
 fn project_files(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
     Ok(crate::projects::file::listing())
+}
+
+/// Inside a machine, its project's file for its host, which never opens the clone.
+fn read_project_file(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    ensure!(control.machine_link, "{name} is only for this machine's host");
+    Ok(json!({"text": crate::projects::file::read_in_machine()?}))
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

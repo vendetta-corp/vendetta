@@ -449,6 +449,12 @@ with the caller's key wrapped as this machine's, `machine` its name, and `cwd` a
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
 machines register them inside one though no such plugin runs there.
 
+`read_project_file {}` (only for the host's link) answers `{text}`, the clone's
+`vendetta.toml` as a local file is read (a regular file of at most 64 KiB, no symbolic
+link), or `null` without one. The host checks it as untrusted text; trusting and running
+it are the host's alone, so inside a machine `trust_project`, `approve_project_item`, and
+`start_declared` are refused and the reconciler never runs.
+
 ### Keys
 
 ```

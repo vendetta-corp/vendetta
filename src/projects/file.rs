@@ -19,7 +19,7 @@ use std::{
 use vendetta_protocol::Provider;
 
 pub(super) const FILE_NAME: &str = "vendetta.toml";
-const MAX_FILE: u64 = 64 * 1024;
+pub(crate) const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
 const MAX_ID: usize = 64;
@@ -436,6 +436,28 @@ pub(super) fn read(folder: &Path) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+/// Inside a machine, its clone's file, for the host's `read_project_file`:
+/// the host never opens a path of the machine's.
+pub(crate) fn read_in_machine() -> Result<Option<String>> {
+    ensure!(
+        crate::people::machines::inside::inside(),
+        "read_project_file is only answered inside a machine"
+    );
+    let clone = std::env::var_os("VENDETTA_PROJECT_DIR")
+        .context("This machine names no project folder")?;
+    read(Path::new(&clone))
+}
+
+/// Inside a machine nothing of project files runs: its host reads the file,
+/// and only the owner trusts it there, from the chooser or the app.
+fn refuse_inside() -> Result<()> {
+    ensure!(
+        !crate::people::machines::inside::inside(),
+        "machine_unsupported: a container project's vendetta.toml is trusted and run from its host, from the chooser or the Vendetta app"
+    );
+    Ok(())
+}
+
 /// The folder whose project `cwd` is in: its git root, or itself.
 pub(super) fn root_of(cwd: &Path) -> Option<PathBuf> {
     let found = cwd
@@ -649,6 +671,7 @@ pub(crate) fn set_trust(
     shown: Option<&str>,
     master: Option<&str>,
 ) -> Result<Value> {
+    refuse_inside()?;
     if !trusted {
         let stored = Path::new(folder).is_absolute().then(|| folder.to_owned());
         let folder = match canonical(folder) {
@@ -702,6 +725,7 @@ pub(crate) fn approve(
     shown: &str,
     master: Option<&str>,
 ) -> Result<Value> {
+    refuse_inside()?;
     ensure!(
         matches!(kind, "agent" | "schedule"),
         "Approve an agent or a schedule"
@@ -1041,6 +1065,7 @@ pub(crate) fn settle_owner_resume(
 
 /// The owner starts a paused or failed agent.
 pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
+    refuse_inside()?;
     let folder = canonical(folder)?;
     update(|store| {
         let agent = store
