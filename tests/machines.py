@@ -9,7 +9,10 @@ container's processes, launch puts the agent inside with one attach pane on the
 host, list/send/read/screen/focus through the host, history with wrapped keys,
 stop and resume through the link, the reporter's restart, deletion with the plan
 as planned, fetch and update, and that the clone's git config never runs on the
-host. Everything it creates is removed by exact name; nothing is pruned.
+host. A vendetta.toml in the clone, trusted on the host, starts its team in the
+machine, which refuses its own agents stopping one; exits are resumed, the owner's
+stop pauses, and its schedules (one reusing) run there. Everything it creates is
+removed by exact name; nothing is pruned.
 
 A second machine, created while the worker runs, has its clone's origin on a
 stand-in git host (tests/git_proxy.py's) and pushes there from inside through
@@ -144,7 +147,7 @@ def wait(predicate, what, timeout=60, every=.25):
         value = predicate()
         if value:
             return value
-        assert time.monotonic() < deadline, f'Timed out: {what}'
+        assert time.monotonic() < deadline, f'Timed out: {what() if callable(what) else what}'
         time.sleep(every)
 
 
@@ -210,6 +213,147 @@ def machine_agents(control):
     return [agent for agent in control.call('list_agents')['agents'] if agent.get('machine')]
 
 
+# A container project's file: a lead with a member, a schedule for the lead,
+# and a reusing one.
+PROJECT_FILE = '''
+[agents.lead]
+name = "Lead"
+provider = "claude"
+manager = true
+brief = "LEAD BRIEF"
+
+[agents.helper]
+name = "Helper"
+provider = "claude"
+manager = "lead"
+brief = "HELPER BRIEF"
+
+[schedules.ping]
+agent = "lead"
+prompt = "PING THE LEAD"
+
+[schedules.daily]
+provider = "claude"
+reuse = true
+prompt = "REUSED RUN"
+'''
+
+
+def inner_key(key, name):
+    """The machine's own key inside a wrapped one."""
+    rest = key.split(f':{name}/', 1)[1]
+    return rest.split(':', 1)[1]
+
+
+def project_file_checks(owner, runtime, container, clone, name):
+    """A vendetta.toml in the machine's clone, trusted on the host, runs its
+    agents, team, and schedules in the machine."""
+    agent_exec = [runtime, 'exec', '-u', 'agent', '-i', container]
+    # The clone is the container's: the file is written inside, as an agent would.
+    run([*agent_exec, 'sh', '-c', f'cat > {clone}/vendetta.toml'], input=PROJECT_FILE)
+    folder = str(Path(clone).resolve())
+
+    def ours():
+        return next((f for f in owner.call('project_files')['files'] if f['folder'] == folder), None)
+
+    def states():
+        return {a['id']: a['state'] for a in (ours() or {}).get('agents', []) if a['state'] != 'superseded'}
+
+    def declared(id):
+        return next((a for a in machine_agents(owner) if (a.get('declared') or {}).get('id') == id), None)
+
+    found = wait(lambda: (lambda f: f and f['agents'] and f)(ours()), 'the machine\'s project file', timeout=120)
+    assert found['state'] == 'untrusted' and found['project'] == name, found
+    assert states() == {'lead': 'untrusted', 'helper': 'untrusted'}, found
+    assert 'LEAD BRIEF' not in json.dumps(found), found
+    time.sleep(3)
+    assert not declared('lead') and not declared('helper'), 'an untrusted file started agents'
+    print('PASS the host reads a container project\'s vendetta.toml through its machine; untrusted, it runs nothing')
+
+    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+    wait(lambda: states() == {'lead': 'running', 'helper': 'running'},
+         lambda: f'the declared agents to run: {ours()}', timeout=240)
+    lead, helper = declared('lead'), declared('helper')
+    assert lead['machine']['name'] == name and helper['machine']['name'] == name, (lead, helper)
+    assert lead['process_key'].startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), lead
+
+    def in_team():
+        member = declared('helper')
+        managers = owner.call('teams')['managers'].get(member['conversation_key']) or []
+        return declared('lead')['conversation_key'] in managers and member.get('muted') and member
+    helper = wait(in_team, 'the helper muted in the lead\'s team', timeout=90)
+    lead = declared('lead')
+    history = owner.call('read_agent_history', {'id': helper['id']})['messages']
+    assert any('HELPER BRIEF' in m['text'] for m in history if m['owner']), history
+    print('PASS trusting it starts the declared agents in the machine, the member briefed and muted in its team')
+
+    # The machine's own agents may not stop or delete a declared one.
+    out = f'{clone}/.guard-out'
+    command = (f'vendetta agent close {inner_key(helper["process_key"], name)} > {out} 2>&1; '
+               f'vendetta agent delete {inner_key(helper["conversation_key"], name)} >> {out} 2>&1')
+    wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
+    owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'})
+    said = wait(lambda: (lambda r: r.returncode == 0 and r.stdout.count('declare') >= 2 and r.stdout)(
+        run([runtime, 'exec', container, 'cat', out], check=False)), 'the lead\'s refused commands', timeout=120)
+    still = declared('helper')
+    assert still and still['process_key'] == helper['process_key'] and states()['helper'] == 'running', (said, still)
+    print('PASS the machine refuses its own agents stopping or deleting a declared agent')
+
+    # An exit in the machine is resumed there, in the same conversation.
+    run([runtime, 'exec', container, 'kill', str(helper['machine']['pid'])])
+    again = wait(lambda: (lambda a: a and a['process_key'] != helper['process_key'] and a)(declared('helper')),
+                 'the helper resumed in the machine', timeout=180)
+    assert again['conversation_key'] == helper['conversation_key'], (again, helper)
+    print('PASS a declared agent that exits in the machine is resumed there')
+
+    # The owner's stop pauses it; start_declared starts it again.
+    owner.call('close_agent', {'id': again['id']}, timeout=120)
+    wait(lambda: states().get('helper') == 'paused', lambda: f'the helper paused: {ours()}', timeout=60)
+    time.sleep(8)
+    assert not declared('helper'), 'a paused declared agent was started again'
+    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    wait(lambda: states().get('helper') == 'running' and declared('helper'), 'the helper started again', timeout=180)
+    print('PASS the owner\'s stop pauses a machine\'s declared agent, and start_declared resumes it')
+
+    schedules = {r['schedule']['source']['id']: r['schedule'] for r in owner.call('list_schedules')['schedules']
+                 if (r['schedule'].get('source') or {}).get('folder') == folder}
+    assert set(schedules) == {'ping', 'daily'}, schedules
+    wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
+    owner.call('run_schedule', {'id': schedules['ping']['id']}, timeout=120)
+    wait(lambda: any('PING THE LEAD' in m['text'] for m in
+                     owner.call('read_agent_history', {'id': declared('lead')['id']})['messages'] if m['owner']),
+         'the schedule\'s prompt in the lead', timeout=120)
+    print('PASS a file schedule for a declared agent prompts it in the machine')
+
+    def reused():
+        return [a for a in machine_agents(owner) if not a.get('declared')]
+    assert not reused(), reused()
+    owner.call('run_schedule', {'id': schedules['daily']['id']}, timeout=300)
+    first = wait(lambda: (lambda a: a and a[0]['state'] == 'idle' and a[0])(reused()), 'the reusing run\'s agent',
+                 timeout=180)
+    owner.call('run_schedule', {'id': schedules['daily']['id']}, timeout=300)
+
+    def prompted():
+        listed = reused()
+        if len(listed) != 1 or listed[0]['state'] != 'idle':
+            return None
+        runs = [m for m in owner.call('read_agent_history', {'id': listed[0]['id']})['messages']
+                if m['owner'] and 'REUSED RUN' in m['text']]
+        return len(runs) == 2 and listed[0]
+    second = wait(prompted, 'the second run in the same conversation', timeout=180)
+    assert second['conversation_key'] == first['conversation_key'], (first, second)
+    print('PASS a reusing schedule in a machine prompts the conversation its first run started')
+
+    # Untrusted, its agents run on as ordinary agents; the test stops them.
+    owner.call('trust_project', {'folder': folder, 'trusted': False})
+    wait(lambda: not declared('lead') and not declared('helper'), 'the agents no longer declared', timeout=60)
+    for agent in machine_agents(owner):
+        owner.call('close_agent', {'id': agent['id']}, timeout=120)
+    wait(lambda: not machine_agents(owner), 'the machine\'s agents to stop', timeout=120)
+    run([*agent_exec, 'rm', '-f', f'{clone}/vendetta.toml', out])
+    print('PASS untrusting it leaves its agents running as ordinary ones')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
@@ -234,7 +378,7 @@ def main():
     # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir),
+               XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
                GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     tmux_socket = runtime_dir / 'tmux.sock'
@@ -863,6 +1007,8 @@ print(",".join(reached))
                                                   'cwd': str(clone)}, error=True)
             assert 'machine_unsupported' in refused, refused
             print('PASS machine-unsupported launches are refused with their reason')
+
+            project_file_checks(owner, runtime, container, clone, name)
 
         run([*inside, 'git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x',
              'switch', '-q', '-c', 'agent/work'], check=False)

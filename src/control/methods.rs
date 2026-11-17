@@ -489,6 +489,11 @@ impl Control {
         self.require_owner(name)
     }
 
+    /// The worker's own control, in process: no socket peer calls through it.
+    pub(crate) fn worker_caller(&self) -> bool {
+        self.peer.is_none()
+    }
+
     pub(crate) fn supervised_caller(&self) -> bool {
         self.supervised.as_ref().is_some_and(|check| check())
     }
