@@ -1,0 +1,558 @@
+//! The hub's state: its bounded, resumable event log, messages, blobs, and
+//! snapshots, and the deltas a message's edits send.
+use super::*;
+
+/// A replayable event's text, deflated once it is no longer among the newest.
+pub(super) enum Event {
+    Plain(Arc<String>),
+    Packed { bytes: Box<[u8]>, len: usize },
+}
+
+impl Event {
+    fn len(&self) -> usize {
+        match self {
+            Self::Plain(text) => text.len(),
+            Self::Packed { len, .. } => *len,
+        }
+    }
+
+    fn pack(&mut self) {
+        let Self::Plain(text) = self else {
+            return;
+        };
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        if encoder.write_all(text.as_bytes()).is_err() {
+            return;
+        }
+        let Ok(bytes) = encoder.finish() else {
+            return;
+        };
+        *self = Self::Packed {
+            bytes: bytes.into_boxed_slice(),
+            len: text.len(),
+        };
+    }
+
+    fn text(&self) -> Arc<String> {
+        match self {
+            Self::Plain(text) => text.clone(),
+            Self::Packed { bytes, len } => {
+                let mut text = String::with_capacity(*len);
+                // Deflated here from valid text, so it inflates to that text.
+                flate2::read::DeflateDecoder::new(&bytes[..])
+                    .read_to_string(&mut text)
+                    .expect("a packed event inflates");
+                Arc::new(text)
+            }
+        }
+    }
+}
+
+/// Several events as one `events` frame, which a client applies in one pass.
+/// An event a later one replaces is left out: a message, topic, group, queue,
+/// read marker, or task list keeps its first event's place, `type`, and `seq`
+/// with its last content, so a new message stays new.
+/// A `progress` event comes as the full copy in `copies` (see
+/// [`State::copies`]), or not at all when the hub no longer holds it; one
+/// `copies` leaves out stays a delta.
+pub(crate) fn batch(
+    events: &[Arc<String>],
+    seq: u64,
+    copies: &HashMap<String, Option<Value>>,
+) -> Value {
+    let mut batch: Vec<Value> = Vec::with_capacity(events.len());
+    let mut places = HashMap::new();
+    for text in events {
+        let Ok(mut event) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        let Some(subject) = subject(&event) else {
+            batch.push(event);
+            continue;
+        };
+        if event["type"] == "progress" {
+            match copies.get(&subject) {
+                Some(Some(copy)) => {
+                    let seq = event["seq"].take();
+                    event = copy.clone();
+                    event["seq"] = seq;
+                }
+                Some(None) => continue,
+                None => {}
+            }
+        }
+        match places.get(&subject) {
+            Some(&place) => {
+                let first: &mut Value = &mut batch[place];
+                event["type"] = first["type"].take();
+                event["seq"] = first["seq"].take();
+                *first = event;
+            }
+            None => {
+                places.insert(subject, batch.len());
+                batch.push(event);
+            }
+        }
+    }
+    json!({"type": "events", "seq": seq, "events": batch})
+}
+
+/// The `progress` event taking a running turn from `before`, the copy
+/// clients hold, to `after`: when only its responses from some index on, its
+/// thinking, plan, footer, links, and references changed, and a response
+/// before that index is kept.
+pub(super) fn progress_delta(
+    before: &wire::Message,
+    after: &wire::Message,
+) -> Option<wire::ProgressDelta> {
+    if before.format != TextFormat::Progress
+        || after.format != TextFormat::Progress
+        || after.same.len() != after.responses.len()
+    {
+        return None;
+    }
+    let rest = |message: &wire::Message| {
+        let mut message = message.clone();
+        message.responses.clear();
+        message.same.clear();
+        message.thinking.clear();
+        message.plan = None;
+        message.footer = None;
+        message.links.clear();
+        message.refs.clear();
+        message.edited = None;
+        message.rev = 0;
+        message
+    };
+    if rest(before) != rest(after) {
+        return None;
+    }
+    let from = before
+        .responses
+        .iter()
+        .zip(&after.responses)
+        .take_while(|(old, new)| old == new)
+        .count();
+    if from == 0 && !before.responses.is_empty() {
+        return None;
+    }
+    let plan_unchanged = before.plan == after.plan && before.footer == after.footer;
+    Some(wire::ProgressDelta {
+        topic: after.topic.clone(),
+        id: after.id.clone(),
+        base: before.rev,
+        rev: after.rev,
+        from: u32::try_from(from).ok()?,
+        responses: after.responses[from..].to_vec(),
+        same: after.same[from..].to_vec(),
+        thinking: after.thinking.clone(),
+        plan_unchanged,
+        plan: (!plan_unchanged).then(|| after.plan.clone()).flatten(),
+        footer: (!plan_unchanged).then(|| after.footer.clone()).flatten(),
+        links: after.links.clone(),
+        refs: after.refs.clone(),
+        edited: after.edited.unwrap_or_default(),
+    })
+}
+
+/// What an event carries whole, so a later event about it replaces it.
+pub(super) fn subject(event: &Value) -> Option<String> {
+    let (family, id) = match event["type"].as_str()? {
+        "message" | "edit" => ("message", &event["message"]["id"]),
+        "progress" => ("message", &event["id"]),
+        "topic" => ("topic", &event["topic"]["id"]),
+        "group" => ("group", &event["group"]["id"]),
+        "queue" => ("queue", &event["topic"]),
+        "read" => ("read", &event["topic"]),
+        "tasks" => return Some("tasks".into()),
+        "project_files" => return Some("project_files".into()),
+        _ => return None,
+    };
+    Some(format!("{family} {id}"))
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+impl State {
+    /// Whether a connection is still open.
+    pub(crate) fn is_open(&self, connection: u64) -> bool {
+        self.open.contains(&connection)
+    }
+
+    /// Queues output for one connection; false once it closed.
+    pub(crate) fn reply(&mut self, connection: u64, payload: Value) -> bool {
+        if !self.open.contains(&connection) {
+            return false;
+        }
+        self.direct.push(Direct {
+            connection,
+            payload,
+        });
+        true
+    }
+
+    /// A strictly increasing identifier that survives restarts with the clock.
+    pub(crate) fn next_id(&mut self) -> u64 {
+        let now = (crate::app_devices::now_ms().max(0) as u64).saturating_mul(1000);
+        self.persisted.last_id = now.max(self.persisted.last_id + 1);
+        self.persisted.last_id
+    }
+
+    pub(super) fn save(&self) -> Result<()> {
+        let raw = serde_json::to_vec(&self.persisted)?;
+        let temporary = self.directory.join(format!(
+            ".app-topics-{}-{}.tmp",
+            std::process::id(),
+            self.persisted.last_id
+        ));
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temporary)?;
+            file.write_all(&raw)?;
+            file.sync_all()?;
+            fs::rename(&temporary, self.directory.join(TOPICS_FILE))?;
+            File::open(&self.directory)?.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
+    }
+
+    pub(crate) fn emit(&mut self, event: Value) {
+        self.seq += 1;
+        let mut event = event;
+        event["seq"] = json!(self.seq);
+        let text = Arc::new(event.to_string());
+        self.event_bytes += text.len();
+        self.events.push_back((self.seq, Event::Plain(text)));
+        if let Some(index) = self.events.len().checked_sub(PLAIN_EVENTS + 1) {
+            self.events[index].1.pack();
+        }
+        while self.events.len() > MAX_EVENTS || self.event_bytes > MAX_EVENT_BYTES {
+            let Some((_, old)) = self.events.pop_front() else {
+                break;
+            };
+            self.event_bytes -= old.len();
+        }
+    }
+
+    /// Events after `cursor`, or `None` when the device must resynchronize.
+    pub(crate) fn events_after(&self, epoch: &str, cursor: u64) -> Option<Vec<Arc<String>>> {
+        if epoch != self.epoch || cursor > self.seq {
+            return None;
+        }
+        let oldest = self.events.front().map_or(self.seq + 1, |(seq, _)| *seq);
+        if cursor + 1 < oldest {
+            return None;
+        }
+        // Seqs are contiguous: the first event after `cursor` is at a known place.
+        let first = usize::try_from(cursor + 1 - oldest).unwrap_or(usize::MAX);
+        Some(
+            self.events
+                .range(first.min(self.events.len())..)
+                .map(|(_, event)| event.text())
+                .collect(),
+        )
+    }
+
+    /// The text bytes of the events up to and including `seq`.
+    #[cfg(test)]
+    pub(crate) fn events_bytes_before(&self, seq: u64) -> usize {
+        self.events
+            .iter()
+            .filter(|(at, _)| *at <= seq)
+            .map(|(_, event)| event.len())
+            .sum()
+    }
+
+    /// Every replayable event by seq, as sent.
+    #[cfg(test)]
+    pub(crate) fn recorded(&self) -> Vec<(u64, Arc<String>)> {
+        self.events
+            .iter()
+            .map(|(seq, event)| (*seq, event.text()))
+            .collect()
+    }
+
+    /// The full state for a device, without transcript history whose content
+    /// it already `known`s by content key: it keeps its own copy.
+    pub(crate) fn snapshot(
+        &self,
+        device: &str,
+        features: wire::Features,
+        known: &HashSet<String>,
+    ) -> wire::Snapshot {
+        wire::Snapshot {
+            epoch: self.epoch.clone(),
+            seq: self.seq,
+            device: device.to_owned(),
+            features,
+            groups: self.wire_groups(),
+            topics: self
+                .persisted
+                .topics
+                .values()
+                .filter(|topic| !topic.deleted && !self.hidden(topic))
+                .map(|topic| self.wire_topic(topic))
+                .collect(),
+            messages: self
+                .messages
+                .values()
+                .flat_map(|messages| {
+                    messages
+                        .iter()
+                        .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
+                        .filter(|message| {
+                            !(message.history
+                                && !message.same.is_empty()
+                                && message.same.iter().all(|key| known.contains(key)))
+                        })
+                        .cloned()
+                })
+                .collect(),
+            root_read: self.persisted.root_read.to_string(),
+            queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn snapshot_json(&self) -> Value {
+        wire::frame(
+            "snapshot",
+            &self.snapshot("device", wire::Features::default(), &HashSet::new()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn message_json(&self, topic: &Option<String>, id: &str) -> Option<Value> {
+        self.message(topic, id)
+            .map(|message| serde_json::to_value(message).unwrap())
+    }
+
+    pub(crate) fn message(&self, topic: &Option<String>, id: &str) -> Option<&wire::Message> {
+        self.messages
+            .get(topic)?
+            .iter()
+            .rev()
+            .find(|message| message.id == id)
+    }
+
+    pub(super) fn message_mut(
+        &mut self,
+        topic: &Option<String>,
+        id: &str,
+    ) -> Option<&mut wire::Message> {
+        self.messages
+            .get_mut(topic)?
+            .iter_mut()
+            .rev()
+            .find(|message| message.id == id)
+    }
+
+    /// An ID this hub could have minted, in this process or an earlier one.
+    /// IDs follow the clock, and the last one is not saved for every message.
+    pub(super) fn issued(&self, id: &str) -> Option<u64> {
+        let now = (crate::app_devices::now_ms().max(0) as u64).saturating_mul(1000) + 999;
+        id.parse::<u64>()
+            .ok()
+            .filter(|id| *id > 0 && *id <= self.persisted.last_id.max(now))
+    }
+
+    /// Stores a message without announcing it; the caller emits the change.
+    pub(super) fn push_quiet(&mut self, message: wire::Message) {
+        let messages = self.messages.entry(message.topic.clone()).or_default();
+        messages.push_back(message);
+        while messages.len() > MAX_TOPIC_MESSAGES {
+            messages.pop_front();
+        }
+    }
+
+    pub(crate) fn push_message(&mut self, mut message: wire::Message) {
+        if let Some(anchor) = message
+            .anchor
+            .as_ref()
+            .filter(|_| message.from == Sender::Agent)
+        {
+            self.reply_anchor
+                .insert(message.topic.clone(), anchor.clone());
+        } else if message.from == Sender::Owner || message.format == TextFormat::Progress {
+            self.reply_anchor.remove(&message.topic);
+        }
+        crate::app_wire::derive(&mut message);
+        self.link_refs(&mut message);
+        self.push_quiet(message.clone());
+        self.emit(json!({"type": "message", "message": message}));
+    }
+
+    /// Marks the chat's newest message as where the owner interrupted the
+    /// agent's turn, and announces it; false when the chat has none.
+    pub(crate) fn mark_interrupted(&mut self, topic: &Option<String>) -> bool {
+        let Some(message) = self
+            .messages
+            .get_mut(topic)
+            .and_then(|messages| messages.back_mut())
+        else {
+            return false;
+        };
+        if message.interrupted {
+            return true;
+        }
+        message.interrupted = true;
+        let id = message.id.clone();
+        self.emit_edit(topic, &id);
+        true
+    }
+
+    /// Announces a stored message's new content.
+    pub(super) fn emit_edit(&mut self, topic: &Option<String>, id: &str) {
+        self.emit_change(topic, id, None);
+    }
+
+    /// Announces a stored message's new content at a new revision: as a
+    /// `progress` event when `before`, the copy clients hold, differs from it
+    /// only at the end of a running turn's responses, else as a full `edit`.
+    pub(super) fn emit_change(
+        &mut self,
+        topic: &Option<String>,
+        id: &str,
+        before: Option<wire::Message>,
+    ) {
+        // Revisions follow the clock, so they keep growing across restarts.
+        let rev = self.next_id();
+        let Some(message) = self.message_mut(topic, id) else {
+            return;
+        };
+        crate::app_wire::derive(message);
+        message.rev = rev;
+        let mut message = message.clone();
+        self.link_refs(&mut message);
+        if let Some(stored) = self.message_mut(topic, id) {
+            stored.refs = message.refs.clone();
+        }
+        match before.and_then(|before| progress_delta(&before, &message)) {
+            Some(delta) => self.emit(wire::frame("progress", &delta)),
+            None => self.emit(json!({"type": "edit", "message": message})),
+        }
+    }
+
+    /// The current copy of messages a `progress` event in `events` changed,
+    /// as the full `edit` an `events` batch carries instead: a batch keeps one
+    /// event per message, and deltas cannot be merged. `missed`, for the
+    /// events a device missed, takes every such message; otherwise only those
+    /// with more than one event here, as one delta alone still applies to the
+    /// copy the device holds. `None` for one the hub no longer holds. Taken
+    /// under the lock `events` was read under, so each copy is the message as
+    /// of the batch's `seq`.
+    pub(crate) fn copies(
+        &self,
+        events: &[Arc<String>],
+        missed: bool,
+    ) -> HashMap<String, Option<Value>> {
+        let mut copies = HashMap::new();
+        if events.len() < 2
+            || !events
+                .iter()
+                .any(|text| text.contains("\"type\":\"progress\""))
+        {
+            return copies;
+        }
+        let parsed: Vec<Value> = events
+            .iter()
+            .filter_map(|text| serde_json::from_str(text).ok())
+            .collect();
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for event in &parsed {
+            if let Some(subject) = subject(event) {
+                *counts.entry(subject).or_default() += 1;
+            }
+        }
+        for event in &parsed {
+            if event["type"] != "progress" {
+                continue;
+            }
+            let (Some(subject), Some(id)) = (subject(event), event["id"].as_str()) else {
+                continue;
+            };
+            if !missed && counts.get(&subject).is_some_and(|count| *count < 2) {
+                continue;
+            }
+            let topic = event["topic"].as_str().map(str::to_owned);
+            copies.entry(subject).or_insert_with(|| {
+                self.message(&topic, id).map(|message| {
+                    let mut message = message.clone();
+                    self.link_refs(&mut message);
+                    json!({"type": "edit", "message": message})
+                })
+            });
+        }
+        copies
+    }
+
+    /// The reply to `get_message`: the message as it is now.
+    pub(crate) fn message_copy(&self, topic: Option<String>, id: &str) -> Value {
+        let message = self.message(&topic, id).map(|message| {
+            let mut message = message.clone();
+            self.link_refs(&mut message);
+            message
+        });
+        wire::frame(
+            "message_copy",
+            &wire::MessageCopy {
+                topic,
+                id: id.to_owned(),
+                message,
+            },
+        )
+    }
+
+    pub(crate) fn add_blob(&mut self, id: String, blob: Blob) -> Result<()> {
+        ensure!(
+            blob.bytes.len() <= MAX_BLOB_BYTES / 4,
+            "Attachment exceeds the app media bound"
+        );
+        // The same page in another reply is already held.
+        if self.blobs.contains_key(&id) {
+            return Ok(());
+        }
+        self.blob_bytes += blob.bytes.len();
+        self.blobs.insert(id.clone(), blob);
+        self.blob_order.push_back(id);
+        while self.blob_bytes > MAX_BLOB_BYTES {
+            let Some(old) = self.blob_order.pop_front() else {
+                break;
+            };
+            if let Some(blob) = self.blobs.remove(&old) {
+                self.blob_bytes -= blob.bytes.len();
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn register_callback(&mut self, connection: u64) -> String {
+        let id = format!("c{}", self.next_id());
+        if self.callbacks.len() > 256 {
+            self.callbacks.clear();
+        }
+        self.callbacks.insert(id.clone(), connection);
+        id
+    }
+
+    /// The chat and message of alert `id`'s timer, and its state.
+    pub(crate) fn timer(&self, id: u64) -> Option<(Option<String>, String, wire::TimerState)> {
+        let id = id.to_string();
+        self.messages.iter().find_map(|(topic, messages)| {
+            messages.iter().rev().find_map(|message| {
+                let timer = message.timer.as_ref().filter(|timer| timer.id == id)?;
+                Some((topic.clone(), message.id.clone(), timer.state))
+            })
+        })
+    }
+}

@@ -1,0 +1,387 @@
+//! Chats as devices see them: topics, project groups, teams, and the
+//! bindings the router names for each chat.
+use super::*;
+
+impl State {
+    pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
+        let (state, name) = parse_name(&topic.name);
+        let project = topic
+            .group
+            .as_ref()
+            .and_then(|group| self.persisted.groups.get(group))
+            .map(|project| crate::project_label(project));
+        wire::Topic {
+            id: topic.id.clone(),
+            title: wire::clean_title(name, project.as_deref()),
+            state,
+            group: topic.group.clone(),
+            // Without a Master, the chat that was its keeps its name and nothing more.
+            master: self.has_master && name == "Master",
+            manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
+            managers: self
+                .teams
+                .get(&topic.id)
+                .map(|place| {
+                    place
+                        .managers
+                        .iter()
+                        .filter(|manager| self.persisted.topics.contains_key(*manager))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default(),
+            read: topic.read.to_string(),
+            created_ms: topic.created_ms,
+            avatar: topic.avatar.clone(),
+            tools: if state == TopicState::Running {
+                self.tools.get(&topic.id).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            pins: self.pins(topic),
+            muted: self.muted.contains(&topic.id),
+            kept: self.kept.contains(&topic.id),
+            ephemeral: self.ephemeral.contains(&topic.id),
+            reload_pending: self.reloading.contains(&topic.id),
+            deletes_ms: self.deletes.get(&topic.id).copied(),
+            machine: self.machines.get(&topic.id).cloned(),
+            declared: self.declared.get(&topic.id).cloned(),
+            shared: self.shared.get(&topic.id).cloned(),
+            shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// A project group as clients get it: a received shared project is its
+    /// own group, named by its project, with its sharer's display name, and
+    /// a container project carries its machine, as its chats report them.
+    pub(crate) fn wire_group(&self, id: &str, project: &str) -> wire::Group {
+        let shared = crate::split_shared_project(project);
+        let chats: Vec<&String> = self
+            .persisted
+            .topics
+            .values()
+            .filter(|topic| !topic.deleted && topic.group.as_deref() == Some(id))
+            .map(|topic| &topic.id)
+            .collect();
+        let shared_by = shared.and_then(|_| {
+            chats
+                .iter()
+                .find_map(|topic| self.shared.get(*topic))
+                .map(|shared| shared.by.clone())
+                // A received project with no chats yet: its share says who.
+                .or_else(|| self.received.get(project).cloned())
+        });
+        let name = shared.map_or(project, |(name, _)| name);
+        let machine = chats
+            .iter()
+            .filter_map(|topic| self.machines.get(*topic))
+            .find(|machine| machine.name == name)
+            .cloned();
+        wire::Group {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            shared_by,
+            machine,
+        }
+    }
+
+    pub(super) fn wire_groups(&self) -> Vec<wire::Group> {
+        self.persisted
+            .groups
+            .iter()
+            .map(|(id, project)| self.wire_group(id, project))
+            .collect()
+    }
+
+    /// The router's bound chats: references resolve to them, and every
+    /// device gets the `topic` event of each chat whose muted or kept flag,
+    /// or auto-delete time, changed.
+    pub(crate) fn set_chats(&mut self, chats: Vec<BoundChat>) {
+        self.chats.clear();
+        let mut muted = HashSet::new();
+        let mut kept = HashSet::new();
+        let mut ephemeral = HashSet::new();
+        let mut reloading = HashSet::new();
+        let mut deletes = HashMap::new();
+        let mut machines = HashMap::new();
+        let mut declared = HashMap::new();
+        let mut shared = HashMap::new();
+        let mut shares = HashMap::new();
+        let groups_before = self.wire_groups();
+        for chat in chats {
+            self.chats.insert(
+                vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
+                chat.topic.clone(),
+            );
+            if let Some(key) = chat.shared_key.as_ref().filter(|key| !key.is_empty()) {
+                self.chats.insert(
+                    vendetta_protocol::reference::conversation_hash(key),
+                    chat.topic.clone(),
+                );
+            }
+            if chat.muted {
+                muted.insert(chat.topic.clone());
+            }
+            if chat.kept {
+                kept.insert(chat.topic.clone());
+            }
+            if chat.ephemeral {
+                ephemeral.insert(chat.topic.clone());
+            }
+            if chat.reload_pending {
+                reloading.insert(chat.topic.clone());
+            }
+            if let Some(machine) = chat.machine {
+                machines.insert(chat.topic.clone(), machine);
+            }
+            if let Some(file) = chat.declared {
+                declared.insert(chat.topic.clone(), file);
+            }
+            if let Some(from) = chat.shared {
+                shared.insert(chat.topic.clone(), from);
+            }
+            if !chat.shares.is_empty() {
+                shares.insert(chat.topic.clone(), chat.shares);
+            }
+            if let Some(at) = chat.deletes_ms {
+                deletes.insert(chat.topic, at);
+            }
+        }
+        let mut changed: HashSet<String> = self
+            .muted
+            .symmetric_difference(&muted)
+            .chain(self.kept.symmetric_difference(&kept))
+            .chain(self.ephemeral.symmetric_difference(&ephemeral))
+            .chain(self.reloading.symmetric_difference(&reloading))
+            .cloned()
+            .collect();
+        changed.extend(
+            self.deletes
+                .keys()
+                .chain(deletes.keys())
+                .filter(|topic| self.deletes.get(*topic) != deletes.get(*topic))
+                .cloned(),
+        );
+        changed.extend(
+            self.machines
+                .keys()
+                .chain(machines.keys())
+                .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
+                .cloned(),
+        );
+        changed.extend(
+            self.declared
+                .keys()
+                .chain(declared.keys())
+                .filter(|topic| self.declared.get(*topic) != declared.get(*topic))
+                .cloned(),
+        );
+        self.muted = muted;
+        self.kept = kept;
+        self.ephemeral = ephemeral;
+        self.reloading = reloading;
+        self.deletes = deletes;
+        changed.extend(
+            self.shared
+                .keys()
+                .chain(shared.keys())
+                .filter(|topic| self.shared.get(*topic) != shared.get(*topic))
+                .cloned(),
+        );
+        changed.extend(
+            self.shares
+                .keys()
+                .chain(shares.keys())
+                .filter(|topic| self.shares.get(*topic) != shares.get(*topic))
+                .cloned(),
+        );
+        self.machines = machines;
+        self.declared = declared;
+        self.shared = shared;
+        self.shares = shares;
+        // A group's sharer or machine follows its chats.
+        for group in self.wire_groups() {
+            if !groups_before.contains(&group) {
+                self.emit(json!({"type": "group", "group": group}));
+            }
+        }
+        let mut changed: Vec<String> = changed.into_iter().collect();
+        changed.sort();
+        for topic in changed {
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
+        }
+    }
+
+    /// Who sent a prompt in the owner's place, with the sending agent's chat.
+    pub(super) fn wire_origin(&self, origin: &crate::PromptOrigin) -> wire::Origin {
+        wire::Origin {
+            kind: origin.kind,
+            name: origin.name.as_ref().map(|name| match origin.kind {
+                wire::OriginKind::Agent => wire::clean_title(name, None),
+                _ => name.clone(),
+            }),
+            topic: origin.conversation_key.as_ref().and_then(|key| {
+                self.chats
+                    .get(&vendetta_protocol::reference::conversation_hash(key))
+                    .cloned()
+            }),
+            via: origin.via.clone(),
+        }
+    }
+
+    /// Points each reference at the app chat of its conversation.
+    pub(super) fn link_refs(&self, message: &mut wire::Message) {
+        for reference in &mut message.refs {
+            reference.topic = vendetta_protocol::reference::parse(&reference.link)
+                .and_then(|parsed| self.chats.get(&parsed.hash))
+                .cloned();
+        }
+    }
+
+    /// Sets every chat's place in a team, and tells devices about each chat
+    /// whose place changed.
+    pub(crate) fn set_teams(&mut self, teams: HashMap<String, Placement>) {
+        let changed: Vec<String> = self
+            .teams
+            .keys()
+            .chain(teams.keys())
+            .filter(|topic| self.teams.get(*topic) != teams.get(*topic))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.teams = teams;
+        for id in changed {
+            if let Some(topic) = self.persisted.topics.get(&id).cloned()
+                && !topic.deleted
+            {
+                self.emit_topic(&topic);
+            }
+        }
+    }
+
+    pub(super) fn emit_topic(&mut self, topic: &TopicMeta) {
+        if self.hidden(topic) {
+            return;
+        }
+        let topic = self.wire_topic(topic);
+        if topic.pins.is_empty() {
+            self.shown_pins.remove(&topic.id);
+        } else {
+            self.shown_pins.insert(topic.id.clone(), topic.pins.clone());
+        }
+        self.emit(json!({"type": "topic", "topic": topic}));
+    }
+
+    pub(super) fn topic_key_of(&self, update: &crate::Incoming) -> Option<Option<String>> {
+        Some(update.destination.thread.clone())
+    }
+
+    /// The group of a router project, when there is one.
+    pub(crate) fn group_of(&self, project: &str) -> Option<String> {
+        self.persisted
+            .groups
+            .iter()
+            .find(|(_, name)| name.as_str() == project)
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The group of a project another person shares with this one, made
+    /// when it has none yet, so it is listed, and an agent can start in it,
+    /// before anyone does.
+    pub(crate) fn received_group(&mut self, project: &str, by: &str) -> Result<String> {
+        let changed = self
+            .received
+            .insert(project.to_owned(), by.to_owned())
+            .as_deref()
+            != Some(by);
+        if let Some(id) = self.group_of(project) {
+            if changed {
+                let group = self.wire_group(&id, project);
+                self.emit(json!({"type": "group", "group": group}));
+            }
+            return Ok(id);
+        }
+        let id = format!("g{}", self.next_id());
+        self.persisted.groups.insert(id.clone(), project.into());
+        self.save()?;
+        let group = self.wire_group(&id, project);
+        self.emit(json!({"type": "group", "group": group}));
+        Ok(id)
+    }
+
+    /// Forgets who shared each project no longer shared with this person.
+    pub(crate) fn keep_received(&mut self, projects: &HashSet<String>) {
+        self.received
+            .retain(|project, _| projects.contains(project));
+    }
+
+    pub(crate) fn group(&self, id: &str) -> Option<&str> {
+        self.persisted.groups.get(id).map(String::as_str)
+    }
+
+    /// A chat in the project kept for a Master that is off: devices never get it.
+    pub(crate) fn hidden(&self, topic: &TopicMeta) -> bool {
+        !self.kept_master.is_empty()
+            && topic
+                .group
+                .as_ref()
+                .and_then(|group| self.persisted.groups.get(group))
+                .is_some_and(|project| *project == self.kept_master)
+    }
+
+    pub(crate) fn topic(&self, id: &str) -> Option<&TopicMeta> {
+        self.persisted.topics.get(id).filter(|topic| !topic.deleted)
+    }
+
+    /// The exact bound destination for a topic, or the root chat.
+    pub(crate) fn destination(&self, topic: Option<&str>) -> Option<Destination> {
+        match topic {
+            None => Some(Destination {
+                channel: CHANNEL.into(),
+                thread: None,
+                group: None,
+            }),
+            Some(id) => self.topic(id).map(|topic| Destination {
+                channel: CHANNEL.into(),
+                thread: Some(topic.id.clone()),
+                group: topic.group.clone(),
+            }),
+        }
+    }
+
+    /// The todo list of the chat's newest turn: the newest message with a
+    /// plan since the owner's last message.
+    pub(crate) fn todo(&self, topic: &str) -> Option<wire::TodoProgress> {
+        self.messages
+            .get(&Some(topic.to_owned()))?
+            .iter()
+            .rev()
+            .take_while(|message| message.from != Sender::Owner)
+            .find_map(|message| message.plan.as_ref())
+            .map(|plan| wire::TodoProgress {
+                done: plan.done,
+                total: plan.total,
+            })
+    }
+}
+
+/// A notice's title and subtitle: the chat as the apps title it, its project
+/// beneath; the root chat is Vendetta.
+pub(super) fn titled(state: &State, topic: Option<&str>) -> (String, Option<String>) {
+    match topic.and_then(|id| state.topic(id)) {
+        Some(meta) => {
+            let project = meta
+                .group
+                .as_ref()
+                .and_then(|group| state.persisted.groups.get(group))
+                .map(|project| crate::project_label(project).into_owned());
+            (state.wire_topic(meta).title, project)
+        }
+        None => ("Vendetta".into(), None),
+    }
+}

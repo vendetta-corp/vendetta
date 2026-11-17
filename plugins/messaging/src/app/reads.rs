@@ -1,0 +1,202 @@
+//! Read markers, unread counts, and the pushes new messages send.
+use super::*;
+
+impl State {
+    /// Marks each chat read up to its message, saving once: a project's or a
+    /// team's Mark as Read. Each chat that moved gets its own `read` event.
+    pub(crate) fn mark_reads(&mut self, reads: &[(Option<String>, u64)]) -> Result<()> {
+        let mut moved = Vec::new();
+        for (topic, upto) in reads {
+            let (topic, upto) = (topic.as_deref(), *upto);
+            let changed = match topic {
+                None if upto > self.persisted.root_read => {
+                    self.persisted.root_read = upto;
+                    true
+                }
+                Some(id) => match self.persisted.topics.get_mut(id) {
+                    Some(meta) if !meta.deleted && upto > meta.read => {
+                        meta.read = upto;
+                        true
+                    }
+                    _ => false,
+                },
+                None => false,
+            };
+            if changed {
+                moved.push((topic, upto));
+            }
+        }
+        if moved.is_empty() {
+            return Ok(());
+        }
+        self.save()?;
+        let mut cleared = Vec::new();
+        for (topic, upto) in moved {
+            self.emit(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+            cleared.push(crate::apns::Cleared {
+                topic: topic.map(str::to_owned),
+                upto: Some(upto.to_string()),
+                message: None,
+            });
+        }
+        // Read anywhere: every device drops those notices and its badge follows.
+        self.clear_notices(cleared);
+        Ok(())
+    }
+
+    /// Unread across the chats that notify, for the app icon badge, by the
+    /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
+    /// agent's messages past the chat's read marker, not history copies, in
+    /// agent chats that are not muted. The root chat is not one: the apps show
+    /// no unread for it.
+    pub(crate) fn unread(&self) -> usize {
+        self.messages
+            .iter()
+            .map(|(topic, messages)| {
+                let read = match topic {
+                    None => return 0,
+                    Some(id) if self.muted.contains(id) => return 0,
+                    Some(id) => match self.topic(id) {
+                        Some(topic) => topic.read,
+                        None => return 0,
+                    },
+                };
+                messages
+                    .iter()
+                    .filter(|message| {
+                        counts_unread(message)
+                            && message.id.parse::<u64>().is_ok_and(|id| id > read)
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
+    /// Tells every device that these notices are done: each removes them,
+    /// and the badge shows what is unread now.
+    pub(crate) fn clear_notices(&self, clear: Vec<crate::apns::Cleared>) {
+        if clear.is_empty() || self.push.is_empty() {
+            return;
+        }
+        let notice = crate::apns::Notice::clearing(clear, self.unread());
+        for push in &self.push {
+            let _ = push.try_send(notice.clone());
+        }
+    }
+}
+
+/// Whether a message counts as unread once past its chat's read marker, as
+/// the apps count it: an agent's, not a history copy. A timer is news as it
+/// starts, as the apps show it.
+pub(super) fn counts_unread(message: &wire::Message) -> bool {
+    message.from == Sender::Agent && !message.history
+}
+
+/// Whether a message may push: never a turn's in-between work, its running
+/// copy or the responses it carries, only what ends or stops a turn and what an
+/// agent sends on purpose; an alert always.
+pub(super) fn pushes(message: &wire::Message) -> bool {
+    message.alert.is_some()
+        || !(message.format == TextFormat::Progress || !message.responses.is_empty())
+}
+
+/// Queue a push notification for an agent message when no device is looking.
+pub(super) fn notify(state: &mut State, message: &wire::Message) {
+    if state.push.is_empty() || !pushes(message) {
+        return;
+    }
+    let topic = message.topic.clone();
+    // A muted chat notifies no one, but for its agent's alerts.
+    let muted = topic.as_ref().is_some_and(|id| state.muted.contains(id));
+    if muted && message.alert.is_none() {
+        return;
+    }
+    // An alert reaches every device not in the foreground, where the app
+    // plays it as it arrives; anything else waits while any device looks.
+    let except = if message.alert.is_some() {
+        state
+            .foreground
+            .keys()
+            .filter_map(|connection| state.devices.get(connection).cloned())
+            .collect()
+    } else if state
+        .foreground
+        .values()
+        .any(|viewing| viewing.is_none() || *viewing == topic)
+    {
+        return;
+    } else {
+        Vec::new()
+    };
+    let (title, subtitle) = titled(state, topic.as_deref());
+    let body = match message.kind {
+        Kind::Image => "Image".to_owned(),
+        Kind::Speech => "Voice reply".to_owned(),
+        Kind::Audio => match message
+            .blobs
+            .first()
+            .and_then(|blob| blob.file_name.as_deref())
+        {
+            Some(name) => format!("Audio {name}"),
+            None => "Audio".to_owned(),
+        },
+        _ => message.text.clone(),
+    };
+    let question = message.format == TextFormat::Question || message.has_buttons();
+    // What is unread once this message lands, as the apps will count it: a
+    // new one adds itself, an edit (a timer ringing) is already counted.
+    let landing = state.message(&topic, &message.id).is_none();
+    let badge = state.unread()
+        + usize::from(landing && !muted && topic.is_some() && counts_unread(message));
+    let notice = crate::apns::Notice {
+        title,
+        body,
+        topic,
+        question,
+        badge,
+        sound: message.alert,
+        except,
+        mention: None,
+        subtitle,
+        message: Some(message.id.clone()),
+        clear: Vec::new(),
+    };
+    for push in &state.push {
+        let _ = push.try_send(notice.clone());
+    }
+}
+
+/// Push a note that mentions this person to their devices, unless the chat
+/// is muted or a device shows it: the chat's title, the author, and the text.
+pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &str) {
+    if state.push.is_empty() {
+        return;
+    }
+    let topic = message.topic.clone();
+    if topic.as_ref().is_some_and(|id| state.muted.contains(id))
+        || state
+            .foreground
+            .values()
+            .any(|viewing| viewing.is_none() || *viewing == topic)
+    {
+        return;
+    }
+    let (title, subtitle) = titled(state, topic.as_deref());
+    let notice = crate::apns::Notice {
+        title,
+        body: format!("{author}: {}", message.text),
+        topic,
+        question: false,
+        badge: state.unread(),
+        sound: None,
+        except: Vec::new(),
+        mention: Some(author.to_owned()),
+        subtitle,
+        message: Some(message.id.clone()),
+        clear: Vec::new(),
+    };
+    for push in &state.push {
+        let _ = push.try_send(notice.clone());
+    }
+    state.notice_sent = true;
+}
