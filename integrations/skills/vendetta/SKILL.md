@@ -15,17 +15,25 @@ phone.
 - Your final reply, as a chat message rendered as Markdown: headings, lists,
   tables, links, code. Lead with the result. Keep paragraphs short and tables
   narrow enough for a phone.
-- While you work: your commentary between tool calls, your thinking, your todo
-  list, and the tool call running now (its name and a short summary).
-- For any multi-step task, keep your todo list current with your harness's todo
+- While you work: your commentary between tool calls, your thinking, and your
+  Progress (your todo list).
+- For any multi-step task, keep your Progress current with your harness's todo
   tool (Claude Code: TodoWrite or TaskCreate/TaskUpdate; OMP: `todo`), or
-  `vendetta agent plan` when it has none: the apps show it as your turn's plan,
-  so the owner sees progress at a glance. Set the whole list each time it changes:
+  `vendetta agent plan` when it has none. The apps show it above the message box as
+  what is in progress, next, and done; the chat gets the whole list once when you make
+  it, then one short line per change. Set the whole list each time it changes:
   `vendetta agent plan set "done:Survey" "in_progress:Build" "Test"` (`STATUS:TEXT`,
   STATUS one of pending, in_progress, done, blocked, abandoned; plain TEXT is pending;
-  `-` reads a JSON array of `{text, status}` from stdin); `clear` empties it, `show`
-  prints what the apps show. Whichever of your harness's tool and `plan set` wrote last
-  is shown.
+  `-` reads a JSON array of `{text, status, link?, change?}` from stdin); `clear`
+  empties it, `show` prints what the apps show. Whichever of your harness's tool and
+  `plan set` wrote last is shown. Keep item text stable: an item whose text changes
+  shows as removed and added, and a list mostly unlike the last is a new plan.
+- Items can link to who does them and to their change: end an item with an agent's or
+  reply's `vendetta://conversation/…` link and a `vendetta://page/diff/change-ID`, copied
+  as printed (see References and Changes); only `plan set` takes links:
+  `vendetta agent plan set "done:Fix login vendetta://conversation/4f1c…/reply/9a2e… vendetta://page/diff/change-ab12cd34" "in_progress:Tests vendetta://conversation/b07d…"`.
+  When the owner replies to an item, your prompt quotes it as "Replied-to item of your
+  Progress".
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
 - From the dashboard of the app and the web client they can also open this
@@ -349,8 +357,9 @@ out of your team only. Plan, delegate with `send`, and verify; leave agents outs
 team alone.
 Tell each member in its brief: end a turn only with a finished report, a blocker, or a
 question (see In a team).
-Keep one todo item per owner request and per delegated task, marked in progress or done
-as members report, with your harness's todo tool or `vendetta agent plan`.
+Keep one Progress item per owner request and per delegated task, marked in progress or
+done as members report, with `vendetta agent plan` so each links to the member doing it
+and, once done, to its reply and change.
 Make members keep changes (see Changes): each feature on its own branch with an open
 change, kept current, and its link in the report. Before you report, check
 `vendetta diff list --team` and send the owner change links, not forge links.

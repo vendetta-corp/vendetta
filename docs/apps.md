@@ -120,6 +120,14 @@ opens a manager's chat. **Managers…** in a chat's menu adds and removes its ma
 **Remove from Manager** beneath a manager leaves that manager's team, and elsewhere
 every team. A choice that would make an agent its own manager is refused.
 
+**Progress**, an agent's todo list, shows in the bar above the composer while the
+agent has a plan, finished ones too: done of total and the item in progress. Tap or
+click it for every item, each with the agent or reply doing it and the change holding
+its work, and a reply button that quotes the item in the composer, as replying to a
+message does; the agent learns which item you mean. In the chat, a plan shows once in
+full when the agent makes it, then one short line per change: done, started, added,
+removed. The bar shows no tool call.
+
 Agents link other chats, or one reply in one, as `vendetta://conversation/…` links,
 as a manager does for its team's results. Tapping or clicking one opens that chat, scrolls to the
 reply, and highlights it for a moment; a reply no longer there opens the chat at its
@@ -342,7 +350,7 @@ example `ci-test`) to publish under that folder instead.
 
 [app-protocol.md](app-protocol.md) describes the protocol. The server
 does the work clients would otherwise repeat: it cleans titles, turns question
-menus and todo lists into data, splits a running turn into responses, marks
+menus and Progress into data, with what changed between lists, splits a running turn into responses, marks
 buttons, extracts links and the prose to read aloud, sorts history, checks
 schedule times, expands @-mentions, and tells clients which transcript history
 repeats a live message. The clients only render.

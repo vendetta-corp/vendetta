@@ -100,7 +100,7 @@ Discord layout and behavior:
 | `/help`, `/agents` | Commands; live agents and idle-timeout eligibility |
 | `/status` | Whether the agent can take a prompt now, and why not |
 | `/read` | Read-only terminal snapshot (untrusted) |
-| `/todo` | The agent's todo list (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
+| `/progress` | The agent's Progress in full (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |
 | `/stop` | Telegram and app: SIGTERM the agent once; its conversation and topic stay restorable. Discord: interrupt the turn. |
 | `/delete` | Delete the agent and its topic: after Yes/No confirmation on Telegram and in the app, at once on Discord |
@@ -122,8 +122,8 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   the notice alone); send it again to retry. Nothing is resent for you.
 - **Replies** from omp, Codex, and Claude come from their transcripts, formatted.
   OpenCode, Gemini, and Aider send labelled terminal snapshots instead.
-- **Progress**: one message is edited as the agent works. It holds commentary,
-  quoted reasoning, and the native todo list:
+- **While it works**, one message is edited as the agent goes. It holds commentary
+  and quoted reasoning:
 
   ```toml
   [plugins.messaging.progress]
@@ -134,10 +134,15 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 
   The app always receives readable reasoning, marked as thinking, and the tool
   call lines; each device's Show Thinking and Show Tool Calls settings show or
-  hide them. While an agent runs, the app's working bar shows the tool call it
-  is waiting on, such as `Bash cargo test`, unless the device's Show Live Tool
-  setting is off. While it thinks
-  between calls, the bar keeps the last one, dimmed, as the terminal does.
+  hide them.
+- **Progress** is the agent's todo list, from its harness's todo tool (omp and
+  Claude) or `vendetta agent plan` (any agent). When the agent makes a plan, the chat
+  gets it once in full, `Progress 0/5` and each item; each change after that posts one
+  short line, such as `Progress 2/5 · ✓ Fix login · ▶ Tests · + Docs`, edited in
+  place while it is the newest message. Items can link to the agent or reply doing
+  them and to the change holding their work. These messages notify no one. In the app,
+  the bar above the message box shows the plan while the agent has one, done, total,
+  and the item in progress; tap it for every item, and reply to an item as to a message.
   Finished calls are not kept.
 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
