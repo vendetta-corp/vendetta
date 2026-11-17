@@ -1,0 +1,13 @@
+{
+  "slug": "film-families",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/film-families.mp4",
+  "poster": "/media/film-families.jpg",
+  "width": 1920,
+  "height": 1080,
+  "seconds": 31,
+  "alt": "A family's shopping list: a person added, Simple mode, a voice note asking for olive oil, and the list as a pinned page with items ticked",
+  "frame": "none",
+  "captions": "/media/film-families.onscreen.srt"
+}
