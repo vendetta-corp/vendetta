@@ -845,7 +845,7 @@ pub(crate) fn cached_account(config: &Path) -> Option<(Option<String>, Vec<Limit
 /// The limits a live session's Mod read as Claude's responses reported them,
 /// each as of when it last changed, as the cached ones read: a window already
 /// reset is left out.
-pub(crate) fn live_limits(usage: &crate::claude_bridge::Usage) -> Vec<Limit> {
+pub(crate) fn live_limits(usage: &crate::claude::bridge::Usage) -> Vec<Limit> {
     let now = chrono::Utc::now().timestamp_millis();
     usage
         .limits
@@ -944,7 +944,7 @@ mod tests {
     #[test]
     fn live_limits_read_as_the_cached_ones_and_leave_out_reset_windows() {
         let later = (chrono::Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
-        let usage: crate::claude_bridge::Usage = serde_json::from_value(serde_json::json!({
+        let usage: crate::claude::bridge::Usage = serde_json::from_value(serde_json::json!({
             "limits":[
                 {"kind":"five_hour","used_percent":12.5,"resets_at":later,"at_ms":1793556969290_i64},
                 {"kind":"seven_day","used_percent":60.0,"resets_at":"2020-01-01T00:00:00Z","at_ms":null},

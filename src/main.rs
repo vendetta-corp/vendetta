@@ -3,8 +3,7 @@
 
 mod agents;
 mod chooser;
-mod claude_bridge;
-mod claude_install;
+mod claude;
 mod claude_proxy;
 mod config;
 mod control;
@@ -350,7 +349,7 @@ fn main() -> Result<()> {
         return plugins::commands::exec(registered, &globals, rest);
     }
     if matches!(cli.command, Some(Action::ClaudeBridge)) {
-        return claude_bridge::run();
+        return claude::bridge::run();
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
@@ -439,7 +438,7 @@ fn main() -> Result<()> {
         return agents::hooks::install_omp();
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
-        return claude_install::install();
+        return claude::install::install();
     }
     if matches!(cli.command, Some(Action::InstallGemini)) {
         return agents::hooks::install(agents::hooks::Provider::Gemini);

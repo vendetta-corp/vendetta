@@ -25,7 +25,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 |---|---|
 | `plugins/messaging` (not the app transport), Telegram, Discord | `plugins/messaging/AGENTS.md` |
 | app transport (`plugins/messaging/src/app*.rs`, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `plugins/messaging/AGENTS.md` |
-| `integrations/claude`, `src/claude_bridge.rs`, `src/claude_install.rs` | `integrations/claude/AGENTS.md` |
+| `integrations/claude`, `src/claude/bridge.rs`, `src/claude/install.rs` | `integrations/claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/host.rs`, `plugins/host-*`, `plugins/shortcuts`, `src/hosts/shortcut.rs` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |

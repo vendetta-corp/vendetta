@@ -130,13 +130,13 @@ struct Response {
     #[serde(default)]
     tools: Option<Vec<ToolCall>>,
     #[serde(default)]
-    usage: Option<crate::claude_bridge::Usage>,
+    usage: Option<crate::claude::bridge::Usage>,
     #[serde(default)]
     stopped: bool,
     #[serde(default)]
     config: Option<std::path::PathBuf>,
     #[serde(default)]
-    approval: Option<crate::claude_bridge::Approval>,
+    approval: Option<crate::claude::bridge::Approval>,
     /// A Claude submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
@@ -180,7 +180,7 @@ enum Operation<'a> {
         text: &'a str,
         require_idle: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        naming: Option<&'a crate::claude_bridge::Naming>,
+        naming: Option<&'a crate::claude::bridge::Naming>,
     },
     Answer {
         question_id: &'a str,
@@ -286,7 +286,7 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
 pub(crate) fn read_usage(
     agent: &Agent,
     start: &str,
-) -> Result<Option<(crate::claude_bridge::Usage, Option<std::path::PathBuf>)>> {
+) -> Result<Option<(crate::claude::bridge::Usage, Option<std::path::PathBuf>)>> {
     if !agent.provider.has_mod() {
         return Ok(None);
     }
@@ -362,7 +362,7 @@ pub(crate) fn send_text(
     process_start: &str,
     text: &str,
     require_idle: bool,
-    naming: Option<&crate::claude_bridge::Naming>,
+    naming: Option<&crate::claude::bridge::Naming>,
 ) -> Result<Option<(String, Delivery)>> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
@@ -437,7 +437,7 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
-) -> Result<Option<crate::claude_bridge::Approval>> {
+) -> Result<Option<crate::claude::bridge::Approval>> {
     if !agent.provider.has_mod() {
         return Ok(None);
     }
@@ -878,8 +878,12 @@ fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<(
     ensure!(
         (pid == identity.pid && !mod_helper
             || mod_helper
-                && crate::claude_bridge::verify_helper(pid, identity.pid, &identity.process_start)
-                    .is_ok())
+                && crate::claude::bridge::verify_helper(
+                    pid,
+                    identity.pid,
+                    &identity.process_start
+                )
+                .is_ok())
             && uid == owner,
         "Native socket peer identity does not match"
     );

@@ -103,7 +103,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             let _ = fs::remove_file(path);
             continue;
         }
-        if let Some(fresh) = crate::claude_bridge::record_fresh(&path, &hook) {
+        if let Some(fresh) = crate::claude::bridge::record_fresh(&path, &hook) {
             let key = (hook.pid, hook.process_start.clone());
             if native.get(&key).is_none_or(|(previous, was_fresh)| {
                 (fresh, hook.heartbeat_ms) > (*was_fresh, previous.heartbeat_ms)
