@@ -158,7 +158,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_create_attachments.py"
-paths = ["src/control/methods/launch.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs"]
+paths = ["src/control/methods/launch.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/starting.rs"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/app_fast_create.py"
+paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/machines/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py"]
 before = ["itest"]
 
 [[test]]
