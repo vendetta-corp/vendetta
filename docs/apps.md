@@ -15,7 +15,7 @@ live state, replies as they stream, questions as native cards, voice notes and
 read-aloud replies, photos, videos, audio files, and pages, a message queue for after the agent's
 turn, tasks, [schedules](scheduling.md) (a new agent each run, the same agent each
 time, or one exact conversation; on a time, once, or on demand, for Run now and
-[webhooks](webhooks.md)), the [overview dashboard](overview.md#in-the-apps), and search. Both talk to the messaging plugin over one
+[webhooks](webhooks.md)), the [overview dashboard](overview.md#in-the-apps), and search. Both talk to the app plugin over one
 private WebSocket, the same one for every client.
 
 Listen and voice mode read replies through `[plugins.speech.narration]` (on a
@@ -179,7 +179,7 @@ or start a timer, such as a break between tasks, with `vendetta timer 90s
 [TEXT]` (see the `vendetta-alerts` skill). It arrives in the agent's chat, or the
 root chat outside an agent, and plays its sound even with notifications muted:
 live on a device in the foreground, and as a time-sensitive push on the others: the
-iPhone app's when `[plugins.messaging.app.apns]` is set up, a browser's once Push
+iPhone app's when `[plugins.app.apns]` is set up, a browser's once Push
 notifications is on in its Settings. One
 set ten seconds or more ahead shows in the chat at once as a countdown, which
 you can cancel there; `vendetta alert --cancel ID` cancels it too. Outside its chat
@@ -188,7 +188,7 @@ or swipe it up. Pending
 alerts live in the worker's memory; restarting it drops them.
 
 On an iPhone, Live Activities show agents on the lock screen and in the Dynamic
-Island, when `[plugins.messaging.app.apns]` is set up. The status activity is always
+Island, when `[plugins.app.apns]` is set up. The status activity is always
 there: how many agents need you (else how many work), counted as the Overview counts
 them (muted agents too), and a row per busy project in its colour with its counts,
 projects needing you first, then the busiest, up to three and "+N more". With room
@@ -219,15 +219,15 @@ The plugin serves the app protocol on a loopback port. Publish that port
 privately, for example on your tailnet, and pair each device once:
 
 ```toml
-[plugins.messaging.app]
+[plugins.app]
 public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 ```
 
 ```sh
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
-vendetta messaging app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
-vendetta messaging app devices   # list paired devices
-vendetta messaging app revoke ID # disconnect a device
+vendetta app pair      # scan the QR in the app (with qrencode, or the printed link); the code works once, within 10 minutes
+vendetta app devices   # list paired devices
+vendetta app revoke ID # disconnect a device
 ```
 
 With `[plugins.tailscale]` ([plugins](plugins.md#tailscale)) you skip the `tailscale serve`
@@ -242,8 +242,8 @@ keeps its own history. Pins and chat pictures persist.
 
 The same port serves the web client: open
 `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code from
-`vendetta messaging app pair`. `install.sh` builds it (with Bun) into
-`~/.local/share/vendetta/web`; `[plugins.messaging.app] web` points elsewhere.
+`vendetta app pair`. `install.sh` builds it (with Bun) into
+`~/.local/share/vendetta/web`; `[plugins.app] web` points elsewhere.
 Each browser is its own paired device and, once you enable them in Settings, shows
 desktop notifications while its tab is in the background. Push notifications, also in
 Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens

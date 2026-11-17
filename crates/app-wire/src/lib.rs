@@ -1793,7 +1793,7 @@ pub struct Features {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub master_project: Option<String>,
     /// The server takes the `live` frame and shows Live Activities through
-    /// APNs (`[plugins.messaging.app.apns]` set).
+    /// APNs (`[plugins.app.apns]` set).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live_activities: bool,
 }

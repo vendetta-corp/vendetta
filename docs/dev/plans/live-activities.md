@@ -99,13 +99,13 @@ the `live` frame).
   that asks). `NSSupportsLiveActivitiesFrequentUpdates` in the app's Info.plist raises
   the budget. Every push sets `stale-date` 30 minutes out, so a lost update shows as
   stale rather than wrong. Pushes that would not change the content are not sent.
-- Lock-screen text follows `[plugins.messaging.app.apns] preview`: off, the question
+- Lock-screen text follows `[plugins.app.apns] preview`: off, the question
   text becomes "Question waiting" (**Decide** D4).
 - iPad: same; Dynamic Island only exists on iPhone.
 
 ## Server: messaging
 
-New `plugins/messaging/src/live_activity.rs`; `apns.rs` grows a second push type.
+New `plugins/app/src/live_activity.rs`; `apns.rs` grows a second push type.
 
 - Tokens on the device record (`app_devices`), from the `live` frame: the push-to-start
   token and each activity's key, kind, id, start, and update token, so a restart
@@ -202,7 +202,7 @@ the new extension in the same IPA; no review step is involved for internal teste
 
 ## Files
 
-- `plugins/messaging/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `VENDETTA_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
+- `plugins/app/src/live_activity.rs` (and `app/live.rs`, what the status activity shows, from the chats): Live Activities through APNs, each device's tokens, coalescing, and the 8-hour restart; `live.rs` rereads the worker's `live` for the router. `VENDETTA_APNS_URL`, a loopback `http://` URL, points every APNs push at a stand-in for tests.
 - `ios/Widgets` and VendettaKit's `LiveActivity` library: the Live Activities
   (`docs/dev/plans/live-activities.md`). The extension only draws: the server starts,
   updates, and ends each `VendettaActivity` by push. `LiveContent` is the kit's

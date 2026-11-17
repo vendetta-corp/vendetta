@@ -10,7 +10,9 @@ plugin can ask but never decide.
 
 | Plugin | What it does | Turn it on with | Guide |
 |---|---|---|---|
-| `messaging` | Telegram, Discord, and the endpoint the iPhone and web apps connect to | `[plugins.messaging]` and a `telegram`, `discord`, or `app` table | [Messaging](messaging.md), [apps](apps.md) |
+| `telegram` | A Telegram topic for each conversation | `[plugins.telegram]` | [Messaging](messaging.md) |
+| `discord` | A Discord channel for each conversation, with status cards | `[plugins.discord]` | [Messaging](messaging.md) |
+| `app` | The endpoint the iPhone and web apps connect to | `[plugins.app]` | [Apps](apps.md) |
 | `hud` | Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Vendetta app | `[plugins.hud]` | [Desktop HUD](hud.md#desktop-hud) |
 | `hud-kitty` | A panel in the corner of your Kitty terminal on Hyprland | `[plugins.hud-kitty]`, then `vendetta-hud-kitty start` | [Kitty HUD](hud.md#kitty-hud-hyprland) |
 | `host-tmux` | tmux as a terminal host: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.host-tmux]` | [Terminals](terminals.md#tmux) |
@@ -136,8 +138,8 @@ until you pick it.
 ```
 
 The plugin serves your app endpoint (the port of whichever plugin serves
-[`endpoint`](protocol.md#methods-the-worker-asks-for): messaging's
-`[plugins.messaging.app] listen`) and each
+[`endpoint`](protocol.md#methods-the-worker-asks-for): the app plugin's
+`[plugins.app] listen`) and each
 [instance](instances.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
@@ -320,8 +322,8 @@ lists them under their own heading. A name `vendetta` has built in, or one two p
 claim, registers nothing; `vendetta config check` and the worker's log say so.
 
 Vendetta's own: `vendetta tui`, the chooser, on unless `[plugins.tui] enabled = false`,
-`vendetta messaging` (`app pair`, `app devices`, `app revoke`, `recovery`) while
-`[plugins.messaging]` is on, and `vendetta diff` ([changes](changes.md)) while
+`vendetta app` (`pair`, `devices`, `revoke`, `recovery`) while `[plugins.app]` is on,
+`vendetta telegram recovery` and `vendetta discord recovery` while theirs are on, and `vendetta diff` ([changes](changes.md)) while
 `[plugins.diff]` is on.
 
 ### Roles
@@ -334,7 +336,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
-| `serves_apps` | `messaging` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its `[plugins.NAME.app]` `listen` and `public_url`, and pairs their devices by running its command with `--config FILE app pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed

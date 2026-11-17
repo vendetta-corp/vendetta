@@ -21,7 +21,7 @@ bash install.sh
 
 `install.sh` puts these in `~/.local/bin`:
 
-- `vendetta`, `vendetta-messaging`, `vendetta-host-tmux`, `vendetta-host-kitty`,
+- `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
   `vendetta-hud-kitty`, and `vendetta-dictation`, with the `vendetta-aider` and `claude-master` launchers;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.

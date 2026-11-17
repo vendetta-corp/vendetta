@@ -45,14 +45,11 @@ pub(crate) fn root(configured: Option<&Path>) -> Result<Option<PathBuf>> {
             default
         }
     };
-    let canonical = folder.canonicalize().with_context(|| {
-        format!(
-            "plugins.messaging.app.web: {} is not readable",
-            folder.display()
-        )
-    })?;
+    let canonical = folder
+        .canonicalize()
+        .with_context(|| format!("plugins.app.web: {} is not readable", folder.display()))?;
     if !canonical.is_dir() {
-        bail!("plugins.messaging.app.web must be a folder");
+        bail!("plugins.app.web must be a folder");
     }
     Ok(Some(canonical))
 }

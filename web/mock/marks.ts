@@ -1,5 +1,5 @@
 // The mock's marks: a reply of photos to mark, and marked sends checked as
-// the server checks them (plugins/messaging/src/marks.rs), echoed with
+// the server checks them (crates/chat-router/src/marks.rs), echoed with
 // `marks`, `marked`, and `spoken`, accepted, or rejected, and their
 // transcripts sent by `edit`.
 import { readFileSync } from "node:fs";

@@ -264,7 +264,7 @@ pub(crate) struct Hub {
     pub changed: Condvar,
     /// The router can transcribe voice, which spoken marks need.
     pub transcription: AtomicBool,
-    /// `[plugins.messaging.voice] max_seconds`: one note, or one send's voice together.
+    /// `[plugins.app.voice] max_seconds`: one note, or one send's voice together.
     pub voice_max_seconds: AtomicU32,
 }
 

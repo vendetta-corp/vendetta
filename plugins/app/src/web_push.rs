@@ -35,7 +35,7 @@ const MAX_ENDPOINT: usize = 2048;
 /// How long a VAPID token is valid; push services take at most a day.
 const TOKEN_SECONDS: i64 = 12 * 60 * 60;
 
-/// `[plugins.messaging.app.web_push]`: on unless turned off. Nothing is sent
+/// `[plugins.app.web_push]`: on unless turned off. Nothing is sent
 /// until a browser subscribes from its Settings.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,7 +70,7 @@ pub(crate) fn validate(settings: &WebPushSettings) -> Result<()> {
             (subject.starts_with("mailto:") || subject.starts_with("https://"))
                 && subject.len() <= 256
                 && !subject.contains(|c: char| c.is_whitespace() || c.is_control()),
-            "plugins.messaging.app.web_push.subject must be a mailto: or https:// URL"
+            "plugins.app.web_push.subject must be a mailto: or https:// URL"
         );
     }
     Ok(())

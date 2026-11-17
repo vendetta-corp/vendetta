@@ -158,7 +158,7 @@ struct SettingsView: View {
                 .tint(Quiet.alarm)
                 .padding(.vertical, 6)
                 .quietSettingsRow()
-            note("Removes the device token and local history. Revoke it on the server with `vendetta messaging app revoke`.")
+            note("Removes the device token and local history. Revoke it on the server with `vendetta app revoke`.")
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// `vendetta://pair?url=wss://…&code=…`, as printed by `vendetta messaging app pair`.
+/// `vendetta://pair?url=wss://…&code=…`, as printed by `vendetta app pair`.
 public struct PairingLink: Equatable, Sendable {
     public var url: URL
     public var code: String

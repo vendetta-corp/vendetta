@@ -1790,7 +1790,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// Master's own row stands for it. Absent without a Master.
 	public let master_project: String?
 	/// The server takes the `live` frame and shows Live Activities through
-	/// APNs (`[plugins.messaging.app.apns]` set).
+	/// APNs (`[plugins.app.apns]` set).
 	public let live_activities: Bool?
 
 	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, master_project: String?, live_activities: Bool?) {

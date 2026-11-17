@@ -1108,7 +1108,7 @@ export interface Features {
 	master_project?: string;
 	/**
 	 * The server takes the `live` frame and shows Live Activities through
-	 * APNs (`[plugins.messaging.app.apns]` set).
+	 * APNs (`[plugins.app.apns]` set).
 	 */
 	live_activities?: boolean;
 }

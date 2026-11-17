@@ -72,9 +72,9 @@ pub(crate) struct Options {
     /// Keep each chat's place in a team current from the worker's `teams`,
     /// and devices' project files from its `project_files`.
     pub teams: bool,
-    /// `[plugins.messaging.voice] max_seconds`.
+    /// `[plugins.app.voice] max_seconds`.
     pub voice_max_seconds: u32,
-    /// `[plugins.messaging.narration.rewrite]`.
+    /// `[plugins.app.narration.rewrite]`.
     pub rewrite: Option<crate::narration::RewriteSettings>,
     /// `[master] project`, empty without a Master.
     pub master_project: String,
@@ -90,7 +90,7 @@ struct Shared {
     /// The voice that reads replies aloud, while the speech service offers
     /// one: this worker's, or, for a person without one, the admin's.
     narrator: Mutex<Option<Arc<crate::narration::Narrator>>>,
-    /// `[plugins.messaging.narration.rewrite]`, for each narrator.
+    /// `[plugins.app.narration.rewrite]`, for each narrator.
     rewrite: Option<crate::narration::RewriteSettings>,
     directory: PathBuf,
     store: Store,
@@ -161,7 +161,7 @@ pub(crate) fn start(
 ) -> Result<std::net::SocketAddr> {
     ensure!(
         settings.listen.ip().is_loopback(),
-        "plugins.messaging.app.listen must be a loopback address; publish it privately with a proxy"
+        "plugins.app.listen must be a loopback address; publish it privately with a proxy"
     );
     let listener = TcpListener::bind(settings.listen).context("Bind the app endpoint")?;
     listener.set_nonblocking(true)?;
