@@ -7,7 +7,7 @@ use vendetta_protocol::reference::{self, Reference};
 
 /// Each reference in the text, as written and parsed, in order and without
 /// repeats: Markdown link targets and bare links, never inside code.
-pub fn find(text: &str) -> Vec<(String, Reference)> {
+pub(crate) fn find(text: &str) -> Vec<(String, Reference)> {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     walk(text, |spot| {
@@ -28,7 +28,10 @@ pub fn find(text: &str) -> Vec<(String, Reference)> {
 /// Markdown link keeps its label, and a bare link becomes an autolink. One
 /// `resolve` leaves unresolved shows a Markdown link's label alone and a bare
 /// link as written.
-pub fn rewrite(text: &str, mut resolve: impl FnMut(&Reference) -> Option<String>) -> Cow<'_, str> {
+pub(crate) fn rewrite(
+    text: &str,
+    mut resolve: impl FnMut(&Reference) -> Option<String>,
+) -> Cow<'_, str> {
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     walk(text, |spot| match spot {
         Spot::Link {

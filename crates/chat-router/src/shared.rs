@@ -16,7 +16,7 @@ const ENDED_AFTER: Duration = Duration::from_secs(10);
 const RECHECK: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
-pub(super) struct Shared {
+pub struct Shared {
     /// The worker said shares changed since the last read.
     pub(super) due: bool,
     /// Received chats no share covered at the last read, since when.
@@ -37,7 +37,7 @@ fn covered(received: &[Value], person: &str, project: &str) -> bool {
 
 impl Shared {
     /// Read at start: a share may have ended while the plugin was away.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             due: true,
             ..Self::default()

@@ -14,5 +14,7 @@ pub mod router;
 pub mod run;
 pub mod service;
 pub mod spoken;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod transport;
 pub use transport::*;

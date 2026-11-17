@@ -25,6 +25,8 @@ mod web_push;
 
 // The router and everything it shares with its transports.
 pub use vendetta_chat_router::run::Runtime;
+#[cfg(test)]
+use vendetta_chat_router::testing::{diagnostic, oversized_voice};
 pub(crate) use vendetta_chat_router::*;
 pub use vendetta_chat_router::{IdleTimeoutSettings, VoiceSettings};
 

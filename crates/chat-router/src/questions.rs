@@ -49,7 +49,7 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub fn new(question: Question, provider: &str) -> Result<Self> {
+    pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
         question.validate()?;
         let provider =
             Provider::parse(provider).filter(|provider| provider.has_native_interaction());
@@ -72,7 +72,7 @@ impl Draft {
         })
     }
 
-    pub fn nonce(&self) -> &str {
+    pub(crate) fn nonce(&self) -> &str {
         &self.question.id
     }
 
@@ -110,7 +110,7 @@ impl Draft {
 
     /// The answer as the agent took it, for clients that show it as a card;
     /// cancelled, the questions with nothing picked.
-    pub fn answered(&self, cancelled: bool) -> crate::app_wire::Answered {
+    pub(crate) fn answered(&self, cancelled: bool) -> crate::app_wire::Answered {
         let items = self
             .question
             .questions
@@ -136,7 +136,7 @@ impl Draft {
         crate::app_wire::Answered { cancelled, items }
     }
 
-    pub fn submitted_summary(&self) -> String {
+    pub(crate) fn submitted_summary(&self) -> String {
         let mut text = String::from("Question answered.\n");
         self.render_answers(&mut text);
         text
@@ -171,7 +171,7 @@ impl Draft {
         }
     }
 
-    pub fn render(&self) -> Result<(String, Value)> {
+    pub(crate) fn render(&self) -> Result<(String, Value)> {
         let mut text = String::new();
         let mut rows = Vec::new();
         if self.page == self.selections.len() {
@@ -247,7 +247,7 @@ impl Draft {
     }
 
     /// The current page as a native card, with the same buttons as `render`.
-    pub fn card(&self) -> Result<crate::app_wire::Question> {
+    pub(crate) fn card(&self) -> Result<crate::app_wire::Question> {
         use crate::app_wire::{Button, Question, QuestionOption, button_role};
         let button = |text: &str, action: &str, option: Option<usize>| -> Result<Button> {
             let data = self.button(text.into(), action, option)?["callback_data"]
@@ -416,7 +416,7 @@ impl Draft {
     /// Only exact tokens for the current page generation are accepted. Revisiting
     /// a page does not reactivate its old buttons. Multi toggles keep the current
     /// keyboard live and acknowledge state through a toast rather than rerendering.
-    pub fn callback(&mut self, data: &str) -> Result<Action> {
+    pub(crate) fn callback(&mut self, data: &str) -> Result<Action> {
         ensure!(data.len() <= 64, "Invalid question callback");
         if data == self.token("cancel", None) {
             self.reply = None;
@@ -483,7 +483,7 @@ impl Draft {
 
     /// Bind both the delivered ForceReply prompt and the menu whose verified
     /// callback selected this text answer. Desktop clients may reply to that menu.
-    pub fn set_reply_target(&mut self, target: String, menu: String) {
+    pub(crate) fn set_reply_target(&mut self, target: String, menu: String) {
         if let Some(reply) = &mut self.reply
             && !target.is_empty()
             && !menu.is_empty()
@@ -493,7 +493,7 @@ impl Draft {
         }
     }
 
-    pub fn text(&mut self, reply_to: Option<&str>, text: &str) -> Result<Action> {
+    pub(crate) fn text(&mut self, reply_to: Option<&str>, text: &str) -> Result<Action> {
         let reply = self
             .reply
             .as_ref()

@@ -4,7 +4,7 @@ use super::*;
 /// it is retired. Nothing is replayed; the owner is told instead.
 pub(super) const FENCE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-fn label(pending: &Pending) -> &'static str {
+pub fn label(pending: &Pending) -> &'static str {
     match pending {
         Pending::Create => "topic creation",
         Pending::Reply { .. } => "reply delivery",

@@ -21,7 +21,7 @@ pub fn media_key(anchor: &str, blob: &str) -> String {
 }
 
 /// A listing's `declared`.
-pub fn declared_from_info(declared: &vendetta_protocol::Declared) -> Declared {
+pub(crate) fn declared_from_info(declared: &vendetta_protocol::Declared) -> Declared {
     Declared {
         folder: declared.folder.clone(),
         id: declared.id.clone(),
@@ -42,7 +42,7 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
 }
 
 /// A listing's `machine`, when it names a valid machine.
-pub fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
+pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
     vendetta_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {
         name: machine.name.clone(),
         state: match machine.state {
@@ -66,7 +66,7 @@ pub fn machine_from_entry(entry: &serde_json::Value) -> Option<AgentMachine> {
 }
 
 /// A listing's received share, from its typed field.
-pub fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom {
+pub(crate) fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom {
     SharedFrom {
         by: shared.by.clone(),
         state: match shared.state {
@@ -77,7 +77,7 @@ pub fn shared_from_info(shared: &vendetta_protocol::Shared) -> SharedFrom {
 }
 
 /// A worker entry's `shared`, when it names its sharer.
-pub fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
+pub(crate) fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
     let shared: vendetta_protocol::Shared =
         serde_json::from_value(entry.get("shared")?.clone()).ok()?;
     (vendetta_protocol::valid_person_name(&shared.person) && !shared.by.is_empty())
@@ -85,7 +85,7 @@ pub fn shared_from_entry(entry: &serde_json::Value) -> Option<SharedFrom> {
 }
 
 /// A listing's given share.
-pub fn share_from_given(share: &vendetta_protocol::ShareGiven) -> ShareTo {
+pub(crate) fn share_from_given(share: &vendetta_protocol::ShareGiven) -> ShareTo {
     ShareTo {
         id: share.id.clone(),
         name: share.name.clone(),
@@ -93,7 +93,7 @@ pub fn share_from_given(share: &vendetta_protocol::ShareGiven) -> ShareTo {
 }
 
 /// A worker entry's `shares`; those it cannot read are left out.
-pub fn shares_from_entry(entry: &serde_json::Value) -> Vec<ShareTo> {
+pub(crate) fn shares_from_entry(entry: &serde_json::Value) -> Vec<ShareTo> {
     entry["shares"]
         .as_array()
         .into_iter()
@@ -104,7 +104,7 @@ pub fn shares_from_entry(entry: &serde_json::Value) -> Vec<ShareTo> {
 }
 
 /// Web links in Markdown or bare text, in order and without repeats.
-pub fn links(text: &str) -> Vec<String> {
+pub(crate) fn links(text: &str) -> Vec<String> {
     use pulldown_cmark::{Event, Parser, Tag};
     let web = |url: &str| {
         let lower = url.to_ascii_lowercase();

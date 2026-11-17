@@ -1,4 +1,5 @@
 use super::*;
+use vendetta_chat_router::testing::*;
 
 fn content(rendered: &Rendered) -> &str {
     fn first_text(value: &Value) -> Option<&str> {

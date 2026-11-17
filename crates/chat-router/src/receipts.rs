@@ -22,7 +22,10 @@ pub struct Receipts {
     tracked: HashMap<String, Tracked>,
     sent: u64,
     /// The worker reported a change since the last read.
+    #[cfg(feature = "testing")]
     pub due: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) due: bool,
     /// This person's display name, as `people` last said, and when.
     me: Option<(String, std::time::Instant)>,
 }
@@ -34,7 +37,7 @@ struct Tracked {
 }
 
 #[derive(Deserialize)]
-struct Listed {
+pub struct Listed {
     prompt: String,
     /// Absent for a prompt whose delivery the worker does not follow.
     #[serde(default)]
@@ -84,7 +87,7 @@ impl ListedOrigin {
 }
 
 /// A history entry's origin, as the worker names it from the prompt's text.
-pub fn history_origin<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn history_origin<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<crate::PromptOrigin>, D::Error> {
     Ok(Option::<ListedOrigin>::deserialize(deserializer)?

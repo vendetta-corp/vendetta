@@ -6,7 +6,7 @@ use std::{fmt, io::Write, panic::Location};
 /// Why owner input was refused, as a short code for the delivery log. Never
 /// the notice's text or anything the owner sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+pub enum Refusal {
     /// The chat was deleted.
     Deleted,
     /// An earlier notice to this chat is still uncertain.
@@ -183,7 +183,7 @@ pub(super) struct ControlFailure {
 
 impl ControlFailure {
     #[track_caller]
-    pub(super) fn new(error: &anyhow::Error) -> Self {
+    pub(crate) fn new(error: &anyhow::Error) -> Self {
         Self {
             cause: Cause::from_error(error),
             location: Location::caller(),
@@ -225,7 +225,7 @@ fn numeric_id(value: &str) -> Option<&str> {
 
 impl<'a> Record<'a> {
     #[track_caller]
-    fn new(event: Event, update: &'a Incoming, error: Option<&anyhow::Error>) -> Self {
+    pub(crate) fn new(event: Event, update: &'a Incoming, error: Option<&anyhow::Error>) -> Self {
         let location = Location::caller();
         let control = error.and_then(|error| error.downcast_ref::<ControlFailure>());
         Self {

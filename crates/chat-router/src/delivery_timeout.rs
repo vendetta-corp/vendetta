@@ -3,7 +3,7 @@ use super::*;
 const PENDING_REPLY_TIMEOUT_MS: i64 = 15 * 60 * 1000;
 
 impl Router {
-    pub fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()> {
+    pub(crate) fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()> {
         self.active()?;
         let mut changed = false;
         for topic in &mut self.state.topics {

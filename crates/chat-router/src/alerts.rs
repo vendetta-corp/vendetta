@@ -22,15 +22,15 @@ pub(super) struct Alerts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum State {
+pub(crate) enum State {
     Pending,
     Fired,
     Cancelled,
 }
 
 #[derive(Deserialize)]
-struct Listed {
-    id: u64,
+pub struct Listed {
+    pub id: u64,
     text: String,
     #[serde(default)]
     sound: AlertSound,
@@ -38,7 +38,7 @@ struct Listed {
     conversation_key: Option<String>,
     set_ms: i64,
     at_ms: i64,
-    state: State,
+    pub state: State,
 }
 
 impl Router {

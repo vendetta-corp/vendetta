@@ -7,7 +7,7 @@ impl Router {
     /// The worker's transcription as it answers now: a person's comes and goes
     /// with their link to the admin and the admin's offer. A transcription
     /// already running keeps the service it started with.
-    pub fn offer_worker_transcription(
+    pub(crate) fn offer_worker_transcription(
         &mut self,
         transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) {

@@ -121,7 +121,7 @@ impl State {
 }
 
 impl Router {
-    pub fn configure_idle_timeout(&mut self, settings: super::super::IdleTimeoutSettings) {
+    pub(crate) fn configure_idle_timeout(&mut self, settings: super::super::IdleTimeoutSettings) {
         // Elapsed inactivity is independent of the limit, and every open applies
         // the configured settings over the defaults.
         if self.idle_timeout.enabled != settings.enabled {

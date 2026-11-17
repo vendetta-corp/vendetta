@@ -11,7 +11,7 @@ use vendetta_media::Image;
 use vendetta_protocol::Client;
 
 #[cfg(any(test, feature = "testing"))]
-pub type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
+pub(crate) type ControlScript = dyn FnMut(&str, Value) -> Result<Value> + Send;
 
 #[derive(Clone)]
 pub enum Backend {
@@ -22,11 +22,13 @@ pub enum Backend {
 
 impl Backend {
     #[cfg(any(test, feature = "testing"))]
-    pub fn script(script: impl FnMut(&str, Value) -> Result<Value> + Send + 'static) -> Self {
+    pub(crate) fn script(
+        script: impl FnMut(&str, Value) -> Result<Value> + Send + 'static,
+    ) -> Self {
         Self::Script(Arc::new(Mutex::new(Box::new(script))))
     }
 
-    pub fn call(&self, name: &str, args: Value) -> Result<Value> {
+    pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
         match self {
             Self::Client(client) => client.call(name, args),
             #[cfg(any(test, feature = "testing"))]
@@ -34,7 +36,7 @@ impl Backend {
         }
     }
 
-    pub fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
+    pub(crate) fn send_image(&self, id: &str, images: &[Image], text: &str) -> Result<Value> {
         self.call(
             "send_image",
             json!({
@@ -46,7 +48,7 @@ impl Backend {
     }
 
     /// The control connection is gone; nothing more can be sent on it.
-    pub fn closed(&self) -> bool {
+    pub(crate) fn closed(&self) -> bool {
         match self {
             Self::Client(client) => client.closed(),
             #[cfg(any(test, feature = "testing"))]
@@ -56,7 +58,7 @@ impl Backend {
 
     /// Whether the core proves this exact process exited, and whether because
     /// its project was removed. Any failure is "no proof".
-    pub fn process_gone(&self, process_key: &str) -> (bool, bool) {
+    pub(crate) fn process_gone(&self, process_key: &str) -> (bool, bool) {
         self.call("process_gone", json!({"process_key": process_key}))
             .map(|reply| {
                 (
@@ -69,7 +71,7 @@ impl Backend {
 
     /// Whether the core proves the earlier process exited and the later one is
     /// its live replacement. Any failure is "no proof".
-    pub fn process_replaced(&self, previous: &str, current: &str) -> bool {
+    pub(crate) fn process_replaced(&self, previous: &str, current: &str) -> bool {
         self.call(
             "process_replaced",
             json!({"previous":previous,"current":current}),

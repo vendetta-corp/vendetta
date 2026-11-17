@@ -18,7 +18,7 @@ use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
 use vendetta_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
 
 /// This plugin's service name.
-pub const SERVICE: &str = "messaging";
+pub(crate) const SERVICE: &str = "messaging";
 /// The platforms whose checkpoints bind conversations to chats.
 const PLATFORMS: [&str; 3] = ["telegram", "discord", "app"];
 /// The largest checkpoint read; the router keeps its own under this.
@@ -127,7 +127,11 @@ struct Binding {
 /// Every topic, Discord channel, and app chat bound to this exact
 /// conversation and process, in a stable order. Reads metadata only: never
 /// credentials, and never a messaging service.
-pub fn bound(directory: &Path, conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
+pub(crate) fn bound(
+    directory: &Path,
+    conversation: &str,
+    process: &str,
+) -> Result<Vec<BoundTopic>> {
     let files = match fs::read_dir(directory) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

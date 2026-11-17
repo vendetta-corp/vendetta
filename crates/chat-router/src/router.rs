@@ -26,7 +26,7 @@ use vendetta_protocol::{Deletion, DeletionState, Provider};
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
 const MAX_PROJECTS: usize = 4096;
-pub const TOPICS_PER_TICK: usize = 8;
+pub(crate) const TOPICS_PER_TICK: usize = 8;
 /// Exited chats whose history a tick reads from their transcripts.
 const EXITED_HISTORY_PER_TICK: usize = 2;
 const UPDATES_PER_TICK: usize = 16;
@@ -40,7 +40,7 @@ const MAX_QUESTION_MENUS: usize = 128;
 const TASKS_RECHECK: Duration = Duration::from_secs(10);
 const RENAME_RECHECK: Duration = Duration::from_secs(30);
 // Helper handoffs and tool starts report Unknown for under a second.
-pub const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
+pub(crate) const UNKNOWN_GRACE: Duration = Duration::from_secs(10);
 /// How long a /delete waits for the stopped conversation to read exited in
 /// the worker's history before deleting its topic alone.
 #[cfg(not(any(test, feature = "testing")))]
@@ -67,8 +67,12 @@ mod delivery_diagnostics;
 mod notes;
 #[path = "person_notes.rs"]
 mod person_notes;
+#[cfg(feature = "testing")]
 #[path = "receipts.rs"]
 pub mod receipts;
+#[cfg(not(feature = "testing"))]
+#[path = "receipts.rs"]
+pub(crate) mod receipts;
 use delivery_diagnostics::{Event as DeliveryEvent, Refusal, emit as delivery_event};
 #[path = "asking.rs"]
 mod asking;
@@ -96,7 +100,7 @@ mod session_wizard;
 #[path = "shared.rs"]
 mod shared;
 #[path = "status.rs"]
-mod status;
+pub mod status;
 #[path = "targets.rs"]
 mod targets;
 #[path = "topics.rs"]
@@ -212,7 +216,7 @@ impl Resumed {
 /// A listing's `machine`; one this plugin cannot read is a machine all the
 /// same, shown unreachable, so the agent is never taken for a host one.
 #[derive(Deserialize)]
-struct Message {
+pub struct Message {
     id: String,
     text: String,
     #[serde(default)]
@@ -298,7 +302,10 @@ pub enum Pending {
 #[serde(deny_unknown_fields)]
 pub struct RenameIntent {
     // None means the attempted target is unknown, not permission to try a new name.
+    #[cfg(feature = "testing")]
     pub name: Option<String>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) name: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -576,18 +583,41 @@ impl OpenApproval {
 #[serde(deny_unknown_fields)]
 pub struct Topic {
     provider: String,
+    #[cfg(feature = "testing")]
     pub conversation_key: String,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) conversation_key: String,
+    #[cfg(feature = "testing")]
     pub process_key: String,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) process_key: String,
     session_known: bool,
+    #[cfg(feature = "testing")]
     pub destination: Option<Destination>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) destination: Option<Destination>,
+    #[cfg(feature = "testing")]
     pub name: String,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) name: String,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub rename: Option<RenameIntent>,
     #[serde(default)]
-    rename_after_ms: Option<i64>,
-    pub closed: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) rename: Option<RenameIntent>,
     #[serde(default)]
+    rename_after_ms: Option<i64>,
+    #[cfg(feature = "testing")]
+    pub closed: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) closed: bool,
+    #[serde(default)]
+    #[cfg(feature = "testing")]
     pub deleted: bool,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) deleted: bool,
     #[serde(default)]
     superseded: bool,
     #[serde(default)]
@@ -595,11 +625,17 @@ pub struct Topic {
     state: Option<AgentState>,
     #[serde(default)]
     observed_ms: Option<i64>,
+    #[cfg(feature = "testing")]
     pub cursor: Option<String>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) cursor: Option<String>,
     supported: Option<bool>,
     #[serde(default)]
     progress: Vec<Progress>,
+    #[cfg(feature = "testing")]
     pub pending: Option<Pending>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) pending: Option<Pending>,
     #[serde(default)]
     retired_input: Option<RetiredInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -607,7 +643,11 @@ pub struct Topic {
     #[serde(default)]
     question_id: Option<String>,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub question_pending: bool,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) question_pending: bool,
     #[serde(default)]
     question_menus: Vec<String>,
     /// The Allow/Deny message for the agent's open permission dialog.
@@ -616,21 +656,45 @@ pub struct Topic {
     #[serde(default)]
     running: Option<RunningMessage>,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub card: Option<StatusReceipt>,
     #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) card: Option<StatusReceipt>,
+    #[serde(default)]
+    #[cfg(feature = "testing")]
     pub control: Option<StatusControl>,
     #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) control: Option<StatusControl>,
+    #[serde(default)]
+    #[cfg(feature = "testing")]
     pub latest_reply: Option<String>,
     #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) latest_reply: Option<String>,
+    #[serde(default)]
+    #[cfg(feature = "testing")]
     pub final_reference: Option<vendetta_protocol::FinalReference>,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) final_reference: Option<vendetta_protocol::FinalReference>,
     /// Read from checkpoints written before read-aloud uploads were removed.
     /// It goes once every checkpoint, people's included, has been saved again.
     #[serde(default, rename = "speech_intent", skip_serializing)]
     _speech_intent: serde::de::IgnoredAny,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub project: String,
     #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) project: String,
+    #[serde(default)]
+    #[cfg(feature = "testing")]
     pub title: String,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) title: String,
     /// Where its newest final replies went, for references to them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     replies: Vec<chats::ReplyReceipt>,
@@ -646,24 +710,43 @@ struct RetiredInput {
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatusReceipt {
+    #[cfg(feature = "testing")]
     pub message_id: Option<String>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) message_id: Option<String>,
+    #[cfg(feature = "testing")]
     pub creating: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) creating: bool,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub retry_after_ms: Option<i64>,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) retry_after_ms: Option<i64>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatusControl {
     process_key: String,
+    #[cfg(feature = "testing")]
     pub token: String,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) token: String,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DashboardPage {
+    #[cfg(feature = "testing")]
     pub destination: Destination,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) destination: Destination,
+    #[cfg(feature = "testing")]
     pub receipt: StatusReceipt,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) receipt: StatusReceipt,
 }
 
 pub struct StatusCache {
@@ -682,8 +765,14 @@ struct UpdateClaim {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NoticeIntent {
+    #[cfg(feature = "testing")]
     pub destination: Destination,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) destination: Destination,
+    #[cfg(feature = "testing")]
     pub chunk: usize,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) chunk: usize,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -701,16 +790,29 @@ pub struct State {
     platform: String,
     account: String,
     owner: String,
+    #[cfg(feature = "testing")]
     pub offset: Option<i64>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) offset: Option<i64>,
     #[serde(default)]
     projects: Vec<ProjectGroup>,
     #[serde(default)]
     history: Vec<HistoryCursor>,
     update: Option<UpdateClaim>,
+    #[cfg(feature = "testing")]
     pub notices: Vec<NoticeIntent>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) notices: Vec<NoticeIntent>,
+    #[cfg(feature = "testing")]
     pub topics: Vec<Topic>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) topics: Vec<Topic>,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub dashboard: Vec<DashboardPage>,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) dashboard: Vec<DashboardPage>,
     #[serde(default)]
     session_launches: Vec<session_wizard::Launch>,
     #[serde(default)]
@@ -758,7 +860,10 @@ impl From<&fs::Metadata> for Stamp {
 pub struct StateFile {
     path: PathBuf,
     stamp: Option<Stamp>,
+    #[cfg(feature = "testing")]
     pub broken: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) broken: bool,
 }
 
 impl StateFile {
@@ -842,7 +947,7 @@ impl StateFile {
         Ok(Some(file))
     }
 
-    pub fn save(&mut self, state: &State) -> Result<()> {
+    pub(crate) fn save(&mut self, state: &State) -> Result<()> {
         ensure!(
             !self.broken,
             "Messaging state persistence is disabled after a write failure"
@@ -939,7 +1044,7 @@ fn valid_destination(destination: &Destination) -> bool {
 }
 
 impl State {
-    fn validate(&self, transport: &dyn Transport) -> Result<()> {
+    pub(crate) fn validate(&self, transport: &dyn Transport) -> Result<()> {
         self.validate_scope(
             transport.platform(),
             transport.account(),
@@ -1308,26 +1413,50 @@ struct DeleteConfirmation {
 pub struct Router {
     /// Where machine agents' pages are copied to, the app's pages folder.
     pages: PathBuf,
+    #[cfg(feature = "testing")]
     pub store: StateFile,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) store: StateFile,
+    #[cfg(feature = "testing")]
     pub state: State,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) state: State,
+    #[cfg(feature = "testing")]
     pub control: Backend,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) control: Backend,
+    #[cfg(feature = "testing")]
     pub transport: Box<dyn Transport>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) transport: Box<dyn Transport>,
     /// Shared with the threads that transcribe a marked send's recordings.
+    #[cfg(feature = "testing")]
     pub transcriber: Option<Arc<dyn vendetta_transcription::Transcriber>>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) transcriber: Option<Arc<dyn vendetta_transcription::Transcriber>>,
     /// Marked sends whose recordings are being transcribed, one per chat.
     spoken: Vec<SpokenSend>,
     /// Two recordings transcribed at once across all of them.
     spoken_places: crate::spoken::Places,
+    #[cfg(feature = "testing")]
     pub spoken_deadline: Duration,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) spoken_deadline: Duration,
     /// How long a tick sends input that waited behind settled spoken sends.
     spoken_flush_budget: Duration,
     /// `[plugins.messaging.voice] max_seconds`: a longer voice note is cut there.
     voice_max_seconds: u32,
+    #[cfg(feature = "testing")]
     pub master_project: String,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) master_project: String,
     /// The worker can start the Master (`[master.start]` is set).
     master_start: bool,
     master_start_timeout: Duration,
+    #[cfg(feature = "testing")]
     pub stop: Arc<AtomicBool>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) stop: Arc<AtomicBool>,
     handles: HashMap<String, Agent>,
     /// The title each chat's agent had when its chat was last synced, by
     /// conversation key: one that changed since is synced first.
@@ -1337,7 +1466,10 @@ pub struct Router {
     archived_names: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
+    #[cfg(feature = "testing")]
     pub next_topic: usize,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
     /// The owner message this step just refused, where the transport shows
@@ -1353,9 +1485,15 @@ pub struct Router {
     progress_content: vendetta_protocol::ProgressContent,
     media: Cache,
     next_media_cleanup: Instant,
+    #[cfg(feature = "testing")]
     pub status_cache: HashMap<String, StatusCache>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) status_cache: HashMap<String, StatusCache>,
     next_card: usize,
+    #[cfg(feature = "testing")]
     pub next_dashboard: usize,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) next_dashboard: usize,
     last_status_observed_ms: i64,
     delete_confirmations: HashMap<String, DeleteConfirmation>,
     /// Retry buttons on voice failures, in memory only, newest last.
@@ -1367,9 +1505,15 @@ pub struct Router {
     launch_providers: Vec<Provider>,
     /// The router thread's watch, beaten before each bounded operation.
     heartbeat: Option<Arc<vendetta_protocol::Heartbeat>>,
+    #[cfg(feature = "testing")]
     pub session_wizard: Option<session_wizard::Wizard>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) session_wizard: Option<session_wizard::Wizard>,
     initial_sessions: Vec<session_wizard::Initial>,
+    #[cfg(feature = "testing")]
     pub albums: Vec<album::Collection>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) albums: Vec<album::Collection>,
     deferred_inputs: Vec<album::Deferred>,
     /// Whether a plugin serves tasks, and when `services` last said so.
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
@@ -1383,7 +1527,10 @@ pub struct Router {
     reply_retry: HashMap<String, Instant>,
     idle_timeout: super::IdleTimeoutSettings,
     /// When each live process was first seen in the Unknown state.
+    #[cfg(feature = "testing")]
     pub unknown_since: HashMap<String, Instant>,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) unknown_since: HashMap<String, Instant>,
     /// Processes whose permission dialog the owner answered from the app: the
     /// approval is over, whatever they report next; memory only.
     answered_approvals: HashSet<String>,
@@ -1395,7 +1542,10 @@ pub struct Router {
     live: live::Live,
     notes: notes::Notes,
     person_notes: person_notes::PersonNotes,
+    #[cfg(feature = "testing")]
     pub receipts: receipts::Receipts,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) receipts: receipts::Receipts,
     /// Chats other people share with this one, and shares that ended.
     shared: shared::Shared,
     /// While the worker holds agents' alerts until this transport shows their
@@ -1407,7 +1557,7 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn open(
+    pub(crate) fn open(
         path: PathBuf,
         control: Backend,
         transport: Box<dyn Transport>,
@@ -1532,13 +1682,13 @@ impl Router {
 
     /// The app endpoint's `public_url`: references that open nowhere else
     /// link to the web client there.
-    pub fn configure_web_links(&mut self, public_url: Option<String>) {
+    pub(crate) fn configure_web_links(&mut self, public_url: Option<String>) {
         self.web_url = public_url;
     }
 
     /// The worker holds agents' alerts until this transport reports their chat
     /// shown, so a push never arrives before what it announces.
-    pub fn configure_alert_hold(&mut self, held: bool) {
+    pub(crate) fn configure_alert_hold(&mut self, held: bool) {
         self.shown = held.then(HashMap::new);
     }
 
@@ -1565,15 +1715,15 @@ impl Router {
         );
     }
 
-    pub fn configure_master_start(&mut self, startable: bool) {
+    pub(crate) fn configure_master_start(&mut self, startable: bool) {
         self.master_start = startable;
     }
 
-    pub fn configure_default_provider(&mut self, provider: Provider) {
+    pub(crate) fn configure_default_provider(&mut self, provider: Provider) {
         self.default_provider = provider;
     }
 
-    pub fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
+    pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
     }
 
@@ -1607,7 +1757,7 @@ impl Router {
 
     /// The owner's chat with the configured Master, whose schedule runs a
     /// plugin may hold back or acknowledge.
-    pub fn master_destination(&self, destination: &Destination) -> bool {
+    pub(crate) fn master_destination(&self, destination: &Destination) -> bool {
         if !self.transport.owner_chat() || self.master_project.is_empty() {
             return false;
         }
@@ -1711,7 +1861,7 @@ impl Router {
         Ok(())
     }
 
-    pub fn configure_voice(&mut self, settings: crate::VoiceSettings) {
+    pub(crate) fn configure_voice(&mut self, settings: crate::VoiceSettings) {
         self.voice_max_seconds = settings.max_seconds;
     }
 
@@ -1772,7 +1922,7 @@ impl Router {
 
     /// The router thread is making progress; it next waits on one bounded
     /// operation.
-    pub fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol::Heartbeat>) {
+    pub(crate) fn configure_heartbeat(&mut self, heartbeat: Arc<vendetta_protocol::Heartbeat>) {
         self.heartbeat = Some(heartbeat);
     }
 
@@ -1795,13 +1945,13 @@ impl Router {
         Ok(())
     }
 
-    pub fn save(&mut self) -> Result<()> {
+    pub(crate) fn save(&mut self) -> Result<()> {
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
         self.store.save(&self.state)
     }
 
     #[track_caller]
-    pub fn call(&mut self, name: &str, args: Value) -> Result<Value> {
+    pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
         self.active()?;
         match self.control.call(name, args) {
             Ok(value) => Ok(value),
@@ -1901,7 +2051,7 @@ impl Router {
         Ok(())
     }
 
-    pub fn tick(&mut self) -> Result<()> {
+    pub(crate) fn tick(&mut self) -> Result<()> {
         self.active()?;
         self.transport.new_tick();
         self.apply_events();
@@ -2115,7 +2265,7 @@ impl Router {
         Ok(())
     }
 
-    pub fn handle(&mut self, update: &Incoming) -> Result<()> {
+    pub(crate) fn handle(&mut self, update: &Incoming) -> Result<()> {
         // Input to a chat whose marked send is being transcribed waits behind it.
         if self.hold_behind_spoken(update)? {
             return Ok(());
@@ -2314,7 +2464,7 @@ fn strip_reminder_marker<'a>(text: &'a str, associated_key: Option<&str>) -> &'a
 }
 
 /// Validate the whole canonical snapshot before displaying any task.
-pub fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
+pub(crate) fn personal_projection(snapshot: Result<Value>) -> super::StyledText {
     use chrono::Datelike;
 
     #[derive(Deserialize)]
@@ -2605,7 +2755,7 @@ fn unique(agents: &[Agent], agent: &Agent) -> bool {
         && agents.iter().filter(|other| other.id == agent.id).count() == 1
 }
 
-pub fn stable_topic_name(agent: &Agent, master: bool) -> String {
+pub(crate) fn stable_topic_name(agent: &Agent, master: bool) -> String {
     if master {
         return "Master".into();
     }
@@ -2635,7 +2785,7 @@ fn status_symbol(agent: &Agent) -> &'static str {
     }
 }
 
-pub fn topic_name(agent: &Agent, master: bool) -> String {
+pub(crate) fn topic_name(agent: &Agent, master: bool) -> String {
     let symbol = status_symbol(agent);
     if master {
         return format!("{symbol} Master");
@@ -2706,7 +2856,7 @@ fn state_label(state: AgentState) -> &'static str {
     }
 }
 
-fn status(state: AgentState) -> &'static str {
+pub fn status(state: AgentState) -> &'static str {
     match state {
         AgentState::Approval => {
             "Agent needs approval. Review and approve only in its provider terminal; messaging cannot approve or bypass it."

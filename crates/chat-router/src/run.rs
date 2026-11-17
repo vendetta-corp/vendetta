@@ -29,7 +29,7 @@ struct Worker {
 }
 
 /// Connects a platform's transport, given the runtime's stop flag.
-pub type Connect = Box<dyn Fn(Arc<AtomicBool>) -> Result<Box<dyn Transport>> + Send>;
+pub(crate) type Connect = Box<dyn Fn(Arc<AtomicBool>) -> Result<Box<dyn Transport>> + Send>;
 
 /// A platform a runtime routes: its name, what its running-turn progress
 /// shows, and how it connects, again after each lost connection.
@@ -239,7 +239,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// runtime ends. A closed connection still wakes the router to notice it.
 /// The provider new sessions start with, as the worker's `launch_options`
 /// says; Claude when it cannot say.
-pub fn default_provider(options: &serde_json::Value) -> vendetta_protocol::Provider {
+pub(crate) fn default_provider(options: &serde_json::Value) -> vendetta_protocol::Provider {
     options["default_provider"]
         .as_str()
         .and_then(vendetta_protocol::Provider::parse)
@@ -247,7 +247,7 @@ pub fn default_provider(options: &serde_json::Value) -> vendetta_protocol::Provi
 }
 
 /// The providers the worker launches, as its `launch_options` lists them.
-pub fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::Provider> {
+pub(crate) fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::Provider> {
     options["providers"]
         .as_array()
         .into_iter()

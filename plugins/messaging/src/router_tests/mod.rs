@@ -26,6 +26,7 @@ use std::{
 use tempfile::TempDir;
 use vendetta_chat_router::router::harness::*;
 use vendetta_chat_router::router::*;
+use vendetta_chat_router::testing::*;
 #[allow(unused_imports)]
 use vendetta_chat_router::{
     Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
