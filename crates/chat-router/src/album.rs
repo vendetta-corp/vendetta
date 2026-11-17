@@ -5,6 +5,16 @@ const MAX_PENDING: usize = 128;
 const QUIET: Duration = Duration::from_secs(2);
 const DEADLINE: Duration = Duration::from_secs(10);
 
+/// An album's quiet window and longest collection, lengthened for an owned
+/// test by `VENDETTA_TEST_ALBUM_QUIET_MS` and `VENDETTA_TEST_ALBUM_DEADLINE_MS`,
+/// which only tests set, so a loaded machine's slow polls never split an album.
+fn timer(name: &str, real: Duration) -> Duration {
+    std::env::var(format!("VENDETTA_TEST_ALBUM_{name}_MS"))
+        .ok()
+        .and_then(|millis| millis.parse::<u64>().ok())
+        .map_or(real, Duration::from_millis)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
@@ -294,14 +304,15 @@ impl Router {
             self.save()?;
             self.notice(&destination, "An album collection or its deferred follow-up was interrupted by restart. Unsubmitted private contents were discarded and will not be replayed. Inspect the conversation before retrying.")?;
         }
+        let (quiet, deadline) = (timer("QUIET", QUIET), timer("DEADLINE", DEADLINE));
         loop {
             self.refused = None;
             self.release_deferred_inputs()?;
             let Some(index) = self.albums.iter().position(|album| {
                 let receipt = &self.state.albums[album.receipt];
-                (album.last.elapsed() >= QUIET
+                (album.last.elapsed() >= quiet
                     || album.size.is_some_and(|size| album.members.len() >= size)
-                    || album.first.elapsed() >= DEADLINE
+                    || album.first.elapsed() >= deadline
                     || album.rejection.is_some())
                     && !self.albums.iter().any(|earlier| {
                         earlier.receipt < album.receipt
@@ -361,7 +372,9 @@ impl Router {
             if document_bytes > 40 * 1024 * 1024 {
                 album.rejection.get_or_insert(Rejection::DocumentBytes);
             }
-            if album.last.saturating_duration_since(album.first) + QUIET > DEADLINE {
+            if album.last.saturating_duration_since(album.first) + timer("QUIET", QUIET)
+                > timer("DEADLINE", DEADLINE)
+            {
                 album.rejection.get_or_insert(Rejection::Expired);
             }
             match self.album_binding(&update.destination) {
