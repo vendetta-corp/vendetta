@@ -553,10 +553,10 @@ main {
 }
 .split.bare > .split-body {
   grid-column: 7 / span 6;
-  padding-top: 30px;
+  padding-top: 8px;
 }
 .split.bare > .split-head:has(.label) + .split-body {
-  padding-top: 36px;
+  padding-top: 38px;
 }
 .split-body > :first-child {
   margin-top: 0;
@@ -581,6 +581,9 @@ main {
 }
 .split-visual > * {
   min-width: 0;
+}
+.split-visual > .media-phone {
+  flex: 0 1 272px;
 }
 .split-visual > .media-browser,
 .split-visual > .media-terminal,
@@ -916,8 +919,13 @@ table.pairs td:first-child {
   color: var(--color-ink-2);
   max-width: 36em;
 }
+.card .media-phone {
+  height: 300px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-rule);
+}
 .card .phone {
-  width: min(100%, 220px);
+  width: min(100%, 232px);
 }
 
 /* Tabs */
