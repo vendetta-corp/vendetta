@@ -1124,8 +1124,8 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
 /// The machine's history entry as the host's deletion path takes it: its
 /// `server` marks the machine, so its keys are wrapped and its process is
 /// never looked for in the host's /proc.
-fn machine_entry(name: &str, entry: &Value) -> Result<crate::history::Entry> {
-    let mut entry: crate::history::Entry = serde_json::from_value(entry.clone())
+fn machine_entry(name: &str, entry: &Value) -> Result<crate::chooser::history::Entry> {
+    let mut entry: crate::chooser::history::Entry = serde_json::from_value(entry.clone())
         .context("The machine's history entry is malformed")?;
     entry.server = format!("{ENTRY_SERVER}{name}");
     entry.exited = true;
@@ -1133,7 +1133,7 @@ fn machine_entry(name: &str, entry: &Value) -> Result<crate::history::Entry> {
 }
 
 /// Whether a history entry is a machine's, and which.
-pub fn entry_machine(entry: &crate::history::Entry) -> Option<&str> {
+pub fn entry_machine(entry: &crate::chooser::history::Entry) -> Option<&str> {
     entry.machine()
 }
 

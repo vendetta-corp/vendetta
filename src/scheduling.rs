@@ -962,7 +962,8 @@ fn request_at(
                         .context("Schedule ID not found")?;
                     let now_ms = Utc::now().timestamp_millis();
                     if let Some((_, session)) = from {
-                        let hint = crate::history::session_file_of(&schedule.provider, session);
+                        let hint =
+                            crate::chooser::history::session_file_of(&schedule.provider, session);
                         let found = crate::scheduling::dispatch::reusable(
                             &schedule,
                             session,
@@ -1362,7 +1363,7 @@ fn prune(paths: &Paths, keep: usize) -> Result<()> {
     // conversation here keeps it forgotten for good.
     for record in &mut state.records {
         if let Some(conversation) = &record.conversation
-            && crate::history::conversation_deleted(
+            && crate::chooser::history::conversation_deleted(
                 &conversation.provider,
                 &conversation.session_id,
             )?

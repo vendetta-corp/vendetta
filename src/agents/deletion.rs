@@ -3,7 +3,7 @@
 //! one the owner confirmed.
 use crate::{
     agents::discovery::Monitor,
-    history::Recorded as _,
+    chooser::history::Recorded as _,
     host::{Host, Hosts},
 };
 use anyhow::Result;
@@ -18,7 +18,7 @@ pub(crate) fn planned(
     server: &str,
     targets: Vec<(Kind, vendetta_protocol::pane::TerminalRef)>,
     panes: &[crate::host::Pane],
-    entries: Vec<crate::history::Entry>,
+    entries: Vec<crate::chooser::history::Entry>,
 ) -> Result<Deletion> {
     let entries = entries
         .into_iter()
@@ -32,7 +32,7 @@ pub(crate) fn planned(
 
 /// Deleting one exited conversation from the history, with its topics
 /// and chats; it closes no terminal.
-pub(crate) fn exited(server: &str, entry: crate::history::Entry) -> Result<Deletion> {
+pub(crate) fn exited(server: &str, entry: crate::chooser::history::Entry) -> Result<Deletion> {
     anyhow::ensure!(entry.exited, "Only an exited conversation can be deleted");
     planned(server, Vec::new(), &[], vec![entry])
 }
@@ -88,7 +88,7 @@ impl Carry for Deletion {
             }
             pid = *parent;
         }
-        let live = crate::history::live_entries(&panes, &[]);
+        let live = crate::chooser::history::live_entries(&panes, &[]);
         let mut expected: Vec<_> = self
             .entries
             .iter()
@@ -227,7 +227,7 @@ impl Carry for Deletion {
                 }
                 let mut exited = entry.clone();
                 exited.exited = true;
-                crate::history::delete(&exited)?;
+                crate::chooser::history::delete(&exited)?;
             }
             for request in &requests {
                 crate::agents::lifecycle::recover_prepared(&directory, request)?;

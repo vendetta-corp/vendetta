@@ -5,7 +5,7 @@ mod admin;
 mod agents;
 mod alerts;
 mod capabilities;
-mod choosers;
+mod chooser;
 mod claude_bridge;
 mod claude_install;
 mod claude_proxy;
@@ -15,21 +15,18 @@ mod connections;
 mod control;
 mod desktop;
 mod file_wake;
-mod history;
 mod host;
 mod instances;
 mod listing;
 mod live;
 mod machines;
 mod mcp_bridge;
-mod navigation;
 mod peers;
 mod projects;
 mod tailnet;
 use vendetta_media as media;
 mod host_calls;
 mod notifications;
-mod open;
 mod person;
 mod plugin_calls;
 mod plugin_commands;
@@ -43,7 +40,6 @@ mod shared_reload;
 mod shared_services;
 mod shared_tools;
 mod shortcut;
-mod titles;
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -515,15 +511,21 @@ fn main() -> Result<()> {
         }
         Some(Action::MasterFocus) => {
             let client = hosts.current_viewport(cli.client.as_deref())?;
-            navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
+            chooser::navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
         }
-        Some(Action::LastAgent) => navigation::focus_previous_agent(&hosts, cli.client.as_deref()),
+        Some(Action::LastAgent) => {
+            chooser::navigation::focus_previous_agent(&hosts, cli.client.as_deref())
+        }
         Some(Action::AgentFocus { pane, agent }) => match (pane, agent) {
-            (_, Some(key)) => navigation::focus_machine_agent(&hosts, cli.client.as_deref(), &key),
-            (Some(pane), None) => navigation::focus_agent(&hosts, cli.client.as_deref(), &pane),
+            (_, Some(key)) => {
+                chooser::navigation::focus_machine_agent(&hosts, cli.client.as_deref(), &key)
+            }
+            (Some(pane), None) => {
+                chooser::navigation::focus_agent(&hosts, cli.client.as_deref(), &pane)
+            }
             (None, None) => anyhow::bail!("Name a pane or --agent"),
         },
-        Some(Action::Open { link }) => open::command(&hosts, cli.client.as_deref(), &link),
+        Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
                 agents::master_start::project(host::Host::socket(hosts.as_ref()))?
@@ -557,7 +559,7 @@ fn main() -> Result<()> {
             hosts.show(Some(&client), &target)
         }
         Some(Action::AgentsLayout) => {
-            navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
+            chooser::navigation::toggle_agents_layout(&hosts, cli.client.as_deref())
         }
         _ => anyhow::bail!("Unknown command; see `vendetta --help`"),
     }

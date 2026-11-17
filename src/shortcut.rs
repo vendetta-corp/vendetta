@@ -3,7 +3,7 @@
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
 //! over the window, and the agent it opens comes forward wherever it runs.
-use crate::{config::Config, host::Hosts, navigation};
+use crate::{chooser::navigation, config::Config, host::Hosts};
 use anyhow::{Context, Result};
 use std::path::Path;
 

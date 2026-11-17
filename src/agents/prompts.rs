@@ -141,7 +141,7 @@ impl Watch {
 /// The session's transcript, by the file the lifecycle journal recorded for
 /// the process, else by its id.
 fn session_file(target: &Target) -> Option<PathBuf> {
-    let hint = crate::history::session_file(
+    let hint = crate::chooser::history::session_file(
         &target.boot,
         target.provider.as_str(),
         target.pid,

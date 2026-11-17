@@ -60,7 +60,7 @@ pub(super) fn session_header(reader: &mut impl BufRead, id: &str) -> Option<(Str
     )
 }
 
-pub(super) fn resume_arguments(entry: &crate::history::Entry) -> Result<Vec<&str>> {
+pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     if entry.session_file.is_empty() {
         Ok(vec!["--resume", &entry.session_id])
     } else {

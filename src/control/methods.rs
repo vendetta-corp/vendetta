@@ -3,7 +3,7 @@
 use crate::{
     agents::discovery::{self, Agent, Discovered, Monitor, State},
     agents::transcripts,
-    history,
+    chooser::history,
     host::{Host, Input, LaunchDestination, Pane, TerminalRef},
 };
 use anyhow::{Context, Result, bail, ensure};

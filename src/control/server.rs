@@ -1142,7 +1142,7 @@ fn serve(
                 "chooser_shown" => (|| {
                     let args: vendetta_protocol::rpc::desktop::ChooserShown =
                         serde_json::from_value(params)?;
-                    crate::choosers::show(connection, peer_pid, args.client)?;
+                    crate::chooser::choosers::show(connection, peer_pid, args.client)?;
                     hub.lock().unwrap().publish(&Event::Choosers);
                     Ok(json!({}))
                 })(),
@@ -1151,7 +1151,8 @@ fn serve(
                 "chooser_focus_master" => (|| {
                     let args: vendetta_protocol::rpc::desktop::ChooserFocusMaster =
                         serde_json::from_value(params)?;
-                    let chooser = crate::choosers::in_viewport(control.hosts(), &args.viewport)?;
+                    let chooser =
+                        crate::chooser::choosers::in_viewport(control.hosts(), &args.viewport)?;
                     if let Some(pid) = chooser {
                         hub.lock().unwrap().publish(&Event::FocusMaster { pid });
                     }
@@ -1196,7 +1197,7 @@ fn serve(
         crate::tailnet::forget();
     }
     hub.shown.holders.remove(&connection);
-    if crate::choosers::hide(connection) {
+    if crate::chooser::choosers::hide(connection) {
         hub.publish(&Event::Choosers);
     }
     if published_ui && let Some(plugin) = crate::plugin_ui::forget(connection) {
@@ -2031,10 +2032,12 @@ fn scan(control: &mut Control, host: &Hosts, observed: &mut Observed) -> Vec<Eve
     }
     events.extend(transcript_events(observed));
     // Hundreds of journals: listed again only after a change in the folder.
-    if (observed.history_changes.maybe(&crate::history::directory())
+    if (observed
+        .history_changes
+        .maybe(&crate::chooser::history::directory())
         && changed(
             &mut observed.history,
-            directory_stamp(&crate::history::directory()),
+            directory_stamp(&crate::chooser::history::directory()),
         ))
         || names
         || teams
@@ -2131,11 +2134,12 @@ fn transcript_path(
     session_id: &str,
 ) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
-    crate::history::session_file(server, provider.as_str(), pid, start, session_id).or_else(|| {
-        crate::agents::providers::resolve_session_file(provider, session_id, None)
-            .ok()
-            .flatten()
-    })
+    crate::chooser::history::session_file(server, provider.as_str(), pid, start, session_id)
+        .or_else(|| {
+            crate::agents::providers::resolve_session_file(provider, session_id, None)
+                .ok()
+                .flatten()
+        })
 }
 
 #[cfg(test)]

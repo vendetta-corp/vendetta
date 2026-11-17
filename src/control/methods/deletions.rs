@@ -1,7 +1,7 @@
 //! Deletions: the owner's confirmed deletions, the core's journal, and the auto-delete plan.
 
 use super::*;
-use crate::history::Recorded as _;
+use crate::chooser::history::Recorded as _;
 use vendetta_protocol::rpc::deletions::{
     DeleteHistory, DeleteSelection, DeletionsTransition, PlanSelection, PlannedSelection,
 };

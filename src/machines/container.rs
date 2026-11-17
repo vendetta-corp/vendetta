@@ -766,7 +766,10 @@ fn clone_warning(changes: usize, unfetched: &[String]) -> String {
 /// The project's conversations, as the host last copied its machine's
 /// history: each as the host's deletion path takes a machine's entry, with
 /// whether it still runs (none does while the machine is not running).
-pub fn conversations(machine: &super::Machine, running: bool) -> Vec<crate::history::Entry> {
+pub fn conversations(
+    machine: &super::Machine,
+    running: bool,
+) -> Vec<crate::chooser::history::Entry> {
     let entries = std::fs::read(machine.history_cache())
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -777,7 +780,7 @@ pub fn conversations(machine: &super::Machine, running: bool) -> Vec<crate::hist
         .into_iter()
         .filter_map(|value| {
             let live = running && !value["exited"].as_bool().unwrap_or(true);
-            let mut entry: crate::history::Entry = serde_json::from_value(value).ok()?;
+            let mut entry: crate::chooser::history::Entry = serde_json::from_value(value).ok()?;
             entry.server = format!("{}{}", super::route::ENTRY_SERVER, machine.name);
             entry.exited = !live;
             seen.insert(crate::agents::lifecycle::conversation(&entry))

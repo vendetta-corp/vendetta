@@ -33,7 +33,7 @@ pub use vendetta_protocol::history::{Activity, Entry};
 pub(crate) trait Recorded {
     fn recover_title(
         &mut self,
-        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
+        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::chooser::titles::Titles>>,
     ) -> bool;
     fn process_exited(&self) -> bool;
 }
@@ -45,7 +45,7 @@ impl Recorded for Entry {
     /// and closed without one leaves nothing to restore.
     fn recover_title(
         &mut self,
-        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::titles::Titles>>,
+        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::chooser::titles::Titles>>,
     ) -> bool {
         let Some(provider) = Provider::parse(&self.provider).filter(|p| p.has_transcripts()) else {
             return true;
@@ -94,7 +94,8 @@ impl Recorded for Entry {
             self.cwd.clone_from(&found);
             cwd = Some(found);
         }
-        let title = crate::titles::conversation(&path, provider, &self.session_id, indexes);
+        let title =
+            crate::chooser::titles::conversation(&path, provider, &self.session_id, indexes);
         if let Some(title) = &title {
             self.title.clone_from(title);
         }
@@ -1058,7 +1059,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             } else if let (Provider::Claude, Some(pane)) = (agent.provider, pane) {
                 // Until Claude titles its pane, tmux's is the host's name: no
                 // title, so the conversation keeps the one it had.
-                crate::titles::terminal(&pane.title).to_owned()
+                crate::chooser::titles::terminal(&pane.title).to_owned()
             } else {
                 agent.title.clone()
             },
