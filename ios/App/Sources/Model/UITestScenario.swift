@@ -464,6 +464,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(["type": "send_failed", "client_id": client, "reason": "machine_stopped", "message": .string(Self.machineStopped)])
                 return
             }
+            if refusesWhileStarting(frame) { return }
             if let refused = MockSharing.shared.refusal(topic.string) {
                 // The sharer's worker refused it: nothing reached the agent.
                 push(["type": "send_failed", "client_id": client, "reason": .string(refused.reason), "message": .string(refused.message)])
@@ -778,7 +779,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     else if chat.map({ !(Self.teams[$0] ?? []).isEmpty }) == true {
                         "It manages a team that still has members; delete or release them first"
                     }
-                    else if ["running", "question", "approval", "starting"].contains(state ?? "") {
+                    else if chat.map({ Self.starts[$0] == nil }) != false,
+                        ["running", "question", "approval", "starting"].contains(state ?? "")
+                    {
                         "It is working, asking, or waiting on an approval; wait for it, or interrupt it first"
                     }
                     else { nil }
@@ -790,12 +793,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 if let id = entry?["id"].string { MockSocket.deleted.insert(id) }
                 if let chat {
                     Self.deletedTopics.insert(chat)
+                    Self.endStart(chat)
                     for (manager, members) in Self.teams { Self.teams[manager] = members.filter { $0 != chat } }
                     event(["type": "topic_deleted", "topic": .string(chat)])
                 }
                 value = ["conversation_key": .string(key)]
             case "create", "assign", "release", "managers":
                 team(frame)
+                return
+            case "retry":
+                retryStart(frame)
                 return
             case "team_choices", "set_team_choice":
                 teamChoice(frame)
@@ -1117,10 +1124,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     /// Starting agents and managers and changing teams, with the worker's
-    /// refusals. A new agent's chat appears a moment later (MUX_SLOW seconds
-    /// if set), before the answer, as a manager's does once it took its brief;
-    /// a request saying "nobrief" leaves it unbriefed, and a manager whose
-    /// agent stopped is not told.
+    /// refusals. A new agent's chat comes at once, before the answer, and
+    /// shows its start as `MockStarts` plays it; a manager whose agent
+    /// stopped is not told.
     private func team(_ frame: JSON) {
         let args = frame["args"]
         let action = frame["action"].string ?? ""
@@ -1164,32 +1170,25 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let shared = args["group"].string != nil
             let id = "t-new-\(Int64(Date().timeIntervalSince1970 * 1000))"
             if args["ephemeral"] == true { Self.ephemeral.insert("conv-\(id)") }
-            let briefed = !(args["task"].string ?? "").contains("nobrief")
-            let delay = Double(ProcessInfo.processInfo.environment["MUX_SLOW"] ?? "") ?? 1.5
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if shared {
-                    MockSharing.shared.adopt(id, title: named, group: group)
-                } else if groups[project] == nil && Self.newGroups[project] == nil {
-                    Self.newGroups[project] = group
-                    self.event(["type": "group", "group": ["id": .string(group), "name": .string(project)]])
-                }
-                Self.created.append((id, manager ? "\(project.capitalized) manager" : named, group))
-                if manager {
-                    // Its members keep the managers they had.
-                    Self.teams[id] = []
-                    for member in members { Self.link(id, member) }
-                    if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
-                }
-                topics([id] + members)
-                var value: [String: JSON] = [
-                    "conversation_key": key(id), "briefed": .bool(manager && briefed), "ephemeral": .bool(args["ephemeral"] == true),
-                ]
-                if manager && !briefed { value["brief_error"] = "The agent did not take input within 30 seconds" }
-                // A first message goes once the agent takes input, as the worker sends it.
-                if !manager, args["prompt"].string?.isEmpty == false { value["prompted"] = true }
-                answer(.object(value))
+            if shared {
+                MockSharing.shared.adopt(id, title: named, group: group)
+            } else if groups[project] == nil && Self.newGroups[project] == nil {
+                Self.newGroups[project] = group
+                event(["type": "group", "group": ["id": .string(group), "name": .string(project)]])
             }
+            Self.created.append((id, manager ? "\(project.capitalized) manager" : named, group))
+            if manager {
+                // Its members keep the managers they had.
+                Self.teams[id] = []
+                for member in members { Self.link(id, member) }
+                if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
+            }
+            // As the server: the chat and its first message, then the answer, then the start.
+            beginStart(id, manager: manager, args: args)
+            topics([id] + members)
+            if let first = Self.firstMessages[id] { event(["type": "message", "message": first]) }
+            answer(["topic": .string(id)])
+            playStart(id, Self.steps(Self.scenario, manager: manager))
         case "assign":
             let manager = args["manager"].string ?? ""
             if manager == "t-master" { return refuse("The Master is never a manager") }

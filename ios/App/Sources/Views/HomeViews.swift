@@ -969,13 +969,13 @@ struct NewAgentSheet: View {
         .accessibilityIdentifier("team-\(id)")
     }
 
+    /// Vendetta answers at once with the new chat, which opens and shows the start.
     private func start(_ session: ProjectSession) {
         starting = session.id
         let first = message.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let started = await model.startAgent(
                 in: session, provider: provider(for: session), pick: pick, prompt: simple ? first : "")
-            // Closed already, the list shows how it went.
             guard starting == session.id else { return }
             starting = nil
             if started {
@@ -983,39 +983,21 @@ struct NewAgentSheet: View {
                 dismiss()
             }
         }
-        // A first message waits for the agent to take input: the list shows it starting meanwhile.
-        guard simple, !first.isEmpty else { return }
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard starting == session.id else { return }
-            starting = nil
-            started()
-            dismiss()
-        }
     }
 
-    /// A refusal comes at once; a manager takes up to minutes to take its
-    /// brief, so after a moment the sheet closes and the list shows it starting.
+    /// A manager's chat opens at once too, and shows its start until it took its brief.
     private func startManager(_ session: ProjectSession) {
         starting = session.name
         Task {
             let started = await model.startAgent(
                 in: session, provider: provider(for: session), pick: pick, manager: true, members: team,
                 task: request, team: teamPick)
-            // Closed already, the list shows how it went.
             guard starting == session.name else { return }
             starting = nil
             if started {
                 self.started()
                 dismiss()
             }
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard starting == session.name else { return }
-            starting = nil
-            started()
-            dismiss()
         }
     }
 }

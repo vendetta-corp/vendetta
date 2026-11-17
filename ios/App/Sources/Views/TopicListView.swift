@@ -273,7 +273,6 @@ struct TopicListView: View {
                                 chatRow(line.topic, depth: line.depth, ancestors: line.ancestors, team: team)
                             }
                         }
-                        ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                         if section.rows.count > limit {
                             RouteLink(route: .project(section.title), button: true) {
                                 Text("See all \(section.topics.count) agents")
@@ -360,23 +359,6 @@ struct TopicListView: View {
                     .contextMenu { projectMenu(section.title, group: section.id) }
                 }
             }
-            }
-        }
-        if titles && !searching && layout == .tree {
-            let shown = Set(tree.sections.map(\.title))
-            let waiting = Array(Set(model.pendingAgents.map(\.project)).subtracting(shown)).sorted()
-            ForEach(waiting, id: \.self) { project in
-                let agents = model.startingAgents(in: project)
-                if !agents.isEmpty {
-                    Section {
-                        ForEach(agents) { PendingAgentRow(agent: $0) }
-                    } header: {
-                        // As a project's label, past the fold chevron's room.
-                        SectionLabel(title: project, counts: [StateCount(state: .starting, count: agents.count)])
-                            .padding(.bottom, 2)
-                            .quietHeaderSurface()
-                    }
-                }
             }
         }
         let exitedCount = listing.topics.values.filter {
@@ -471,7 +453,6 @@ struct TopicListView: View {
             let expanded = !filter.isEmpty || expandedChats.contains(section.id)
             Section {
                 if !folded {
-                    ForEach(model.startingAgents(in: section.title)) { PendingAgentRow(agent: $0) }
                     ForEach(section.shown(expanded: expanded)) { chatRow($0) }
                     let more = section.hidden(expanded: expanded)
                     if more > 0 {
@@ -494,17 +475,7 @@ struct TopicListView: View {
                 simpleHeader(section.section, folded: folded)
             }
         }
-        // A new agent in a project not listed yet waits under its name.
-        let shown = Set(sections.map(\.title))
-        let waiting = Array(Set(model.pendingAgents.map(\.project)).subtracting(shown)).sorted()
-        ForEach(waiting, id: \.self) { project in
-            Section {
-                ForEach(model.startingAgents(in: project)) { PendingAgentRow(agent: $0) }
-            } header: {
-                SectionLabel(title: project).padding(.bottom, 2).quietHeaderSurface()
-            }
-        }
-        if tree.master == nil && sections.isEmpty && waiting.isEmpty && filter.isEmpty {
+        if tree.master == nil && sections.isEmpty && filter.isEmpty {
             if !model.synced && model.link != .online {
                 Section { ForEach(0..<4, id: \.self) { _ in SkeletonRow() } }
             } else {
@@ -1328,9 +1299,9 @@ struct ChatActions: ViewModifier {
                     Button { deleting = true } label: { Label("Delete", systemImage: "trash") }
                         .tint(.red)
                 }
-                // Simple stops an agent only while it works.
+                // Simple stops an agent only while it works; a new agent's start is never stopped.
                 if (model.simple ? topic.state == .running || topic.state == .starting : topic.state != .exited)
-                    && topic.access.manages
+                    && topic.access.manages && !topic.starting
                 {
                     Button { stop(topic) } label: {
                         topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
@@ -1347,7 +1318,7 @@ struct ChatActions: ViewModifier {
                     }
                     .tint(.orange)
                 }
-                if topic.access.drives {
+                if topic.access.drives && !topic.starting {
                     Button {
                         Haptics.select()
                         recording = true
@@ -1923,7 +1894,9 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, under: under) }
                 DeletesIn(deletesMs: topic.deletesMs)
-                if state.needsAttention {
+                if topic.starting {
+                    StartLine(topic: topic, lineLimit: 3)
+                } else if state.needsAttention {
                     TintedStatus(state: state, text: status(asked), lineLimit: 3)
                     if let body = asked?.body { questionInset(body) }
                 } else if state == .starting {
@@ -1975,7 +1948,10 @@ struct TopicRow: View {
                     // The name keeps the first line; its team tag leads the second.
                     TeamTagMark(topic: topic, under: under, followed: true)
                         .font(Quiet.Fonts.rowSecondary)
-                    if state.needsAttention {
+                    if topic.starting {
+                        // A new agent's start, as its chat shows it.
+                        StartLine(topic: topic)
+                    } else if state.needsAttention {
                         // The mark's corner shows the glyph; the words carry the colour.
                         TintedStatus(state: state, text: status(asked), lineLimit: 2, glyph: false)
                     } else if state == .starting {
@@ -2577,31 +2553,6 @@ struct StartingLabel: View {
         }
         .font(Quiet.Fonts.rowSecondary)
         .foregroundStyle(Quiet.faint)
-    }
-}
-
-/// A new agent this device started, before its chat appears.
-struct PendingAgentRow: View {
-    var agent: AppModel.PendingAgent
-
-    var body: some View {
-        let name = agent.manager ? "New Manager" : agent.provider.map { "New \($0.capitalized)" } ?? "New Agent"
-        HStack(alignment: .top, spacing: Quiet.Metrics.markGap) {
-            RowMark(state: .starting, bare: true)
-            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(name).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.muted).lineLimit(1)
-                    if agent.manager { TagLabel("Manager").accessibilityLabel("Manager") }
-                }
-                StartingLabel()
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, Quiet.Metrics.rowPad)
-        .frame(minHeight: Quiet.Metrics.row2, alignment: .top)
-        .listRowInsets(TopicRow.insets)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("pending-agent")
     }
 }
 

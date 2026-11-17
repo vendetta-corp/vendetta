@@ -772,36 +772,101 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(drawn.threads[receipt.id]?.ending, .cancelled)
     }
 
-    func testAStartedAgentsChatOpensOnceItAppears() async throws {
+    func testCreateOpensTheNewChatAtOnceWithItsFirstMessageWaitingUntilItIsReady() async throws {
         defer {
             MockSocket.created = []
             MockSocket.newGroups = [:]
+            MockSocket.startScale = nil
         }
+        MockSocket.startScale = 0.05
         let model = model()
         model.start()
         _ = await wait { model.isOnline && model.synced }
         let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
         model.path = [.project("shop")]
-        let started = await model.startAgent(in: project, provider: nil)
+        let started = await model.startAgent(in: project, provider: nil, prompt: "Fix the failing test")
         XCTAssertTrue(started)
-        // Over the project it was started from, so going back returns there.
-        let opened = await wait {
-            if case .topic(let id?) = model.path.last { return id.hasPrefix("t-new-") }
-            return false
-        }
-        XCTAssertTrue(opened)
+        // Open as Create answers, over the project it was started from.
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open: \(model.path)") }
         XCTAssertEqual(model.path.first, .project("shop"))
-        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty)
-        // A chat opened meanwhile: the next new one only joins the list.
-        let next = Task { await model.startAgent(in: project, provider: "codex") }
-        _ = await wait { model.launches.all.count == 2 }
-        model.path = [.topic("t-master")]
-        _ = await next.value
-        let arrived = await wait { model.state.topics.keys.filter { $0.hasPrefix("t-new-") }.count == 2 }
-        XCTAssertTrue(arrived)
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(model.path, [.topic("t-master")])
-        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty)
+        let topic = try XCTUnwrap(model.state.topics[id])
+        XCTAssertEqual(topic.startView()?.phase, "launching")
+        XCTAssertEqual(topic.startView()?.title, "Starting the agent…")
+        let first = try XCTUnwrap(model.state.messages[id]?.first { $0.from == .owner })
+        XCTAssertEqual(first.text, "Fix the failing test")
+        XCTAssertEqual(first.receipt, .waiting)
+        // It needs the owner in its terminal, then becomes ready, the message read.
+        let asked = await wait { model.state.topics[id]?.startView()?.phase == "needs_you" }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(model.state.topics[id]?.startView()?.detail, MockSocket.trustReason)
+        let ready = await wait(10) { model.state.topics[id]?.start == nil && model.state.topics[id]?.state == .running }
+        XCTAssertTrue(ready)
+        let read = await wait { model.state.messages[id]?.first { $0.from == .owner }?.receipt == .read }
+        XCTAssertTrue(read)
+    }
+
+    func testAFailedStartRetriesInTheSameChatAndSendsQueueMeanwhile() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.startScale = nil
+            MockSocket.startScenario = nil
+        }
+        MockSocket.startScale = 0.05
+        MockSocket.startScenario = "failed"
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        let started = await model.startAgent(in: project, provider: nil, prompt: "Fix the failing test")
+        XCTAssertTrue(started)
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        // While it starts, the composer queues: a send is refused.
+        XCTAssertEqual(model.state.topics[id]?.startView()?.queues, true)
+        let queued = await model.queue("add", topic: id, text: "Then run the suite")
+        XCTAssertTrue(queued)
+        let failed = await wait { model.state.topics[id]?.startView()?.failed == true }
+        XCTAssertTrue(failed)
+        let view = try XCTUnwrap(model.state.topics[id]?.startView())
+        XCTAssertEqual(view.title, "The agent didn't start")
+        XCTAssertEqual(view.detail, MockSocket.exitedReason)
+        XCTAssertTrue(view.retry)
+        XCTAssertEqual(model.state.topics[id]?.state, .exited)
+        XCTAssertEqual(model.state.messages[id]?.first { $0.from == .owner }?.receipt, .waiting, "it waits for the retry")
+        await model.retryStart(topic: id)
+        XCTAssertNil(model.toast)
+        XCTAssertEqual(model.state.topics[id]?.startView()?.phase, "launching")
+        let ready = await wait(10) { model.state.topics[id]?.start == nil }
+        XCTAssertTrue(ready)
+        // The queue goes after its first turn.
+        let went = await wait(10) { model.state.messages[id]?.contains { $0.text == "Then run the suite" } == true }
+        XCTAssertTrue(went)
+        // A ready chat has no start to retry.
+        await model.retryStart(topic: id)
+        XCTAssertEqual(model.toast?.isError, true)
+    }
+
+    func testAStartingChatCanBeDeleted() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.startScenario = nil
+        }
+        MockSocket.startScenario = "starting"
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
+        _ = await model.startAgent(in: project, provider: nil, prompt: "Fix the failing test")
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        XCTAssertTrue(model.state.topics[id]?.starting == true)
+        let menu = ChatAction.menu(for: try XCTUnwrap(model.state.topics[id]), interrupt: true, pinned: false)
+        XCTAssertTrue(menu.joined().contains(.delete))
+        XCTAssertFalse(menu.joined().contains(.stop))
+        let deleted = await model.delete([.chat(id, title: "New agent")])
+        XCTAssertTrue(deleted)
+        let gone = await wait { model.state.topics[id] == nil }
+        XCTAssertTrue(gone)
     }
 
     func testNewAgentsGetOptionsAndProjectsInTheServersOrderAndRunOnTheChoices() async throws {
@@ -1086,19 +1151,16 @@ final class AppModelTests: XCTestCase {
             model.state.topics["t-lead"]?.manager == false && model.state.topics.values.allSatisfy { !$0.managers.contains("t-lead") }
         }
         XCTAssertTrue(dissolved)
-        // A new manager starts showing as starting, then leads the agents it was given.
+        // A new manager's chat opens at once, starting, and leads the agents it was given.
         let project = ProjectSession(name: "shop", cwd: "/home/me/projects/shop")
-        let launch = Task {
-            await model.startAgent(in: project, provider: nil, manager: true, members: ["t-thinking"], task: "nobrief")
-        }
-        let pending = await wait { model.startingAgents(in: "shop").first?.manager == true }
-        XCTAssertTrue(pending)
-        let started = await launch.value
+        let started = await model.startAgent(in: project, provider: nil, manager: true, members: ["t-thinking"], task: "Ship it")
         XCTAssertTrue(started)
-        XCTAssertEqual(model.toast?.isWarning, true, "an unbriefed manager is a warning")
         let manager = try XCTUnwrap(model.state.topics.values.first { $0.manager && $0.id.hasPrefix("t-new-") })
+        XCTAssertEqual(model.current, .topic(manager.id))
+        XCTAssertEqual(manager.startView()?.title, "Starting the manager…")
         XCTAssertEqual(model.state.topics["t-thinking"]?.managers, [manager.id])
-        XCTAssertTrue(model.startingAgents(in: "shop").isEmpty, "its chat replaced the placeholder")
+        let briefed = await wait(10) { model.state.topics[manager.id]?.start == nil }
+        XCTAssertTrue(briefed)
     }
 
     func testThreeLevelTeamsNestAndASubManagerLeavesKeepingItsOwn() async throws {

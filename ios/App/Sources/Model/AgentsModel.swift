@@ -2,7 +2,7 @@ import Foundation
 import VendettaKit
 import SwiftUI
 
-/// Agents: history, the overview, project files, references, launches, and
+/// Agents: history, the overview, project files, references, new agents, and
 /// each agent's actions.
 extension AppModel {
     // MARK: Agents
@@ -206,20 +206,20 @@ extension AppModel {
         }
     }
 
-    /// Starts an agent in a project's Agents window; its chat appears once
-    /// Vendetta sees it. A manager starts with `members` as its team and is
-    /// briefed with `task`; Vendetta answers once it took its brief, which can
-    /// take minutes, so it shows as starting from the moment it is asked for.
-    /// A model or effort left out is the provider's own. A manager's `team`
-    /// is what the agents it creates of its provider run with; a part left
-    /// out is the config's. An agent's `prompt` is its first message, sent
-    /// once it takes input, with `attachments`, photos and voice notes. An
-    /// `ephemeral` one goes once idle for the server's `ephemeral_after_ms`.
+    /// Starts an agent in a project's Agents window. Vendetta answers at once
+    /// with its new chat, which opens here and shows how the start goes; a
+    /// refusal starts nothing. A manager starts with `members` as its team and
+    /// is briefed with `task`. A model or effort left out is the provider's
+    /// own. A manager's `team` is what the agents it creates of its provider
+    /// run with; a part left out is the config's. An agent's `prompt` is its
+    /// first message, shown in the chat at once and sent once it takes input,
+    /// with `attachments`, photos and voice notes. An `ephemeral` one goes
+    /// once idle for the server's `ephemeral_after_ms`.
     @discardableResult
     func startAgent(
         in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
-        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], created: ((WireCreatedAgent) -> Void)? = nil
+        ephemeral: Bool = false, attachments: [OutgoingAttachment] = []
     ) async -> Bool {
         var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
         // A received shared project starts it at its sharer's, by its group.
@@ -244,45 +244,47 @@ extension AppModel {
                 args["team"] = team
             }
         }
-        // Its chat opens once it appears; a manager shows as starting at once.
-        let pending = launches.start(
-            project: project.name, provider: provider, manager: manager, chats: state.topics.keys, opens: chatsOpened,
-            shown: manager || !prompt.isEmpty || !attachments.isEmpty)
-        // Its chat appears once the agent names its conversation, if ever.
-        func expire(after seconds: UInt64) {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
-                self?.launches.remove(pending)
-            }
-        }
-        let first = !prompt.isEmpty || !attachments.isEmpty
-        switch await request("agents", "create", .object(args), timeout: manager ? 210 : first ? 120 : 90) {
+        switch await request("agents", "create", .object(args)) {
         case .done(let value):
             Haptics.success()
-            if let created, let reply = try? value.decode(WireCreatedAgent.self) { created(reply) }
-            if manager, value["briefed"].bool == false {
-                let reason = value["brief_error"].string ?? "it did not take input in time"
-                toast = Toast(text: "The manager started in \(project.name) without its brief: \(reason)", isWarning: true)
-            } else if !manager, first, value["prompted"].bool == false {
-                let reason = value["prompt_error"].string ?? "it did not take input in time"
-                toast = Toast(text: "The agent started in \(project.name) without your message: \(reason)", isWarning: true)
-            } else {
-                toast = Toast(text: manager ? "Started a manager in \(project.name)" : "Starting an agent in \(project.name)")
+            guard let created = try? value.decode(WireCreatedAgent.self) else {
+                toast = Toast(text: "Vendetta's answer could not be read.", isError: true)
+                return false
             }
-            launches.show(pending)
-            expire(after: 120)
+            opening = created.topic
+            openCreated()
             return true
         case .failed(let message):
             Haptics.error()
-            launches.remove(pending)
             toast = Toast(text: message, isError: true)
         case .uncertain(let message):
             Haptics.error()
-            // Its chat still opens if it started after all.
-            expire(after: 120)
             toast = Toast(text: "\(message) It may have started; check the project before trying again.", isError: true)
         }
         return false
+    }
+
+    /// Opens the chat Create answered with once it is listed: over a
+    /// project's screen, so going back returns to it.
+    func openCreated() {
+        guard let topic = opening, state.topics[topic] != nil else { return }
+        opening = nil
+        if case .topic = current { show(.topic(topic)) } else { push(.topic(topic)) }
+    }
+
+    /// Runs a failed start again in the same chat (`agents retry`); the chat
+    /// shows the new start.
+    func retryStart(topic: String) async {
+        guard !retryingStarts.contains(topic) else { return }
+        retryingStarts.insert(topic)
+        defer { retryingStarts.remove(topic) }
+        switch await request("agents", "retry", ["topic": .string(topic)]) {
+        case .done:
+            Haptics.success()
+        case .failed(let message), .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+        }
     }
 
     /// What the agents of the manager behind a chat run with, by provider.
@@ -708,21 +710,5 @@ extension AppModel {
 
     func shownState(_ entry: HistoryEntry) -> AgentState {
         entry.exited && resumingConversations.contains(entry.conversationKey) ? .starting : entry.state
-    }
-
-    /// New agents still without a chat in a project.
-    func startingAgents(in project: String) -> [PendingAgent] {
-        launches.starting(in: project)
-    }
-
-    /// Gives new chats to the agents this device started, and opens the
-    /// first, unless the owner opened another chat since starting it.
-    func arriveLaunches() {
-        var next = launches
-        let open = next.arrive(state.launchChats, opens: chatsOpened)
-        if next != launches { launches = next }
-        guard let open else { return }
-        // Over a project's screen, so going back returns to it.
-        if case .topic = current { show(.topic(open)) } else { push(.topic(open)) }
     }
 }

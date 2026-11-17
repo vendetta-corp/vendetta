@@ -200,7 +200,9 @@ struct ChatView: View {
         let all = messages
         let running = info?.state == .running
         // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
-        let resuming = !running && model.simple
+        // A new agent's start shows in its own bar until it is ready, and the composer queues meanwhile.
+        let starting = info?.starting == true
+        let resuming = !running && !starting && model.simple
             && info.map { SimpleState.working(state: model.shownState($0), messages: all, now: Date()) } == true
         let title = feed.title
         // The window, each response on its own, albums, a question's resolved
@@ -238,6 +240,9 @@ struct ChatView: View {
                     if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
                         ProgressView("Loading history")
                             .padding(.top, 120)
+                    } else if messages.isEmpty && starting {
+                        // Its start shows above the composer.
+                        Color.clear.frame(height: 120)
                     } else if messages.isEmpty, let info, model.shownState(info) == .starting {
                         ProgressView(AgentState.starting.label)
                             .padding(.top, 120)
@@ -433,6 +438,10 @@ struct ChatView: View {
                         QueueBar(topic: topic)
                             .transition(.opacity)
                     }
+                    if let info, starting {
+                        StartBar(topic: info)
+                            .transition(.opacity)
+                    }
                     // Working, and the agent's Progress while it has one, all done included.
                     if running || resuming || feed.progress != nil {
                         WorkingBar(
@@ -454,11 +463,13 @@ struct ChatView: View {
                         SharedComposerNote(note: note)
                     } else {
                         Composer(
-                            topic: topic, replyTo: $replyTo, replyItem: $replyItem, running: running, showsModes: !running,
-                            ruled: !(running || resuming || feed.progress != nil))
+                            topic: topic, replyTo: $replyTo, replyItem: $replyItem, running: running,
+                            queues: info?.startView()?.queues == true, showsModes: !running,
+                            ruled: !(running || resuming || starting || feed.progress != nil))
                     }
                 }
                 .animation(.quietMotion, value: running || resuming)
+                .animation(.quietMotion, value: starting)
                 .animation(.quietMotion, value: feed.progress == nil)
                 .animation(.quietMotion, value: model.speaker.current?.id)
                 .animation(.quietMotion, value: model.voiceMode?.topic)
