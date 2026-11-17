@@ -96,7 +96,7 @@ enum Route: Hashable {
 /// One chat's part of the state, observed on its own and field by field: a
 /// view redraws when what it reads of this chat changes, not whenever any
 /// chat does. Tool calls, which change all through a turn, are apart from
-/// the chat they belong to, for the one line that shows them.
+/// the chat they belong to, so they never redraw it.
 @MainActor
 @Observable
 final class ChatFeed {

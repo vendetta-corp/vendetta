@@ -252,7 +252,7 @@ final class AppModelTests: XCTestCase {
             }
         }
         let runningChat = chat(running), masterChat = chat(master)
-        let toolLine = Redraws { _ = running.currentTool }
+        let tools = Redraws { _ = running.tools }
         let updates = 20
         await MockSocket.live?.streamTurn(in: "t-running", updates: updates)
         let streamed = await wait {
@@ -261,24 +261,23 @@ final class AppModelTests: XCTestCase {
         }
         XCTAssertTrue(streamed)
         try? await Task.sleep(nanoseconds: 200_000_000)
-        print("redraws over \(updates) updates: state \(state.count), list \(list.count), row \(runningRow.count), other row \(masterRow.count), chat \(runningChat.count), other chat \(masterChat.count), tool line \(toolLine.count)")
+        print("redraws over \(updates) updates: state \(state.count), list \(list.count), row \(runningRow.count), other row \(masterRow.count), chat \(runningChat.count), other chat \(masterChat.count), tools \(tools.count)")
         XCTAssertEqual(state.count, 2 * updates)
         // The new turn's first update moves its chat up the list; nothing else does.
         XCTAssertLessThanOrEqual(list.count, 1)
         XCTAssertEqual(masterRow.count, 0)
         XCTAssertEqual(masterChat.count, 0)
         // Each edit changes the row's preview and the chat; tool calls change
-        // only the working bar, which reads them.
+        // only the feed's tools, not the chat.
         XCTAssertLessThanOrEqual(runningRow.count, updates)
         XCTAssertGreaterThan(runningRow.count, 0)
         XCTAssertLessThanOrEqual(runningChat.count, updates + 1)
         XCTAssertGreaterThan(runningChat.count, 0)
-        XCTAssertLessThanOrEqual(toolLine.count, 2 * updates)
+        XCTAssertLessThanOrEqual(tools.count, 2 * updates)
         XCTAssertEqual(running.messages, model.state.messages["t-running"])
         XCTAssertEqual(model.unreadCount, model.state.totalUnread)
         var topic = model.state.topics["t-running"]
         XCTAssertEqual(running.tools, topic?.tools)
-        XCTAssertEqual(running.currentTool?.call, topic?.currentTool?.call)
         topic?.tools = []
         XCTAssertEqual(running.topic, topic)
         XCTAssertEqual(model.listing, Listing(model.state))
