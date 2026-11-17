@@ -5,7 +5,7 @@ description: Build a working Vendetta plugin in Python that registers, serves a 
 
 This page builds a plugin from an empty file, for anyone who wants Vendetta to do something it doesn't ship with. You need Python 3 and a running `vendetta` install.
 
-A plugin is a separate program the worker starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's control socket: one JSON object per line. Before writing one, check [whether something smaller will do](/running/plugins/#do-you-need-a-plugin).
+A plugin is a separate program the :term[worker] starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's :term[control socket]: one JSON object per line. Before writing one, check [whether something smaller will do](/running/plugins/#do-you-need-a-plugin).
 
 ## What it will do
 

@@ -201,8 +201,8 @@ you and how to send it.
 
 ## Voice and messages
 
-**Voice note.** A recording you send as a prompt. It reaches the agent as its transcript. One note
-runs up to 15 minutes by default.
+**Voice note.** A recording you send as a prompt. It reaches the agent as its transcript. A note
+longer than 15 minutes, the default limit, is cut there and its first part sent.
 
 **Listen.** Having one reply read aloud in the apps.
 

@@ -5,7 +5,7 @@ description: Have a reply read aloud with Listen, or hold a hands-free conversat
 
 Two ways to hear your agents in the apps, for anyone using the web client or the iPhone app. **Listen** reads one reply aloud. **Voice mode** is a spoken conversation: you talk, it sends when you pause, reads the reply, and listens again.
 
-For voice notes, transcription setup, and dictation at the desk, see [Voice](/using/voice/).
+For :term[voice notes]{id=voice-note}, transcription setup, and :term[dictation] at the desk, see [Voice](/using/voice/).
 
 ## Listen to a reply
 
@@ -44,7 +44,7 @@ Listen reads one reply and stops. It keeps playing if you open another chat; the
 
 ### Which voice reads
 
-There is no voice picker in the apps. The administrator chooses:
+There is no voice picker in the apps. The :term[admin] chooses:
 
 - With `[plugins.speech.narration]` set on the computer, replies are read in that voice: a local program such as Piper, or an ElevenLabs voice. Each device caches what it has played, so a replay is instant.
 - Without it, the device reads with its own voice. The iPhone picks its best installed voice for the reply's language; the browser picks a voice for its language, or a Cyrillic one for mostly Cyrillic text.
@@ -53,21 +53,11 @@ If the server's voice fails or a reply is over its limit, the device's voice rea
 
 ### A rewrite for listening
 
-The administrator can have a small model rewrite each reply for the ear before it is read, with `[plugins.messaging.narration.rewrite]`. Nothing in the apps turns it on or off. When the rewrite fails before anything was heard, the reply's own prose is read.
-
-```toml
-[plugins.messaging.narration.rewrite]
-provider = "claude"   # claude | codex | omp; or command = [...] instead
-model = "haiku"
-effort = "low"        # minimal | low | medium | high
-# timeout_seconds = 30  # 5–120
-```
-
-A preset runs the provider's CLI without your hooks, plugins, MCP servers, rules, or sessions. A `command` reads the instructions and the reply on stdin and prints the text to read.
+The admin can have a small model rewrite each reply for the ear before it is read. Nothing in the apps turns it on or off. When the rewrite fails before anything was heard, the reply's own prose is read. [Reading aloud](/using/voice/#reading-aloud) has the setting, `[plugins.messaging.narration.rewrite]`.
 
 ## Voice mode
 
-Voice mode needs transcription set up on the computer (`[plugins.speech.transcription]`); without it, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
+Voice mode needs [transcription](/using/voice/#transcription) set up on the computer; without it, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
 
 ### Start it
 
@@ -90,7 +80,7 @@ A panel replaces the message box: an orb that moves with your voice, a status li
 | **Paused** | The microphone is not allowed. Allow it and start again. |
 | **The agent needs you on screen** | See [below](#when-the-agent-asks-something) |
 
-- It sends after about a second and a half of quiet, judged against the room's background noise. **Send now** sends at once.
+- It sends after about 1.4 seconds of quiet, judged against the room's background noise. **Send now** sends at once.
 - One turn of speech is sent after 90 seconds even if you have not paused.
 - What you say arrives as a voice note with its transcript, like any other.
 - Every final reply the agent gives in that chat is read. If the agent is still working after a reply, voice mode waits for the next one; once the agent stops, it listens again.
@@ -138,4 +128,4 @@ It needs transcription, as voice mode does, and is hidden in Simple. See [Master
 | Speeds | 1×, 1.25×, 1.5×, 2× |
 | One spoken turn in voice mode | 90 seconds |
 | Quiet before a turn is sent | About 1.4 seconds |
-| A reading for a person through the administrator's voice | 40,000 characters, two readings open at once |
+| A reading for a person through the admin's voice | 40,000 characters, two readings open at once |

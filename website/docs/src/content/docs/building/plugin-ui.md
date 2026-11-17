@@ -26,7 +26,7 @@ Everything a plugin published goes when its connection ends.
 
 ## Slots
 
-A slot is a place that takes contributions. An app skips a contribution for a slot it doesn't know.
+A :term[slot] is a place that takes contributions. An app skips a contribution for a slot it doesn't know.
 
 | Slot | Where it shows | Context sent with a click |
 | --- | --- | --- |

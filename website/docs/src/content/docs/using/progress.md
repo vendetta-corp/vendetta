@@ -3,7 +3,7 @@ title: Following an agent's progress
 description: See the step an agent is on from the working line, its plan, the overview, the lock screen, and its usage and context figures.
 ---
 
-Where to look to see what an agent is doing without reading every line it writes, for anyone using the web client or the iPhone app. The quickest answer is the working line above the message box; the rest of this page covers the plan, what the transcript shows, the overview, the lock screen, and usage.
+Where to look to see what an agent is doing without reading every line it writes, for anyone using the web client or the iPhone app. The quickest answer is the :term[working line] above the message box; the rest of this page covers the :term[plan], what the chat shows of a turn, the overview, the lock screen, and :term[usage].
 
 Most of this is in Advanced. [Simple](/using/simple-advanced/) folds in-between responses and hides thinking, tool calls, usage, and the terminal view.
 
@@ -45,7 +45,7 @@ A plan lasts while the agent's process runs that conversation. In Telegram and D
 
 ## What the chat shows of a turn
 
-Between your prompt and its final reply an agent writes in-between responses, thinks, and calls tools. Settings → **Chats** decides how much of that the chat shows:
+Between your prompt and its :term[final reply] an agent writes :term[in-between responses]{id=in-between-response}, thinks, and calls tools. Settings → **Chats** decides how much of that the chat shows:
 
 | Setting | On | Off |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Each card on the [overview](/using/overview/) shows a thin bar and done of total
 
 ## On the lock screen
 
-On an iPhone, with push set up on the computer (`[plugins.messaging.app.apns]`, see [The iPhone app](/running/iphone-app/#push-notifications)), a status Live Activity sits on the lock screen and in the Dynamic Island:
+On an iPhone, a status :term[Live Activity] sits on the lock screen and in the Dynamic Island. It needs push set up on the computer, which the TestFlight build can't use with a key of your own: see [The iPhone app](/running/iphone-app/#push-notifications). It shows:
 
 - how many agents need you, or else how many work;
 - a row per busy project in its colour, those needing you first, up to three and "+N more";
@@ -109,6 +109,6 @@ The iPhone app's overview and the terminal overview do not show the strip.
 
 ## Look at its terminal
 
-**View terminal** in a chat's menu shows a read-only snapshot of the agent's screen: its last lines as they were when you asked. **Refresh** takes a new one; it does not update by itself. It needs the agent to run in a [terminal host](/running/terminals/); an agent outside one has no terminal Vendetta can read.
+**View terminal** in a chat's menu shows a read-only :term[terminal snapshot]: the last 200 lines of the agent's screen as they were when you asked. **Refresh** takes a new one; it does not update by itself. It needs the agent to run in a [terminal host](/running/terminals/); an agent outside one has no terminal Vendetta can read.
 
 For a terminal you can watch and type into, use the preview in [the chooser](/using/chooser/).

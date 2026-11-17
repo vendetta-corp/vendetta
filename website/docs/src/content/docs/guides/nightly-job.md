@@ -3,13 +3,16 @@ title: A nightly job with run history
 description: Send an agent a prompt every night, read what each run did, and clear a run that failed.
 ---
 
-This guide sets up a prompt that goes to an agent every night, with a record of every
-run. A run that fails stops the schedule until you have looked, so a broken job never
-repeats unseen.
+This guide sets up a :term[schedule]: a prompt that goes to an agent every night, with
+a record of every :term[run]. A run that fails stops the schedule until you have
+looked, so a broken job never repeats unseen.
 
 The examples follow Mara, who wants a dependency check in `atlas-api` at 02:30.
 
-## Add the schedule
+## Set it up
+
+::::path
+### Add the schedule
 
 From a shell:
 
@@ -34,16 +37,16 @@ time, or Resume one), the project, the folder, and the **Prompt**.
 
 In the chooser, <kbd>s</kbd> starts a new schedule for the selected project.
 
-## Check the scheduler runs
+### Check the scheduler runs
 
-`install.sh` sets the scheduler to run at login. Confirm it, and see every schedule
+`install.sh` sets the :term[scheduler] to run at login. Confirm it, and see every schedule
 with its next time:
 
 ```sh
 vendetta schedule status
 ```
 
-## Try it once
+### Try it once
 
 ```sh
 vendetta schedule run-now --id deps-nightly
@@ -53,7 +56,7 @@ This is a real run. The agent starts in the `atlas-api` Agents tab and gets the
 prompt; its chat shows in the apps like any other, with the schedule that started it
 on its overview card. In the apps the button is **Run now**.
 
-## Read the history
+### Read the history
 
 ```sh
 vendetta schedule history --id deps-nightly
@@ -71,6 +74,7 @@ removed. In the apps, a schedule's **History** lists each run as one of:
 
 **Prompt sent** means the prompt was submitted. Whether the job got done is in the
 agent's chat.
+::::
 
 ## Clear a failed run
 

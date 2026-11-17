@@ -3,9 +3,10 @@ title: Upgrade
 description: Move an install to a newer Vendetta and restart what still runs the old code.
 ---
 
-How to bring an existing install up to date, for whoever administers it. An upgrade is a pull and a rerun of the installer, then a restart of the processes that keep old code in memory.
+How to bring an existing install up to date, for whoever administers it. An upgrade is a pull and a rerun of the installer, then a restart of the processes that keep old code in memory. [Changelog](/reference/changelog/) says what each release contains.
 
-## Pull and reinstall
+::::path
+### Pull and reinstall
 
 In your checkout:
 
@@ -16,7 +17,7 @@ bash install.sh
 
 `install.sh` rebuilds and replaces the binaries in `~/.local/bin`, rebuilds the web client, reinstalls the agent skills and each provider's integration, and restarts the scheduler. On macOS it restarts the worker too. Your `config.toml` and prompt files are left as they are.
 
-## Restart the worker on Linux
+### Restart the worker on Linux
 
 ```sh
 vendetta notify stop && vendetta notify start
@@ -30,7 +31,7 @@ systemctl --user restart vendetta-notify.service
 
 Plugins restart with the worker. Agents keep running.
 
-## Reload the provider integrations
+### Reload the provider integrations
 
 | Provider | After an upgrade |
 | --- | --- |
@@ -39,7 +40,7 @@ Plugins restart with the worker. Agents keep running.
 | OpenCode | Restart OpenCode. |
 | Codex, Gemini CLI | Nothing. Their hooks use the new binary on their next event. |
 
-## People and machines
+### People and machines
 
 After you deploy, write people's config again and restart their workers:
 
@@ -56,7 +57,7 @@ vendetta machine image build --local
 
 An install from an unpushed commit or with uncommitted changes always needs the local build.
 
-## Check it
+### Check it
 
 ```sh
 vendetta --version
@@ -64,7 +65,8 @@ vendetta config check
 vendetta notify status
 ```
 
-`notify status` lists each plugin's state. One that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/).
+`notify status` lists each plugin's state. One that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/#a-plugin-is-stuck).
+::::
 
 :::note
 Vendetta makes no compatibility promises between versions: after an upgrade, update the iPhone app and reload open web clients too.

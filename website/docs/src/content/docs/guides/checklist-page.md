@@ -3,14 +3,17 @@ title: A checklist page you reuse
 description: Have an agent write a checklist as a page, pin it in the chat, tick it off, and reset it for next time.
 ---
 
-This guide gets you a checklist that lives in an agent's chat: a small page you tick
-off on your phone, that remembers its ticks, and that the agent can read and reset.
+This guide gets you a checklist that lives in an agent's chat: a small :term[page] you
+tick off on your phone. It remembers its ticks, and the agent can read and reset it.
 
 The examples follow Mara, who wants a release checklist for `atlas-web`. Pages show
 in the iPhone app and the web client; Telegram and Discord get a link that opens the
 web client.
 
-## Ask for the page
+## Make and use it
+
+::::path
+### Ask for the page
 
 In the agent's chat:
 
@@ -20,11 +23,14 @@ tests green, changelog written, version bumped, tag pushed, deploy checked.
 Add a button that sends you what is done.
 ```
 
-`install.sh` gives your agents the `vendetta-pages` skill, which tells them how to
-write one: a single self-contained HTML file, phone first, light and dark. The agent
-ends its reply with a link, and the page opens inside the chat.
+`install.sh` gives your agents the `vendetta-pages` :term[skill], which tells them how
+to write one: a single self-contained HTML file, phone first, light and dark. The
+agent ends its reply with a link, and the page opens inside the chat.
 
-## Tick it off
+An agent in a container project has that skill only once you
+[give it](/guides/family-list/#give-the-agent-its-job).
+
+### Tick it off
 
 Tap the items. The page saves its state on your computer on every change, so the
 ticks are there when you open it on another device. A page that is already open
@@ -34,13 +40,13 @@ If the page has a send button, tapping it sends the agent a message, which the c
 shows under the page's title. The agent's reply shows in the page's viewer as it
 comes.
 
-## Pin it
+### Pin it
 
 Choose **Pin to chat** on the open page. Pinned pages stay above the chat's
 messages, on all your devices. A chat pins up to ten; **Unpin** removes
 one.
 
-## Reuse it for the next release
+### Reuse it for the next release
 
 Ask the agent:
 
@@ -51,6 +57,7 @@ Reset the release checklist for 2.5.
 It rewrites the same file, and the pinned page shows the new content. The agent can
 also read and edit the page's saved state directly: it lives beside the page with
 the same name and `.state.json` in place of `.html`.
+::::
 
 ## Open it at the desk
 

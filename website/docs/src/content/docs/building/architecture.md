@@ -32,13 +32,13 @@ This page maps Vendetta's processes and the sockets between them. Read it before
 
 ## The worker
 
-One worker runs per user. `vendetta notify start` starts it, and everything else connects to it.
+One :term[worker] runs per user. `vendetta notify start` starts it, and everything else connects to it.
 
 - It finds agents among your processes and identifies each by boot, PID, and process start time. A terminal pane is only where an agent shows.
 - It reads each agent's state from the provider's integration: hooks for Codex and Gemini CLI, an extension for omp, a plugin for OpenCode, a Mod for Claude Code, and a launcher for Aider.
 - It keeps history, teams, alerts, project colours, and the state of schedules. The journals hold states and metadata, never prompts, messages, or tool arguments.
 - It starts every enabled plugin, restarts one that exits, and stops them when it stops.
-- It makes every check. A caller can ask; the worker decides.
+- It makes every check. A caller asks, and the worker decides.
 
 The worker, the scheduler, and every plugin exit on a panic or a stuck main loop, so their supervisor restarts them.
 
@@ -70,7 +70,7 @@ Events say what changed, never the new data. A subscriber rereads through the sa
 
 ## Hosts
 
-A host gives Vendetta a terminal or multiplexer: it lists panes, reads and types into them, launches in them, and shows them. tmux and Kitty ship as the plugins `host-tmux` and `host-kitty`.
+A :term[host] gives Vendetta a terminal or multiplexer: it lists panes, reads and types into them, launches in them, and shows them. tmux and Kitty ship as the plugins `host-tmux` and `host-kitty`.
 
 A host is a plugin that also serves a socket of its own:
 
@@ -82,7 +82,7 @@ The worker and the chooser both connect to host sockets. The worker launches and
 
 ## Plugins
 
-A plugin is a separate program on the control socket. Messaging, the HUD, dictation, speech, webhooks, the Overview board, Changes, and the Tailscale and GitHub integrations are all plugins. A plugin can:
+A :term[plugin] is a separate program on the control socket. Messaging, the HUD, dictation, speech, webhooks, the Overview board, Changes, and the Tailscale and GitHub integrations are all plugins. A plugin can:
 
 - read agents and react to events;
 - serve methods the worker, other plugins, the chooser, and agents call;

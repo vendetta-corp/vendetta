@@ -3,13 +3,13 @@ title: Simple and Advanced
 description: What the apps show in Simple mode, what Advanced adds, and how to switch on each device.
 ---
 
-The web client and the iPhone app have two modes, for two kinds of reader: someone who wants to talk to their agents and nothing more, and someone who runs many of them. Every device starts in **Simple**. This page says what each shows and how to switch.
+The web client and the iPhone app have two modes: Simple for someone who wants to talk to their agents and nothing more, Advanced for someone who runs many of them. Every device starts in **Simple**. This page says what each shows and how to switch.
 
 ## Switch
 
 Open Settings. The first row is a switch, **Advanced**. Turn it on for Advanced, off for Simple.
 
-The choice belongs to the device: each browser and each phone keeps its own, and nothing on the computer changes. A person you invite starts in Simple like everyone else.
+The choice belongs to the device: each browser and each phone keeps its own, and nothing on the computer changes. A :term[person] you invite starts in Simple too.
 
 ## What Simple shows
 
@@ -20,7 +20,7 @@ The choice belongs to the device: each browser and each phone keeps its own, and
 - **New agent** in two steps: pick the project, write the first message. Vendetta picks the provider and model.
 - Mute, mark as read, rename, stop, and delete.
 
-In-between responses are always folded into one row, and thinking and tool calls are hidden, so a chat reads as your messages and the agent's final replies.
+:term[In-between responses]{id=in-between-response} are always folded into one row, and thinking and tool calls are hidden, so a chat reads as your messages and the agent's final replies.
 
 ## What Advanced adds
 
@@ -53,4 +53,4 @@ and a button, **Switch to Advanced**. Links to a chat, to a reply in one, and to
 | Were invited to someone's Vendetta, or want a chat app for your agents | Simple |
 | Run several agents, use managers, schedules, or tasks, or want to see models and usage | Advanced |
 
-Nothing is lost by switching back and forth: Simple hides screens and controls, and the agents, schedules, and teams behind them carry on.
+Switching loses nothing: Simple hides screens and controls, and the agents, schedules, and teams behind them carry on.

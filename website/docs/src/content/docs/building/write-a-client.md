@@ -3,7 +3,7 @@ title: Write a client
 description: Connect to the app endpoint, pair a device, list chats, send a prompt, and receive replies, in about seventy lines of JavaScript.
 ---
 
-This page is for anyone building another client of Vendetta's app endpoint: a watch app, a desktop widget, a bot of your own. It covers the first hour; [App protocol](/building/app-protocol/) is the full contract.
+This page is for anyone building another client of Vendetta's :term[app endpoint]: a watch app, a desktop widget, a bot of your own. It covers the first hour; [App protocol](/building/app-protocol/) is the full contract.
 
 The web client and the iPhone app are clients of the same endpoint, so anything they do, yours can.
 
