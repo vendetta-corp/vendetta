@@ -25,7 +25,7 @@ Right now this repository holds the plan only.
 | Headline | "Remote control for the agents on your computer" |
 | Domain | vendetta.sh |
 | iPhone app | Public TestFlight link at launch |
-| Approvals | Required by default for agents Vendetta starts; the product's default changes |
+| Approvals | Required by default for agents Vendetta starts, in containers too; the product's defaults change |
 | Install | From source, for the technical person who administers it |
 
 ## Open decisions
@@ -33,7 +33,6 @@ Right now this repository holds the plan only.
 | Decision | Recommendation |
 | --- | --- |
 | How a self-hoster's server sends pushes to the TestFlight app | A small push relay at vendetta.sh |
-| Containers keep running without approvals | Yes, the container is the boundary; say so in the docs |
 | GitHub organisation and a name check | Before any film is rendered with the wordmark |
 | Sharing the host's provider login with people | Read the provider's terms first; guides lead with each person's own account |
 | Outside contributions | Choose a contributor agreement or decline for now, before going public |
