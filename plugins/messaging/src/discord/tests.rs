@@ -1,4 +1,5 @@
 use super::channels::channel_name;
+use super::status::{canonical_status, status_matches};
 use super::*;
 use base64::Engine;
 use parking_lot::Mutex;
