@@ -3,7 +3,7 @@ title: Agent skills
 description: What an agent can send its owner through Vendetta, and the commands and conventions it uses to do it.
 ---
 
-This page lists everything an agent can send you beyond a text reply, for anyone writing prompts, briefs, or tools for agents that run under Vendetta. Agents learn the same things from three skills that ship with it.
+This page lists everything an agent can send you beyond a text reply, for anyone writing prompts, briefs, or tools for agents that run under Vendetta. Agents learn the same things from three :term[skills]{id=skill} that ship with it. The pages call the person an agent works for the :term[owner].
 
 ## The three skills
 
@@ -14,6 +14,8 @@ This page lists everything an agent can send you beyond a text reply, for anyone
 | `vendetta-alerts` | Alerts, timers, and Live Activities |
 
 `install.sh` puts them in `~/.agents/skills` and links them from `~/.claude/skills` and `~/.codex/skills` when those exist. Claude Code reads the `vendetta` skill from its Mod's folder. The Mod and the omp extension add one line pointing at it to each root session's system prompt, never to a teammate's or a task agent's.
+
+An agent in a :term[container project] gets only the `vendetta` skill. The admin gives it another with `vendetta instance pick --machines --skill NAME` for their own container projects, or with a person's name in place of `--machines`. See [Skills and MCP servers you pick](/running/people/#skills-and-mcp-servers-you-pick).
 
 The sources are in `integrations/skills/`.
 
@@ -48,7 +50,7 @@ In Claude Code, omp, and Codex, a local file linked in the final reply is attach
 
 - Only the final reply counts. A path inside a code span or block stays text, and a web URL stays a link Vendetta never fetches.
 - Vendetta keeps a copy of what was sent, so the agent can rewrite the file while the message keeps showing what the owner first saw.
-- Other formats stay links, and so do videos in a project machine. Telegram and Discord get a video's link.
+- Other formats stay links, and so do videos, audio, and subtitle tracks from a project machine; its images attach. Telegram and Discord get a video's link.
 - In Claude Code and omp, images a tool returns to the agent, such as a screenshot it read, reach the chat too.
 
 ### Subtitle tracks
@@ -72,7 +74,7 @@ Tool permission prompts are the owner's to answer, at the terminal or, for Claud
 
 ## Progress
 
-The owner sees the agent's todo list above the message box. An agent keeps it current with its harness's todo tool, or with `vendetta agent plan` when the harness has none:
+The owner sees the agent's todo list, its :term[plan], above the message box. An agent keeps it current with its provider's todo tool, or with `vendetta agent plan` when the provider has none:
 
 ```sh
 vendetta agent plan set "done:Survey" "in_progress:Build" "Test"
@@ -97,7 +99,7 @@ Inside the app and the web client, a page has `window.vendetta`:
 | --- | --- |
 | `await vendetta.send(text)` | Sends `text` to the agent as the owner's message. It works only within five seconds of a tap or key press. |
 | `await vendetta.state.load()` | The page's saved JSON value, or `null` before the first save |
-| `await vendetta.state.save(value)` | Replaces it, up to 256 KiB. Every device sees the same state. |
+| `await vendetta.state.save(value)` | Replaces it, up to 256 KiB. Each of a person's devices sees the same state; in a shared project each person has their own. |
 
 The agent receives a page's message after a line that names the page and its file. The state lives beside the page as `<page>.state.json`, which the agent can read to see what the owner entered and write to prefill the next visit.
 
@@ -121,7 +123,7 @@ vendetta alert --cancel 1793400457188000
 | `--sound` | `ping` (the default), `chime`, `bell`, `alarm` |
 | `--cancel ID` | Cancels one that has not sounded |
 
-The text is one line of at most 300 characters. Each command prints its ID and when it fires. Pending alerts live in the worker's memory, and a worker restart drops them.
+The text is one line of at most 300 characters. Each command prints its ID and when it fires. Pending alerts live in the worker's memory, and a worker restart drops them. An alert or timer from an agent in a project machine stays inside the machine and reaches nobody.
 
 ## Live Activities
 

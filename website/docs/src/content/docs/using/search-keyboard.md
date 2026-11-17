@@ -17,12 +17,12 @@ Pick **Search in chat** from the chat's menu. In the web client in Advanced ther
 | | Web client | iPhone |
 | --- | --- | --- |
 | Older match | <kbd>Enter</kbd>, or **Older match** | **Earlier match** |
-| Newer match | <kbd>Shift</kbd>+<kbd>Enter</kbd>, or **Newer match** | **Later match**, or <kbd>Return</kbd> |
+| Newer match | :kbd[Shift+Enter], or **Newer match** | **Later match**, or <kbd>Return</kbd> |
 | Close | <kbd>Esc</kbd>, or **Close search** | **Done** |
 
 ## Search across chats
 
-Use the search field above the chat list. In the web client, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> goes to it (<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> on a Mac).
+Use the search field above the chat list. In the web client, :kbd[Ctrl+Shift+K] goes to it (:kbd[Cmd+Shift+K] on a Mac).
 
 | Scope | Finds |
 | --- | --- |
@@ -47,13 +47,13 @@ Press <kbd>?</kbd> outside a text box to see every shortcut. **Change shortcuts*
 
 | Key | Does |
 | --- | --- |
-| <kbd>Alt</kbd>+<kbd>G</kbd> | Jump mode: a key on everything |
-| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Jump to a chat by a few letters of its name or project |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> | Search chats |
-| <kbd>Alt</kbd>+<kbd>↓</kbd> / <kbd>Alt</kbd>+<kbd>↑</kbd> | Next chat / previous chat |
-| <kbd>Alt</kbd>+<kbd>I</kbd> | Go to the message box |
-| <kbd>Alt</kbd>+<kbd>R</kbd> | Mark the chat as read |
-| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Send the message, from anywhere but a text box |
+| :kbd[Alt+G] | Jump mode: a key on everything |
+| :kbd[Ctrl+K] | Jump to a chat by a few letters of its name or project |
+| :kbd[Ctrl+Shift+K] | Search chats |
+| :kbd[Alt+↓] / :kbd[Alt+↑] | Next chat / previous chat |
+| :kbd[Alt+I] | Go to the message box |
+| :kbd[Alt+R] | Mark the chat as read |
+| :kbd[Shift+Enter] | Send the message, from anywhere but a text box |
 | <kbd>Esc</kbd> | Close the chat |
 | <kbd>?</kbd> | Keyboard shortcuts |
 
@@ -63,7 +63,7 @@ Keys without <kbd>Ctrl</kbd>, <kbd>Alt</kbd>, or <kbd>Cmd</kbd> wait while you t
 
 ### Jump mode
 
-Screens, chats, and buttons have no keys of their own. <kbd>Alt</kbd>+<kbd>G</kbd>, from a text box too, puts a label on each: press it to go there.
+Screens, chats, and buttons have no keys of their own. In :term[jump mode], :kbd[Alt+G], from a text box too, puts a label on each: press it to go there.
 
 These letters never change:
 
@@ -89,14 +89,14 @@ With **Show shortcut hints** on in Settings → Shortcuts, the sidebar shows the
 | Key | Does |
 | --- | --- |
 | <kbd>Enter</kbd> | Send |
-| <kbd>Shift</kbd>+<kbd>Enter</kbd> | New line |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Add to the queue |
+| :kbd[Shift+Enter] | New line |
+| :kbd[Ctrl+Enter] | Add to the queue |
 | <kbd>Esc</kbd> | Leave the message box |
-| <kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>I</kbd>, <kbd>E</kbd> | Bold, italic, code |
-| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Link the selected text. With nothing selected, it jumps to a chat. |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Strikethrough |
+| :kbd[Ctrl+B], <kbd>I</kbd>, <kbd>E</kbd> | Bold, italic, code |
+| :kbd[Ctrl+K] | Link the selected text. With nothing selected, it jumps to a chat. |
+| :kbd[Ctrl+Shift+X] | Strikethrough |
 
-These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> sends. With a mouse or trackpad, opening a chat puts the caret in its message box unless you are typing somewhere else.
+These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends. With a mouse or trackpad, opening a chat puts the caret in its message box unless you are typing somewhere else.
 
 ### On the overview
 

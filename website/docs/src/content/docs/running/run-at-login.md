@@ -3,7 +3,7 @@ title: Run at login
 description: Keep the worker and the scheduler running from login, on Linux with systemd and on macOS with launchd.
 ---
 
-How to have Vendetta's two long-running processes start by themselves, for whoever administers the computer. The **worker** (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The **scheduler** (`vendetta schedule`) runs schedules.
+How to have Vendetta's two long-running processes start by themselves, for whoever administers the computer. The :term[worker] (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The :term[scheduler] (`vendetta schedule`) runs schedules.
 
 | | Linux | macOS |
 | --- | --- | --- |

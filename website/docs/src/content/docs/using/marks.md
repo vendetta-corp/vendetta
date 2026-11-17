@@ -3,9 +3,9 @@ title: Marks on photos, video, and audio
 description: Point at a place in an agent's photo, a frame or a stretch of its video, a cue of its narration, or a moment of its audio, with a note the agent gets.
 ---
 
-How to tell an agent exactly where something should change in a photo, video, or audio file it sent, for anyone reviewing an agent's media in the web client or the iPhone app. You mark places, write or speak a note on each, and send them as one reply.
+How to tell an agent exactly where something should change in a photo, video, or audio file it sent, for anyone reviewing an agent's media in the web client or the iPhone app. You :term[mark] places, write or speak a note on each, and send them as one reply. For a worked example, see [Review an agent's video](/guides/review-video/).
 
-Marks on code are a separate thing: see [Changes](/using/changes/).
+Marks on code work differently: see [Changes](/using/changes/).
 
 ## Mark something
 
@@ -58,7 +58,7 @@ In the viewer, outside the editor, a video plays at 0.25×, 0.5×, 1×, 1.5×, o
 
 ## Narration and on-screen text
 
-When an agent sends a video with text tracks, the editor lists the track's cues beside the video: each cue's number, a frame from its start, its times, and its words. The cue playing now is highlighted, and tapping a row goes to it. With several tracks, **Track** switches between them.
+When an agent sends a video with text :term[tracks]{id=track}, the editor lists the track's :term[cues]{id=cue} beside the video: each cue's number, a frame from its start, its times, and its words. The cue playing now is highlighted, and tapping a row goes to it. With several tracks, **Track** switches between them.
 
 Each cue has a menu:
 
@@ -92,7 +92,7 @@ An audio file shows as a waveform. **Time** marks the current moment; **In** and
 
 - Select a mark to write its note, up to 1,000 characters. A note may be empty.
 - To speak one, hold the microphone button, or tap it to start and stop. The recording is transcribed by your transcription service when you send, and the agent gets the transcript, marked as spoken. With both a typed and a spoken note, the agent gets both.
-- Spoken notes need transcription set up (`[plugins.speech.transcription]`). Without it the microphone is off and says so.
+- Spoken notes need [transcription](/using/voice/#transcription) set up. Without it the microphone is off and says so.
 - The reply's own message can be typed or spoken too.
 
 ## Send, and what happens if it fails
@@ -138,7 +138,7 @@ Photo 2 plot.png
   Suggested: "Link in bio."
 ```
 
-The pictures go to the agent as images, or as private files for a provider that takes none. An agent in a project machine is told the pinned copy is kept by Vendetta and not readable inside its machine.
+The pictures go to the agent as images, or as private files for a provider that takes none. An agent in a :term[machine] is told the pinned copy is kept by Vendetta and not readable inside its machine.
 
 ## Limits
 

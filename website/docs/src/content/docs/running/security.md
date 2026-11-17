@@ -67,17 +67,17 @@ A paired device of yours can do what you can in the apps, including adding and r
 
 ## Approvals
 
-An approval is a provider asking before it runs a command or edits a file. Vendetta shows it and carries your answer; it never decides.
+An :term[approval] is a provider asking before it runs a command or edits a file. Vendetta shows it and carries your answer; it never decides.
 
 - **Who can answer.** You, and no one else. Telegram, Discord, other agents, the Master, and schedules never answer an approval.
 - **Where.** A Claude Code permission dialog shows as a card in the iPhone and web apps, with the command or edit, why Claude asks, and **Allow once** and **Deny**. You can also answer it on the overview or at the agent's terminal. Other providers' dialogs, and a Claude subagent's, are answered at the terminal.
 - **While one is open**, the agent takes no remote input.
 
-### On the host
+### On your computer
 
-Agents Vendetta starts on your computer ask for approval by default. Agents you start by hand keep whatever settings you gave them.
+Agents Vendetta starts on your computer ask before they run commands. Agents you start by hand keep whatever settings you gave them.
 
-What an agent is started with is `[harnesses.PROVIDER]` in the config. These arguments turn approvals off for that provider's agents, so check your config for them and remove what you do not want:
+What an agent is started with is `[harnesses.PROVIDER]` in the config, its :term[launch arguments]. These arguments turn approvals off for that provider's agents, so check your config for them and remove what you do not want:
 
 | Provider | Starts without approvals when its table has |
 | --- | --- |
@@ -90,7 +90,7 @@ Each launch saves its arguments, and restoring that conversation reuses them. Se
 
 ### In containers
 
-Inside a project machine, agents run without approvals: Claude runs in bypass mode and nothing asks. The container is the boundary.
+Inside a :term[machine], agents run without approvals: Claude runs in bypass mode and nothing asks. The container is the boundary.
 
 - Every agent in a machine runs as the same user and can act as any other agent there.
 - The container gets its clone, three volumes, and its proxy sockets. It gets no Docker socket, no runtime directory, no published ports, and none of your files.

@@ -19,7 +19,7 @@ You may also change it. Changes you keep to yourself, on a Vendetta only you use
 
 ## If you change it and others use it over a network
 
-This is the part that makes the AGPL different. If you modify Vendetta and let other people interact with your version over a network, you must offer those people the source of your version, at no charge.
+If you modify Vendetta and let other people interact with your version over a network, you must offer those people the source of your version, at no charge.
 
 Vendetta's apps reach it over a network, so this applies to a modified Vendetta that other people use through them.
 

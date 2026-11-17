@@ -17,7 +17,7 @@ The worker and its plugins log to `~/.local/state/vendetta/notifications/worker.
 
 ### An agent shows as unknown
 
-Its integration is not loaded. An agent without one is still found and titled, but reports no state and takes no remote input. `vendetta snapshot` shows `"source": "process"` for it.
+Its :term[integration] is not loaded. An agent without one is still found and titled, but reports no state and takes no remote input. `vendetta snapshot` shows `"source": "process"` for it.
 
 | Provider | Fix |
 | --- | --- |
@@ -125,7 +125,7 @@ Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mod
 
 ### No push on the iPhone
 
-- `[plugins.messaging.app.apns]` is not set up, or its key belongs to another team than the one that signed the app. See [The iPhone app](/running/iphone-app/#push-notifications).
+- `[plugins.messaging.app.apns]` is not set up, or its key belongs to another team than the one that signed the app, as with the TestFlight build. See [The iPhone app](/running/iphone-app/#push-notifications).
 - `curl` on the computer has no HTTP/2.
 - Notifications are off for the app in iOS. Settings in the app shows **Enable Notifications** or **Enable in Settings**.
 - The chat is muted. A muted chat pushes only its agent's alerts, and agents a manager starts begin muted.
@@ -153,7 +153,7 @@ It fails when ntfy does. Check the topic's URL and token. Alerts expire after 60
 
 ## Terminal
 
-### <kbd>Alt</kbd>+<kbd>S</kbd> does nothing in tmux
+### <kbd>Alt</kbd> <kbd>s</kbd> does nothing in tmux
 
 - No key is bound until `[plugins.host-tmux.keys]` names it. Check with `tmux list-keys -T root M-s`, and the worker's log for the keys table.
 - The config has no `[plugins.host-tmux]`.

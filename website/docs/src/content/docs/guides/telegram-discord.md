@@ -3,18 +3,22 @@ title: Answer agents from Telegram or Discord
 description: Give each conversation a Telegram topic or a Discord channel, and answer agents from a bot only you can talk to.
 ---
 
-This guide connects a bot of your own, so each agent conversation gets a Telegram topic
-or a Discord channel and questions arrive as buttons. Only the owner you configure can
-send input.
+This guide connects a bot of your own, so each agent conversation gets a Telegram
+:term[topic] or a Discord channel and questions arrive as buttons. Only the owner you
+configure can send input.
 
-Both run inside the worker's messaging plugin; there is nothing else to start.
+Both run inside the worker's messaging plugin; there is nothing else to start. Connect
+either or both.
 
-## Connect Telegram
+## Set it up
+
+::::path
+### Connect Telegram
 
 Create a bot with @BotFather and enable **Topics** for it there. Then add your numeric
-user ID and the token's source to `~/.config/vendetta/config.toml`:
+user ID and the token's source to the config:
 
-```toml
+```toml title="~/.config/vendetta/config.toml"
 [plugins.messaging.telegram]
 owner_id = 123456789
 token = { env = "VENDETTA_TELEGRAM_TOKEN" }
@@ -26,7 +30,7 @@ A token command runs as a literal argv, with no shell, and must finish within
 8 seconds, so have your password manager open first. The token is kept only in memory.
 Stop any other program that polls the same bot.
 
-## Connect Discord
+### Connect Discord
 
 In the Developer Portal, create a bot with **Message Content Intent**.
 
@@ -45,7 +49,7 @@ channel_id = "345678901234567890" # #control
 token = { env = "VENDETTA_DISCORD_TOKEN" }
 ```
 
-## Restart the worker
+### Restart the worker
 
 The worker reads credentials when it starts:
 
@@ -56,7 +60,7 @@ vendetta notify status   # plugins: messaging=running
 
 If a service manager runs your worker, restart it there instead.
 
-## Start a conversation
+### Start a conversation
 
 On Telegram, message a topic that has no agent yet. A picker opens:
 
@@ -70,6 +74,7 @@ picker.
 Agents you already run get a topic or channel of their own. On Discord each project
 gets a private category copied from yours, with a channel per conversation and a
 pinned status card.
+::::
 
 ## Talk to an agent
 
@@ -84,7 +89,8 @@ pinned status card.
 - **Photos** become image prompts: JPEG, PNG, or WebP, up to 8 MiB each. An album holds
   at most 10 images and 16 MiB. Discord takes one image per message and no other files.
 - **Voice notes** become prompts when
-  [transcription](/using/voice/) is configured, and the transcript is posted back.
+  [transcription](/using/voice/) is configured, and the transcript is posted back. A
+  note longer than 15 minutes, the default limit, is cut there and its first part sent.
 - **Replying** to an earlier message sends it along as quoted context.
 
 While an agent works, one message is edited as it goes. Replies from Claude Code,
@@ -92,9 +98,9 @@ Codex, and omp arrive formatted from their transcripts; OpenCode, Gemini, and Ai
 send labelled terminal snapshots.
 
 :::caution
-Approvals are never offered in Telegram or Discord. Answer a permission dialog at the
-terminal, or for Claude Code in the iPhone or web app. Bot chats are not end-to-end
-encrypted.
+:term[Approvals]{id=approval} are never offered in Telegram or Discord. Answer a
+permission dialog at the terminal, or for Claude Code in the iPhone or web app. Bot
+chats are not end-to-end encrypted.
 :::
 
 ## Stop, restore, delete

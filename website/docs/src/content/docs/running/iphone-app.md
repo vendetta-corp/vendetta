@@ -54,7 +54,7 @@ key = { command = ["/path/to/print-the-p8-key"] }
 It also needs `curl` with HTTP/2 on the computer. Restart the worker after changing credentials.
 
 :::caution
-An APNs key only pushes to apps signed by its own team. A build you sign yourself works with your key. The TestFlight build is signed by its publisher, so a key of yours cannot push to it; until that changes, use [ntfy](/using/notifications/#ntfy) for alerts on the phone, or build the app yourself.
+An APNs key only pushes to apps signed by its own team. A build you sign yourself works with your key. The TestFlight build is signed by its publisher, so a key of yours cannot push to it. With the TestFlight build, use [ntfy](/using/notifications/#ntfy) for alerts on the phone, or build the app yourself.
 :::
 
 ### What pushes
@@ -73,7 +73,7 @@ Settings → Notifications:
 
 ## Live Activities
 
-With `[plugins.messaging.app.apns]` set up, the lock screen shows how many agents need you, a row per busy project, the question waiting longest, and how much usage is left. An agent can show its own with `vendetta live`. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
+With `[plugins.messaging.app.apns]` set up for your build, the lock screen shows how many agents need you, a row per busy project, the question waiting longest, and how much usage is left. An agent can show its own with `vendetta live`. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
 
 Settings → Notifications → Live Activities turns the status activity off on that iPhone, shows whether iOS allows Live Activities, and says whether the iPhone has registered.
 
@@ -85,6 +85,7 @@ Vendetta is in the share sheet of Photos and other apps: share up to ten files o
 
 You need a Mac with Xcode, a stable Rust toolchain, and the checkout. The app lives in `ios/`.
 
+::::path
 ### Build an unsigned IPA
 
 ```sh
@@ -117,4 +118,5 @@ Bundle IDs, the team, App Groups, and the push environment come from the profile
 
 ### Point push at your build
 
-Put your build's bundle identifier in `topics` and your team's APNs key in `[plugins.messaging.app.apns]`, as above.
+Put your build's bundle identifier in `topics` and your team's APNs key in `[plugins.messaging.app.apns]`, as [above](#push-notifications).
+::::

@@ -83,6 +83,7 @@ Not worth backing up:
 
 ## Move to another computer
 
+::::path
 ### On the old computer
 
 Stop the worker and scheduler and make the archive, as above. Leave them stopped, so only one computer runs your schedules and bots.
@@ -115,3 +116,4 @@ vendetta notify start
 vendetta notify status
 vendetta schedule status
 ```
+::::

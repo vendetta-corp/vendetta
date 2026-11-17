@@ -3,16 +3,16 @@ title: Publish the apps privately
 description: Make the web client and the iPhone app reach your computer over a tailnet, the Tailscale plugin, or your own reverse proxy, and see what listens where.
 ---
 
-How to make the app endpoint reachable from your phone and browser without opening it to the internet, for whoever administers the computer. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
+How to make the :term[app endpoint] reachable from your phone and browser without opening it to the internet, for whoever administers the computer. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
 
-The commonest setup is a tailnet with `tailscale serve`, below. The [Tailscale plugin](#let-the-tailscale-plugin-serve-it) does the serving for you, and [any HTTPS reverse proxy](#another-reverse-proxy) works too.
+The commonest setup is a :term[tailnet] with `tailscale serve`, below. The [Tailscale plugin](#let-the-tailscale-plugin-serve-it) does the serving for you, and [any HTTPS reverse proxy](#another-reverse-proxy) works too.
 
 ## On a tailnet
 
+::::path
 ### Turn on the app endpoint
 
-```toml
-# ~/.config/vendetta/config.toml
+```toml title="~/.config/vendetta/config.toml"
 [plugins.messaging.app]
 public_url = "wss://workstation.example.ts.net:8743/v1"
 ```
@@ -33,7 +33,8 @@ Tailscale provides the certificate and limits the address to your tailnet.
 vendetta messaging app pair
 ```
 
-Open `https://workstation.example.ts.net:8743/` in a browser and enter the code, or scan the QR in the iPhone app. See [Connect your phone or browser](/start/connect/).
+Open `https://workstation.example.ts.net:8743/` in a browser and enter the code, or scan the QR in the iPhone app. [Connect your phone or browser](/start/connect/) walks through each screen.
+::::
 
 ## Let the Tailscale plugin serve it
 
