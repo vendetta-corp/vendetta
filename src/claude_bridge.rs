@@ -1,7 +1,7 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
 use crate::{
-    codex::State, hooks::HookState, interactive::TodoSnapshot, mcp_messages::ToolCall,
-    prompts::Delivery, providers::commands::Reported,
+    codex::State, hooks::HookState, interactive::TodoSnapshot, prompts::Delivery,
+    providers::commands::Reported, transcripts::ToolCall,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};

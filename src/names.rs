@@ -39,7 +39,7 @@ pub fn key(provider: Provider, pid: u32, session_id: &str) -> String {
     } else {
         String::new()
     };
-    crate::mcp_control::conversation_key(
+    crate::control_methods::conversation_key(
         vendetta_ui_common::process::boot_id(),
         provider.as_str(),
         pid,

@@ -5,7 +5,7 @@ use super::{
     ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity, resume_session_file,
     safe_session_id,
 };
-use crate::mcp_messages::{
+use crate::transcripts::{
     DIRECTORY, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_MESSAGE_ID_BYTES,
     MAX_SCAN_BYTES, Message, MessageImage, NOFOLLOW, NONBLOCK, hash_bytes, same_blob_metadata,
 };

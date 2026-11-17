@@ -5,8 +5,8 @@ use super::{
     ProgressBlocks, SessionLayout, TurnEvent, complete_line, header_identity, safe_session_id,
 };
 use crate::{
-    mcp_messages::{MAX_MESSAGE_ID_BYTES, Message},
     titles::Titles,
+    transcripts::{MAX_MESSAGE_ID_BYTES, Message},
 };
 use serde_json::Value;
 use std::{

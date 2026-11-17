@@ -3,7 +3,7 @@
 //! it. Only numbers and model names are kept; message text never is.
 
 use super::{claude, codex, omp};
-use crate::mcp_messages::hash_bytes;
+use crate::transcripts::hash_bytes;
 use anyhow::{Context as _, Result, ensure};
 use serde::Serialize;
 use serde_json::Value;

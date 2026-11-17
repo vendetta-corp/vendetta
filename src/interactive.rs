@@ -1,7 +1,7 @@
 //! Exact-process native question and image IPC (with `integrations/.vendetta/interactive.ts`).
 
 use crate::prompts::Delivery;
-use crate::{codex::Agent, mcp_messages::ToolCall, media::Image, providers::commands::Reported};
+use crate::{codex::Agent, media::Image, providers::commands::Reported, transcripts::ToolCall};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use serde::{Deserialize, Serialize};

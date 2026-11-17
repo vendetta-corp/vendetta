@@ -13,7 +13,7 @@ pub(crate) mod sessions;
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
 
 use crate::history::Recorded as _;
-use crate::mcp_messages::Message;
+use crate::transcripts::Message;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
