@@ -1,0 +1,23 @@
+1
+00:00:00,000 --> 00:00:08,000
+Ask for the cut in a voice note
+
+2
+00:00:08,000 --> 00:00:14,000
+See which step it is on
+
+3
+00:00:14,000 --> 00:00:21,000
+Box a frame and say what is wrong
+
+4
+00:00:21,000 --> 00:00:27,000
+Mark a stretch to cut
+
+5
+00:00:27,000 --> 00:00:35,000
+Rewrite a line of the narration
+
+6
+00:00:35,000 --> 00:00:43,000
+Mark the loud moment on its waveform
