@@ -27,7 +27,7 @@ landing page and a clip. **List** appears on /features and in the docs.
 ### Voice
 
 - **Voice notes.** Hold the mic and release to send; slide left to cancel, slide up to
-  lock and keep talking hands-free. Up to five minutes by default. The transcript shows
+  lock and keep talking hands-free. Up to 15 minutes by default. The transcript shows
   under the waveform. A note that fails is kept on the device with Retry.
 - **Listen.** Any reply read aloud, in the server's voice or the device's own. It starts
   after the first piece and skips code, tables, and thinking. A player bar with pause,
