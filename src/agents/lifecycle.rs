@@ -287,7 +287,7 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
             .with_context(|| format!("{service} answered bound_topics with an unknown shape"))
     };
     let mut topics = Vec::new();
-    let serving = serving(&crate::services::list());
+    let serving = serving(&crate::plugins::services::list());
     if serving.is_empty() && cfg!(test) {
         // Unit tests have no plugins, and keep out of the state folder.
         return Ok(topics);
@@ -295,7 +295,7 @@ fn ask_services(conversation: &str, process: &str) -> Result<Vec<BoundTopic>> {
     // A binder that is enabled but not serving now stops the plan.
     binders_running(&serving)?;
     for (service, _) in serving {
-        let answer = crate::services::call_as_worker(
+        let answer = crate::plugins::services::call_as_worker(
             &service,
             BOUND_TOPICS,
             args.clone(),

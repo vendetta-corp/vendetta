@@ -31,12 +31,12 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
 | dictation and speech: `plugins/dictation*`, `plugins/speech`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
 | `plugins/claude-proxy`, `src/claude_proxy.rs`, shared skills and MCP servers | `plugins/claude-proxy/AGENTS.md` |
-| `plugins/tailscale`, `src/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
+| `plugins/tailscale`, `src/plugins/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
 | the chooser: `apps/tui` | `docs/dev/chooser.md` |
 | agents: discovery, providers, launch, control, CLI, teams, mutes, auto-delete, schedules, webhooks | `docs/dev/agents.md` |
 | people, instances, sharing, machines, providers, `plugins/github` | `docs/dev/people.md` |
 | worker, control socket, plugin supervision, services, `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
-| plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugin_ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md` |
+| plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 
 ## Behavior every change preserves

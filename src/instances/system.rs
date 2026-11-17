@@ -140,8 +140,8 @@ impl System {
                 client.call("expose_sync", serde_json::json!({}))?;
                 let deadline = Instant::now() + Duration::from_secs(60);
                 loop {
-                    if let Some(status) = crate::tailnet::read() {
-                        match crate::tailnet::target(&status, id) {
+                    if let Some(status) = crate::plugins::tailnet::read() {
+                        match crate::plugins::tailnet::target(&status, id) {
                             Some(target) if *served => match target["port_state"].as_str() {
                                 Some("served") => return Ok(()),
                                 Some("taken" | "failed") => bail!(

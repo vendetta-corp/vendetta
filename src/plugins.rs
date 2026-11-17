@@ -1,6 +1,18 @@
 //! `[plugins.<name>]` tables and their supervision. The core reads only
 //! `command` and `enabled`; every other key belongs to the plugin, which parses
 //! its own table.
+//!
+//! What the worker does with plugins sits beneath: the `vendetta` commands they
+//! register (`commands`), services (`services`), plugin UI (`ui`) and the calls
+//! it shares with providers (`calls`), and the tailnet plugin's endpoints
+//! (`tailnet`).
+
+pub(crate) mod calls;
+pub(crate) mod commands;
+pub(crate) mod services;
+pub(crate) mod tailnet;
+pub(crate) mod ui;
+
 use crate::{agents::discovery, config::Config, control::server::Supervision};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -65,7 +77,7 @@ pub(crate) struct Manifest {
     pub host_commands: bool,
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
-    pub commands: &'static [crate::plugin_commands::Shipped],
+    pub commands: &'static [crate::plugins::commands::Shipped],
 }
 
 const NONE: Manifest = Manifest {
@@ -191,7 +203,7 @@ pub struct Plugin {
     live_keys: bool,
     /// The `vendetta` commands it registers.
     #[serde(default)]
-    commands: Vec<crate::plugin_commands::Declared>,
+    commands: Vec<crate::plugins::commands::Declared>,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -260,7 +272,7 @@ pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String,
 pub(crate) struct WithCommands {
     pub name: String,
     pub argv: Vec<String>,
-    pub commands: Vec<crate::plugin_commands::Declared>,
+    pub commands: Vec<crate::plugins::commands::Declared>,
 }
 
 /// Every enabled plugin that registers `vendetta` commands, with its argv and
@@ -299,7 +311,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
                 .commands
                 .iter()
                 .map(
-                    |(command, description, args)| crate::plugin_commands::Declared {
+                    |(command, description, args)| crate::plugins::commands::Declared {
                         name: (*command).to_owned(),
                         description: (*description).to_owned(),
                         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -385,7 +397,7 @@ pub fn validate(config: &Config) -> Result<()> {
         );
         for command in &plugin.commands {
             ensure!(
-                crate::plugin_commands::valid_name(&command.name),
+                crate::plugins::commands::valid_name(&command.name),
                 "plugins.{name}.commands: {:?}: command names are lowercase letters, digits, and hyphens",
                 command.name
             );
@@ -510,7 +522,7 @@ impl Supervisor {
         for (name, plugin) in enabled_plugins(config) {
             supervisor.add(name, plugin, table(raw, name, plugin.manifest(name)))?;
         }
-        crate::plugin_commands::report(config);
+        crate::plugins::commands::report(config);
         Ok(supervisor)
     }
 
@@ -577,7 +589,7 @@ impl Supervisor {
         let mut changes = Changes::default();
         let mut errors = Vec::new();
         self.reap();
-        crate::plugin_commands::report(config);
+        crate::plugins::commands::report(config);
         let mut index = 0;
         while index < self.plugins.len() {
             let name = self.plugins[index].name.clone();

@@ -615,7 +615,7 @@ pub fn republish() -> Result<bool> {
     };
     contributions.extend(people);
     pages.extend(people_pages);
-    crate::plugin_ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
+    crate::plugins::ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
 }
 
 /// A device's call on one of the worker's own nodes: a People switch. The
@@ -648,7 +648,7 @@ pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
             loop {
                 match republish() {
                     Ok(true) => publish(&vendetta_protocol::Event::Ui {
-                        plugin: crate::plugin_ui::WORKER.to_owned(),
+                        plugin: crate::plugins::ui::WORKER.to_owned(),
                     }),
                     Ok(false) => {}
                     Err(error) => eprintln!("The worker's own UI: {error:#}"),
@@ -681,7 +681,7 @@ fn git_proxy_hosts() -> Vec<String> {
 /// A person's own connections as the admin may see them: each plugin's
 /// `provider` node's name, icon, and state only, never a flow or an action.
 pub fn summaries() -> Vec<Value> {
-    crate::plugin_ui::connected_providers()
+    crate::plugins::ui::connected_providers()
         .into_iter()
         .filter_map(|(id, node)| {
             checked_summary(&json!({

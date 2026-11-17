@@ -86,7 +86,7 @@ pub(crate) fn endpoint() -> Option<Endpoint> {
     let kept: Option<Served> = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let listed = crate::services::list();
+    let listed = crate::plugins::services::list();
     let serving = listed["services"]
         .as_array()
         .into_iter()
@@ -101,7 +101,7 @@ pub(crate) fn endpoint() -> Option<Endpoint> {
     if let Some(service) = serving {
         let name = service["name"].as_str().unwrap_or_default();
         let plugin = service["plugin"].as_str().unwrap_or_default().to_owned();
-        let answer = crate::services::call_as_worker(
+        let answer = crate::plugins::services::call_as_worker(
             name,
             ENDPOINT,
             json!({}),

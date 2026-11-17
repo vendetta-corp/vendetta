@@ -242,7 +242,7 @@ pub(crate) fn folder() -> PathBuf {
 
 /// The app endpoint's address in use, as the worker knows it.
 fn public_url() -> Option<String> {
-    crate::tailnet::ask_app_address().0
+    crate::plugins::tailnet::ask_app_address().0
 }
 
 /// A page file: its canonical path and its name without `.html`.

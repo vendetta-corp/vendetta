@@ -4,7 +4,7 @@
 //! patches by revision, and carries actions from the apps to the plugin that
 //! published the node, with the arguments it published.
 
-use crate::plugin_calls::Calls;
+use crate::plugins::calls::Calls;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::{
@@ -830,7 +830,7 @@ pub fn reply(connection: u64, call: u64, result: Result<Value, String>) -> Resul
 
 /// Waits for an action's answer; past `time` it is dropped.
 pub fn wait(call: u64, answer: &Answer, time: Duration) -> Result<Value> {
-    crate::plugin_calls::wait(
+    crate::plugins::calls::wait(
         answer,
         time,
         || registry().lock().unwrap().calls.abandon(call),

@@ -515,7 +515,7 @@ fn observe(
     archive: Option<&Path>,
 ) -> Result<Seen> {
     let entry = store.load()?.get(name).cloned();
-    let tailnet = crate::tailnet::read();
+    let tailnet = crate::plugins::tailnet::read();
     let layout = Layout::of(name)?;
     let units = system::units(name);
     let folder = entry.as_ref().is_some_and(|entry| {
@@ -769,7 +769,7 @@ impl Plan<'_> {
                 let served = seen
                     .tailnet
                     .as_ref()
-                    .is_some_and(|status| crate::tailnet::target(status, &id).is_some());
+                    .is_some_and(|status| crate::plugins::tailnet::target(status, &id).is_some());
                 Step::new(
                     "serve",
                     done_if(!served),
@@ -943,7 +943,7 @@ fn serve_step(seen: &Seen, name: &str, port: u16) -> Step {
     let id = format!("instance:{name}");
     let status = match &seen.tailnet {
         None => Status::Done,
-        Some(status) => match crate::tailnet::target(status, &id) {
+        Some(status) => match crate::plugins::tailnet::target(status, &id) {
             Some(target) if target["port_state"] == "served" => Status::Done,
             Some(target) if target["port_state"] == "taken" => Status::Blocked(format!(
                 "https:{port} is already served elsewhere: {}",
@@ -1116,9 +1116,9 @@ fn add(
         );
     }
     // The admin's own endpoint, as their worker knows it.
-    let (owner_url, owner_port) = crate::tailnet::ask_app_address();
+    let (owner_url, owner_port) = crate::plugins::tailnet::ask_app_address();
     let mut taken = system.listening_ports();
-    let tailnet = crate::tailnet::read();
+    let tailnet = crate::plugins::tailnet::read();
     if let Some(status) = &tailnet {
         taken.extend(
             status["node"]["ports"]
@@ -1373,7 +1373,7 @@ fn removal_lines(
     let plugin = seen
         .tailnet
         .as_ref()
-        .and_then(|status| crate::tailnet::target(status, &format!("instance:{name}")));
+        .and_then(|status| crate::plugins::tailnet::target(status, &format!("instance:{name}")));
     if let Some(served) = plugin {
         let mut line = format!("tailscale serve https:{} → {target}", entry.port);
         if let Some(service) = served["service"].as_str() {
@@ -1546,8 +1546,8 @@ fn remove_tree(path: &Path) -> Result<()> {
 /// plugin's report moved it, else the address it was given.
 fn address_in_use(instance: &Instance) -> String {
     let state = crate::person::state_directory(&root_of(&instance.name));
-    crate::tailnet::in_use(
-        crate::tailnet::read_moved(&state).as_ref(),
+    crate::plugins::tailnet::in_use(
+        crate::plugins::tailnet::read_moved(&state).as_ref(),
         &instance.public_url,
     )
 }
@@ -1570,9 +1570,9 @@ pub(crate) fn follow_address(
     let Some(url) = switch(&address_in_use(&entry)) else {
         return Ok(());
     };
-    crate::tailnet::write_moved(
+    crate::plugins::tailnet::write_moved(
         &crate::person::state_directory(&root_of(name)),
-        &crate::tailnet::Moved {
+        &crate::plugins::tailnet::Moved {
             from: entry.public_url.clone(),
             url: url.clone(),
         },
@@ -1777,7 +1777,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
             client
                 .call(
                     "ui_page",
-                    serde_json::json!({"plugin": crate::plugin_ui::WORKER,
+                    serde_json::json!({"plugin": crate::plugins::ui::WORKER,
                         "page": format!("{}{name}", crate::connections::PEOPLE_PAGE)}),
                 )
                 .ok()
@@ -1796,10 +1796,10 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(());
     }
-    let tailnet = crate::tailnet::read();
+    let tailnet = crate::plugins::tailnet::read();
     if let Some(admin) = tailnet
         .as_ref()
-        .and_then(|status| crate::tailnet::target(status, "admin"))
+        .and_then(|status| crate::plugins::tailnet::target(status, "admin"))
         && let Some(note) = admin["note"].as_str()
     {
         print!("{}", wrapped("You: ", "     ", note));
@@ -1909,9 +1909,9 @@ pub(crate) fn list_rows() -> Result<Vec<serde_json::Value>> {
 fn rows(system: &System, directory: &Path) -> Result<Vec<serde_json::Value>> {
     let registry = Store::peek(directory)?;
     // In the worker its own status; in a terminal, the worker's.
-    let tailnet = match crate::tailnet::status() {
+    let tailnet = match crate::plugins::tailnet::status() {
         status if status["plugin"] == "running" => Some(status),
-        _ => crate::tailnet::read(),
+        _ => crate::plugins::tailnet::read(),
     };
     let mut rows = Vec::new();
     for instance in &registry.instances {
@@ -1931,7 +1931,8 @@ fn rows(system: &System, directory: &Path) -> Result<Vec<serde_json::Value>> {
         // The Tailscale plugin's word on their address: its state, and what
         // the owner should know, such as the one step an approval needs.
         let address = tailnet.as_ref().and_then(|status| {
-            let target = crate::tailnet::target(status, &format!("instance:{}", instance.name))?;
+            let target =
+                crate::plugins::tailnet::target(status, &format!("instance:{}", instance.name))?;
             Some(serde_json::json!({
                 "state": target["state"],
                 "service": target["service"],

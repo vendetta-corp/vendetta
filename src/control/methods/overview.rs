@@ -26,7 +26,7 @@ fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value
         .map(|config| config.master.project)
         .unwrap_or_default();
     // The tasks plugin's tasks, when one serves them.
-    let tasks = match crate::services::call_as_worker(
+    let tasks = match crate::plugins::services::call_as_worker(
         vendetta_protocol::tasks::SERVICE,
         vendetta_protocol::tasks::PROJECTION,
         json!({}),

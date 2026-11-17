@@ -87,7 +87,7 @@ note = "Also with `--socket` on the live server after installing its documented 
 
 [[test]]
 run = "python3 tests/tmux_pages.py"
-paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/agents/overview.rs", "src/control/methods/overview.rs", "src/projects/colors.rs", "src/plugin_ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "src/agents/overview.rs", "src/control/methods/overview.rs", "src/projects/colors.rs", "src/plugins/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs"]
 before = ["release"]
 
 [[test]]
@@ -565,7 +565,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/instances.py"
-paths = ["src/instances/**", "src/person.rs", "src/tailnet.rs"]
+paths = ["src/instances/**", "src/person.rs", "src/plugins/tailnet.rs"]
 before = ["debug"]
 
 [[test]]
@@ -594,12 +594,12 @@ needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/providers.py"
-paths = ["src/connections.rs", "src/plugin_calls.rs"]
+paths = ["src/connections.rs", "src/plugins/calls.rs"]
 before = ["release"]
 
 [[test]]
 run = "python3 tests/plugin_ui.py"
-paths = ["src/plugin_ui.rs", "src/plugin_calls.rs", "plugins/messaging/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
+paths = ["src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/messaging/src/app_server/ui.rs", "plugins/dashboard/**", "crates/kit/src/ui.rs", "tests/plugin_ui.py"]
 before = ["release"]
 
 [[test]]
@@ -638,7 +638,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/tailscale.py"
-paths = ["plugins/tailscale/**", "src/tailnet.rs"]
+paths = ["plugins/tailscale/**", "src/plugins/tailnet.rs"]
 before = ["debug"]
 
 # Worker and plugins (docs/dev/worker.md)
@@ -651,7 +651,7 @@ before = ["release"]
 [[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
-paths = ["src/plugin_commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/messaging/src/main.rs", "docs/plugins.md"]
+paths = ["src/plugins/commands.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/messaging/src/main.rs", "docs/plugins.md"]
 before = ["release"]
 
 [[test]]
@@ -661,7 +661,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/services.py"
-paths = ["src/services.rs", "src/scheduling.rs"]
+paths = ["src/plugins/services.rs", "src/scheduling.rs"]
 before = ["release"]
 
 [[test]]
@@ -685,13 +685,13 @@ paths = ["install.sh"]
 
 [[test]]
 run = "python3 tests/diff_bench.py --check --idle 10"
-paths = ["plugins/diff/**", "src/plugin_ui.rs", "tests/diff_bench.py"]
+paths = ["plugins/diff/**", "src/plugins/ui.rs", "tests/diff_bench.py"]
 before = ["release"]
 note = "The plugin's costs on this repo and a synthetic large one, against its targets; --out FILE keeps the numbers."
 
 [[test]]
 run = "python3 tests/diff.py"
-paths = ["plugins/diff/**", "src/plugin_ui.rs", "src/plugin_calls.rs", "plugins/messaging/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/messaging/src/app_server/ui.rs", "tests/diff.py"]
+paths = ["plugins/diff/**", "src/plugins/ui.rs", "src/plugins/calls.rs", "plugins/messaging/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/messaging/src/app_server/ui.rs", "tests/diff.py"]
 before = ["release"]
 
 [[test]]
