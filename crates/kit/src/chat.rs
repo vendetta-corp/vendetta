@@ -70,6 +70,9 @@ pub struct State {
     pub queues: BTreeMap<String, wire::Queue>,
     /// Queued messages a server restart dropped before they were sent.
     pub dropped: BTreeMap<String, Vec<wire::QueueItem>>,
+    /// Each chat's Progress, by topic, while its agent has a plan.
+    #[serde(default)]
+    pub progress: BTreeMap<String, wire::Progress>,
     /// `progress` events held while their message's copy is asked for.
     #[serde(skip)]
     pub awaiting: HashMap<String, Vec<Value>>,
@@ -139,6 +142,7 @@ pub struct Changes {
     pub groups: bool,
     pub queues: bool,
     pub dropped: bool,
+    pub progress: bool,
     pub messages: BTreeMap<String, ChatChange>,
 }
 
@@ -152,6 +156,7 @@ impl Changes {
             && !self.groups
             && !self.queues
             && !self.dropped
+            && !self.progress
             && self.messages.is_empty()
     }
 }
@@ -543,6 +548,11 @@ impl Chat {
         }
         self.state.queues = queues;
         self.changes.queues = true;
+        self.state.progress = each::<wire::AgentProgress>(frame.get("progress"))
+            .into_iter()
+            .filter_map(|p| Some((p.topic, p.progress?)))
+            .collect();
+        self.changes.progress = true;
         self.state.epoch = epoch;
         self.state.seq = seq;
         if let Some(device) = text(frame, "device") {
@@ -592,6 +602,27 @@ impl Chat {
         self.upsert_all(messages_of(frame.get("messages")));
     }
 
+    /// The newest Progress of a chat: an older revision of the held plan changes nothing.
+    fn apply_agent_progress(&mut self, event: wire::AgentProgress) {
+        match event.progress {
+            None => {
+                if self.state.progress.remove(&event.topic).is_some() {
+                    self.changes.progress = true;
+                }
+            }
+            Some(progress) => {
+                if let Some(held) = self.state.progress.get(&event.topic)
+                    && held.id == progress.id
+                    && progress.rev <= held.rev
+                {
+                    return;
+                }
+                self.state.progress.insert(event.topic, progress);
+                self.changes.progress = true;
+            }
+        }
+    }
+
     fn apply_event(&mut self, frame: &Value, index: Option<usize>) -> Vec<Effect> {
         match frame.get("type").and_then(Value::as_str).unwrap_or("") {
             "queue" => {
@@ -602,6 +633,15 @@ impl Chat {
                         self.state.queues.insert(queue.topic.clone(), queue);
                     }
                     self.changes.queues = true;
+                }
+            }
+            "agent_progress" => {
+                // The event's own fields beside `type` and `seq`.
+                if let Some(topic) = text(frame, "topic") {
+                    let progress = frame
+                        .get("progress")
+                        .and_then(|p| wire::Progress::deserialize(p).ok());
+                    self.apply_agent_progress(wire::AgentProgress { topic, progress });
                 }
             }
             "group" => {
@@ -633,6 +673,9 @@ impl Chat {
                 };
                 let gone = self.state.topics.remove(&id);
                 self.changes.topics.insert(id.clone());
+                if self.state.progress.remove(&id).is_some() {
+                    self.changes.progress = true;
+                }
                 if self.state.messages.remove(&id).is_some() {
                     self.changes.chat(&id).reordered = true;
                 }

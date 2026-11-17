@@ -73,7 +73,8 @@ pub struct KitTimer {
     pub state: String,
 }
 
-/// A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
+/// A message as the app holds it; `plan`, `progress`, `progress_update`,
+/// `progress_item`, `question`, `answered`, `approval`, `refs`,
 /// `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
@@ -103,6 +104,9 @@ pub struct KitMessage {
     pub responses: Option<Vec<String>>,
     pub thinking: Option<Vec<u32>>,
     pub plan: Option<String>,
+    pub progress: Option<String>,
+    pub progress_update: Option<String>,
+    pub progress_item: Option<String>,
     pub question: Option<String>,
     pub answered: Option<String>,
     pub approval: Option<String>,
@@ -126,7 +130,7 @@ pub struct KitMessage {
 /// Messages packed for the app to read in one pass: each field in the order
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
-/// count (u32) and items; `plan`, `question`, `answered`, `approval`, `refs`, `origin`,
+/// count (u32) and items; `plan`, `progress`, `progress_update`, `progress_item`, `question`, `answered`, `approval`, `refs`, `origin`,
 /// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
@@ -236,6 +240,9 @@ impl Pack {
             p.list(list, |p, v| p.u32(*v))
         });
         self.json(m.plan.as_ref());
+        self.json(m.progress.as_ref());
+        self.json(m.progress_update.as_ref());
+        self.json(m.progress_item.as_ref());
         self.json(m.question.as_ref());
         self.json(m.answered.as_ref());
         self.json(m.approval.as_ref());
@@ -512,6 +519,8 @@ pub struct KitReport {
     pub removed_topics: Vec<String>,
     pub groups: Option<Vec<KitProjectGroup>>,
     pub queues: Option<Vec<KitQueue>>,
+    /// Every chat's Progress, as the JSON of `{topic: Progress}`, when it changed.
+    pub progress: Option<String>,
     pub dropped: Option<Vec<KitQueue>>,
     pub chats: Vec<KitChatChange>,
 }
@@ -559,6 +568,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
         changes.topics = state.topics.keys().cloned().collect();
         changes.groups = true;
         changes.queues = true;
+        changes.progress = true;
         changes.dropped = true;
         changes.messages = state
             .messages
@@ -619,6 +629,9 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
                 .collect()
         }),
         queues: changes.queues.then(|| queues(&state.queues)),
+        progress: changes
+            .progress
+            .then(|| serde_json::to_string(&state.progress).unwrap_or_default()),
         dropped: changes.dropped.then(|| {
             state
                 .dropped
@@ -978,6 +991,9 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         receipt: m.receipt.as_deref().and_then(named),
         refusal: m.refusal.as_deref().and_then(named),
         plan: parsed(&m.plan),
+        progress: parsed(&m.progress),
+        progress_update: parsed(&m.progress_update),
+        progress_item: parsed(&m.progress_item),
         question: parsed(&m.question),
         answered: parsed(&m.answered),
         approval: parsed(&m.approval),

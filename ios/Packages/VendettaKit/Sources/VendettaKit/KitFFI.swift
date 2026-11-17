@@ -3381,7 +3381,8 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 
 /**
- * A message as the app holds it; `plan`, `question`, `answered`, `approval`, `refs`,
+ * A message as the app holds it; `plan`, `progress`, `progress_update`,
+ * `progress_item`, `question`, `answered`, `approval`, `refs`,
  * `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
  */
 public struct KitMessage {
@@ -3411,6 +3412,9 @@ public struct KitMessage {
     public var responses: [String]?
     public var thinking: [UInt32]?
     public var plan: String?
+    public var progress: String?
+    public var progressUpdate: String?
+    public var progressItem: String?
     public var question: String?
     public var answered: String?
     public var approval: String?
@@ -3432,7 +3436,7 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], footer: KitStyled?, buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, plan: String?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3459,6 +3463,9 @@ public struct KitMessage {
         self.responses = responses
         self.thinking = thinking
         self.plan = plan
+        self.progress = progress
+        self.progressUpdate = progressUpdate
+        self.progressItem = progressItem
         self.question = question
         self.answered = answered
         self.approval = approval
@@ -3565,6 +3572,15 @@ extension KitMessage: Equatable, Hashable {
         if lhs.plan != rhs.plan {
             return false
         }
+        if lhs.progress != rhs.progress {
+            return false
+        }
+        if lhs.progressUpdate != rhs.progressUpdate {
+            return false
+        }
+        if lhs.progressItem != rhs.progressItem {
+            return false
+        }
         if lhs.question != rhs.question {
             return false
         }
@@ -3649,6 +3665,9 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(responses)
         hasher.combine(thinking)
         hasher.combine(plan)
+        hasher.combine(progress)
+        hasher.combine(progressUpdate)
+        hasher.combine(progressItem)
         hasher.combine(question)
         hasher.combine(answered)
         hasher.combine(approval)
@@ -3705,6 +3724,9 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 responses: FfiConverterOptionSequenceString.read(from: &buf), 
                 thinking: FfiConverterOptionSequenceUInt32.read(from: &buf), 
                 plan: FfiConverterOptionString.read(from: &buf), 
+                progress: FfiConverterOptionString.read(from: &buf), 
+                progressUpdate: FfiConverterOptionString.read(from: &buf), 
+                progressItem: FfiConverterOptionString.read(from: &buf), 
                 question: FfiConverterOptionString.read(from: &buf), 
                 answered: FfiConverterOptionString.read(from: &buf), 
                 approval: FfiConverterOptionString.read(from: &buf), 
@@ -3753,6 +3775,9 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionSequenceString.write(value.responses, into: &buf)
         FfiConverterOptionSequenceUInt32.write(value.thinking, into: &buf)
         FfiConverterOptionString.write(value.plan, into: &buf)
+        FfiConverterOptionString.write(value.progress, into: &buf)
+        FfiConverterOptionString.write(value.progressUpdate, into: &buf)
+        FfiConverterOptionString.write(value.progressItem, into: &buf)
         FfiConverterOptionString.write(value.question, into: &buf)
         FfiConverterOptionString.write(value.answered, into: &buf)
         FfiConverterOptionString.write(value.approval, into: &buf)
@@ -4774,18 +4799,26 @@ public struct KitReport {
     public var removedTopics: [String]
     public var groups: [KitProjectGroup]?
     public var queues: [KitQueue]?
+    /**
+     * Every chat's Progress, as the JSON of `{topic: Progress}`, when it changed.
+     */
+    public var progress: String?
     public var dropped: [KitQueue]?
     public var chats: [KitChatChange]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(effects: [KitEffect], scalars: KitScalars, topics: [KitTopic], removedTopics: [String], groups: [KitProjectGroup]?, queues: [KitQueue]?, dropped: [KitQueue]?, chats: [KitChatChange]) {
+    public init(effects: [KitEffect], scalars: KitScalars, topics: [KitTopic], removedTopics: [String], groups: [KitProjectGroup]?, queues: [KitQueue]?, 
+        /**
+         * Every chat's Progress, as the JSON of `{topic: Progress}`, when it changed.
+         */progress: String?, dropped: [KitQueue]?, chats: [KitChatChange]) {
         self.effects = effects
         self.scalars = scalars
         self.topics = topics
         self.removedTopics = removedTopics
         self.groups = groups
         self.queues = queues
+        self.progress = progress
         self.dropped = dropped
         self.chats = chats
     }
@@ -4816,6 +4849,9 @@ extension KitReport: Equatable, Hashable {
         if lhs.queues != rhs.queues {
             return false
         }
+        if lhs.progress != rhs.progress {
+            return false
+        }
         if lhs.dropped != rhs.dropped {
             return false
         }
@@ -4832,6 +4868,7 @@ extension KitReport: Equatable, Hashable {
         hasher.combine(removedTopics)
         hasher.combine(groups)
         hasher.combine(queues)
+        hasher.combine(progress)
         hasher.combine(dropped)
         hasher.combine(chats)
     }
@@ -4852,6 +4889,7 @@ public struct FfiConverterTypeKitReport: FfiConverterRustBuffer {
                 removedTopics: FfiConverterSequenceString.read(from: &buf), 
                 groups: FfiConverterOptionSequenceTypeKitProjectGroup.read(from: &buf), 
                 queues: FfiConverterOptionSequenceTypeKitQueue.read(from: &buf), 
+                progress: FfiConverterOptionString.read(from: &buf), 
                 dropped: FfiConverterOptionSequenceTypeKitQueue.read(from: &buf), 
                 chats: FfiConverterSequenceTypeKitChatChange.read(from: &buf)
         )
@@ -4864,6 +4902,7 @@ public struct FfiConverterTypeKitReport: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.removedTopics, into: &buf)
         FfiConverterOptionSequenceTypeKitProjectGroup.write(value.groups, into: &buf)
         FfiConverterOptionSequenceTypeKitQueue.write(value.queues, into: &buf)
+        FfiConverterOptionString.write(value.progress, into: &buf)
         FfiConverterOptionSequenceTypeKitQueue.write(value.dropped, into: &buf)
         FfiConverterSequenceTypeKitChatChange.write(value.chats, into: &buf)
     }

@@ -386,6 +386,173 @@ public struct WirePlan: Codable, Equatable, Sendable {
 	}
 }
 
+/// A link to another agent's chat, or to one final reply in it.
+public struct WireRef: Codable, Equatable, Sendable {
+	/// The link as the text has it.
+	public let link: String
+	/// The app chat of that conversation, when there is one.
+	public let topic: String?
+	/// The reply's anchor, for a link to one reply.
+	public let anchor: String?
+
+	public init(link: String, topic: String?, anchor: String?) {
+		self.link = link
+		self.topic = topic
+		self.anchor = anchor
+	}
+}
+
+public struct WireProgressItem: Codable, Equatable, Sendable {
+	/// Stable within its plan while the item continues.
+	public let id: String
+	public let text: String
+	public let status: WirePlanStatus
+	/// Who does it: the reference as `refs` lists one.
+	public let link: WireRef?
+	/// The change holding its work: `vendetta://page/diff/change-ID`.
+	public let change: String?
+
+	public init(id: String, text: String, status: WirePlanStatus, link: WireRef?, change: String?) {
+		self.id = id
+		self.text = text
+		self.status = status
+		self.link = link
+		self.change = change
+	}
+}
+
+public struct WireProgressSummary: Codable, Equatable, Sendable {
+	public let done: UInt32
+	/// Every item but abandoned ones.
+	public let total: UInt32
+	public let active: UInt32
+	public let pending: UInt32
+	public let blocked: UInt32
+	public let abandoned: UInt32
+	/// The first item in progress.
+	public let now: WireProgressItem?
+	/// The first pending item after `now`, else the first pending one.
+	public let next: WireProgressItem?
+	/// The last done item, in list order.
+	public let last_done: WireProgressItem?
+
+	public init(done: UInt32, total: UInt32, active: UInt32, pending: UInt32, blocked: UInt32, abandoned: UInt32, now: WireProgressItem?, next: WireProgressItem?, last_done: WireProgressItem?) {
+		self.done = done
+		self.total = total
+		self.active = active
+		self.pending = pending
+		self.blocked = blocked
+		self.abandoned = abandoned
+		self.now = now
+		self.next = next
+		self.last_done = last_done
+	}
+}
+
+public struct WireProgressPhase: Codable, Equatable, Sendable {
+	public let name: String
+	public let items: [WireProgressItem]
+
+	public init(name: String, items: [WireProgressItem]) {
+		self.name = name
+		self.items = items
+	}
+}
+
+/// An agent's plan as the strip and the card show it: its Progress.
+public struct WireProgress: Codable, Equatable, Sendable {
+	/// New when a plan is created or replaced.
+	public let id: String
+	/// Grows with each change of this plan.
+	public let rev: UInt64
+	public let summary: WireProgressSummary
+	public let phases: [WireProgressPhase]
+
+	public init(id: String, rev: UInt64, summary: WireProgressSummary, phases: [WireProgressPhase]) {
+		self.id = id
+		self.rev = rev
+		self.summary = summary
+		self.phases = phases
+	}
+}
+
+public enum WireProgressChangeKind: String, Codable, Equatable, Sendable {
+	case added
+	case removed
+	case pending
+	case started
+	case done
+	case blocked
+	case abandoned
+}
+
+/// One change, as a short update shows it.
+public struct WireProgressChange: Codable, Equatable, Sendable {
+	public let kind: WireProgressChangeKind
+	/// The item as it is now; as it was, for `removed`.
+	public let item: WireProgressItem
+
+	public init(kind: WireProgressChangeKind, item: WireProgressItem) {
+		self.kind = kind
+		self.item = item
+	}
+}
+
+public struct WireProgressUpdate: Codable, Equatable, Sendable {
+	/// The plan it changed.
+	public let plan: String
+	/// In list order: status changes and additions, then removals.
+	public let changes: [WireProgressChange]
+	/// After the change.
+	public let done: UInt32
+	public let total: UInt32
+
+	public init(plan: String, changes: [WireProgressChange], done: UInt32, total: UInt32) {
+		self.plan = plan
+		self.changes = changes
+		self.done = done
+		self.total = total
+	}
+}
+
+/// A chat's Progress: one per chat with a plan in the snapshot's `progress`,
+/// and the `agent_progress` event.
+public struct WireAgentProgress: Codable, Equatable, Sendable {
+	public let topic: String
+	/// Absent when the plan was cleared or its conversation changed.
+	public let progress: WireProgress?
+
+	public init(topic: String, progress: WireProgress?) {
+		self.topic = topic
+		self.progress = progress
+	}
+}
+
+/// On an owner message that replied to an item of the agent's Progress.
+public struct WireProgressItemRef: Codable, Equatable, Sendable {
+	public let plan: String
+	public let item: String
+	/// The item's text when the owner replied.
+	public let text: String
+
+	public init(plan: String, item: String, text: String) {
+		self.plan = plan
+		self.item = item
+		self.text = text
+	}
+}
+
+/// The Progress item a `send` replies to: the plan's `id` and the item's.
+public struct WireProgressItemTarget: Codable, Equatable, Sendable {
+	public let plan: String
+	public let item: String
+
+	public init(plan: String, item: String) {
+		self.plan = plan
+		self.item = item
+	}
+}
+
 public enum WireSender: String, Codable, Equatable, Sendable {
 	case agent
 	case owner
@@ -413,6 +580,10 @@ public enum WireTextFormat: String, Codable, Equatable, Sendable {
 	case question
 	/// A running turn: `responses`, then `plan` or `footer`.
 	case progress
+	/// An agent's Progress as it was when created or replaced: `progress`.
+	case progressCard = "progress_card"
+	/// A change of an agent's Progress: `progress_update`.
+	case progressUpdate = "progress_update"
 	/// Literal text with `bold` ranges.
 	case styled
 }
@@ -457,22 +628,6 @@ public struct WireTimer: Codable, Equatable, Sendable {
 		self.id = id
 		self.ends_ms = ends_ms
 		self.state = state
-	}
-}
-
-/// A link to another agent's chat, or to one final reply in it.
-public struct WireRef: Codable, Equatable, Sendable {
-	/// The link as the text has it.
-	public let link: String
-	/// The app chat of that conversation, when there is one.
-	public let topic: String?
-	/// The reply's anchor, for a link to one reply.
-	public let anchor: String?
-
-	public init(link: String, topic: String?, anchor: String?) {
-		self.link = link
-		self.topic = topic
-		self.anchor = anchor
 	}
 }
 
@@ -591,6 +746,12 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let thinking: [UInt32]?
 	public let plan: WirePlan?
 	public let footer: WireStyled?
+	/// A `progress_card`'s plan.
+	public let progress: WireProgress?
+	/// A `progress_update`'s change.
+	public let progress_update: WireProgressUpdate?
+	/// The Progress item an owner message replied to.
+	public let progress_item: WireProgressItemRef?
 	public let buttons: [[WireButton]]?
 	public let question: WireQuestion?
 	/// The answer the agent took, on its receipt.
@@ -656,7 +817,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, plan: WirePlan?, footer: WireStyled?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -669,6 +830,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.thinking = thinking
 		self.plan = plan
 		self.footer = footer
+		self.progress = progress
+		self.progress_update = progress_update
+		self.progress_item = progress_item
 		self.buttons = buttons
 		self.question = question
 		self.answered = answered

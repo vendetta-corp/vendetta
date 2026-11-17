@@ -251,6 +251,15 @@ pub struct Message {
     /// One response of a running turn that is the agent's thinking.
     pub is_thinking: bool,
     pub plan: Option<wire::Plan>,
+    /// A `progress_card`'s plan.
+    #[serde(default)]
+    pub progress: Option<wire::Progress>,
+    /// A `progress_update`'s change.
+    #[serde(default)]
+    pub progress_update: Option<wire::ProgressUpdate>,
+    /// The Progress item an owner message replied to.
+    #[serde(default)]
+    pub progress_item: Option<wire::ProgressItemRef>,
     pub question: Option<wire::Question>,
     pub answered: Option<wire::Answered>,
     /// A permission dialog, on the message holding its buttons.
@@ -342,6 +351,9 @@ impl Message {
             thinking: some_vec(message.thinking),
             is_thinking: false,
             plan: message.plan,
+            progress: message.progress,
+            progress_update: message.progress_update,
+            progress_item: message.progress_item,
             question: message.question,
             answered: message.answered,
             approval: message.approval,

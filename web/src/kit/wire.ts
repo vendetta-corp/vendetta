@@ -226,12 +226,107 @@ export interface Plan {
 	phases: PlanPhase[];
 }
 
+/** A link to another agent's chat, or to one final reply in it. */
+export interface Ref {
+	/** The link as the text has it. */
+	link: string;
+	/** The app chat of that conversation, when there is one. */
+	topic?: string;
+	/** The reply's anchor, for a link to one reply. */
+	anchor?: string;
+}
+
+export interface ProgressItem {
+	/** Stable within its plan while the item continues. */
+	id: string;
+	text: string;
+	status: PlanStatus;
+	/** Who does it: the reference as `refs` lists one. */
+	link?: Ref;
+	/** The change holding its work: `vendetta://page/diff/change-ID`. */
+	change?: string;
+}
+
+export interface ProgressSummary {
+	done: number;
+	/** Every item but abandoned ones. */
+	total: number;
+	active: number;
+	pending: number;
+	blocked: number;
+	abandoned: number;
+	/** The first item in progress. */
+	now?: ProgressItem;
+	/** The first pending item after `now`, else the first pending one. */
+	next?: ProgressItem;
+	/** The last done item, in list order. */
+	last_done?: ProgressItem;
+}
+
+export interface ProgressPhase {
+	name: string;
+	items: ProgressItem[];
+}
+
+/** An agent's plan as the strip and the card show it: its Progress. */
+export interface Progress {
+	/** New when a plan is created or replaced. */
+	id: string;
+	/** Grows with each change of this plan. */
+	rev: number;
+	summary: ProgressSummary;
+	phases: ProgressPhase[];
+}
+
+export type ProgressChangeKind = "added" | "removed" | "pending" | "started" | "done" | "blocked" | "abandoned";
+
+/** One change, as a short update shows it. */
+export interface ProgressChange {
+	kind: ProgressChangeKind;
+	/** The item as it is now; as it was, for `removed`. */
+	item: ProgressItem;
+}
+
+export interface ProgressUpdate {
+	/** The plan it changed. */
+	plan: string;
+	/** In list order: status changes and additions, then removals. */
+	changes: ProgressChange[];
+	/** After the change. */
+	done: number;
+	total: number;
+}
+
+/**
+ * A chat's Progress: one per chat with a plan in the snapshot's `progress`,
+ * and the `agent_progress` event.
+ */
+export interface AgentProgress {
+	topic: string;
+	/** Absent when the plan was cleared or its conversation changed. */
+	progress?: Progress;
+}
+
+/** On an owner message that replied to an item of the agent's Progress. */
+export interface ProgressItemRef {
+	plan: string;
+	item: string;
+	/** The item's text when the owner replied. */
+	text: string;
+}
+
+/** The Progress item a `send` replies to: the plan's `id` and the item's. */
+export interface ProgressItemTarget {
+	plan: string;
+	item: string;
+}
+
 export type Sender = "agent" | "owner";
 
 export type Kind = "text" | "image" | "video" | "audio" | "speech" | "voice" | "document" | "album";
 
 /** How a message's text is shown. */
-export type TextFormat = "plain" | "markdown" | "question" | "progress" | "styled";
+export type TextFormat = "plain" | "markdown" | "question" | "progress" | "progress_card" | "progress_update" | "styled";
 
 export type Outcome = "accepted" | "rejected";
 
@@ -249,16 +344,6 @@ export interface Timer {
 	id: string;
 	ends_ms: number;
 	state: TimerState;
-}
-
-/** A link to another agent's chat, or to one final reply in it. */
-export interface Ref {
-	/** The link as the text has it. */
-	link: string;
-	/** The app chat of that conversation, when there is one. */
-	topic?: string;
-	/** The reply's anchor, for a link to one reply. */
-	anchor?: string;
 }
 
 export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person" | "plugin";
@@ -335,6 +420,12 @@ export interface Message {
 	thinking?: number[];
 	plan?: Plan;
 	footer?: Styled;
+	/** A `progress_card`'s plan. */
+	progress?: Progress;
+	/** A `progress_update`'s change. */
+	progress_update?: ProgressUpdate;
+	/** The Progress item an owner message replied to. */
+	progress_item?: ProgressItemRef;
 	buttons?: Button[][];
 	question?: Question;
 	/** The answer the agent took, on its receipt. */
