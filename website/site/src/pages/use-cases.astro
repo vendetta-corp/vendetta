@@ -1,0 +1,136 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import { hasMedia } from "../lib/media";
+import { docs } from "../lib/site";
+import { usecases, more } from "../data/usecases";
+const page = Astro.url.pathname;
+---
+<Base
+  title="Use cases: what people do with Vendetta"
+  description="Run several coding agents, give recurring work to a team of them, share a project with friends, keep a family list, or review an agent's video from your phone."
+>
+  <section class="page-head">
+    <div class="wrap">
+      <h1 class="rise">Use cases</h1>
+      <p class="lead rise" style="--i:1">One person installs Vendetta on a computer that stays on. What happens next depends on who they add and what they ask the agents to do.</p>
+    </div>
+  </section>
+
+  <section class="section plain cases">
+    <div class="wrap">
+      <ul class="case-list">
+        {usecases.map((usecase) => (
+          <li>
+            <p class="case-label">{usecase.label}</p>
+            <div>
+              <h2><a href={`/${usecase.id}`}>{usecase.h1}</a></h2>
+              <p>{usecase.sub}</p>
+            </div>
+            <a class="link" href={`/${usecase.id}`} aria-label={`See how it goes ${usecase.label.toLowerCase()}`}>See how it goes</a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <h2>Smaller jobs it does well</h2>
+      <ul class="more block">
+        {more.map((item) => {
+          const shown = hasMedia(item.slug, page);
+          return (
+            <li class:list={[shown && "has-media"]}>
+              <div>
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+                <p><a class="link" href={docs(item.guide)}>Read how</a></p>
+              </div>
+              {shown && <Media slug={item.slug} />}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .cases {
+    margin-top: var(--s-block);
+  }
+  .case-list {
+    border-top: 1px solid var(--color-rule);
+  }
+  .case-list li {
+    display: grid;
+    grid-template-columns: 2fr 7fr 3fr;
+    gap: 8px var(--s-gap);
+    align-items: baseline;
+    padding: 32px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .case-label {
+    font: 500 var(--s-small) / 1.5 var(--font-body);
+    color: var(--color-muted);
+  }
+  .case-list h2 {
+    font-size: var(--s-h3);
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    max-width: 24em;
+  }
+  .case-list h2 + p {
+    margin-top: 8px;
+    color: var(--color-ink-2);
+    max-width: 38em;
+  }
+  .case-list .link {
+    justify-self: end;
+    font-size: var(--s-ui);
+  }
+  .more {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--s-gap);
+    border-top: 1px solid var(--color-rule);
+  }
+  .more li {
+    padding: 28px 24px 28px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .more li.has-media {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 5fr 7fr;
+    gap: var(--s-gap);
+    align-items: center;
+  }
+  .more h3 {
+    font-size: 1.25rem;
+    line-height: 1.35;
+  }
+  .more p {
+    margin-top: 8px;
+    color: var(--color-ink-2);
+    max-width: 34em;
+    font-size: var(--s-ui);
+  }
+  .more :global(.media-phone .phone) {
+    width: min(100%, 240px);
+  }
+  @media (max-width: 900px) {
+    .case-list li,
+    .more,
+    .more li.has-media {
+      grid-template-columns: 1fr;
+    }
+    .case-list .link {
+      justify-self: start;
+    }
+    .more li {
+      padding-right: 0;
+    }
+  }
+</style>

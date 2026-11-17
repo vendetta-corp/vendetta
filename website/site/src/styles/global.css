@@ -820,9 +820,11 @@ html:not(.js) .code-copy {
 .path-step.bare .path-text {
   grid-column: 1 / span 8;
 }
+.path:not(:has(.path-visual)) .path-step,
 .path.compact .path-step {
   padding-bottom: 36px;
 }
+.path:not(:has(.path-visual)) .path-step:last-child,
 .path.compact .path-step:last-child {
   padding-bottom: 0;
 }
