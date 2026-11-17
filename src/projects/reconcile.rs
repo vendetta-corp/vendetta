@@ -1237,7 +1237,7 @@ fn await_agent(
 
 /// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
 /// an agent a manager starts; a sub-manager joins as any member does.
-pub(crate) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
+pub(super) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
     use vendetta_protocol::rpc::teams::{AssignAgents, MuteAgents};
     let assigned = control.request(&AssignAgents {
         manager: Some(manager.to_owned()),

@@ -18,7 +18,7 @@ use std::{
 };
 use vendetta_protocol::Provider;
 
-pub(crate) const FILE_NAME: &str = "vendetta.toml";
+pub(super) const FILE_NAME: &str = "vendetta.toml";
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_AGENTS: usize = 32;
 const MAX_SCHEDULES: usize = 64;
@@ -27,7 +27,7 @@ const MAX_NAME: usize = 100;
 const MAX_BRIEF: usize = 32 * 1024;
 const MAX_PROMPT: usize = 64 * 1024;
 const MAX_TRUSTED: usize = 256;
-pub(crate) const MAX_DECLARED: usize = 1024;
+pub(super) const MAX_DECLARED: usize = 1024;
 const MAX_STATE: u64 = 2 * 1024 * 1024;
 const TRUST: &str = "project-trust.json";
 const TRUST_LOCK: &str = "project-trust.lock";
@@ -83,31 +83,31 @@ struct RawSchedule {
 
 /// A checked file: what the reconciler applies.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Checked {
-    pub folder: String,
-    pub project: String,
+pub(super) struct Checked {
+    pub(super) folder: String,
+    pub(super) project: String,
     /// Managers before their members.
-    pub agents: Vec<Agent>,
-    pub schedules: Vec<crate::scheduling::Schedule>,
+    pub(super) agents: Vec<Agent>,
+    pub(super) schedules: Vec<crate::scheduling::Schedule>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: Option<String>,
-    pub provider: Provider,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub cwd: String,
-    pub brief: Option<String>,
-    pub manager: bool,
+pub(super) struct Agent {
+    pub(super) id: String,
+    pub(super) name: Option<String>,
+    pub(super) provider: Provider,
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) cwd: String,
+    pub(super) brief: Option<String>,
+    pub(super) manager: bool,
     /// The declared agent whose team it is in.
-    pub managed_by: Option<String>,
+    pub(super) managed_by: Option<String>,
 }
 
 impl Agent {
     /// What a binding keeps of it, to resume it while its file is gone or invalid.
-    pub(crate) fn spec(&self, project: &str) -> Spec {
+    pub(super) fn spec(&self, project: &str) -> Spec {
         Spec {
             project: Some(project.to_owned()),
             name: self.name.clone(),
@@ -166,7 +166,7 @@ fn inside(folder: &Path, cwd: Option<&str>, what: &str) -> Result<String> {
 
 /// That `cwd` is still a folder inside `folder`, as it was checked: a link
 /// made since must not move a launch out of the project.
-pub(crate) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
+pub(super) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
     let resolved = fs::canonicalize(cwd)
         .ok()
         .filter(|path| path.is_dir())
@@ -196,7 +196,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
 /// Checks a file's text, as found in `folder` (canonical). `master` is the
 /// Master's project, whose folder may declare nothing. `found` is the project
 /// the folder is known as, its name when the file names none.
-pub(crate) fn check(
+pub(super) fn check(
     folder: &Path,
     text: &str,
     master: Option<&str>,
@@ -409,7 +409,7 @@ pub(crate) const SCHEDULE_PREFIX: &str = "file-";
 
 /// What a folder's `vendetta.toml` holds: `None` when there is none.
 /// Refuses a file that is a link, not ours, or too big.
-pub(crate) fn read(folder: &Path) -> Result<Option<String>> {
+pub(super) fn read(folder: &Path) -> Result<Option<String>> {
     let path = folder.join(FILE_NAME);
     let file = match OpenOptions::new()
         .read(true)
@@ -437,7 +437,7 @@ pub(crate) fn read(folder: &Path) -> Result<Option<String>> {
 }
 
 /// The folder whose project `cwd` is in: its git root, or itself.
-pub(crate) fn root_of(cwd: &Path) -> Option<PathBuf> {
+pub(super) fn root_of(cwd: &Path) -> Option<PathBuf> {
     let found = cwd
         .ancestors()
         .find(|dir| dir.join(".git").exists())
@@ -527,22 +527,22 @@ where
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Trust {
+pub(super) struct Trust {
     #[serde(default)]
-    pub folders: BTreeMap<String, Trusted>,
+    pub(super) folders: BTreeMap<String, Trusted>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Trusted {
-    pub dev: u64,
-    pub ino: u64,
-    pub trusted_ms: i64,
+pub(super) struct Trusted {
+    pub(super) dev: u64,
+    pub(super) ino: u64,
+    pub(super) trusted_ms: i64,
     /// What the owner approved in the folder's file, as `agent:ID` and
     /// `schedule:ID`: everything in it when they trusted it, then each id
     /// added since. An id leaving the file leaves this too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub approved: BTreeSet<String>,
+    pub(super) approved: BTreeSet<String>,
 }
 
 impl Trusted {
@@ -553,28 +553,28 @@ impl Trusted {
 }
 
 /// An approval's key: `agent:ID` or `schedule:ID`.
-pub(crate) fn item(kind: &str, id: &str) -> String {
+pub(super) fn item(kind: &str, id: &str) -> String {
     format!("{kind}:{id}")
 }
 
 impl Trust {
     /// Whether `folder` (canonical) is trusted: the same folder, not one
     /// made again at its path.
-    pub(crate) fn trusts(&self, folder: &str) -> bool {
+    pub(super) fn trusts(&self, folder: &str) -> bool {
         self.folders
             .get(folder)
             .is_some_and(|trusted| trusted.live(folder))
     }
 
     /// Whether the owner approved `kind` `id` in a trusted `folder`.
-    pub(crate) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
+    pub(super) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
         self.trusts(folder) && self.folders[folder].approved.contains(&item(kind, id))
     }
 }
 
 /// The agent and schedule ids a file's text names, valid or not, as
 /// approval keys.
-pub(crate) fn items_in(text: &str) -> BTreeSet<String> {
+pub(super) fn items_in(text: &str) -> BTreeSet<String> {
     let Ok(table) = text.parse::<toml::Table>() else {
         return BTreeSet::new();
     };
@@ -587,12 +587,12 @@ pub(crate) fn items_in(text: &str) -> BTreeSet<String> {
     items
 }
 
-pub(crate) fn trust() -> Result<Trust> {
+pub(super) fn trust() -> Result<Trust> {
     load(&directory(), TRUST)
 }
 
 /// The canonical folder a path names.
-pub(crate) fn canonical(path: &str) -> Result<String> {
+pub(super) fn canonical(path: &str) -> Result<String> {
     let path = Path::new(path);
     ensure!(
         path.is_absolute(),
@@ -613,7 +613,7 @@ pub(crate) fn canonical(path: &str) -> Result<String> {
 /// that is gone is untrusted by the path it was trusted at.
 /// A file's content as clients were shown it: the SHA-256 of its text, or
 /// empty when there is none.
-pub(crate) fn content_hash(text: Option<&str>) -> String {
+pub(super) fn content_hash(text: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     text.map(|text| format!("{:x}", Sha256::digest(text.as_bytes())))
         .unwrap_or_default()
@@ -729,7 +729,7 @@ pub(crate) fn approve(
 
 /// Keeps only the approvals `present` in a trusted folder's valid file: an id
 /// that left it needs approval again to come back.
-pub(crate) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result<()> {
+pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result<()> {
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
         if let Some(entry) = store.folders.get_mut(folder) {
             entry.approved.retain(|item| present.contains(item));
@@ -744,51 +744,51 @@ pub(crate) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
 #[serde(deny_unknown_fields)]
 pub(crate) struct Store {
     #[serde(default)]
-    pub agents: Vec<Declared>,
+    pub(crate) agents: Vec<Declared>,
 }
 
 /// One declared agent's binding to its conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Declared {
-    pub folder: String,
-    pub id: String,
-    pub provider: String,
-    pub cwd: String,
+    pub(crate) folder: String,
+    pub(crate) id: String,
+    pub(crate) provider: String,
+    pub(super) cwd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub process_key: Option<String>,
+    pub(super) process_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_key: Option<String>,
+    pub(super) conversation_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
+    pub(crate) session_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub paused: bool,
+    pub(crate) paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed: Option<Failure>,
+    pub(crate) failed: Option<Failure>,
     /// Left running unmanaged after its provider or folder changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub superseded: bool,
+    pub(super) superseded: bool,
     /// Its folder is no longer trusted: it runs on unmanaged until trusted again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub untrusted: bool,
+    pub(super) untrusted: bool,
     /// A start in flight: its outcome is unknown until it clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub starting: Option<i64>,
-    pub spec: Spec,
+    pub(super) starting: Option<i64>,
+    pub(super) spec: Spec,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Failure {
-    pub reason: String,
-    pub at_ms: i64,
+    pub(super) reason: String,
+    pub(super) at_ms: i64,
     /// What happened, for the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+    pub(super) detail: Option<String>,
 }
 
 impl Failure {
-    pub(crate) fn new(reason: &str, detail: Option<String>) -> Self {
+    pub(super) fn new(reason: &str, detail: Option<String>) -> Self {
         Self {
             reason: reason.into(),
             at_ms: chrono::Utc::now().timestamp_millis(),
@@ -797,7 +797,7 @@ impl Failure {
     }
 
     /// The reason, with what happened.
-    pub(crate) fn shown(&self) -> String {
+    pub(super) fn shown(&self) -> String {
         match &self.detail {
             Some(detail) => format!("{}: {detail}", self.reason),
             None => self.reason.clone(),
@@ -808,26 +808,26 @@ impl Failure {
 /// What the last checked file said, but its brief.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Spec {
+pub(super) struct Spec {
     /// The project its Agents window is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
+    pub(super) project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub(super) name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    pub(super) model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
+    pub(super) effort: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub manager: bool,
+    pub(super) manager: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub managed_by: Option<String>,
+    pub(super) managed_by: Option<String>,
 }
 
 impl Declared {
     /// The agent as its binding last recorded it, without its brief, and its
     /// project: what resumes it while its file is gone or invalid.
-    pub(crate) fn recorded(&self) -> Option<(Agent, String)> {
+    pub(super) fn recorded(&self) -> Option<(Agent, String)> {
         let provider = Provider::parse(&self.provider)?;
         let project = self
             .spec
@@ -851,7 +851,7 @@ impl Declared {
     }
 
     /// Its key in teams, mutes, and names: the conversation's, else the process's.
-    pub(crate) fn key(&self) -> Option<&str> {
+    pub(super) fn key(&self) -> Option<&str> {
         self.conversation_key
             .as_deref()
             .or(self.process_key.as_deref())
@@ -872,7 +872,7 @@ pub(crate) fn store() -> Result<Store> {
 }
 
 /// The declared agents, reread only when their file changes; for listings.
-pub(crate) fn current() -> Result<std::sync::Arc<Store>, String> {
+pub(super) fn current() -> Result<std::sync::Arc<Store>, String> {
     // Each save renames a new file in: its inode tells.
     type Stamp = Option<(std::time::SystemTime, u64, u64)>;
     type Cached = Option<(Stamp, Result<std::sync::Arc<Store>, String>)>;
@@ -895,7 +895,7 @@ pub(crate) fn current() -> Result<std::sync::Arc<Store>, String> {
     store
 }
 
-pub(crate) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+pub(super) fn update<T>(change: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
     update_in(&directory(), AGENTS, AGENTS_LOCK, |store: &mut Store| {
         let result = change(store)?;
         ensure!(
@@ -1069,16 +1069,16 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
 
 /// Starts the owner asked for since the reconciler last looked: they reset
 /// an agent's backoff.
-pub(crate) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+pub(super) static RESTARTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 // ------------------------------------------------------------- the status
 
-pub(crate) use vendetta_protocol::project_file::{
+pub(super) use vendetta_protocol::project_file::{
     AgentStatus, FileStatus, Pending, ScheduleStatus,
 };
 
 /// A file schedule as the owner decides on it.
-pub(crate) fn schedule_status(schedule: &crate::scheduling::Schedule) -> Option<ScheduleStatus> {
+pub(super) fn schedule_status(schedule: &crate::scheduling::Schedule) -> Option<ScheduleStatus> {
     let source = schedule.source.as_ref()?;
     Some(ScheduleStatus {
         id: source.id.clone(),
@@ -1093,7 +1093,7 @@ pub(crate) fn schedule_status(schedule: &crate::scheduling::Schedule) -> Option<
 }
 
 /// A declared agent as the listing shows it.
-pub(crate) fn agent_status(
+pub(super) fn agent_status(
     agent: &Agent,
     state: &'static str,
     reason: Option<String>,
@@ -1126,7 +1126,7 @@ pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
-pub(crate) fn publish(files: Vec<FileStatus>) {
+pub(super) fn publish(files: Vec<FileStatus>) {
     let mut status = STATUS.lock().unwrap();
     if *status != files {
         *status = files;
@@ -1134,7 +1134,7 @@ pub(crate) fn publish(files: Vec<FileStatus>) {
     }
 }
 
-pub(crate) fn files() -> Vec<FileStatus> {
+pub(super) fn files() -> Vec<FileStatus> {
     STATUS.lock().unwrap().clone()
 }
 
@@ -1183,14 +1183,14 @@ pub(crate) fn mark(entries: &mut [Value]) {
 // -------------------------------------------------------------------- CLI
 
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Project files Vendetta found, and each declared agent's state. Trust a
     /// folder, or start a paused or failed agent, from the chooser or the
     /// Vendetta app: only the owner may, and a shell cannot prove it is them.
     Status,
 }
 
-pub fn command(command: Command) -> Result<()> {
+pub(crate) fn command(command: Command) -> Result<()> {
     let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "project")
         .context("The worker is not running")?;
     match command {
