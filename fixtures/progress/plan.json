@@ -1,0 +1,229 @@
+{
+  "description": "A lead agent's plan with item links and a change, as `vendetta agent plan set` stores it (`snapshot`), the CLI words that set it, and the `Progress` the server derives for the app wire.",
+  "cli": [
+    "vendetta",
+    "agent",
+    "plan",
+    "set",
+    "--phase",
+    "Release",
+    "done:Fix login token refresh vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1 vendetta://page/diff/change-ab12cd34",
+    "in_progress:Tests for expired tokens vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+    "Update the auth docs vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+    "Review the members' changes",
+    "Ship to the phone build"
+  ],
+  "snapshot": {
+    "phases": [
+      {
+        "name": "Release",
+        "items": [
+          {
+            "text": "Fix login token refresh",
+            "status": "done",
+            "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+            "change": "vendetta://page/diff/change-ab12cd34"
+          },
+          {
+            "text": "Tests for expired tokens",
+            "status": "in_progress",
+            "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44"
+          },
+          {
+            "text": "Update the auth docs",
+            "status": "pending",
+            "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2"
+          },
+          {
+            "text": "Review the members' changes",
+            "status": "pending"
+          },
+          {
+            "text": "Ship to the phone build",
+            "status": "pending"
+          }
+        ]
+      }
+    ]
+  },
+  "progress": {
+    "id": "p-7f3a",
+    "rev": 2,
+    "summary": {
+      "done": 1,
+      "total": 5,
+      "active": 1,
+      "pending": 3,
+      "blocked": 0,
+      "abandoned": 0,
+      "now": {
+        "id": "2",
+        "text": "Tests for expired tokens",
+        "status": "active",
+        "link": {
+          "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+          "topic": "t-tests"
+        }
+      },
+      "next": {
+        "id": "3",
+        "text": "Update the auth docs",
+        "status": "pending",
+        "link": {
+          "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+          "topic": "t-docs"
+        }
+      },
+      "last_done": {
+        "id": "1",
+        "text": "Fix login token refresh",
+        "status": "done",
+        "link": {
+          "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+          "topic": "t-login",
+          "anchor": "fb7a19ec09d7f2c1"
+        },
+        "change": "vendetta://page/diff/change-ab12cd34"
+      }
+    },
+    "phases": [
+      {
+        "name": "Release",
+        "items": [
+          {
+            "id": "1",
+            "text": "Fix login token refresh",
+            "status": "done",
+            "link": {
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "topic": "t-login",
+              "anchor": "fb7a19ec09d7f2c1"
+            },
+            "change": "vendetta://page/diff/change-ab12cd34"
+          },
+          {
+            "id": "2",
+            "text": "Tests for expired tokens",
+            "status": "active",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            }
+          },
+          {
+            "id": "3",
+            "text": "Update the auth docs",
+            "status": "pending",
+            "link": {
+              "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+              "topic": "t-docs"
+            }
+          },
+          {
+            "id": "4",
+            "text": "Review the members' changes",
+            "status": "pending"
+          },
+          {
+            "id": "5",
+            "text": "Ship to the phone build",
+            "status": "pending"
+          }
+        ]
+      }
+    ]
+  },
+  "all_done": {
+    "snapshot": {
+      "phases": [
+        {
+          "name": "Release",
+          "items": [
+            {
+              "text": "Fix login token refresh",
+              "status": "done",
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "change": "vendetta://page/diff/change-ab12cd34"
+            },
+            {
+              "text": "Tests for expired tokens",
+              "status": "done",
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44"
+            },
+            {
+              "text": "Migrate stored sessions",
+              "status": "done"
+            },
+            {
+              "text": "Review the members' changes",
+              "status": "done"
+            },
+            {
+              "text": "Ship to the phone build",
+              "status": "done"
+            }
+          ]
+        }
+      ]
+    },
+    "progress": {
+      "id": "p-7f3a",
+      "rev": 9,
+      "summary": {
+        "done": 5,
+        "total": 5,
+        "active": 0,
+        "pending": 0,
+        "blocked": 0,
+        "abandoned": 0,
+        "last_done": {
+          "id": "5",
+          "text": "Ship to the phone build",
+          "status": "done"
+        }
+      },
+      "phases": [
+        {
+          "name": "Release",
+          "items": [
+            {
+              "id": "1",
+              "text": "Fix login token refresh",
+              "status": "done",
+              "link": {
+                "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                "topic": "t-login",
+                "anchor": "fb7a19ec09d7f2c1"
+              },
+              "change": "vendetta://page/diff/change-ab12cd34"
+            },
+            {
+              "id": "2",
+              "text": "Tests for expired tokens",
+              "status": "done",
+              "link": {
+                "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                "topic": "t-tests"
+              }
+            },
+            {
+              "id": "6",
+              "text": "Migrate stored sessions",
+              "status": "done"
+            },
+            {
+              "id": "4",
+              "text": "Review the members' changes",
+              "status": "done"
+            },
+            {
+              "id": "5",
+              "text": "Ship to the phone build",
+              "status": "done"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

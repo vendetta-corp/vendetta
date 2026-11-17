@@ -1290,6 +1290,23 @@ mod tests {
         ));
     }
 
+    /// `fixtures/progress/plan.json`'s command sets its snapshot.
+    #[test]
+    fn the_progress_fixture_command_sets_its_snapshot() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../fixtures/progress/plan.json")).unwrap();
+        let words: Vec<String> = serde_json::from_value(fixture["cli"].clone()).unwrap();
+        assert_eq!(
+            words[..6],
+            ["vendetta", "agent", "plan", "set", "--phase", "Release"]
+        );
+        let snapshot = plan(&words[6..], "Release").unwrap();
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap(),
+            fixture["snapshot"]
+        );
+    }
+
     #[test]
     fn plan_items_take_a_status_prefix_or_are_pending() {
         let items = [
