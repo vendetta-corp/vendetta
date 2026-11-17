@@ -35,7 +35,7 @@ Markers are from `plan/copy.md`.
 - The hero's right column lists the four agent states until the `hero` film exists.
 - Link preview images in `public/og/` are the logo and the page headline. plan/design.md
   also wants the page's main visual cropped on the right, from the Remotion template.
-- While `tour` is missing, /tour is headed "Vendetta in short clips" and the hero link reads "Watch the clips"; both switch to the ninety-second wording when the film exists. Regenerate `public/og/tour.png` and `public/og/use-cases.png` for the current headlines.
+- While `tour` is missing, /tour is headed "Vendetta in short clips" and the hero link reads "Watch the clips"; both switch to the ninety-second wording when the film exists. `scripts/og.mjs` picks the /tour headline the same way; run `bun run og` when the film arrives.
 
 ## Not built
 

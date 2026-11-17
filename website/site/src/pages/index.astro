@@ -111,7 +111,7 @@ call("ui_set_page", {
           <div class="hero-film rise" style="--i:2">
             {films.map((audience) => (
               <div data-audience-film={audience.id} hidden={audience.film !== "hero"}>
-                <Media slug={audience.film} mode="loop" eager />
+                <Media slug={audience.film} mode="loop" eager sizes="(max-width: 1000px) 100vw, 800px" />
               </div>
             ))}
           </div>
@@ -167,7 +167,7 @@ call("ui_set_page", {
           <p>Open whichever screen is nearest and keep going.</p>
         </div>
       </div>
-      <div class="wrap wide block"><Media slug="one-conversation" /></div>
+      <div class="wrap wide block"><Media slug="one-conversation" mode="loop" sizes="(max-width: 1424px) 100vw, 1360px" /></div>
     </section>
   ) : (
     <Split label="One conversation" glyph="run" title="Start at your desk and carry on from your phone">
@@ -430,6 +430,21 @@ call("ui_set_page", {
   .hero-film {
     grid-column: 6 / span 7;
     align-self: end;
+  }
+  @media (min-width: 1100px) {
+    .hero-film {
+      margin-right: calc(-1 * var(--s-bleed));
+    }
+  }
+  /* On a phone the hero film shows its right half, where the phone and its question
+     card are, so the card stays readable. */
+  @media (max-width: 600px) {
+    .hero-film :global([data-slug="hero"] .media-box) {
+      aspect-ratio: 4 / 5;
+    }
+    .hero-film :global([data-slug="hero"] .media-el) {
+      object-position: right center;
+    }
   }
   .hero-film :global(.frame),
   .hero-film :global(.phone) {

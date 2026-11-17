@@ -10,7 +10,7 @@ Run these in `site/`.
 | --- | --- |
 | `bun install` | Installs dependencies |
 | `bun run dev` | Dev server on http://localhost:4400 |
-| `bun run build` | Builds into `dist/` and prints the missing-media list |
+| `bun run build` | Writes sized WebP copies of posters and stills to `public/m/`, builds into `dist/`, and prints the missing-media list |
 | `bun run preview` | Serves `dist/` on http://localhost:4401 |
 | `bun run check:media` | Builds, then exits non-zero while any page asks for media that isn't there |
 | `bun run og` | Renders the link preview images into `public/og/` (needs Chrome; set `CHROME` to its path) |
@@ -46,8 +46,14 @@ itself out without it, and the build lists the slug with the pages that asked fo
 Clips loop muted while in view and pause out of it. Films show controls. With reduced
 motion a clip stays on its poster behind a Play button.
 
-In cards and on `/features` and `/tour`, a phone clip shows the top 300 to 340 px of the
-phone. Shoot those with the action in the upper half, or with `"frame": "none"`.
+On a phone, a browser or terminal capture wider than 1.3:1 is drawn 728 px wide and pans
+inside its frame. The hero film shows its right half there, so keep the phone and its
+card in the right half of that film.
+
+On `/features` and `/tour`, and in the landing page's cards on a phone, a phone clip
+shows the top 300 to 340 px of the phone. Shoot those with the action in the upper half,
+or with `"frame": "none"`. Of two window clips in one row of landing cards, the narrow
+one shows its left two thirds.
 
 ## Where things are
 
