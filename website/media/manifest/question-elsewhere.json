@@ -1,0 +1,16 @@
+{
+  "slug": "question-elsewhere",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/question-elsewhere.mp4",
+  "poster": "/media/question-elsewhere.jpg",
+  "width": 1840,
+  "height": 1240,
+  "seconds": 8.8,
+  "alt": "An agent's chat in the browser: it asks where the limiter should keep its counters, the answer is given on a phone, and the card here shows Redis as the agent works on",
+  "frame": "browser",
+  "marks": {
+    "asked": 2.3,
+    "answered": 5.4
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "slug": "question-arrives-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/question-arrives-web.mp4",
+  "poster": "/media/question-arrives-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 12.7,
+  "alt": "In the web client on a phone, an agent that was working asks where the limiter should keep its counters; Redis is tapped and the agent works on",
+  "frame": "phone",
+  "marks": {
+    "asked": 2.3,
+    "tapped": 6.67,
+    "answered": 7.27
+  }
+}

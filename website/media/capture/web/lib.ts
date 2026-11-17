@@ -400,8 +400,12 @@ export class Clip {
   async note() {
     await note(this.slug, this.page);
   }
-  /** Encodes the frames to MP4 under the size limit and writes the poster and the manifest. */
-  async finish(meta: Meta, o: { poster?: number; maxBytes?: number } = {}) {
+  /** Where the film is now, in seconds: for `marks`. */
+  get now() {
+    return Math.round((this.frames.length / this.fps) * 100) / 100;
+  }
+  /** Encodes the frames to MP4 under the size limit and writes the poster and the manifest. `marks` names moments of the clip, in seconds, for the films. */
+  async finish(meta: Meta, o: { poster?: number; maxBytes?: number; marks?: Record<string, number> } = {}) {
     await this.note();
     await this.page.context().close();
     mkdirSync(PUBLIC, { recursive: true });
@@ -416,7 +420,7 @@ export class Clip {
     const seconds = this.frames.length / this.fps;
     const poster = this.frames[Math.min(this.frames.length - 1, Math.round((o.poster ?? 0) * this.fps))];
     execFileSync("ffmpeg", ["-y", "-v", "error", "-i", poster, "-q:v", "3", join(PUBLIC, `${this.slug}.jpg`)]);
-    writeManifest(this.slug, { kind: "clip", surface: meta.surface, src: `/media/${this.slug}.mp4`, poster: `/media/${this.slug}.jpg`, ...size(mp4), seconds: Math.round(seconds * 10) / 10, alt: meta.alt, frame: meta.frame });
+    writeManifest(this.slug, { kind: "clip", surface: meta.surface, src: `/media/${this.slug}.mp4`, poster: `/media/${this.slug}.jpg`, ...size(mp4), seconds: Math.round(seconds * 10) / 10, alt: meta.alt, frame: meta.frame, ...(o.marks ? { marks: o.marks } : {}) });
     // A contact sheet of eight frames, for the look before publishing.
     mkdirSync(join(WORK, "sheets"), { recursive: true });
     const picks = Array.from({ length: 8 }, (_, i) => this.frames[Math.min(this.frames.length - 1, Math.round(((i + 0.5) * this.frames.length) / 8))]);

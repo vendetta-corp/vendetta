@@ -123,7 +123,7 @@ class Recorder:
             raise self.error
 
 
-def clip(slug, rec, cols, rows, alt, poster_at, pad=CLIP_PAD):
+def clip(slug, rec, cols, rows, alt, poster_at, pad=CLIP_PAD, marks=None, scale=2):
     """An MP4 of the recorded screens, each held as long as it was shown, and a poster."""
     work = WORK / slug
     frames_dir = work / 'frames'
@@ -148,7 +148,7 @@ def clip(slug, rec, cols, rows, alt, poster_at, pad=CLIP_PAD):
             if not pngs[text].exists():
                 jobs.append((text, cols, rows, pngs[text]))
     if jobs:
-        shot.render(jobs, work / 'html', pad=pad)
+        shot.render(jobs, work / 'html', pad=pad, scale=scale)
     listing = work / 'frames.txt'
     lines = []
     for position, (index, text) in enumerate(shown):
@@ -173,7 +173,8 @@ def clip(slug, rec, cols, rows, alt, poster_at, pad=CLIP_PAD):
     width, height = probe['streams'][0]['width'], probe['streams'][0]['height']
     seconds = round(float(probe['format']['duration']), 1)
     manifest(slug, kind='clip', surface='terminal', src=f'/media/{slug}.mp4', poster=f'/media/{slug}.jpg', width=width,
-             height=height, seconds=seconds, alt=alt, frame='terminal')
+             height=height, seconds=seconds, alt=alt, frame='terminal',
+             **({'marks': {name: round(at, 2) for name, at in marks.items()}} if marks else {}))
     print(f'{slug}: {width}x{height}, {seconds}s, {mp4.stat().st_size} bytes, crf {crf}, {len(pngs)} screens')
 
 
@@ -484,12 +485,84 @@ def restore(cols=CLIP_COLS, rows=34):
         w.close()
 
 
+# For the films: the rate limiting agent works, asks, and works on after its answer.
+ASKING = dict(state='input', question=True, screen='rate-n', detail='Where should the limiter keep its counters?')
+ANSWERED = dict(state='running', question=False, screen='rate-n-answered', detail='')
+
+
+def rate_working():
+    agents = [dict(agent) for agent in W.AGENTS]
+    next(agent for agent in agents if agent['id'] == 'rate').update(state='running', question=False, detail='',
+                                                                    screen='rate-n-working', ago=64)
+    return agents
+
+
+def ask_and_answer(w, rec, changed, asking=4.5, after=4.5):
+    """Has the agent ask, then be answered, while `rec` records. Returns when each showed."""
+    override = Path(str(w.root / 'specs/rate.json') + '.state')
+    time.sleep(2.5)
+    before = changed()
+    override.write_text(json.dumps(ASKING))
+    w.wait_for(lambda: changed() != before, 'the question did not show')
+    asked = time.monotonic() - rec.start
+    time.sleep(asking)
+    before = changed()
+    override.write_text(json.dumps(ANSWERED))
+    w.wait_for(lambda: changed() != before, 'the answer did not show')
+    answered = time.monotonic() - rec.start
+    time.sleep(after)
+    return dict(asked=asked, answered=answered)
+
+
+def chooser_question(cols=54, rows=19):
+    w = W.World(agents=rate_working())
+    try:
+        bring_up(w, (48, 24))
+        config = w.root / 'compact.toml'
+        config.write_text(w.config.read_text().replace('mode = "never"', 'mode = "auto"'))
+        w.open_chooser(cols, rows, config=config)
+        w.wait_for(lambda: 'atlas-api' in w.screen() and 'History' in w.screen(), 'compact chooser did not render')
+        time.sleep(4)
+        settle(w)
+        row = lambda: [line for line in w.screen().split('\n') if 'Add rate limiting' in line or 'atlas-api ' in line]
+        with Recorder(w) as rec:
+            marks = ask_and_answer(w, rec, row)
+        clip('chooser-question', rec, cols, rows,
+             'The chooser\'s compact layout: four projects with state counts above the list of eight agents; the agent '
+             'adding rate limiting changes from working to asking a question, and back to working once it is answered',
+             marks['asked'] + 1, pad=24, marks=marks, scale=4)
+        w.close_chooser()
+    finally:
+        w.close()
+
+
+def agent_question(cols=48, rows=25):
+    """The asking agent's own pane, as its terminal shows it."""
+    agents = [agent for agent in rate_working() if agent['id'] == 'rate']
+    w = W.World(agents=agents)
+    try:
+        w.fake_claude_bin()
+        w.start_server()
+        w.add_agents(size=(cols, rows))
+        w.attach_view('atlas-api', cols, rows)
+        w.wait_for(lambda: 'Reading the deploy config' in w.screen(), 'the agent did not draw')
+        settle(w)
+        with Recorder(w) as rec:
+            marks = ask_and_answer(w, rec, w.screen)
+        clip('agent-question', rec, cols, rows,
+             'An agent in its own terminal pane: it reads a deploy file, asks where the limiter should keep its '
+             'counters with three options, and once Redis is answered it writes the limiter',
+             marks['asked'] + 1, pad=24, marks=marks, scale=4)
+    finally:
+        w.close()
+
+
 ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_chooser('still-chooser-full', 172, 46),
           'screen-terminal': screen_terminal,
           'screen-terminal-full': lambda: screen_terminal('screen-terminal-full', 140, 22),
           'still-agent-terminal': still_agent_terminal, 'chooser-jump': chooser_jump,
           'chooser-compact': chooser_compact, 'chooser-preview': chooser_preview, 'tab-labels': tab_labels,
-          'restore': restore}
+          'restore': restore, 'chooser-question': chooser_question, 'agent-question': agent_question}
 
 
 def main():

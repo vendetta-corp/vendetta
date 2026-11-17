@@ -11,6 +11,7 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Web clips, desktop and phone width | `bun media/capture/web/clips.ts [slug ...]` |
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
+| Films | `cd media/films && bun install && bun run render [slug ...]` |
 
 A rehearsal at 1x, to look before recording: `bun media/capture/web/try.ts WORLD ROUTE desk|phone|WxH OUT.png 'await page…'`.
 
@@ -56,3 +57,22 @@ captures ANSI frames, and draws them on an exact cell grid in headless Chrome.
   by default the worktree's `web/node_modules`), the Symbols Nerd Font, tmux, ffmpeg, and
   Python 3 with Pillow.
 - Scratch in `CAPTURE_SCRATCH` (default `~/.cache/vendetta-site-capture/terminal`).
+
+## Films
+
+`media/films` is a Remotion project. `bun run render` stages the captures and `shared/fonts`,
+renders every film in `src/films.ts`, and writes `site/public/media/<slug>.mp4`, its poster,
+`<slug>.onscreen.srt` when it has captions, and its manifest. `--draft` renders half size into
+`out/` and publishes nothing; `sh sheet.sh FILE.mp4 OUT.jpg` makes a contact sheet to look at.
+
+- A film is a list of shots: captures by slug, where each clip starts, how long, the caption.
+  Only device frames, captions, the wordmark, cuts, and slow pushes are drawn.
+- A phone slug without `-web` (`approval`, `voice-note`) uses the iPhone capture when its
+  manifest exists, otherwise the web client at phone width. Check trims after such a swap.
+- Clips that films cut to the frame carry `marks` in their manifest (seconds of `asked`,
+  `tapped`, `answered`), written by the capture scripts, so a re-capture moves the cuts with it.
+- The hero, `one-conversation`, and the tour's opening use four takes of one moment: the rate
+  limiting agent asks and is answered. `chooser-question` and `agent-question` (terminal) and
+  `question-arrives-web` and `question-elsewhere` (world `dev-hero`) say the same words.
+- Rendering runs at `nice 15`, two frames at a time (`FILMS_CONCURRENCY`), and waits while the
+  load is above 24 (`FILMS_MAX_LOAD`).
