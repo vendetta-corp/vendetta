@@ -1,0 +1,11 @@
+{
+  "slug": "beat-friends",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/beat-friends-dark.png",
+  "srcLight": "/media/beat-friends-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The shared trail-maps chat on Dessi's iPhone: messages marked From Tom and From Rui, Rui's photo of a trail sign, and the agent answering each by name",
+  "frame": "phone"
+}

@@ -94,7 +94,7 @@ dev = {
     "sessions": [{"name": "atlas-api", "cwd": "/home/mara/projects/atlas-api"},
                  {"name": "atlas-web", "cwd": "/home/mara/projects/atlas-web"},
                  {"name": "infra", "cwd": "/home/mara/projects/infra"}, {"name": "hub", "cwd": "/home/mara/projects/hub"}],
-    "server": "wss://workstation.example.ts.net/v1", "project_files": [],
+    "server": "wss://workstation.example.ts.net/v1", "project_files": [], "tasks": [], "schedules": [],
     "approvals": [
         {"key": "check", "n": 91, "min": 6.4, "decision": "allowed", "approval": {
             "tool": "Bash", "title": "Check the migration against staging",
@@ -105,7 +105,8 @@ dev = {
             "code": "sqlx migrate run \\\n  --source migrations \\\n  --database-url \"$STAGING_DATABASE_URL\"",
             "reason": "Changing the staging database needs approval."}},
     ],
-    "blobs": {"b-voice-mara": {"file": "assets/voice-mara.m4a", "mime": "audio/mp4"}},
+    "blobs": {"b-voice-mara": {"file": "assets/voice-mara.m4a", "mime": "audio/mp4"},
+              "b-voice-flag": {"file": "assets/voice-mara-flag.m4a", "mime": "audio/mp4"}},
     "messages": [
         msg(1, "t-master", "owner", 5, "What needs me right now?"),
         msg(2, "t-master", "agent", 5.5, "Two agents need you: **Clean up old tables** asks whether to drop `sessions_old`, and "
@@ -133,8 +134,10 @@ dev = {
         msg(10, "t-approval", "owner", 6, "Move sessions to the new table and run the migration on staging."),
         progress(11, "t-approval", 6.3, ["The migration copies live sessions into `sessions_v2` in batches and keeps the old table until the copy is checked."]),
         # atlas-web.
-        msg(12, "t-checkout", "owner", -30, "Put the new checkout flow behind a flag."),
-        msg(13, "t-checkout", "agent", -22, "The new flow is behind `checkout_v2`, off by default. Tests pass."),
+        msg(20, "t-checkout", "owner", -34, "The new checkout is ready for a first look. What's the safest way to ship it?"),
+        msg(21, "t-checkout", "agent", -33, "Behind a flag, off by default, so it reaches production without changing anything for customers."),
+        voice(12, "t-checkout", -30, "b-voice-flag", 6, "Put the new checkout flow behind a flag, and keep the old one as the default until Friday."),
+        msg(13, "t-checkout", "agent", -22, "The new flow is behind `checkout_v2`, off by default, and the old one stays the default. I left a note in the release checklist to flip it on Friday. Tests pass."),
         msg(14, "t-react", "owner", 2, "Upgrade atlas-web to React 19."),
         progress(15, "t-react", 6, ["I'll run the React 19 codemods, then fix what's left.", "Codemods ran; two type errors left."]),
         # infra.
@@ -351,7 +354,7 @@ company = {
     "messages": [
         msg(1, "t-master", "agent", 1, "Good morning. The Monday report is in, and one release waits for your approval."),
         msg(2, "t-chief", "owner", -6, "Collect last week's work from each lead and report.", origin={"kind": "schedule", "name": "monday"}),
-        msg(3, "t-chief", "agent", -2, "## Week 46\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n"
+        msg(3, "t-chief", "agent", -2, "**Week 46**\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n"
             "**Growth.** Three pricing options compared on October's 412 trials. The growth lead needs your pick before the test starts.\n\n"
             "**Support.** 38 conversations, median first reply 2 h 10 min. Six were about calendar sync; they're linked to the bug.\n\n"
             "Two things need you: the release approval and the pricing choice."),
@@ -374,7 +377,20 @@ company = {
     "rename": COMMON_RENAME + [['"mock-device"', '"Ilya’s iPhone"']],
 }
 
-WORLDS = {"dev": dev, "family": family, "friends": friends, "video": video, "company": company}
+# The same conversation when the first cut has just arrived, for the viewer shots.
+video_review = dict(video, messages=[m for m in video["messages"] if not (m["topic"] == "t-media" and m["n"] > 4)], tools={},
+                    topics=[topic("t-master", "Master", "idle", "g-hub", master=True), topic("t-media", "Teaser cut", "idle", "g-film"),
+                            topic("t-sound", "Sound effects", "idle", "g-film")])
+# Before Rui has the project, for the share sheet.
+friends_share = dict(friends, given=friends["given"][:1],
+                     projects={"dessi": [container("trail-maps", "dessi", [("s-trail-tom", "Tom")], agents=2)], "tom": [], "rui": []})
+
+# Before Ani is added, for the Add Person sheet.
+family_new = dict(family, people=family["people"][:1], given=[], instances=[],
+                  projects={"peter": [container("groceries", "peter", agents=2)]}, shared_projects={})
+
+WORLDS = {"family-new": family_new, "dev": dev, "family": family, "friends": friends, "friends-share": friends_share, "video": video,
+          "video-review": video_review, "company": company}
 
 
 if __name__ == "__main__":

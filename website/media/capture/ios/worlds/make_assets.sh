@@ -12,11 +12,12 @@ say() { # say FILE.m4a "text" [voice]
   ffmpeg -loglevel error -y -i "$tmp/say.wav" -c:a aac -b:a 48k "$1"
 }
 say voice-mara.m4a "The schema still has tables from the old login flow. Clean up whatever nothing reads any more."
+say voice-mara-flag.m4a "Put the new checkout flow behind a flag, and keep the old one as the default until Friday."
 say voice-ani.m4a "We're out of olive oil, and I need lemons for Saturday." en-us+f3
 say voice-lena.m4a "Make a fifteen second teaser from Tuesday's screen recordings. Open on the week view." en-us+f2
 say voice-lena-note.m4a "Wrong logo here." en-us+f2
 # What Listen plays: a reply read aloud, as one piece.
-espeak-ng -v en-us -s 155 -w "$tmp/listen.wav" "The teaser is fourteen seconds. It opens on the week view, moves to dragging a task onto a day, and ends on the logo."
+espeak-ng -v en-us -s 155 -w "$tmp/listen.wav" "Two are ready. Number 412 needs a test. 398, pagination for orders, is ready. 405, structured request logs, is ready. 412, webhook retries, has no test for the backoff."
 ffmpeg -loglevel error -y -i "$tmp/listen.wav" -c:a libmp3lame -b:a 64k listen.mp3
 
 # Lena's launch film cut: three drawn scenes, 14 seconds, with a misspelt logo on the end card to mark.

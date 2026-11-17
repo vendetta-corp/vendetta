@@ -1,0 +1,11 @@
+{
+  "slug": "approval",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/approval-dark.png",
+  "srcLight": "/media/approval-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "An approval card on iPhone: the agent wants to run the sessions migration on staging; the command and the reason are shown above Allow once and Deny",
+  "frame": "phone"
+}

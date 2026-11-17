@@ -184,7 +184,7 @@
    "topic": "t-chief",
    "from": "agent",
    "min": -2,
-   "text": "## Week 46\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n**Growth.** Three pricing options compared on October's 412 trials. The growth lead needs your pick before the test starts.\n\n**Support.** 38 conversations, median first reply 2 h 10 min. Six were about calendar sync; they're linked to the bug.\n\nTwo things need you: the release approval and the pricing choice."
+   "text": "**Week 46**\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n**Growth.** Three pricing options compared on October's 412 trials. The growth lead needs your pick before the test starts.\n\n**Support.** 38 conversations, median first reply 2 h 10 min. Six were about calendar sync; they're linked to the bug.\n\nTwo things need you: the release approval and the pricing choice."
   },
   {
    "n": 4,

@@ -1,0 +1,11 @@
+{
+  "slug": "share-project",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/share-project-dark.png",
+  "srcLight": "/media/share-project-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The Share sheet for the trail-maps project on iPhone: Rui chosen as the person to share with, and Tom listed under Shared with",
+  "frame": "phone"
+}
