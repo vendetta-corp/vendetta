@@ -1,0 +1,12 @@
+{
+  "slug": "chooser-compact",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/chooser-compact.mp4",
+  "poster": "/media/chooser-compact.jpg",
+  "width": 878,
+  "height": 1032,
+  "seconds": 8.2,
+  "alt": "The chooser's compact layout in a 46-column terminal: the projects list with state counts above the activity history; the selection moves down, opens a project's agents, steps through them, and returns",
+  "frame": "terminal"
+}

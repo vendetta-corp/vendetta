@@ -23,6 +23,7 @@ import tty
 
 spec = json.loads(Path(sys.argv[1]).read_text())
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
 from transcripts import ansi, screen  # noqa: E402
 
 provider = spec['provider']
