@@ -424,6 +424,9 @@ for path in {paths!r}:
             raise
         wait(lambda: len(alerts(owner, 'finished')) > before[1], 'the finished turn alerting georgi',
              timeout=60)
+        # Her chat for that agent: the mute below is checked against it alone.
+        chat_of = lambda notice: (notice.get('push') or {}).get('chat') or notice.get('agent')
+        first_chat = chat_of(alerts(ana, 'finished')[-1])
         print('PASS a shared agent\'s finished turn alerts the person it is shared with')
 
         asked_before = len(alerts(ana, 'needs input'))
@@ -461,11 +464,14 @@ for path in {paths!r}:
         # So that silence is the mute's.
         quiet(ana)
         quiet(owner)
-        before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
+        # Only the muted agent's: the other's answered turn may still alert her.
+        of_first = lambda: [n for n in alerts(ana, 'finished') if chat_of(n) == first_chat]
+        before = (len(of_first()), len(alerts(owner, 'finished')))
         owner.call('send_message', {'id': own[first]['id'], 'text': 'another slow turn'})
         wait(lambda: len(alerts(owner, 'finished')) > before[1], 'georgi\'s own alert', timeout=120)
         time.sleep(5)
-        assert len(alerts(ana, 'finished')) == before[0], 'a shared agent ana muted alerted her'
+        assert len(of_first()) == before[0], ('a shared agent ana muted alerted her',
+                                             ana.call('notifications')['notifications'][-4:])
         print('PASS ana\'s mute of a shared agent silences her alerts only')
 
         ana_owner = Owner(ana_relay)

@@ -411,7 +411,8 @@ fn adopt_declared(control: &mut Control, _name: &str, arguments: Value) -> Resul
         hash: String,
     }
     let args: Args = serde_json::from_value(arguments)?;
-    let listing = control.call("list_agents", json!({}))?;
+    // Machines' agents too: a nested call lists only this host's.
+    let listing = control.call_local("list_agents", json!({}))?;
     let listed = listing["agents"]
         .as_array()
         .into_iter()

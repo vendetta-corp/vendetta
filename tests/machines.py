@@ -76,6 +76,9 @@ def pipe(source, target):
     for end in (source, target):
         try: end.shutdown(socket.SHUT_RDWR)
         except OSError: pass
+# A worker restarted starts it again: its socket from before is stale.
+try: os.unlink(path)
+except FileNotFoundError: pass
 server = socket.socket(socket.AF_UNIX); server.bind(path); server.listen(8)
 while True:
     client, _ = server.accept()
