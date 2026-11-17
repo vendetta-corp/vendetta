@@ -18,5 +18,10 @@ export const custom: {
   turn?: (topic: string, prompt: string) => boolean;
   /** A voice note's transcript. */
   transcript?: (topic: string | null) => string | undefined;
+  /** Plugin UI contributions of the world's own plugins, and their pages. */
+  contributions?: () => J[];
+  page?: (plugin: string, page: string) => { title: string; root: string; nodes: Record<string, J> } | undefined;
+  /** This device's name, as Settings shows it. */
+  device?: string;
   beats: Record<string, (params: URLSearchParams, body: string) => unknown>;
 } = { beats: {} };
