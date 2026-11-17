@@ -1,11 +1,11 @@
 {
-  "slug": "question-buttons",
+  "slug": "question-buttons-still",
   "kind": "still",
   "surface": "iphone",
   "src": "/media/question-buttons-dark.png",
   "srcLight": "/media/question-buttons-light.png",
   "width": 1206,
   "height": 2622,
-  "alt": "A question card on iPhone under the owner's voice note: Drop sessions_old? It has 0 rows, with Drop it marked recommended, Keep it, and Other",
+  "alt": "A question card on iPhone under the agent's findings: Drop sessions_old? It has 0 rows, with Drop it marked recommended, Keep it, and Other",
   "frame": "phone"
 }
