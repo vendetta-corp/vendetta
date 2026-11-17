@@ -55,7 +55,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
   and machine targets; history: the history and overview; both with the shares; providers: their
   summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
-  least every 15 s.
+  least every 15 s. A prompts event makes it read their prompts, and it tells its own worker only
+  when they changed: two workers that link each other never pass one back and forth.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,
   services (every service a plugin shares with people, such as transcription and narration), and any added later, each on unless the admin turns it
   off (`instance add/update --claude-login|--git|--services own`, or the People screen's switch per

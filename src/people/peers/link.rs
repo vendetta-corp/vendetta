@@ -43,6 +43,26 @@ fn changed_by(event: &Event) -> u8 {
         _ => ALL,
     }
 }
+/// A value's fingerprint, to tell a reading that changed from one that did not.
+fn fingerprint(value: &Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.to_string().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Whether their prompts changed since `seen`, which takes the new reading;
+/// true too when they could not be read, so nothing is missed.
+fn prompts_changed(seen: &mut Option<u64>, read: Option<u64>) -> bool {
+    match read {
+        Some(now) => seen.replace(now) != Some(now),
+        None => {
+            *seen = None;
+            true
+        }
+    }
+}
+
 /// The most entries of a person's listing kept.
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
@@ -381,6 +401,11 @@ fn linked(
     let person = link.name();
     let mut last = Instant::now() - REFRESH_EVERY;
     let mut last_full = last;
+    // Their prompts as last read, and whether an event asked to read them
+    // again: told on only when they changed, so a prompts event never goes
+    // back and forth between two workers that link each other.
+    let mut prompts_seen: Option<u64> = None;
+    let mut prompts_due = false;
     loop {
         heartbeat.beat();
         if peers
@@ -396,6 +421,16 @@ fn linked(
         }
         if last.elapsed() >= REFRESH_GAP {
             let due = std::mem::take(&mut *link.dirty.0.lock().unwrap());
+            if prompts_due {
+                prompts_due = false;
+                let read = client
+                    .call_timeout("prompts", json!({}), REFRESH_CALL)
+                    .map(|prompts| fingerprint(&prompts));
+                if prompts_changed(&mut prompts_seen, read.ok()) {
+                    (peers.context.publish)(&Event::Prompts);
+                }
+                last = Instant::now();
+            }
             if due != 0 {
                 if let Err(error) = refresh(peers, link, client, &hello, due) {
                     // What failed is read again with the next refresh.
@@ -415,7 +450,7 @@ fn linked(
                     (peers.context.publish)(&Event::Transcript { process_key: key });
                 }
             }
-            Some(Event::Prompts) => (peers.context.publish)(&Event::Prompts),
+            Some(Event::Prompts) => prompts_due = true,
             Some(Event::PersonNotes { conversation_key }) => {
                 if let Some(key) = peer_key(&person, &conversation_key) {
                     (peers.context.publish)(&Event::PersonNotes {
@@ -433,7 +468,7 @@ fn linked(
                         (peers.context.publish)(&Event::Transcript { process_key: key });
                     }
                 }
-                Event::Prompts => (peers.context.publish)(&Event::Prompts),
+                Event::Prompts => prompts_due = true,
                 Event::PersonNotes { conversation_key } => {
                     if let Some(key) = peer_key(&person, &conversation_key) {
                         (peers.context.publish)(&Event::PersonNotes {
@@ -601,6 +636,20 @@ pub fn handle(client: &Client, key: &str, history: bool) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompts_are_told_on_only_when_they_changed() {
+        use super::prompts_changed;
+        let mut seen = None;
+        assert!(prompts_changed(&mut seen, Some(1)), "the first reading");
+        assert!(
+            !prompts_changed(&mut seen, Some(1)),
+            "an event that changed nothing"
+        );
+        assert!(prompts_changed(&mut seen, Some(2)));
+        assert!(prompts_changed(&mut seen, None), "unread is told");
+        assert!(prompts_changed(&mut seen, Some(2)), "and read afresh after");
+    }
+
     use super::*;
 
     #[test]
