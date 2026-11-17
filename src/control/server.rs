@@ -51,7 +51,10 @@ const WAKE_GAP: Duration = Duration::from_millis(50);
 /// How long a changed status record waits for others written with it, so
 /// agents changing together are one scan, not one per pass they straddle.
 const STATUS_SETTLE: Duration = Duration::from_millis(20);
-const AGENT_SCAN: Duration = Duration::from_secs(1);
+/// How often agents are discovered when no changed status record, name,
+/// team, or project file asks sooner. Each scan walks `/proc`: at 1 s that
+/// was about 40% of the idle worker's CPU.
+const AGENT_SCAN: Duration = Duration::from_secs(2);
 
 /// How often agents are discovered: [`AGENT_SCAN`], shortened or lengthened
 /// for an owned test worker by `VENDETTA_TEST_AGENT_SCAN_MS`.
