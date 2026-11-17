@@ -37,7 +37,7 @@ fn read_final(_control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentHistory = serde_json::from_value(arguments)?;
-    let (provider, session_id, _, hint) = control.message_target(&args.id)?;
+    let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
     let entries = transcripts::history_of(
         &provider,
         &session_id,
@@ -48,7 +48,6 @@ fn read_agent_history(control: &mut Control, _name: &str, arguments: Value) -> R
             reasoning: args.reasoning,
         },
     )?;
-    let (_, _, conversation, _) = control.message_target(&args.id)?;
     control.read_by_manager(
         &conversation,
         entries

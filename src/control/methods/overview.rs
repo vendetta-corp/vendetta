@@ -14,6 +14,31 @@ pub(super) const METHODS: &[Method] = &[
 fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     empty(&arguments)?;
+    // The owner's apps, chats, and each linked person ask after the same
+    // events: until another event, or a while, they share one overview.
+    static LAST: std::sync::Mutex<Option<(u64, std::time::Instant, Value)>> =
+        std::sync::Mutex::new(None);
+    let published = crate::control::server::published();
+    if let Some((at, when, overview)) = LAST
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && *at == published
+        && when.elapsed() < OVERVIEW_REUSE
+    {
+        return Ok(overview.clone());
+    }
+    let overview = build_overview(control)?;
+    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some((published, std::time::Instant::now(), overview.clone()));
+    Ok(overview)
+}
+
+/// The longest one overview answers callers while no event comes: what no
+/// event announces, such as a schedule's next run, waits this long at most.
+const OVERVIEW_REUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn build_overview(control: &mut Control) -> Result<Value> {
     let (agents, history) = control.one_scan(OVERVIEW_SCAN, |this| {
         anyhow::Ok((
             this.call("list_agents", json!({}))?,

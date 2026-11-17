@@ -25,7 +25,7 @@ pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Identity {
     boot: String,
     /// The host that shows the agent, empty outside every host.
@@ -186,6 +186,8 @@ pub(crate) struct Control {
     /// Set by [`Self::one_scan`]: snapshots since then are reused.
     scope: Option<std::time::Instant>,
     agents: HashMap<String, Identity>,
+    /// Each agent's handle by its identity: [`Self::agents`] the other way.
+    agent_ids: HashMap<Identity, String>,
     tmux_sessions: HashMap<String, SessionIdentity>,
     archives: HashMap<String, history::Entry>,
     /// Each archive's handle by its process and conversation.
@@ -397,6 +399,7 @@ impl Control {
             forgotten: None,
             scope: None,
             agents: HashMap::new(),
+            agent_ids: HashMap::new(),
             tmux_sessions: HashMap::new(),
             archives: HashMap::new(),
             archive_ids: HashMap::new(),
@@ -1966,16 +1969,13 @@ impl Control {
     }
 
     fn handle(&mut self, identity: Identity) -> String {
-        if let Some((id, _)) = self
-            .agents
-            .iter()
-            .find(|(_, existing)| **existing == identity)
-        {
+        if let Some(id) = self.agent_ids.get(&identity) {
             return id.clone();
         }
         self.next += 1;
         let id = format!("agent-{}-{}", self.namespace, self.next);
-        self.agents.insert(id.clone(), identity);
+        self.agents.insert(id.clone(), identity.clone());
+        self.agent_ids.insert(identity, id.clone());
         id
     }
 
@@ -3288,10 +3288,44 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
                 "{}:{}:{}",
                 metadata.dev(),
                 metadata.ino(),
-                activity_len(identity.provider, path, metadata.len())?
+                activity_len_cached(
+                    identity.provider,
+                    path,
+                    (metadata.dev(), metadata.ino()),
+                    metadata.len()
+                )?
             ),
         ],
     ))
+}
+
+/// [`activity_len`], read once per transcript length: a transcript only
+/// grows, so the same file at the same length gives the same answer.
+fn activity_len_cached(provider: Provider, path: &Path, file: (u64, u64), len: u64) -> Result<u64> {
+    if provider != Provider::Claude {
+        return activity_len(provider, path, len);
+    }
+    type Read = std::collections::HashMap<PathBuf, ((u64, u64), u64, u64)>;
+    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    if let Some(&(known, at, through)) = READ
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .and_then(|read| read.get(path))
+        && known == file
+        && at == len
+    {
+        return Ok(through);
+    }
+    let through = activity_len(provider, path, len)?;
+    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let read = read.get_or_insert_with(std::collections::HashMap::new);
+    // Bounded: transcripts no longer asked about are forgotten all at once.
+    if read.len() >= 1024 {
+        read.clear();
+    }
+    read.insert(path.to_path_buf(), (file, len, through));
+    Ok(through)
 }
 
 /// The transcript length through its last turn record. Idle Claude appends

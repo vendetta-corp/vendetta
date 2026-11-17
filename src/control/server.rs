@@ -193,8 +193,19 @@ struct Shown {
 /// How many conversations' shown listings are remembered.
 const MAX_SHOWN: usize = 1024;
 
+/// How many events the worker has published, of any topic: what a reader
+/// remembers a result by, to tell whether anything changed since.
+static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+
+/// The events published so far: unchanged, nothing the worker reports
+/// changed.
+pub(crate) fn published() -> u64 {
+    PUBLISHED.load(Ordering::Acquire)
+}
+
 impl Hub {
     fn publish(&mut self, event: &Event) {
+        PUBLISHED.fetch_add(1, Ordering::AcqRel);
         let topic = event.topic();
         self.subscribers.retain(|_, subscriber| {
             if !subscriber.topics.contains(&topic) {
@@ -1921,24 +1932,56 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
 /// Status records without their liveness heartbeats: a change here is an
 /// observed agent transition and warrants discovery before the next cadence.
 fn status_stamp(path: &Path) -> u64 {
+    /// What a status record says that matters, by its file's inode, size,
+    /// and modification time: a file not rewritten is not read again. None
+    /// for a JSON file that is not a status record.
+    type Said = Option<(
+        crate::agents::discovery::State,
+        Option<bool>,
+        String,
+        String,
+        i64,
+    )>;
+    type Read = HashMap<std::ffi::OsString, ((u64, u64, i64, i64), Said)>;
+    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let read = read.get_or_insert_with(HashMap::new);
+    let mut seen = HashSet::new();
     let mut entries: Vec<_> = fs::read_dir(path)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|s| s == "json"))
         .filter_map(|entry| {
-            let record: crate::agents::hooks::HookState =
-                serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
-            Some((
-                entry.file_name(),
-                record.state,
-                record.question_pending,
-                record.session_id,
-                record.detail,
-                record.updated_ms,
-            ))
+            let name = entry.file_name();
+            let meta = entry.metadata().ok()?;
+            let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+            seen.insert(name.clone());
+            let said = match read.get(&name) {
+                Some((known, said)) if *known == stamp => said.clone(),
+                _ => {
+                    let said: Said = fs::read(entry.path())
+                        .ok()
+                        .and_then(|raw| {
+                            serde_json::from_slice::<crate::agents::hooks::HookState>(&raw).ok()
+                        })
+                        .map(|record| {
+                            (
+                                record.state,
+                                record.question_pending,
+                                record.session_id,
+                                record.detail,
+                                record.updated_ms,
+                            )
+                        });
+                    read.insert(name.clone(), (stamp, said.clone()));
+                    said
+                }
+            }?;
+            Some((name, said.0, said.1, said.2, said.3, said.4))
         })
         .collect();
+    read.retain(|name, _| seen.contains(name));
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     fingerprint(&entries)
 }
