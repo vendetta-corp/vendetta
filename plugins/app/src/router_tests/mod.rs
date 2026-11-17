@@ -39,7 +39,9 @@ mod app_chats;
 mod app_progress;
 mod app_transport;
 
-fn app_fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
+pub(crate) fn app_fixture(
+    state: &str,
+) -> (TempDir, Arc<Mutex<Harness>>, Arc<crate::app::Hub>, Router) {
     let directory = tempfile::tempdir().unwrap();
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let harness = Arc::new(Mutex::new(Harness {

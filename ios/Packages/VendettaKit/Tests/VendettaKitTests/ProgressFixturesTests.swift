@@ -3,15 +3,18 @@ import XCTest
 
 @testable import VendettaKit
 
-/// Replays fixtures/progress: the Progress types decode as the spec writes
+/// Replays fixtures/app/progress-plan.json, which the server builds: the Progress types decode as the spec writes
 /// them, and the chat state keeps each chat's strip, cards, updates, and the
 /// owner's item replies.
 final class ProgressFixturesTests: XCTestCase {
     static let directory = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().appendingPathComponent("../../../../../fixtures/progress").standardized
+        .deletingLastPathComponent().appendingPathComponent("../../../../../fixtures/app").standardized
 
+    /// The fixture whole, or its `plan` for "plan.json".
     func fixture(_ name: String) throws -> JSON {
-        try JSON.parse(String(contentsOf: Self.directory.appendingPathComponent(name), encoding: .utf8))
+        let whole = try JSON.parse(
+            String(contentsOf: Self.directory.appendingPathComponent("progress-plan.json"), encoding: .utf8))
+        return name == "plan.json" ? whole["plan"] : whole
     }
 
     func decode<T: Decodable>(_ type: T.Type, _ json: JSON) throws -> T {

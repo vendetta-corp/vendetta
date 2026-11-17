@@ -1,0 +1,2007 @@
+{
+  "description": "One chat's Progress, played by the router over the app hub: the card once a plan is created, the strip's agent_progress after each change, a short update (done and started), an owner message, a new update (added), that update edited in place while newest (done, added, removed), the all-done plan, an owner reply to an item with the prompt the agent receives, and the clearing agent_progress. Cards and updates notify no one and count as read.",
+  "expect": {
+    "messages": {
+      "t-lead": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "201",
+          "text": "Progress 0/5\n▶ Fix login token refresh\n○ Tests for expired tokens\n○ Update the auth docs\n○ Review the members' changes\n○ Ship to the phone build"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "202",
+          "text": "Progress 1/5 · ✓ Fix login token refresh · ▶ Tests for expired tokens"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "203",
+          "text": "Go on"
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "204",
+          "text": "Progress 5/5 · ✓ Tests for expired tokens · + Migrate stored sessions · ✓ Review the members' changes · ✓ Ship to the phone build · − Update the auth docs"
+        },
+        {
+          "delivery": "accepted",
+          "from": "owner",
+          "history": false,
+          "id": "205",
+          "text": "Did you also cover the expired-token case?"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t-lead",
+        "read": 0,
+        "state": "idle",
+        "title": "Lead"
+      }
+    ],
+    "unread": {
+      "t-lead": 0
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "vendetta"
+        }
+      ],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 10,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t-lead",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": false,
+          "read": "0",
+          "reload_pending": false,
+          "state": "idle",
+          "title": "Lead"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "id": "1",
+                "link": {
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                  "topic": "t-login"
+                },
+                "status": "active",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "pending",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              {
+                "id": "4",
+                "status": "pending",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "pending",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 1,
+        "summary": {
+          "abandoned": 0,
+          "active": 1,
+          "blocked": 0,
+          "done": 0,
+          "next": {
+            "id": "2",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            },
+            "status": "pending",
+            "text": "Tests for expired tokens"
+          },
+          "now": {
+            "id": "1",
+            "link": {
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+              "topic": "t-login"
+            },
+            "status": "active",
+            "text": "Fix login token refresh"
+          },
+          "pending": 4,
+          "total": 5
+        }
+      },
+      "seq": 11,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    },
+    {
+      "message": {
+        "format": "progress_card",
+        "from": "agent",
+        "id": "201",
+        "kind": "text",
+        "progress": {
+          "id": "p-7f3a",
+          "phases": [
+            {
+              "items": [
+                {
+                  "id": "1",
+                  "link": {
+                    "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                    "topic": "t-login"
+                  },
+                  "status": "active",
+                  "text": "Fix login token refresh"
+                },
+                {
+                  "id": "2",
+                  "link": {
+                    "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                    "topic": "t-tests"
+                  },
+                  "status": "pending",
+                  "text": "Tests for expired tokens"
+                },
+                {
+                  "id": "3",
+                  "link": {
+                    "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                    "topic": "t-docs"
+                  },
+                  "status": "pending",
+                  "text": "Update the auth docs"
+                },
+                {
+                  "id": "4",
+                  "status": "pending",
+                  "text": "Review the members' changes"
+                },
+                {
+                  "id": "5",
+                  "status": "pending",
+                  "text": "Ship to the phone build"
+                }
+              ],
+              "name": "Release"
+            }
+          ],
+          "rev": 1,
+          "summary": {
+            "abandoned": 0,
+            "active": 1,
+            "blocked": 0,
+            "done": 0,
+            "next": {
+              "id": "2",
+              "link": {
+                "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                "topic": "t-tests"
+              },
+              "status": "pending",
+              "text": "Tests for expired tokens"
+            },
+            "now": {
+              "id": "1",
+              "link": {
+                "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                "topic": "t-login"
+              },
+              "status": "active",
+              "text": "Fix login token refresh"
+            },
+            "pending": 4,
+            "total": 5
+          }
+        },
+        "same": [
+          "7acbd5186ef2be26"
+        ],
+        "text": "Progress 0/5\n▶ Fix login token refresh\n○ Tests for expired tokens\n○ Update the auth docs\n○ Review the members' changes\n○ Ship to the phone build",
+        "topic": "t-lead",
+        "ts": 1700000100000
+      },
+      "seq": 12,
+      "type": "message"
+    },
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              {
+                "id": "4",
+                "status": "pending",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "pending",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 2,
+        "summary": {
+          "abandoned": 0,
+          "active": 1,
+          "blocked": 0,
+          "done": 1,
+          "last_done": {
+            "change": "vendetta://page/diff/change-ab12cd34",
+            "id": "1",
+            "link": {
+              "anchor": "fb7a19ec09d7f2c1",
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "topic": "t-login"
+            },
+            "status": "done",
+            "text": "Fix login token refresh"
+          },
+          "next": {
+            "id": "3",
+            "link": {
+              "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+              "topic": "t-docs"
+            },
+            "status": "pending",
+            "text": "Update the auth docs"
+          },
+          "now": {
+            "id": "2",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            },
+            "status": "active",
+            "text": "Tests for expired tokens"
+          },
+          "pending": 3,
+          "total": 5
+        }
+      },
+      "seq": 13,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    },
+    {
+      "message": {
+        "format": "progress_update",
+        "from": "agent",
+        "id": "202",
+        "kind": "text",
+        "progress_update": {
+          "changes": [
+            {
+              "item": {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              "kind": "done"
+            },
+            {
+              "item": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              "kind": "started"
+            }
+          ],
+          "done": 1,
+          "plan": "p-7f3a",
+          "total": 5
+        },
+        "same": [
+          "c3443bcd2ace2908"
+        ],
+        "text": "Progress 1/5 · ✓ Fix login token refresh · ▶ Tests for expired tokens",
+        "topic": "t-lead",
+        "ts": 1700000101000
+      },
+      "seq": 14,
+      "type": "message"
+    },
+    {
+      "message": {
+        "client_id": "c-8",
+        "format": "plain",
+        "from": "owner",
+        "id": "203",
+        "kind": "text",
+        "same": [
+          "c054e2f80d5518f3"
+        ],
+        "text": "Go on",
+        "topic": "t-lead",
+        "ts": 1700000102000
+      },
+      "seq": 15,
+      "type": "message"
+    },
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              {
+                "id": "6",
+                "status": "pending",
+                "text": "Migrate stored sessions"
+              },
+              {
+                "id": "4",
+                "status": "pending",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "pending",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 3,
+        "summary": {
+          "abandoned": 0,
+          "active": 1,
+          "blocked": 0,
+          "done": 1,
+          "last_done": {
+            "change": "vendetta://page/diff/change-ab12cd34",
+            "id": "1",
+            "link": {
+              "anchor": "fb7a19ec09d7f2c1",
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "topic": "t-login"
+            },
+            "status": "done",
+            "text": "Fix login token refresh"
+          },
+          "next": {
+            "id": "3",
+            "link": {
+              "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+              "topic": "t-docs"
+            },
+            "status": "pending",
+            "text": "Update the auth docs"
+          },
+          "now": {
+            "id": "2",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            },
+            "status": "active",
+            "text": "Tests for expired tokens"
+          },
+          "pending": 4,
+          "total": 6
+        }
+      },
+      "seq": 16,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    },
+    {
+      "message": {
+        "format": "progress_update",
+        "from": "agent",
+        "id": "204",
+        "kind": "text",
+        "progress_update": {
+          "changes": [
+            {
+              "item": {
+                "id": "6",
+                "status": "pending",
+                "text": "Migrate stored sessions"
+              },
+              "kind": "added"
+            }
+          ],
+          "done": 1,
+          "plan": "p-7f3a",
+          "total": 6
+        },
+        "same": [
+          "5a13b9ee61b89714"
+        ],
+        "text": "Progress 1/6 · + Migrate stored sessions",
+        "topic": "t-lead",
+        "ts": 1700000103000
+      },
+      "seq": 17,
+      "type": "message"
+    },
+    {
+      "id": "203",
+      "outcome": "accepted",
+      "seq": 18,
+      "topic": "t-lead",
+      "type": "outcome"
+    },
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "6",
+                "status": "pending",
+                "text": "Migrate stored sessions"
+              },
+              {
+                "id": "4",
+                "status": "pending",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "pending",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 4,
+        "summary": {
+          "abandoned": 0,
+          "active": 0,
+          "blocked": 0,
+          "done": 2,
+          "last_done": {
+            "id": "2",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            },
+            "status": "done",
+            "text": "Tests for expired tokens"
+          },
+          "next": {
+            "id": "6",
+            "status": "pending",
+            "text": "Migrate stored sessions"
+          },
+          "pending": 3,
+          "total": 5
+        }
+      },
+      "seq": 19,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    },
+    {
+      "message": {
+        "edited": 1700000104000,
+        "format": "progress_update",
+        "from": "agent",
+        "id": "204",
+        "kind": "text",
+        "progress_update": {
+          "changes": [
+            {
+              "item": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              "kind": "done"
+            },
+            {
+              "item": {
+                "id": "6",
+                "status": "pending",
+                "text": "Migrate stored sessions"
+              },
+              "kind": "added"
+            },
+            {
+              "item": {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              "kind": "removed"
+            }
+          ],
+          "done": 2,
+          "plan": "p-7f3a",
+          "total": 5
+        },
+        "rev": 1,
+        "same": [
+          "357aad233ac1f29f"
+        ],
+        "text": "Progress 2/5 · ✓ Tests for expired tokens · + Migrate stored sessions · − Update the auth docs",
+        "topic": "t-lead",
+        "ts": 1700000103000
+      },
+      "seq": 20,
+      "type": "edit"
+    },
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "6",
+                "status": "done",
+                "text": "Migrate stored sessions"
+              },
+              {
+                "id": "4",
+                "status": "done",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "done",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 5,
+        "summary": {
+          "abandoned": 0,
+          "active": 0,
+          "blocked": 0,
+          "done": 5,
+          "last_done": {
+            "id": "5",
+            "status": "done",
+            "text": "Ship to the phone build"
+          },
+          "pending": 0,
+          "total": 5
+        }
+      },
+      "seq": 21,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    },
+    {
+      "message": {
+        "edited": 1700000105000,
+        "format": "progress_update",
+        "from": "agent",
+        "id": "204",
+        "kind": "text",
+        "progress_update": {
+          "changes": [
+            {
+              "item": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              "kind": "done"
+            },
+            {
+              "item": {
+                "id": "6",
+                "status": "done",
+                "text": "Migrate stored sessions"
+              },
+              "kind": "added"
+            },
+            {
+              "item": {
+                "id": "4",
+                "status": "done",
+                "text": "Review the members' changes"
+              },
+              "kind": "done"
+            },
+            {
+              "item": {
+                "id": "5",
+                "status": "done",
+                "text": "Ship to the phone build"
+              },
+              "kind": "done"
+            },
+            {
+              "item": {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              "kind": "removed"
+            }
+          ],
+          "done": 5,
+          "plan": "p-7f3a",
+          "total": 5
+        },
+        "rev": 2,
+        "same": [
+          "8205e3f6b2413e6c"
+        ],
+        "text": "Progress 5/5 · ✓ Tests for expired tokens · + Migrate stored sessions · ✓ Review the members' changes · ✓ Ship to the phone build · − Update the auth docs",
+        "topic": "t-lead",
+        "ts": 1700000103000
+      },
+      "seq": 22,
+      "type": "edit"
+    },
+    {
+      "message": {
+        "client_id": "c-9",
+        "format": "plain",
+        "from": "owner",
+        "id": "205",
+        "kind": "text",
+        "progress_item": {
+          "item": "1",
+          "plan": "p-7f3a",
+          "text": "Fix login token refresh"
+        },
+        "same": [
+          "4fbf42ca269b6455"
+        ],
+        "text": "Did you also cover the expired-token case?",
+        "topic": "t-lead",
+        "ts": 1700000106000
+      },
+      "seq": 23,
+      "type": "message"
+    },
+    {
+      "id": "205",
+      "outcome": "accepted",
+      "seq": 24,
+      "topic": "t-lead",
+      "type": "outcome"
+    },
+    {
+      "seq": 25,
+      "topic": "t-lead",
+      "type": "agent_progress"
+    }
+  ],
+  "plan": {
+    "all_done": {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "6",
+                "status": "done",
+                "text": "Migrate stored sessions"
+              },
+              {
+                "id": "4",
+                "status": "done",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "done",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 5,
+        "summary": {
+          "abandoned": 0,
+          "active": 0,
+          "blocked": 0,
+          "done": 5,
+          "last_done": {
+            "id": "5",
+            "status": "done",
+            "text": "Ship to the phone build"
+          },
+          "pending": 0,
+          "total": 5
+        }
+      },
+      "snapshot": {
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "status": "done",
+                "text": "Migrate stored sessions"
+              },
+              {
+                "status": "done",
+                "text": "Review the members' changes"
+              },
+              {
+                "status": "done",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ]
+      }
+    },
+    "cli": [
+      "vendetta",
+      "agent",
+      "plan",
+      "set",
+      "--phase",
+      "Release",
+      "done:Fix login token refresh vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1 vendetta://page/diff/change-ab12cd34",
+      "in_progress:Tests for expired tokens vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+      "Update the auth docs vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+      "Review the members' changes",
+      "Ship to the phone build"
+    ],
+    "progress": {
+      "id": "p-7f3a",
+      "phases": [
+        {
+          "items": [
+            {
+              "change": "vendetta://page/diff/change-ab12cd34",
+              "id": "1",
+              "link": {
+                "anchor": "fb7a19ec09d7f2c1",
+                "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                "topic": "t-login"
+              },
+              "status": "done",
+              "text": "Fix login token refresh"
+            },
+            {
+              "id": "2",
+              "link": {
+                "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                "topic": "t-tests"
+              },
+              "status": "active",
+              "text": "Tests for expired tokens"
+            },
+            {
+              "id": "3",
+              "link": {
+                "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                "topic": "t-docs"
+              },
+              "status": "pending",
+              "text": "Update the auth docs"
+            },
+            {
+              "id": "4",
+              "status": "pending",
+              "text": "Review the members' changes"
+            },
+            {
+              "id": "5",
+              "status": "pending",
+              "text": "Ship to the phone build"
+            }
+          ],
+          "name": "Release"
+        }
+      ],
+      "rev": 2,
+      "summary": {
+        "abandoned": 0,
+        "active": 1,
+        "blocked": 0,
+        "done": 1,
+        "last_done": {
+          "change": "vendetta://page/diff/change-ab12cd34",
+          "id": "1",
+          "link": {
+            "anchor": "fb7a19ec09d7f2c1",
+            "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+            "topic": "t-login"
+          },
+          "status": "done",
+          "text": "Fix login token refresh"
+        },
+        "next": {
+          "id": "3",
+          "link": {
+            "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+            "topic": "t-docs"
+          },
+          "status": "pending",
+          "text": "Update the auth docs"
+        },
+        "now": {
+          "id": "2",
+          "link": {
+            "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+            "topic": "t-tests"
+          },
+          "status": "active",
+          "text": "Tests for expired tokens"
+        },
+        "pending": 3,
+        "total": 5
+      }
+    },
+    "snapshot": {
+      "phases": [
+        {
+          "items": [
+            {
+              "change": "vendetta://page/diff/change-ab12cd34",
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "status": "done",
+              "text": "Fix login token refresh"
+            },
+            {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "status": "in_progress",
+              "text": "Tests for expired tokens"
+            },
+            {
+              "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+              "status": "pending",
+              "text": "Update the auth docs"
+            },
+            {
+              "status": "pending",
+              "text": "Review the members' changes"
+            },
+            {
+              "status": "pending",
+              "text": "Ship to the phone build"
+            }
+          ],
+          "name": "Release"
+        }
+      ]
+    }
+  },
+  "snapshot_progress": [
+    {
+      "progress": {
+        "id": "p-7f3a",
+        "phases": [
+          {
+            "items": [
+              {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              {
+                "id": "4",
+                "status": "pending",
+                "text": "Review the members' changes"
+              },
+              {
+                "id": "5",
+                "status": "pending",
+                "text": "Ship to the phone build"
+              }
+            ],
+            "name": "Release"
+          }
+        ],
+        "rev": 2,
+        "summary": {
+          "abandoned": 0,
+          "active": 1,
+          "blocked": 0,
+          "done": 1,
+          "last_done": {
+            "change": "vendetta://page/diff/change-ab12cd34",
+            "id": "1",
+            "link": {
+              "anchor": "fb7a19ec09d7f2c1",
+              "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+              "topic": "t-login"
+            },
+            "status": "done",
+            "text": "Fix login token refresh"
+          },
+          "next": {
+            "id": "3",
+            "link": {
+              "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+              "topic": "t-docs"
+            },
+            "status": "pending",
+            "text": "Update the auth docs"
+          },
+          "now": {
+            "id": "2",
+            "link": {
+              "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+              "topic": "t-tests"
+            },
+            "status": "active",
+            "text": "Tests for expired tokens"
+          },
+          "pending": 3,
+          "total": 5
+        }
+      },
+      "topic": "t-lead"
+    }
+  ],
+  "steps": [
+    {
+      "frames": [
+        {
+          "progress": {
+            "id": "p-7f3a",
+            "phases": [
+              {
+                "items": [
+                  {
+                    "id": "1",
+                    "link": {
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                      "topic": "t-login"
+                    },
+                    "status": "active",
+                    "text": "Fix login token refresh"
+                  },
+                  {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "pending",
+                    "text": "Tests for expired tokens"
+                  },
+                  {
+                    "id": "3",
+                    "link": {
+                      "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                      "topic": "t-docs"
+                    },
+                    "status": "pending",
+                    "text": "Update the auth docs"
+                  },
+                  {
+                    "id": "4",
+                    "status": "pending",
+                    "text": "Review the members' changes"
+                  },
+                  {
+                    "id": "5",
+                    "status": "pending",
+                    "text": "Ship to the phone build"
+                  }
+                ],
+                "name": "Release"
+              }
+            ],
+            "rev": 1,
+            "summary": {
+              "abandoned": 0,
+              "active": 1,
+              "blocked": 0,
+              "done": 0,
+              "next": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "pending",
+                "text": "Tests for expired tokens"
+              },
+              "now": {
+                "id": "1",
+                "link": {
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                  "topic": "t-login"
+                },
+                "status": "active",
+                "text": "Fix login token refresh"
+              },
+              "pending": 4,
+              "total": 5
+            }
+          },
+          "topic": "t-lead",
+          "type": "agent_progress"
+        },
+        {
+          "message": {
+            "format": "progress_card",
+            "from": "agent",
+            "id": "201",
+            "kind": "text",
+            "progress": {
+              "id": "p-7f3a",
+              "phases": [
+                {
+                  "items": [
+                    {
+                      "id": "1",
+                      "link": {
+                        "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                        "topic": "t-login"
+                      },
+                      "status": "active",
+                      "text": "Fix login token refresh"
+                    },
+                    {
+                      "id": "2",
+                      "link": {
+                        "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                        "topic": "t-tests"
+                      },
+                      "status": "pending",
+                      "text": "Tests for expired tokens"
+                    },
+                    {
+                      "id": "3",
+                      "link": {
+                        "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                        "topic": "t-docs"
+                      },
+                      "status": "pending",
+                      "text": "Update the auth docs"
+                    },
+                    {
+                      "id": "4",
+                      "status": "pending",
+                      "text": "Review the members' changes"
+                    },
+                    {
+                      "id": "5",
+                      "status": "pending",
+                      "text": "Ship to the phone build"
+                    }
+                  ],
+                  "name": "Release"
+                }
+              ],
+              "rev": 1,
+              "summary": {
+                "abandoned": 0,
+                "active": 1,
+                "blocked": 0,
+                "done": 0,
+                "next": {
+                  "id": "2",
+                  "link": {
+                    "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                    "topic": "t-tests"
+                  },
+                  "status": "pending",
+                  "text": "Tests for expired tokens"
+                },
+                "now": {
+                  "id": "1",
+                  "link": {
+                    "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54",
+                    "topic": "t-login"
+                  },
+                  "status": "active",
+                  "text": "Fix login token refresh"
+                },
+                "pending": 4,
+                "total": 5
+              }
+            },
+            "same": [
+              "7acbd5186ef2be26"
+            ],
+            "text": "Progress 0/5\n▶ Fix login token refresh\n○ Tests for expired tokens\n○ Update the auth docs\n○ Review the members' changes\n○ Ship to the phone build",
+            "topic": "t-lead",
+            "ts": 1700000100000
+          },
+          "type": "message"
+        }
+      ],
+      "note": "Created: the strip and the card.",
+      "strip": {
+        "done": 0,
+        "next": "Tests for expired tokens",
+        "now": "Fix login token refresh",
+        "total": 5
+      }
+    },
+    {
+      "frames": [
+        {
+          "progress": {
+            "id": "p-7f3a",
+            "phases": [
+              {
+                "items": [
+                  {
+                    "change": "vendetta://page/diff/change-ab12cd34",
+                    "id": "1",
+                    "link": {
+                      "anchor": "fb7a19ec09d7f2c1",
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                      "topic": "t-login"
+                    },
+                    "status": "done",
+                    "text": "Fix login token refresh"
+                  },
+                  {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "active",
+                    "text": "Tests for expired tokens"
+                  },
+                  {
+                    "id": "3",
+                    "link": {
+                      "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                      "topic": "t-docs"
+                    },
+                    "status": "pending",
+                    "text": "Update the auth docs"
+                  },
+                  {
+                    "id": "4",
+                    "status": "pending",
+                    "text": "Review the members' changes"
+                  },
+                  {
+                    "id": "5",
+                    "status": "pending",
+                    "text": "Ship to the phone build"
+                  }
+                ],
+                "name": "Release"
+              }
+            ],
+            "rev": 2,
+            "summary": {
+              "abandoned": 0,
+              "active": 1,
+              "blocked": 0,
+              "done": 1,
+              "last_done": {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              "next": {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              "now": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              "pending": 3,
+              "total": 5
+            }
+          },
+          "topic": "t-lead",
+          "type": "agent_progress"
+        },
+        {
+          "message": {
+            "format": "progress_update",
+            "from": "agent",
+            "id": "202",
+            "kind": "text",
+            "progress_update": {
+              "changes": [
+                {
+                  "item": {
+                    "change": "vendetta://page/diff/change-ab12cd34",
+                    "id": "1",
+                    "link": {
+                      "anchor": "fb7a19ec09d7f2c1",
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                      "topic": "t-login"
+                    },
+                    "status": "done",
+                    "text": "Fix login token refresh"
+                  },
+                  "kind": "done"
+                },
+                {
+                  "item": {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "active",
+                    "text": "Tests for expired tokens"
+                  },
+                  "kind": "started"
+                }
+              ],
+              "done": 1,
+              "plan": "p-7f3a",
+              "total": 5
+            },
+            "same": [
+              "c3443bcd2ace2908"
+            ],
+            "text": "Progress 1/5 · ✓ Fix login token refresh · ▶ Tests for expired tokens",
+            "topic": "t-lead",
+            "ts": 1700000101000
+          },
+          "type": "message"
+        }
+      ],
+      "note": "Changed: login done with its reply and change; tests started.",
+      "strip": {
+        "done": 1,
+        "last_done": "Fix login token refresh",
+        "next": "Update the auth docs",
+        "now": "Tests for expired tokens",
+        "total": 5
+      }
+    },
+    {
+      "frames": [
+        {
+          "message": {
+            "client_id": "c-8",
+            "format": "plain",
+            "from": "owner",
+            "id": "203",
+            "kind": "text",
+            "same": [
+              "c054e2f80d5518f3"
+            ],
+            "text": "Go on",
+            "topic": "t-lead",
+            "ts": 1700000102000
+          },
+          "type": "message"
+        },
+        {
+          "progress": {
+            "id": "p-7f3a",
+            "phases": [
+              {
+                "items": [
+                  {
+                    "change": "vendetta://page/diff/change-ab12cd34",
+                    "id": "1",
+                    "link": {
+                      "anchor": "fb7a19ec09d7f2c1",
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                      "topic": "t-login"
+                    },
+                    "status": "done",
+                    "text": "Fix login token refresh"
+                  },
+                  {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "active",
+                    "text": "Tests for expired tokens"
+                  },
+                  {
+                    "id": "3",
+                    "link": {
+                      "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                      "topic": "t-docs"
+                    },
+                    "status": "pending",
+                    "text": "Update the auth docs"
+                  },
+                  {
+                    "id": "6",
+                    "status": "pending",
+                    "text": "Migrate stored sessions"
+                  },
+                  {
+                    "id": "4",
+                    "status": "pending",
+                    "text": "Review the members' changes"
+                  },
+                  {
+                    "id": "5",
+                    "status": "pending",
+                    "text": "Ship to the phone build"
+                  }
+                ],
+                "name": "Release"
+              }
+            ],
+            "rev": 3,
+            "summary": {
+              "abandoned": 0,
+              "active": 1,
+              "blocked": 0,
+              "done": 1,
+              "last_done": {
+                "change": "vendetta://page/diff/change-ab12cd34",
+                "id": "1",
+                "link": {
+                  "anchor": "fb7a19ec09d7f2c1",
+                  "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                  "topic": "t-login"
+                },
+                "status": "done",
+                "text": "Fix login token refresh"
+              },
+              "next": {
+                "id": "3",
+                "link": {
+                  "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                  "topic": "t-docs"
+                },
+                "status": "pending",
+                "text": "Update the auth docs"
+              },
+              "now": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "active",
+                "text": "Tests for expired tokens"
+              },
+              "pending": 4,
+              "total": 6
+            }
+          },
+          "topic": "t-lead",
+          "type": "agent_progress"
+        },
+        {
+          "message": {
+            "format": "progress_update",
+            "from": "agent",
+            "id": "204",
+            "kind": "text",
+            "progress_update": {
+              "changes": [
+                {
+                  "item": {
+                    "id": "6",
+                    "status": "pending",
+                    "text": "Migrate stored sessions"
+                  },
+                  "kind": "added"
+                }
+              ],
+              "done": 1,
+              "plan": "p-7f3a",
+              "total": 6
+            },
+            "same": [
+              "5a13b9ee61b89714"
+            ],
+            "text": "Progress 1/6 · + Migrate stored sessions",
+            "topic": "t-lead",
+            "ts": 1700000103000
+          },
+          "type": "message"
+        },
+        {
+          "id": "203",
+          "outcome": "accepted",
+          "topic": "t-lead",
+          "type": "outcome"
+        }
+      ],
+      "note": "Something else posted after the first update; an item added posts a new update.",
+      "strip": {
+        "done": 1,
+        "last_done": "Fix login token refresh",
+        "next": "Update the auth docs",
+        "now": "Tests for expired tokens",
+        "total": 6
+      }
+    },
+    {
+      "frames": [
+        {
+          "progress": {
+            "id": "p-7f3a",
+            "phases": [
+              {
+                "items": [
+                  {
+                    "change": "vendetta://page/diff/change-ab12cd34",
+                    "id": "1",
+                    "link": {
+                      "anchor": "fb7a19ec09d7f2c1",
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                      "topic": "t-login"
+                    },
+                    "status": "done",
+                    "text": "Fix login token refresh"
+                  },
+                  {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "done",
+                    "text": "Tests for expired tokens"
+                  },
+                  {
+                    "id": "6",
+                    "status": "pending",
+                    "text": "Migrate stored sessions"
+                  },
+                  {
+                    "id": "4",
+                    "status": "pending",
+                    "text": "Review the members' changes"
+                  },
+                  {
+                    "id": "5",
+                    "status": "pending",
+                    "text": "Ship to the phone build"
+                  }
+                ],
+                "name": "Release"
+              }
+            ],
+            "rev": 4,
+            "summary": {
+              "abandoned": 0,
+              "active": 0,
+              "blocked": 0,
+              "done": 2,
+              "last_done": {
+                "id": "2",
+                "link": {
+                  "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                  "topic": "t-tests"
+                },
+                "status": "done",
+                "text": "Tests for expired tokens"
+              },
+              "next": {
+                "id": "6",
+                "status": "pending",
+                "text": "Migrate stored sessions"
+              },
+              "pending": 3,
+              "total": 5
+            }
+          },
+          "topic": "t-lead",
+          "type": "agent_progress"
+        },
+        {
+          "message": {
+            "edited": 1700000104000,
+            "format": "progress_update",
+            "from": "agent",
+            "id": "204",
+            "kind": "text",
+            "progress_update": {
+              "changes": [
+                {
+                  "item": {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "done",
+                    "text": "Tests for expired tokens"
+                  },
+                  "kind": "done"
+                },
+                {
+                  "item": {
+                    "id": "6",
+                    "status": "pending",
+                    "text": "Migrate stored sessions"
+                  },
+                  "kind": "added"
+                },
+                {
+                  "item": {
+                    "id": "3",
+                    "link": {
+                      "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                      "topic": "t-docs"
+                    },
+                    "status": "pending",
+                    "text": "Update the auth docs"
+                  },
+                  "kind": "removed"
+                }
+              ],
+              "done": 2,
+              "plan": "p-7f3a",
+              "total": 5
+            },
+            "rev": 1,
+            "same": [
+              "357aad233ac1f29f"
+            ],
+            "text": "Progress 2/5 · ✓ Tests for expired tokens · + Migrate stored sessions · − Update the auth docs",
+            "topic": "t-lead",
+            "ts": 1700000103000
+          },
+          "type": "edit"
+        }
+      ],
+      "note": "Still the newest: the next change (tests done, docs removed) edits it, its changes counted from the list before it.",
+      "strip": {
+        "done": 2,
+        "last_done": "Tests for expired tokens",
+        "next": "Migrate stored sessions",
+        "now": null,
+        "total": 5
+      }
+    },
+    {
+      "frames": [
+        {
+          "progress": {
+            "id": "p-7f3a",
+            "phases": [
+              {
+                "items": [
+                  {
+                    "change": "vendetta://page/diff/change-ab12cd34",
+                    "id": "1",
+                    "link": {
+                      "anchor": "fb7a19ec09d7f2c1",
+                      "link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54/reply/fb7a19ec09d7f2c1",
+                      "topic": "t-login"
+                    },
+                    "status": "done",
+                    "text": "Fix login token refresh"
+                  },
+                  {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "done",
+                    "text": "Tests for expired tokens"
+                  },
+                  {
+                    "id": "6",
+                    "status": "done",
+                    "text": "Migrate stored sessions"
+                  },
+                  {
+                    "id": "4",
+                    "status": "done",
+                    "text": "Review the members' changes"
+                  },
+                  {
+                    "id": "5",
+                    "status": "done",
+                    "text": "Ship to the phone build"
+                  }
+                ],
+                "name": "Release"
+              }
+            ],
+            "rev": 5,
+            "summary": {
+              "abandoned": 0,
+              "active": 0,
+              "blocked": 0,
+              "done": 5,
+              "last_done": {
+                "id": "5",
+                "status": "done",
+                "text": "Ship to the phone build"
+              },
+              "pending": 0,
+              "total": 5
+            }
+          },
+          "topic": "t-lead",
+          "type": "agent_progress"
+        },
+        {
+          "message": {
+            "edited": 1700000105000,
+            "format": "progress_update",
+            "from": "agent",
+            "id": "204",
+            "kind": "text",
+            "progress_update": {
+              "changes": [
+                {
+                  "item": {
+                    "id": "2",
+                    "link": {
+                      "link": "vendetta://conversation/bbfe1787f7781a2f7b02b27c5b567d44",
+                      "topic": "t-tests"
+                    },
+                    "status": "done",
+                    "text": "Tests for expired tokens"
+                  },
+                  "kind": "done"
+                },
+                {
+                  "item": {
+                    "id": "6",
+                    "status": "done",
+                    "text": "Migrate stored sessions"
+                  },
+                  "kind": "added"
+                },
+                {
+                  "item": {
+                    "id": "4",
+                    "status": "done",
+                    "text": "Review the members' changes"
+                  },
+                  "kind": "done"
+                },
+                {
+                  "item": {
+                    "id": "5",
+                    "status": "done",
+                    "text": "Ship to the phone build"
+                  },
+                  "kind": "done"
+                },
+                {
+                  "item": {
+                    "id": "3",
+                    "link": {
+                      "link": "vendetta://conversation/20da6115d49be4de1668fee2849bbcf2",
+                      "topic": "t-docs"
+                    },
+                    "status": "pending",
+                    "text": "Update the auth docs"
+                  },
+                  "kind": "removed"
+                }
+              ],
+              "done": 5,
+              "plan": "p-7f3a",
+              "total": 5
+            },
+            "rev": 2,
+            "same": [
+              "8205e3f6b2413e6c"
+            ],
+            "text": "Progress 5/5 · ✓ Tests for expired tokens · + Migrate stored sessions · ✓ Review the members' changes · ✓ Ship to the phone build · − Update the auth docs",
+            "topic": "t-lead",
+            "ts": 1700000103000
+          },
+          "type": "edit"
+        }
+      ],
+      "note": "All done: the strip stays, and the newest update is edited again.",
+      "strip": {
+        "done": 5,
+        "last_done": "Ship to the phone build",
+        "next": null,
+        "now": null,
+        "total": 5
+      }
+    },
+    {
+      "agent_prompt": "Replied-to item of your Progress, now done (quoted context):\n\"Fix login token refresh\"\n\nCurrent message:\nDid you also cover the expired-token case?",
+      "client": {
+        "client_id": "c-9",
+        "progress_item": {
+          "item": "1",
+          "plan": "p-7f3a"
+        },
+        "text": "Did you also cover the expired-token case?",
+        "topic": "t-lead",
+        "type": "send"
+      },
+      "frames": [
+        {
+          "message": {
+            "client_id": "c-9",
+            "format": "plain",
+            "from": "owner",
+            "id": "205",
+            "kind": "text",
+            "progress_item": {
+              "item": "1",
+              "plan": "p-7f3a",
+              "text": "Fix login token refresh"
+            },
+            "same": [
+              "4fbf42ca269b6455"
+            ],
+            "text": "Did you also cover the expired-token case?",
+            "topic": "t-lead",
+            "ts": 1700000106000
+          },
+          "type": "message"
+        },
+        {
+          "id": "205",
+          "outcome": "accepted",
+          "topic": "t-lead",
+          "type": "outcome"
+        }
+      ],
+      "note": "The owner replies to item 1 from the strip."
+    },
+    {
+      "frames": [
+        {
+          "topic": "t-lead",
+          "type": "agent_progress"
+        }
+      ],
+      "note": "Cleared (or the conversation changed): the strip goes; the chat posts nothing."
+    }
+  ]
+}

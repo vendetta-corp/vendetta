@@ -3,7 +3,7 @@ import VendettaKit
 
 #if DEBUG
 
-// MARK: Progress: plans, cards, and updates, as fixtures/progress has them
+// MARK: Progress: plans, cards, and updates, as fixtures/app/progress-plan.json has them
 
 extension MockSocket {
     /// One item of a plan, its link and change as the server writes them.
