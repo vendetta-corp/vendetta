@@ -3,19 +3,21 @@ title: Run recurring work with leads and teams
 description: Declare a chief, leads, and their members in one project file, add a Monday schedule, and hear from one agent.
 ---
 
-This guide sets up agents that always run, arranged as a team that reports to you
-through one of them. The structure lives in a file in the project, so it is versioned
-with the work.
+This guide sets up agents that always run, arranged as a :term[team] that reports to
+you through one of them. The structure lives in a :term[project file], so it is
+versioned with the work.
 
 The examples follow Ilya, who runs a two-person company selling a booking tool. The
 project is `northwind`.
 
-## Write the project file
+## Set it up
+
+::::path
+### Write the project file
 
 Put a `vendetta.toml` at the root of the project's git repository:
 
-```toml
-# ~/projects/northwind/vendetta.toml
+```toml title="~/projects/northwind/vendetta.toml"
 [agents.chief]
 name = "Chief of staff"
 manager = true
@@ -51,30 +53,30 @@ agent = "chief"
 prompt = "Collect last week's work from each lead and report."
 ```
 
-Each `[agents.ID]` is an agent that always runs. Vendetta starts it with its `brief`
-as its first prompt and resumes the same conversation whenever it exits. Without
+Each `[agents.ID]` is a :term[declared agent]: one that always runs. Vendetta starts
+it with its `brief` as its first prompt and resumes the same conversation whenever it exits. Without
 `provider`, an agent runs on `[harnesses] default`; omp, Codex, and Claude Code can be
 declared.
 
-## Get the team shape right
+### Get the team shape right
 
-`manager = true` makes an agent a manager. `manager = "chief"` puts an agent in the
-chief's team, muted, so its news goes to the chief.
+`manager = true` makes an agent a :term[manager]. `manager = "chief"` puts an agent in
+the chief's team, :term[muted], so its news goes to the chief.
 
 :::caution
 A lead is a manager only if `manager = true`, or if another declared agent names it,
 as `backend` names `eng` above. In this file `growth` and `support` have no declared
 members, so they are plain members of the chief's team: agents they start land
-outside every team until they adopt them. Declare a member under each lead that
+outside every team until they :term[adopt] them. Declare a member under each lead that
 should run a team, or say in its brief that it must adopt the agents it starts.
 :::
 
 Teams nest to any depth and may not form a cycle. A file holds up to 32 agents and
 64 schedules.
 
-## Trust the folder
+### Trust the folder
 
-Nothing in the file runs until you trust its folder. Only you can, from the app or
+Nothing in the file runs until you :term[trust] its folder. Only you can, from the app or
 the chooser; an agent, the Master, a schedule, and a shell cannot.
 
 Vendetta finds the file once the project is known to it: a tmux session in that
@@ -94,7 +96,7 @@ The agents start a few at a time. Later edits to agents and schedules you truste
 apply without asking. An agent or schedule the file adds afterwards waits for your
 approval, so a `git pull` can't add work that runs unasked.
 
-## See the team
+### See the team
 
 The chief appears with its team beneath it, and each lead with its own members
 beneath that. In the overview, each card names its team: **Manages N**, or its
@@ -105,7 +107,7 @@ Members are muted. Their finished turns, questions, and errors reach their manag
 and the manager tells you what matters, with links that open the member's exact
 reply.
 
-## Hear from the chief on Monday
+### Hear from the chief on Monday
 
 The `monday` schedule prompts the chief at 08:00 on Mondays. The chief asks its
 leads, and you get one report. A link in it opens the lead's chat at the reply it
@@ -114,6 +116,7 @@ refers to.
 File schedules show on the schedules screen, where you can pause one, run it now,
 and acknowledge a failed run. To change one, edit the file. A run while the chief is
 paused or failed fails and is not retried.
+::::
 
 ## Start a run from another service
 
@@ -145,9 +148,11 @@ on?" is a question for it.
 
 ## Keep approvals
 
-An approval is never answered by a manager, the Master, or a schedule. It waits for
-you in the app's **Needs you** lane and at the agent's terminal. A muted member's
-approval is reported to its manager, whose job is to tell you.
+Declared agents are started by Vendetta, so on your computer they ask before they run
+commands. An :term[approval] is never answered by a manager, the Master, or a
+schedule. It waits for you in the app's **Needs you** lane and at the agent's
+terminal. A muted member's approval is reported to its manager, whose job is to tell
+you.
 
 ## Stop and change agents
 
@@ -159,7 +164,8 @@ approval is reported to its manager, whose job is to tell you.
 - **An agent that keeps exiting** soon after it starts is marked failed, and you are
   told. It waits for you to start it.
 
-With many agents on one login, watch the usage strip on the app's overview: it shows
-each provider's weekly and 5-hour limits.
+With many agents on one login, watch your plan's limits. See
+[Usage and context](/using/progress/#usage-and-context) for where each app shows
+them.
 
 The full format is in [Project file](/running/project-file/).

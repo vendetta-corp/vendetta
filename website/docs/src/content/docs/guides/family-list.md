@@ -4,17 +4,20 @@ description: Give someone at home their own app, share one project with them, an
 ---
 
 This guide is for the person who runs Vendetta at home. You add a family member, who
-only ever sees the app, and share one project where an agent keeps a list for both of
-you.
+only ever sees the app, and :term[share] one project where an agent keeps a list for
+both of you.
 
-The examples follow Peter, who hosts, and Ani. The project is `groceries`. Ani's side
-is in [You've been invited](/guides/invited/); send it to her.
+The examples follow Peter, who runs Vendetta, and Ani. The project is `groceries`.
+Ani's side is in [You've been invited](/guides/invited/); send it to her.
 
 If this is the first person you add, do
 [Prepare the computer, once](/guides/share-with-a-friend/#prepare-the-computer-once)
 first.
 
-## Add Ani
+## Set it up
+
+::::path
+### Add Ani
 
 In the app, open **Settings**, then **People**, and choose **Add person**: **Name**
 `ani`, **Display name** `Ani`. Or from a shell:
@@ -23,8 +26,8 @@ In the app, open **Settings**, then **People**, and choose **Add person**: **Nam
 vendetta instance add ani --display-name "Ani"
 ```
 
-Her phone needs to reach your computer on your tailnet: invite her to it, or share
-the machine with her Tailscale account.
+Her phone needs to reach your computer on your :term[tailnet]: invite her to it, or
+share the machine with her Tailscale account.
 
 The last step shows **Pair Ani**: a QR code, a code, and a web address. On her
 iPhone, install the app from the TestFlight link on
@@ -34,7 +37,7 @@ phone, open the web address and type the code.
 Her app starts in Simple: her chats by project, a **New Agent** button, and nothing
 about models, managers, or schedules. She can leave it that way.
 
-## Create the project
+### Create the project
 
 Choose **New project**, start from **Empty**, name it `groceries`, and choose
 **Create**. Or:
@@ -44,9 +47,10 @@ vendetta machine project add --new groceries
 ```
 
 This makes an empty repository in `~/projects/groceries` and a container for its
-agents. The first container builds its image, which takes a few minutes.
+agents: a :term[container project]. The first container builds its image, which takes
+a few minutes.
 
-## Share it with Ani
+### Share it with Ani
 
 On the project's screen choose **Share** (on iPhone, **Share…** in the project's
 menu), pick Ani, and confirm. Or:
@@ -57,10 +61,10 @@ vendetta share project groceries --with ani
 
 The project shows up in her app with your name on it.
 
-## Give the agent its job
+### Give the agent its job
 
-Agents in a container get the `vendetta` skill. The skill for writing pages is yours
-to give them:
+Agents in a container get the `vendetta` :term[skill] and no other. The skill for
+writing :term[pages]{id=page} is yours to give them:
 
 ```sh
 vendetta instance pick --machines --skill vendetta-pages
@@ -72,6 +76,7 @@ Then start an agent in `groceries` with **New Agent** and tell it what it is for
 Keep our grocery list in list.md. When either of us says what we need, update the
 file and answer with a checklist page of what is still to buy.
 ```
+::::
 
 ## Add to the list by voice
 
@@ -123,15 +128,16 @@ An agent can ring your devices: "start a 20-minute oven timer" becomes
 `vendetta timer 20m`, which counts down in the chat and sounds with notifications
 muted.
 
-This works for agents on the host, such as your Master. An agent in a container
-project can't ring anyone's phone, so ask the Master, not the `groceries` agent.
-Ani's agents all run in containers, so timers don't reach her phone.
+This works for agents outside containers, such as your Master. An agent in a
+container project can't ring anyone's phone, so ask the Master for the timer. Ani's
+agents all run in containers, so timers don't reach her phone.
 
 ## What Ani can and can't do
 
 In the shared project she can prompt, answer the agent's questions, send voice notes
 and photos, interrupt it, resume an ended conversation, and start another agent.
-Stopping, deleting, and renaming its agents stay with you.
+Stopping, deleting, and renaming its agents stay with you, and so do its teams and
+schedules. The agents there never ask for approval: the container is the boundary.
 
 In her own Vendetta she can make her own projects, up to the number you allow in
 `[people] machines` (5 by default). You see their names and can stop or remove

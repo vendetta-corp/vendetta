@@ -4,8 +4,8 @@ description: Keep agents in several projects moving from the chooser at your des
 ---
 
 This guide is for a day with agents in several projects at once. At the desk, the
-chooser and the overview show which one needs you. Away from it, the same questions
-reach your phone.
+:term[chooser] and the :term[overview] show which one needs you. Away from it, the
+same questions reach your phone.
 
 The examples follow Mara, a backend developer with agents in `atlas-api`, `atlas-web`,
 `infra`, and `hub`. You need a [paired phone or browser](/start/connect/), with
@@ -13,11 +13,11 @@ The examples follow Mara, a backend developer with agents in `atlas-api`, `atlas
 
 ## Find the agent that needs you
 
-Press <kbd>Alt</kbd>+<kbd>S</kbd> in tmux, or run `vendetta tui`. Each project shows
+Press :kbd[Alt+s] in tmux, or run `vendetta tui`. Each project shows
 how many of its agents are waiting, working, ready, and exited. Then:
 
 - <kbd>!</kbd> shows only agents that need you;
-- every row has a jump hint: type it and press <kbd>Enter</kbd> to go to that pane;
+- every row has a :term[jump hint]: type it and press <kbd>Enter</kbd> to go to that pane;
 - <kbd>/</kbd> searches names, paths, providers, and states;
 - <kbd>Tab</kbd> moves to the next project.
 
@@ -44,7 +44,7 @@ them and ends on a review page with **Submit**.
 
 When Claude Code asks permission for a tool call, the card shows the command or the
 edit and why Claude asks. Read it, then tap **Allow once** or **Deny**. Other
-providers' approvals, and a Claude subagent's, wait at the terminal.
+providers' :term[approvals]{id=approval}, and a Claude subagent's, wait at the terminal.
 
 The app's **Overview** shows the same four lanes as the terminal, and you can answer
 on the cards there too.
@@ -64,13 +64,13 @@ happened to it:
 | Read | It started a turn or joined the running one |
 | Not delivered | The agent will never read it; **Resend** sends it as a new message |
 
-To hold messages until the agent's turn ends, use the queue. It keeps up to 50, and
-you can reorder, edit, or remove them.
+To hold messages until the agent's turn ends, use the :term[queue]. It keeps up to 50,
+and you can reorder, edit, or remove them.
 
 ## Read what it changed
 
-When an agent commits work on a branch and opens a change for it, the chat links the
-change, and **Changes** lists them all. Open one for the diff against its base, its
+When an agent commits work on a branch and opens a :term[change] for it, the chat
+links the change, and **Changes** lists them all. Open one for the diff against its base, its
 commits, and what is still uncommitted.
 
 Select a line or a range, write a note, and send your notes together. The agent gets
@@ -81,11 +81,12 @@ For a screen recording or a render, see
 
 ## Put a manager over them
 
-Three agents on one release are easier to follow through one. In the app, choose
-**Select Agents**, tick the three, and tap **New Manager**. Write the **Request**,
+To follow three agents on one release through one chat, give them a
+:term[manager]. In the app, choose **Select Agents**, tick the three, and tap **New
+Manager**. Write the **Request**,
 such as "Finish the 2.4 release", and start it.
 
-The three fold under the manager in the chat list. They are muted from then on:
+The three fold under the manager in the chat list. They are :term[muted] from then on:
 their finished turns and questions go to the manager, and the manager tells you what
 matters, with links into each agent's reply. An approval still needs you: the manager
 reports it, and it shows under **Needs you** in the overview.
@@ -102,15 +103,15 @@ send a message in the ended chat.
 
 ## Let recurring work run itself
 
-A check you run every night belongs in a schedule, which records each run and stops
-after a failed one. See [A nightly job with run history](/guides/nightly-job/).
+A check you run every night belongs in a :term[schedule], which records each run and
+stops after a failed one. See [A nightly job with run history](/guides/nightly-job/).
 
 ## Without tmux, without the iPhone app
 
 - **No tmux:** agents in any terminal are listed, and Claude Code, omp, and OpenCode
-  take prompts and answers from the apps. Codex, Gemini, and Aider need tmux or Kitty
-  for remote prompts, and so do agents Vendetta starts for you. See
-  [The chooser](/using/chooser/).
+  take prompts and answers from the apps. Codex, Gemini CLI, and Aider need tmux or
+  Kitty for remote prompts, and so do agents Vendetta starts for you. See
+  [Without a host](/using/chooser/#without-a-host).
 - **No iPhone:** the web client does the same in any phone's browser. Pair it as a
   browser.
 - **Only SSH:** below 100 columns the chooser switches to a compact layout that works

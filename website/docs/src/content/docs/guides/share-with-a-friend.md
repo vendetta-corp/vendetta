@@ -3,14 +3,17 @@ title: Share a project with a friend
 description: Add a friend as a person on your computer, run a project in a container, and share it so you both prompt its agents from your own phones.
 ---
 
-This guide is for the host: the one whose computer runs the agents. You add each
-friend as a person, put the project in a container, and share it. Each of you then
-prompts and answers the same agents from your own app.
+This guide is for the :term[admin]: the one whose computer runs Vendetta. You add each
+friend as a :term[person], put the project in a container, and :term[share] it. Each
+of you then prompts and answers the same agents from your own app.
 
-The examples follow Dessi, who hosts `trail-maps`, a hiking route app, for Tom and
-Rui. Send each friend [You've been invited](/guides/invited/).
+The examples follow Dessi, who runs `trail-maps`, a hiking route app, on her computer
+for Tom and Rui. Send each friend [You've been invited](/guides/invited/).
 
-## Prepare the computer, once
+## Set it up
+
+::::path
+### Prepare the computer, once
 
 People's projects always run in containers, in your rootless Podman, under your
 account. Nothing needs `sudo` after this:
@@ -28,8 +31,8 @@ account. Nothing needs `sudo` after this:
   sudo tailscale set --operator=$USER   # once, so the plugin can serve as you
   ```
 
-- Turn on container projects and the Claude proxy, which serves your Claude login to
-  containers without copying it into them:
+- Turn on container projects and the :term[Claude proxy], which serves your Claude
+  login to containers without copying it into them:
 
   ```toml
   [machines]
@@ -38,7 +41,7 @@ account. Nothing needs `sudo` after this:
   [plugins.claude-proxy]
   ```
 
-## Add each friend
+### Add each friend
 
 In the app or the web client, open **Settings**, then **People**, and choose **Add
 person**. Fill in **Name** (lowercase, such as `tom`) and **Display name** (what the
@@ -55,9 +58,9 @@ Each friend now has a Vendetta of their own on your computer: their own chats,
 paired devices, and container projects. You never see their chats, and they never
 see yours, apart from what one of you shares.
 
-## Let them reach your computer
+### Let them reach your computer
 
-A friend's phone must reach your computer over your tailnet. In Tailscale, either
+A friend's phone must reach your computer over your :term[tailnet]. In Tailscale, either
 invite them to your tailnet or share this one machine with their Tailscale account.
 They install Tailscale on the phone and sign in.
 
@@ -70,7 +73,7 @@ This is the slowest part of the setup: each friend needs a Tailscale account and
 Tailscale app before they can pair.
 :::
 
-## Send the pairing code
+### Send the pairing code
 
 Adding a person ends on **Pair NAME**: a QR code, the pairing code, and the **Web
 address** of their web client. Send them the code and the address. The code works
@@ -84,7 +87,7 @@ A friend with an iPhone installs the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scans the QR code or types the
 code. Anyone else opens the web address in their phone's browser.
 
-## Put the project in a container
+### Put the project in a container
 
 Open **New project** and start from **Empty**, **Clone URL**, or **Existing
 folder**; or open an existing project and choose **Run in a container**. The steps
@@ -96,8 +99,9 @@ vendetta machine project add --existing ~/projects/trail-maps
 
 The agents work on a private clone inside the container, never your checkout. Bring
 their branches into your repository with `vendetta machine fetch trail-maps`.
+Container projects run Claude Code only.
 
-## Share it
+### Share it
 
 On the project's screen choose **Share** (on iPhone, **Share…** in the project's
 menu). Pick the person and confirm. Repeat for the second friend.
@@ -110,6 +114,7 @@ vendetta share project trail-maps --with rui
 
 A share covers the whole project: every conversation in it now and later. Only
 container projects can be shared.
+::::
 
 ## Work in it together
 
@@ -142,6 +147,10 @@ choose Vendetta, then the chat.
 
 Agents in a container never ask for approval; the container is the boundary. Share
 only a project whose agents you would let run unattended.
+
+Agents in a container also can't sound alerts or timers on anyone's phone, and their
+videos and audio arrive as links. See
+[What differs from local agents](/running/machines/#what-differs-from-local-agents).
 
 ## When your computer is unreachable
 
