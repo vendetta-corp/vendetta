@@ -1,5 +1,6 @@
 //! Status cards, the control dashboard, and its private views: payloads, receipts, pins, and read-only navigation.
 
+use super::payload::{ControlKind, has_control, native_payload, prepare_edit};
 use super::*;
 
 impl Discord {
