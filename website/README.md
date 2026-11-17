@@ -41,3 +41,19 @@ Right now this repository holds the plan only.
 | First version number | 0.9, public beta |
 | Voice-over on the launch film | The owner's voice, or silent with captions |
 | Where issues live | GitHub |
+
+## Build status (2026-11-17)
+
+Built from these plans; see [CONTRACT.md](CONTRACT.md) for the layout.
+
+| Part | Where | State |
+| --- | --- | --- |
+| Marketing site, 19 pages | `site/` | Builds; copy and design reviewed; not deployed |
+| Docs, 64 pages | `docs/` | Builds; no broken links; not deployed |
+| Captures: web, terminal, iPhone (isim) | `media/capture/`, `site/public/media/` | Re-run commands in `media/README.md` |
+| Films, ten | `media/films/` | `bun run render` |
+| What the product really does, against the plan | [plan/gaps.md](plan/gaps.md) | Open |
+
+Missing media: dictation, a custom HUD section, lock screen, Live Activity, share
+sheet, Telegram. Product branches made for capture, unmerged: `site-media` (web mock
+worlds), `site-ios` (app mock world).
