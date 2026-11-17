@@ -125,8 +125,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    plugin = binary.parent / 'vendetta-messaging'
-    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    plugin = binary.parent / 'vendetta-app'
+    assert plugin.is_file(), 'Build vendetta-app beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-media-link-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
@@ -140,17 +140,17 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
         log = (root / 'worker.log').open('w')
         worker = subprocess.Popen(command + ['run'], env=env, stdin=subprocess.DEVNULL,
                                   stdout=log, stderr=subprocess.STDOUT)
         try:
-            wait_for(lambda: 'messaging=running' in subprocess.run(
+            wait_for(lambda: 'app=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
                 'messaging plugin running', timeout=60)
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = Client(port)

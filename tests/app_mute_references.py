@@ -67,8 +67,8 @@ def main():
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)
-    plugin = binary.parent / 'vendetta-messaging'
-    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    plugin = binary.parent / 'vendetta-app'
+    assert plugin.is_file(), 'Build vendetta-app beside vendetta'
     assert len(LONG_REPLY.encode()) > 40 * 1024
 
     class Model(http.server.BaseHTTPRequestHandler):
@@ -122,7 +122,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux_socket}"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         tmux = ['tmux', '-S', str(tmux_socket)]
         notify = [str(binary), '--socket', str(tmux_socket), 'notify']
@@ -143,7 +143,7 @@ def main():
             return client, snapshot
 
         try:
-            wait_for(lambda: 'messaging=running' in subprocess.run(
+            wait_for(lambda: 'app=running' in subprocess.run(
                 notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
                 'messaging plugin running', timeout=30)
             subprocess.run(tmux + ['new-session', '-d', '-s', 'owned-omp', '-x', '140', '-y', '40',
@@ -154,7 +154,7 @@ def main():
                                    '-e', str(ROOT / 'integrations/omp.ts'),
                                    '--provider', 'openai', '--model', 'fixture'],
                            env=env, check=True)
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = Client(port)
@@ -243,7 +243,7 @@ def main():
             # long reply's copy carries the same anchor.
             client.close()
             def plugin_pid():
-                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-messag'],
+                children = subprocess.run(['pgrep', '-P', str(worker.pid), '-x', 'vendetta-app'],
                                           capture_output=True, text=True).stdout.split()
                 assert len(children) <= 1, children
                 return int(children[0]) if children else None
@@ -252,7 +252,7 @@ def main():
             assert killed
             os.kill(killed, signal.SIGKILL)
             wait_for(lambda: plugin_pid() not in (None, killed), 'the plugin was not restarted', timeout=60)
-            wait_for(lambda: 'messaging=running' in subprocess.run(
+            wait_for(lambda: 'app=running' in subprocess.run(
                 notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
                 'messaging plugin restarted', timeout=60)
 

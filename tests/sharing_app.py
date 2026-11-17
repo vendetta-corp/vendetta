@@ -64,7 +64,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    plugin = BINARY.parent / 'vendetta-messaging'
+    plugin = BINARY.parent / 'vendetta-app'
     assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
     assert shutil.which('bun'), 'bun is needed for the stand-in browser'
@@ -110,7 +110,7 @@ listen = "{relay_socket}"
 [instances]
 display_name = "Georgi"
 
-[plugins.messaging.app]
+[plugins.app]
 listen = "127.0.0.1:{ports['georgi']}"
 public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
 ''')
@@ -154,7 +154,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         devices = {}
         for person in PEOPLE:
             pairing = wait(lambda: (lambda done: done.returncode == 0 and done.stdout)(
-                run([str(plugin), 'app', 'pair'], env=envs[person], check=False, timeout=20)),
+                run([str(plugin), 'pair'], env=envs[person], check=False, timeout=20)),
                 f'pairing at {person}', timeout=60)
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             port = ports[person]

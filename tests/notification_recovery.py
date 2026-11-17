@@ -118,7 +118,7 @@ def assert_retired(before, after, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-telegram')
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-notification-recovery-') as temporary:

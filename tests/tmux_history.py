@@ -159,13 +159,18 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         # provider session files from the test's own data directory.
         ENV["XDG_DATA_HOME"] = str(Path(temp) / "provider-data")
         worker_config = Path(temp) / "worker.toml"
-        # Messaging with no chat platform: it only says which chats its checkpoints bind.
-        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n[plugins.messaging]\n[plugins.dashboard]\n")
+        # Telegram with no token and the app with no device: each only says which
+        # chats its checkpoints bind.
+        worker_config.write_text(f"[plugins.host-tmux]\nsocket = {socket!r}\n"
+                                 '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n'
+                                 '[plugins.telegram]\nowner_id = 1\n'
+                                 'token = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
+                                 "[plugins.dashboard]\n")
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, Path(temp) / "worker.log"))
         services = owned_worker.Control(ENV, "history-test")
-        wait_for(lambda: any(service["name"] == "messaging"
-                             for service in services.call("services")["services"]),
-                 "messaging never served bound_topics", timeout=30)
+        wait_for(lambda: {"app", "telegram"} <= {service["name"]
+                             for service in services.call("services")["services"]},
+                 "app and telegram never served bound_topics", timeout=30)
         server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         beta = tmux("display-message", "-p", "-t", "beta:terminal", "#{pane_id}")
         server_stat = Path("/proc/" + server.rsplit(",", 1)[1] + "/stat").read_text()
@@ -440,8 +445,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             path.chmod(0o600)
 
         def app_checkpoint(entry, chat, name):
-            path = notifications / "messaging-app-native-owner.json"
-            path.write_text(json.dumps(dict(platform="app", account="native", owner="owner",
+            # Another account's checkpoint than the running app plugin's own, so its
+            # router leaves the deletion request queued.
+            path = notifications / "messaging-app-fixture-owner.json"
+            path.write_text(json.dumps(dict(platform="app", account="fixture", owner="owner",
                 topics=[dict(conversation_key=lifecycle_key("conversation", entry["provider"], entry["session_id"]),
                     process_key=lifecycle_key("process", entry["boot"], entry["provider"], str(entry["pid"]), entry["process_start"]),
                     destination=dict(channel="app", thread=chat), name=name, deleted=False)])))

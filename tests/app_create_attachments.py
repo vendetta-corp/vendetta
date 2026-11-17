@@ -24,7 +24,7 @@ import teams  # noqa: E402
 
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
-PLUGIN = BINARY.parent / 'vendetta-messaging'
+PLUGIN = BINARY.parent / 'vendetta-app'
 wait_for = teams.wait_for
 CAPTION = 'What is in this picture?'
 
@@ -60,7 +60,7 @@ def main():
         config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
         config.write_text(owned_worker.tmux_table(socket) + '[master]\nproject = "hq"\n'
-                          + f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+                          + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           + f'public_url = "wss://example.invalid:{port}/v1"\n')
         log = temp / 'worker.log'
         subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160',
@@ -69,7 +69,7 @@ def main():
             with owned_worker.worker(BINARY, socket, config, env, log):
                 rpc = owned_worker.Control(env, 'app-create-test')
                 pairing = wait_for(lambda: (done := subprocess.run(
-                    [str(PLUGIN), 'app', 'pair'], env=env, capture_output=True, text=True,
+                    [str(PLUGIN), 'pair'], env=env, capture_output=True, text=True,
                     timeout=20)).returncode == 0 and done.stdout, 'The app transport did not start', timeout=60)
                 code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
                 client = app_transport.Client(port)

@@ -227,7 +227,7 @@ def main():
     binary = Path(options.binary).resolve()
     plugin = binary.parent / 'vendetta-tailscale'
     check(plugin.exists(), f'build {plugin} first')
-    check((binary.parent / 'vendetta-messaging').exists(), 'build vendetta-messaging first')
+    check((binary.parent / 'vendetta-app').exists(), 'build vendetta-app first')
     with tempfile.TemporaryDirectory(prefix='mx-tailscale-', dir=HERE.parent / 'target') as base:
         base = Path(base)
         fixture = Fixture(base, binary)
@@ -242,7 +242,7 @@ def main():
                 'Handlers': {'/': {'Proxy': f'http://127.0.0.1:{admin_port}'}}}
             (base / 'serve.json').write_text(json.dumps(served))
             fixture.config.write_text(
-                f'[plugins.messaging.app]\nlisten = "127.0.0.1:{admin_port}"\n'
+                f'[plugins.app]\nlisten = "127.0.0.1:{admin_port}"\n'
                 f'public_url = "wss://arch.test.ts.net:{admin_port}/v1"\n\n'
                 '[plugins.tailscale]\n'
                 f'command = ["{plugin}"]\n'

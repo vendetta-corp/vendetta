@@ -132,7 +132,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    plugin = BINARY.parent / 'vendetta-messaging'
+    plugin = BINARY.parent / 'vendetta-app'
     assert BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
@@ -171,7 +171,7 @@ memory = "1g"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 
-[plugins.messaging.app]
+[plugins.app]
 listen = "127.0.0.1:{port}"
 public_url = "wss://example.invalid:{port}/v1"
 ''')
@@ -205,7 +205,7 @@ public_url = "wss://example.invalid:{port}/v1"
             wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
                  'the machine to link')
             pairing = wait(lambda: (lambda done: done.returncode == 0 and done.stdout)(
-                run([str(plugin), 'app', 'pair'], env=env, check=False, timeout=20)),
+                run([str(plugin), 'pair'], env=env, check=False, timeout=20)),
                 'pairing (the app endpoint)', timeout=60)
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             device = wait(lambda: (lambda: Device(port, code))() if listening(port) else None,

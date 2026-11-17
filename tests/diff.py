@@ -46,7 +46,7 @@ def commit(repo, name, text, message):
 
 def main():
     assert BINARY.exists(), 'Build first: cargo build --release --locked'
-    for name in ('messaging', 'diff'):
+    for name in ('app', 'diff'):
         assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-diff-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -60,7 +60,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "diff-master"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
             f'[plugins.diff]\n')
 
@@ -90,7 +90,7 @@ def main():
         try:
             wait_for(lambda: all(f'{name}=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
-                for name in ('messaging', 'diff')), 'the plugins running', timeout=60)
+                for name in ('app', 'diff')), 'the plugins running', timeout=60)
             control = owned_worker.Control(env, 'diff-test')
 
             hooks = Path(env['XDG_STATE_HOME']) / 'vendetta'
@@ -133,7 +133,7 @@ def main():
             assert [c['id'] for c in mine['result']['changes']] == [change['id']], mine
             print('PASS an agent opens a change with vendetta diff, owned by the agent the worker found')
 
-            pairing = subprocess.run([str(BINARY.parent / 'vendetta-messaging'), 'app', 'pair'], env=env,
+            pairing = subprocess.run([str(BINARY.parent / 'vendetta-app'), 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             device = Client(port)

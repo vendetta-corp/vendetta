@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Web Push from the real messaging plugin to a stand-in push service.
 
-After cargo build --release --locked -p vendetta-messaging:
+After cargo build --release --locked -p vendetta-app:
     python3 tests/web_push.py
-Runs the real vendetta-messaging plugin as a stand-in worker's supervised
+Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin (as tests/app_machine.py does) and a push service on loopback. Pairs a
 device, checks the server's VAPID key in its features and the private key
 file, refuses a subscription for another key, subscribes a browser whose keys
@@ -92,7 +92,7 @@ def bun(*args, stdin=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-messaging')
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-web-push-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -104,7 +104,7 @@ def main():
             env[variable] = str(directory)
         port = free_port()
         config = root / 'config.toml'
-        config.write_text(f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+        config.write_text(f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://box.example.invalid:{port}/v1"\n')
         env['VENDETTA_CONFIG'] = str(config)
         worker = Worker(root / 'control.sock')
@@ -114,7 +114,7 @@ def main():
         process = subprocess.Popen([str(plugin)], env=env, stdin=subprocess.PIPE,
                                    stdout=log, stderr=subprocess.STDOUT)
         try:
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = wait_for(lambda: connect(port), 'the app endpoint did not listen')

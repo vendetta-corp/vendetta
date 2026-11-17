@@ -100,7 +100,7 @@ def pid_of(script):
 
 def main():
     assert BINARY.exists(), 'Build first: cargo build --release --locked'
-    for name in ('messaging', 'dashboard'):
+    for name in ('app', 'dashboard'):
         assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-ui-', dir='/tmp') as temporary:
         root = Path(temporary)
@@ -116,7 +116,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "ui-master"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n'
             f'[plugins.dashboard]\n'
             f'[plugins.notes]\ncommand = ["{sys.executable}", "{notes}", "{root / "notes-killed"}"]\n')
@@ -128,7 +128,7 @@ def main():
         try:
             wait_for(lambda: all(f'{name}=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
-                for name in ('messaging', 'dashboard', 'notes')), 'the plugins running')
+                for name in ('app', 'dashboard', 'notes')), 'the plugins running')
             control = owned_worker.Control(env, 'plugin-ui-test')
             listed = control.call('ui_contributions')
             mine = {(c['plugin'], c['id']): c for c in listed['contributions']}
@@ -137,7 +137,7 @@ def main():
             assert 'kind' in mine[('notes', 'note')]['on']['args'], 'published args are kept'
             print('PASS the worker lists both plugins\' contributions')
 
-            pairing = subprocess.run([str(BINARY.parent / 'vendetta-messaging'), 'app', 'pair'], env=env,
+            pairing = subprocess.run([str(BINARY.parent / 'vendetta-app'), 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             device = Client(port)

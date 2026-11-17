@@ -741,8 +741,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
-    plugin = binary.parent / 'vendetta-messaging'
-    assert plugin.is_file(), 'Build vendetta-messaging beside vendetta'
+    plugin = binary.parent / 'vendetta-app'
+    assert plugin.is_file(), 'Build vendetta-app beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-app-transport-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
@@ -780,18 +780,18 @@ def main():
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "smoke-master"\n'
-            f'[plugins.messaging.app]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
         log = (root / 'worker.log').open('w')
         worker = subprocess.Popen(command + ['run'], env=env, stdin=subprocess.DEVNULL,
                                   stdout=log, stderr=subprocess.STDOUT)
         try:
-            wait_for(lambda: 'messaging=running' in subprocess.run(
+            wait_for(lambda: 'app=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
                 'messaging plugin running')
 
-            pairing = subprocess.run([str(plugin), 'app', 'pair'], env=env, capture_output=True,
+            pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             assert f'example.invalid%3A{port}' in pairing or 'example.invalid' in pairing
@@ -855,10 +855,10 @@ def main():
                     assert PAGE_SENTINEL.encode() not in path.read_bytes(), f'page text persisted in {path}'
                     assert token.encode() not in path.read_bytes(), f'device token persisted in {path}'
 
-            devices = json.loads(subprocess.run([str(plugin), 'app', 'devices'], env=env,
+            devices = json.loads(subprocess.run([str(plugin), 'devices'], env=env,
                                                 capture_output=True, text=True, check=True).stdout)
             assert [device['name'] for device in devices] == ['Smoke iPhone'], devices
-            subprocess.run([str(plugin), 'app', 'revoke', '--', devices[0]['id']], env=env,
+            subprocess.run([str(plugin), 'revoke', '--', devices[0]['id']], env=env,
                            capture_output=True, check=True)
             assert client.until(lambda f: f['type'] == 'error', 'revocation')['code'] == 'unauthorized'
             client.close()

@@ -70,7 +70,7 @@ class People:
     def app_port(self, name):
         """The port `instance add` gave their app endpoint."""
         import tomllib
-        listen = tomllib.loads(self.config_of(name).read_text())['plugins']['messaging']['app']['listen']
+        listen = tomllib.loads(self.config_of(name).read_text())['plugins']['app']['listen']
         return int(listen.rsplit(':', 1)[1])
 
     def links(self):
