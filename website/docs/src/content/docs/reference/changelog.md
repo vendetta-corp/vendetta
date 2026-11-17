@@ -3,7 +3,7 @@ title: Changelog
 description: What each Vendetta release contains, newest first.
 ---
 
-This page lists what changed in each release, for anyone deciding whether to upgrade. To upgrade, see [Upgrade](/running/upgrade/).
+What each release contains, for anyone deciding whether to upgrade. To upgrade, see [Upgrade](/running/upgrade/).
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
@@ -16,6 +16,7 @@ The first public release. It contains:
 - Finds Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
 - Live state from each provider's own hooks, extension, plugin, or Mod: working, waiting on a question, waiting on an approval, ready, or exited.
 - Questions as buttons for Claude Code, omp, and OpenCode. Claude Code's permission dialog as a card in the apps, with Allow once and Deny.
+- Agents Vendetta starts on your computer ask before they run commands. Agents in a container project don't ask.
 - Managed agents in a pinned Agents tab per project, with launch arguments, models, and efforts per provider, and an idle timeout that pauses agents and a message that resumes them.
 - History of ended conversations, restored into a new pane or by a message in their chat.
 - Auto-delete for stopped conversations, with a dry run, and ephemeral agents.
