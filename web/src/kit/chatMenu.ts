@@ -59,7 +59,12 @@ export interface ChatMenuOptions {
   simple?: boolean;
   /** The agent works on a turn (running or starting): in Simple, only then can it be stopped. */
   working?: boolean;
+  /** A new agent starts (`Topic.start`): it takes nothing yet and cannot be stopped; it can be deleted. */
+  starting?: boolean;
 }
+
+/** What a chat offers none of while its agent starts, as iOS's `ChatMenu.startingHidden`. */
+export const STARTING_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["interrupt", "voice", "stop"]);
 
 /** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
 const SIMPLE: ReadonlySet<ChatAction> = new Set<ChatAction>(["open", "voice", "mute", "read", "rename", "start", "stop", "delete"]);
@@ -113,6 +118,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
   }
   // Simple never says whether an agent runs: Stop is there only while it works, as in the composer.
   if (options.simple) actions = tidy(actions.filter((action) => action === RULE || (SIMPLE.has(action) && (action !== "stop" || !!options.working))));
+  if (options.starting) actions = tidy(actions.filter((action) => action === RULE || !STARTING_HIDDEN.has(action)));
   return actions;
 }
 
