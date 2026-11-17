@@ -15,8 +15,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import build  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 # Calls `method` once per line written to `<results>/<name>.in` on one
 # connection, each answer to `<name>.N.json`; double-forks itself first with
@@ -71,6 +72,7 @@ def wait_for(check, message, timeout=20):
 
 
 def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-owner-') as directory:
         temp = Path(directory)
         state, config_home, runtime = temp / 'state', temp / 'config', temp / 'run'
