@@ -95,7 +95,7 @@ fn chats_draw_their_rows_as_on_ios() {
 fn the_window_counts_rows_not_messages() {
     let fixture = fixture("window");
     let messages = held(&fixture["messages"]);
-    assert_eq!(messages.len(), 64);
+    assert_eq!(messages.len(), 63);
     for case in fixture["windows"].as_array().unwrap() {
         let start = rows::chat_rows(&messages, &options(case)).start;
         assert_eq!(json!(start), case["start"], "{case}");

@@ -408,21 +408,6 @@ public struct Choice: Codable, Equatable, Sendable, Hashable {
     }
 }
 
-/// Literal text with bold UTF-16 ranges.
-public struct Styled: Codable, Equatable, Sendable {
-    public var text: String
-    public var bold: [[Int]]
-
-    public init(text: String, bold: [[Int]] = []) {
-        self.text = text
-        self.bold = bold
-    }
-
-    init(wire: WireStyled) {
-        self.init(text: wire.text, bold: (wire.bold ?? []).map { $0.map(Int.init) })
-    }
-}
-
 public enum Sender: String, Codable, Sendable {
     case agent, owner
 }
@@ -466,7 +451,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var text: String
     public var format: MessageFormat
     public var bold: [[Int]]
-    public var footer: Styled?
     public var buttons: [[Choice]]
     public var replyPrompt: Bool
     public var replyTo: String?
@@ -497,8 +481,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     public var thinking: [Int]?
     /// One response that is the agent's thinking, as `displayed` shows it.
     public var isThinking: Bool?
-    /// The agent's todo list during a turn.
-    public var plan: WirePlan?
     /// A `progress_card`'s plan: the agent's Progress as it was when created or replaced.
     public var progress: WireProgress?
     /// A `progress_update`'s change of the agent's Progress.
@@ -604,7 +586,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, topic: String?, from: Sender, ts: Int64, kind: MessageKind = .text,
-        text: String, format: MessageFormat = .plain, bold: [[Int]] = [], footer: Styled? = nil,
+        text: String, format: MessageFormat = .plain, bold: [[Int]] = [],
         buttons: [[Choice]] = [], replyPrompt: Bool = false, replyTo: String? = nil,
         blobs: [Blob] = [], clientId: String? = nil, edited: Int64? = nil,
         delivery: Delivery? = nil, error: String? = nil, history: Bool? = nil, transcript: String? = nil
@@ -617,7 +599,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         self.text = text
         self.format = format
         self.bold = bold
-        self.footer = footer
         self.buttons = buttons
         self.replyPrompt = replyPrompt
         self.replyTo = replyTo
@@ -642,7 +623,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             id: wire.id, topic: wire.topic, from: Sender(rawValue: wire.from.rawValue) ?? .agent, ts: wire.ts,
             kind: MessageKind(rawValue: wire.kind.rawValue) ?? .text, text: wire.text,
             format: MessageFormat(rawValue: wire.format.rawValue) ?? .plain,
-            bold: (wire.bold ?? []).map { $0.map(Int.init) }, footer: wire.footer.map(Styled.init(wire:)),
+            bold: (wire.bold ?? []).map { $0.map(Int.init) },
             buttons: (wire.buttons ?? []).map { $0.map { Choice(text: $0.text, data: $0.data, role: $0.role) } }
                 .filter { !$0.isEmpty },
             replyPrompt: wire.reply_prompt ?? false, replyTo: wire.reply_to,
@@ -650,7 +631,6 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             delivery: delivery, history: history ? true : nil, transcript: wire.transcript)
         responses = wire.responses
         thinking = wire.thinking?.map(Int.init)
-        plan = wire.plan
         question = wire.question
         answered = wire.answered
         approval = wire.approval
@@ -758,7 +738,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// shows without text.
     public var isBlank: Bool {
         kind == .text && Self.isSpace(text) && blobs.isEmpty
-            && buttons.isEmpty && footer == nil && plan == nil && (responses ?? []).isEmpty && timer == nil
+            && buttons.isEmpty && (responses ?? []).isEmpty && timer == nil
             && alert == nil && (marks ?? []).isEmpty && (spoken ?? []).isEmpty && (pageMarks ?? []).isEmpty
     }
 }

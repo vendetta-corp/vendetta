@@ -16,7 +16,6 @@ const turnWire = wire({
     format: "progress",
     responses: ["Weighing the **cache** first", "Reading the logs", "Maybe the key is stale", "Found it\n\nin `cache.rs`"],
     thinking: [0, 2],
-    plan: { title: "Todo", done: 0, total: 1, phases: [] },
 });
 const turn: Message = engineMessage(turnWire);
 
@@ -32,7 +31,6 @@ describe("thinking", () => {
     expect(drawn.shown.every((m) => m.thinking === undefined)).toBe(true);
     expect(shown.map((m) => !!m.isStatus)).toEqual([false, false, false, false, true]);
     expect(shown.map((m) => !!m.mayBeSpoken)).toEqual([false, true, false, true, false]);
-    expect(shown[4].plan?.title).toBe("Todo");
     // A message without thinking has none.
     expect(fromWire(wire({ id: "8", from: "agent", format: "progress", responses: ["a"], thinking: [] })).thinking).toBeUndefined();
   });

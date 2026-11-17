@@ -17,7 +17,7 @@ final class WindowFixturesTests: XCTestCase {
             "messages": fixture["messages"],
         ])
         let messages = state.messages[ChatState.rootKey] ?? []
-        XCTAssertEqual(messages.count, 64)
+        XCTAssertEqual(messages.count, 63)
         let windows = fixture["windows"].array ?? []
         XCTAssertFalse(windows.isEmpty)
         for case_ in windows {

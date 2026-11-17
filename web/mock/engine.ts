@@ -79,7 +79,6 @@ export function change(next: J): J {
     emit({ type: "edit", message: after });
     return after;
   }
-  const unchanged = JSON.stringify([before.plan, before.footer]) === JSON.stringify([after.plan, after.footer]);
   emit({
     type: "progress",
     ...(after.topic ? { topic: after.topic } : {}),
@@ -90,7 +89,6 @@ export function change(next: J): J {
     responses: now.slice(from),
     same: (after.same ?? []).slice(from),
     ...(after.thinking?.length ? { thinking: after.thinking } : {}),
-    ...(unchanged ? { plan_unchanged: true } : { plan: after.plan, footer: after.footer }),
     ...(after.links?.length ? { links: after.links } : {}),
     ...(after.refs?.length ? { refs: after.refs } : {}),
     edited: after.edited ?? Date.now(),
