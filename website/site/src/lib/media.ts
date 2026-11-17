@@ -1,0 +1,68 @@
+//! Reads media manifests at build and records every slug a page asked for that isn't there.
+import fs from "node:fs";
+import path from "node:path";
+
+export interface Manifest {
+  slug: string;
+  kind: "clip" | "film" | "still";
+  surface?: string;
+  src: string;
+  srcLight?: string;
+  poster?: string;
+  captions?: string;
+  width: number;
+  height: number;
+  seconds?: number;
+  alt: string;
+  frame: "phone" | "browser" | "terminal" | "none";
+}
+
+const root = process.cwd();
+const manifestDir = process.env.MEDIA_MANIFEST_DIR ?? path.resolve(root, "../media/manifest");
+const filesDir = process.env.MEDIA_FILES_DIR ?? path.resolve(root, "public/media");
+const reportFile = path.resolve(root, ".media-report.json");
+
+function fileExists(url: string | undefined): boolean {
+  if (!url) return true;
+  return fs.existsSync(path.join(filesDir, url.replace(/^\/media\//, "")));
+}
+
+function load(slug: string): { manifest?: Manifest; reason?: string } {
+  const file = path.join(manifestDir, `${slug}.json`);
+  if (!fs.existsSync(file)) return { reason: "no manifest" };
+  let manifest: Manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return { reason: "manifest is not JSON" };
+  }
+  if (!manifest.src || !manifest.width || !manifest.height) return { reason: "manifest incomplete" };
+  for (const url of [manifest.src, manifest.srcLight, manifest.poster]) {
+    if (!fileExists(url)) return { reason: `no file ${url}` };
+  }
+  return { manifest };
+}
+
+function record(slug: string, reason: string, page: string) {
+  const report = fs.existsSync(reportFile)
+    ? JSON.parse(fs.readFileSync(reportFile, "utf8"))
+    : { missing: {} };
+  const entry = (report.missing[slug] ??= { reason, pages: [] });
+  entry.reason = reason;
+  if (!entry.pages.includes(page)) entry.pages.push(page);
+  fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+}
+
+const pageName = (pathname: string) => pathname.replace(/(.)\/$/, "$1");
+
+/** The manifest for a slug, or undefined, in which case the slug is reported for this page. */
+export function getMedia(slug: string, pathname: string): Manifest | undefined {
+  const { manifest, reason } = load(slug);
+  if (!manifest) record(slug, reason!, pageName(pathname));
+  return manifest;
+}
+
+/** Whether a slug can be shown. Reports it when it can't, so layouts may ask without rendering. */
+export function hasMedia(slug: string, pathname: string): boolean {
+  return getMedia(slug, pathname) !== undefined;
+}

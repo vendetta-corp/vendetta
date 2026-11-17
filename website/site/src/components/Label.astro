@@ -1,0 +1,6 @@
+---
+import Glyph from "./Glyph.astro";
+interface Props { glyph?: "run" | "ready" | "ask" | "appr" }
+const { glyph } = Astro.props;
+---
+<p class="label">{glyph && <Glyph kind={glyph} />}<slot /></p>

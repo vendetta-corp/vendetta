@@ -1,0 +1,14 @@
+---
+// A code block with Copy. Shell blocks get a prompt that can't be selected.
+interface Props { code: string; lang?: "sh" | "text"; file?: string; class?: string }
+const { code, lang = "text", file, class: cls } = Astro.props;
+const lines = code.replace(/\n$/, "").split("\n");
+const isComment = (line: string) => /^\s*#/.test(line);
+---
+<div class:list={["code", file && "has-file", cls]}>
+  {file && <div class="code-file">{file}</div>}
+  <button class="code-copy" type="button" data-copy={code.replace(/\n$/, "")}>Copy</button>
+  <pre><code>{lines.map((line, i) => (
+    <Fragment>{lang === "sh" && line && !isComment(line) && <span class="prompt">$ </span>}{isComment(line) ? <span class="comment">{line}</span> : line}{i < lines.length - 1 ? "\n" : ""}</Fragment>
+  ))}</code></pre>
+</div>
