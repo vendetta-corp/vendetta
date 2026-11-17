@@ -33,7 +33,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   keeping, schedules of the Master, `screen`, the owner's `close_agent`,
   `resume_agent`, and quit commands of a declared agent, administration, machines, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
-  terminal-less callers; the apps reach it through the messaging plugin.
+  terminal-less callers; the apps reach it through the app plugin.
 
 Same-user processes are never a security boundary: an agent can still type into the
 owner's pane or show a window of its own on the owner's screen. These rules keep it from
