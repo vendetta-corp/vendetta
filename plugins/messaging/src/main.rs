@@ -264,7 +264,7 @@ fn serve(config: Option<PathBuf>) -> Result<()> {
     {
         app.public_url = url;
     }
-    let runtime = Runtime::start(Options {
+    let runtime = vendetta_messaging::start(Options {
         settings: loaded.settings,
         master: loaded.master,
         directory,
