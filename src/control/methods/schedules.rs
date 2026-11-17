@@ -45,7 +45,7 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
 /// The owner's view: every schedule, including the Master's,
 /// whether the worker runs, and the newest runs.
 fn schedule_snapshot(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_not_agent(name)?;
     empty(&arguments)?;
     let snapshot = crate::scheduling::snapshot()?;
     Ok(

@@ -422,7 +422,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
     )?;
     let context = &peers.context;
     let control = Control::new(crate::hosts::host::open(Some(context.tmux_socket.clone()))?)
-        .owner(|| true)
+        .owner(crate::control::owner::Owner::Always)
         .without_peers()
         .prompts(context.prompts.clone())
         .sharing_scans(context.scans.clone());

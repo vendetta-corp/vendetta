@@ -5,6 +5,9 @@ control socket, and every Vendetta process reaches tmux through the host the
 worker supervises, so tmux tests run one beside their own tmux server. The
 environment must isolate XDG_STATE_HOME, which also names the control socket,
 and the config's `[plugins.host-tmux] socket` must name the owned tmux server.
+The worker gives owner rights only to a terminal a person sees: a chooser or
+shell that acts as the owner runs in a window a client shows (`attach`), or in
+a popup of a server one is attached to.
 """
 import contextlib
 import json
@@ -147,6 +150,78 @@ def worker(binary, socket, config, env, log):
             process.kill()
             process.wait()
 
+
+
+class Client:
+    """A tmux client attached to `session` of the owned server at `socket` from
+    a pseudo-terminal this test holds, as the owner's terminal is: the worker
+    takes a chooser or shell in a window it shows as the owner's, and none in a
+    window nobody shows. `drain()` reads what tmux drew; `close()` detaches it."""
+
+    def __init__(self, socket, session, env, width=160, height=44, tmux='tmux'):
+        import fcntl
+        import pty
+        import struct
+        import termios
+        self.master, self.slave = pty.openpty()
+        os.set_blocking(self.master, False)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
+        slave = self.slave
+
+        def controlling_terminal():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        self.tmux = [tmux, '-S', str(socket)]
+        self.env = env
+        self.process = subprocess.Popen([*self.tmux, 'attach-session', '-t', session],
+                                        stdin=slave, stdout=slave, stderr=slave, env=env,
+                                        preexec_fn=controlling_terminal)
+        self.name = os.ttyname(slave)
+        self.screen = bytearray()
+        deadline = time.time() + 15
+        while self.name not in self.clients():
+            self.drain()
+            if self.process.poll() is not None or time.time() > deadline:
+                raise AssertionError(f'The test client did not attach to {session}')
+            time.sleep(0.05)
+
+    def clients(self):
+        return subprocess.run([*self.tmux, 'list-clients', '-F', '#{client_name}'], env=self.env,
+                              capture_output=True, text=True).stdout.splitlines()
+
+    def drain(self):
+        while select.select([self.master], [], [], 0)[0]:
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.screen.extend(chunk)
+            del self.screen[:-262144]
+
+    def close(self):
+        if self.process.poll() is None:
+            subprocess.run([*self.tmux, 'detach-client', '-t', self.name], env=self.env, capture_output=True)
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        for fd in (self.master, self.slave):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def attach(socket, session, env, **options):
+    """A [`Client`] attached to `session`, detached again when the block ends."""
+    return Client(socket, session, env, **options)
 
 
 class Control:

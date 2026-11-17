@@ -554,7 +554,7 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
 }
 
 /// Who sent a prompt the scheduler submitted from its own process.
-fn record_prompt(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+fn record_prompt(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     let args: RecordPrompt = serde_json::from_value(arguments)?;
     claimed_origin(&args.origin)?;
     ensure!(
@@ -568,9 +568,12 @@ fn record_prompt(control: &mut Control, _name: &str, arguments: Value) -> Result
         "Invalid prompt record"
     );
     ensure!(
-        control.is_owner() || control.launcher().is_none(),
+        control.launcher().is_none(),
         "An agent's prompts are its own"
     );
+    if !control.scheduler_caller() {
+        control.require_owner_or_worker(name)?;
+    }
     let prompts = control
         .prompts
         .as_ref()

@@ -75,13 +75,9 @@ pub(crate) fn is_admin() -> bool {
     }
 }
 
-/// The chooser, supervised plugins, and callers no agent runs.
+/// The owner (`crate::control::owner`) and supervised plugins.
 fn require_owner(control: &mut Control, name: &str) -> Result<()> {
-    ensure!(
-        control.owner_caller() || !control.agent_caller(),
-        "{name} is only available to you, from the apps, the chooser, or a terminal"
-    );
-    Ok(())
+    control.require_owner_or_worker(name)
 }
 
 fn require_admin(name: &str) -> Result<()> {

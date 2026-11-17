@@ -1732,6 +1732,19 @@ fn process_start(pid: u32) -> Result<String> {
     Ok(format!("{boot}:{start}"))
 }
 
+/// Whether `pid` is the running schedule worker.
+pub(crate) fn is_worker(pid: u32) -> bool {
+    (|| -> Result<bool> {
+        let paths = Paths::new()?;
+        let worker: Option<Worker> = paths.load("worker.json")?;
+        Ok(
+            worker.is_some_and(|worker| worker.pid == pid && worker_alive(&worker))
+                && paths.try_lock("worker.lock")?.is_none(),
+        )
+    })()
+    .unwrap_or(false)
+}
+
 fn worker_alive(worker: &Worker) -> bool {
     process_start(worker.pid).is_ok_and(|start| start == worker.start)
 }

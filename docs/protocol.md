@@ -14,8 +14,30 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
 
 - **Any client**: the agent tools and the [first table](#methods) of additional methods.
 - **Supervised plugins**: the exact processes the worker started.
-- **The owner**: any process of yours with no agent among it and its ancestors, as
-  the chooser or a shell is.
+- **Not an agent**: any process of yours that no agent of this worker runs, with no
+  agent among it and its ancestors. A provider whose environment names another state
+  directory, as an owned test's does, is another worker's. Reads and colours (`overview`,
+  `project_colors`, `canvas_color`, `schedule_snapshot`, `window_viewports`) and desktop
+  focus (`focus_agent`, `focus_window`, `focus_machine_agent`) need no more, so keys,
+  links, and the owner's scripts keep them.
+- **The owner**: not an agent, on a terminal a person sees. Its controlling terminal is
+  a host's pane in a tab a viewport shows (only that pane when the tab is zoomed), whose
+  terminal process no agent runs; or a popup of a host's server, such as the chooser's
+  in tmux, with such a viewport of that server; or, outside every host (a plain
+  terminal, `sshd`), a terminal whose holders no agent runs. A process with no terminal
+  (`tmux run-shell -b`, `setsid`, cron, a timer), a pane in a detached window, session,
+  or background Kitty tab, and a terminal an agent draws are not. Checked at a
+  connection's first owner call and kept once granted; a refused connection is checked
+  again at its next, so a chooser opened in a hidden window works once shown. A refusal
+  starts `owner_only:` and says why and what to do. Changes to trust, deletions, teams,
+  keeping, schedules of the Master, `screen`, the owner's `close_agent`,
+  `resume_agent`, and quit commands of a declared agent, administration, machines, and
+  owner-kind [service](#services) calls are the owner's. No setting extends it to
+  terminal-less callers; the apps reach it through the messaging plugin.
+
+Same-user processes are never a security boundary: an agent can still type into the
+owner's pane or show a window of its own on the owner's screen. These rules keep it from
+owner rights by accident or out of sight.
 
 ## Wire format
 
@@ -114,8 +136,8 @@ used viewport. Dictation uses it to pick its recipient on any host.
 Clients open agents and move desktop focus through the worker, never by asking a host
 or the desktop themselves. The worker shows panes through its hosts and moves focus
 through the plugin that serves `focus_window` (the shortcuts plugin, on Hyprland and
-macOS); without one, they fail with `focus_unavailable`. The owner, supervised
-plugins, and callers no agent runs may call `focus_agent` and `focus_window`; an agent is
+macOS); without one, they fail with `focus_unavailable`. Supervised plugins and callers
+no agent runs may call `focus_agent` and `focus_window`, terminal or not; an agent is
 refused.
 
 | Method | Result |
@@ -124,7 +146,7 @@ refused.
 | `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
 | `chooser_shown {client?}` | Any client, on its own connection: a full chooser shows on the caller's terminal (its standard input, as the kernel says), `client` the viewport a popup started from, until the connection ends. Publishes `choosers`. |
 | `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `vendetta master-focus` and the hosts' Master key call it. |
-| `window_viewports {pid}` | For the owner and supervised plugins: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
+| `window_viewports {pid}` | For supervised plugins and callers no agent runs: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
 | `master_location {project?}` | Where the Master agent's own pane is, in `project` (the caller's `[master] project`, else the worker's): `{location: {server, target}}`, never merely its project's selected terminal; refused while it is not running or runs in more than one pane. `vendetta master-focus` shows it. |
 | `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `vendetta agent-focus` shows it. |
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
@@ -154,7 +176,7 @@ are read when their transcript shows the prompt as user input. Other providers
 and slash commands carry no `delivery`.
 
 The worker records who sent each accepted prompt other than a slash command:
-`owner` (the chooser, a supervised plugin, a caller no agent runs), `agent` (a
+`owner` (the owner, a supervised plugin, a caller no agent runs), `agent` (a
 caller an agent runs, with its `conversation_key` and title as `name`), or
 `worker` (a manager's brief, a team change, the relay's updates, named `Manager
 brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
@@ -162,7 +184,8 @@ brief`, `Team change`, and `Team update`), or `plugin` (a supervised plugin's
 a `schedule` or `dictation` with `origin {kind, name?}`; an agent's prompt is
 always its own, and any other claim is refused. `record_prompt {conversation_key,
 text_hash, origin}` records the same for a prompt a process without the
-worker's prompts submitted (the scheduler's runs), refused to agents.
+worker's prompts submitted (the scheduler's runs): the owner's, and the schedule
+worker's of this state directory as its own record names it.
 
 `list_agents` entries carry the agent's identity (`id`, `provider`, `pid`,
 `process_key`, `conversation_key`, `session_id`), its presentation (`title`,
@@ -204,7 +227,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/vendetta/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent a manager creates joins its team, muted; every tmux receipt carries `muted`. A manager that a manager creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
 | `delete_agent {agent}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs. Stops it, if live, with one SIGTERM once it is idle with no question open, waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
-| `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner (the chooser, supervised plugins, and callers no agent runs) may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
+| `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner and supervised plugins may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
 | `set_managers {agent, managers}` | The owner's alone: sets the agent's `managers` to exactly these conversation keys, in this order where they are new; each added one becomes a manager, and the managers added and removed are told as `assign_agents` and `release_agents` tell them. `[]` takes it out of every team. `{agent, managers, added, removed, notified, notice_error?}`. Refuses, changing nothing, an agent caller, unknown keys, the Master, the agent itself, and a cycle. `vendetta agent managers AGENT [MANAGER…]` calls it. |
 
 A muted agent's finished turns, questions, and approvals notify the owner nowhere;
@@ -265,7 +288,7 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, proje
 | Method | Notes |
 |---|---|
 | `project_files {}` | `{files: [{folder, project, hash, state, trusted, error?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the folder is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, and `manages` says it leads a team. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
-| `trust_project {folder, trusted, hash?}` | Trusts or stops trusting a folder, by canonical path. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The chooser and supervised plugins only (`owner_only` otherwise). `{folder, trusted}`. |
+| `trust_project {folder, trusted, hash?}` | Trusts or stops trusting a folder, by canonical path. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner and supervised plugins only (`owner_only` otherwise, with why). `{folder, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
 | `approve_project_item {folder, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted: until then it is `awaiting_approval` and listed in the file's `pending`. Same callers. |
 
@@ -312,7 +335,7 @@ idle and not exempt (past means the next check).
 
 | Method | Notes |
 |---|---|
-| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's alone: the chooser, supervised plugins, and callers no agent runs; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
+| `keep_agents {agents, kept}` | Keeps conversations named by conversation or process key, or stops keeping them: `{agents: [conversation_key], kept}`, then `agents` and `history`. The owner's and supervised plugins' alone; an agent is refused. Refuses, changing nothing, a key to keep that no live agent or recorded conversation has; one to stop keeping may be any kept key. |
 | `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
 | `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
@@ -392,8 +415,10 @@ Supervised plugins only:
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
 
-Supervised plugins and the owner. They also see schedules that prompt the
-Master in the schedule tools, which other callers neither list nor touch.
+Supervised plugins and the owner; `schedule_snapshot`, `overview`, `project_colors`,
+and `canvas_color` any caller no agent runs. They
+also see schedules that prompt the Master in the schedule tools, which other callers
+neither list nor touch.
 
 | Method | Notes |
 |---|---|
@@ -843,7 +868,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
 | `agent_place {id}` | supervised plugins | `{top, branch}`: the listed agent's work tree and branch, from `rev-parse` in its working directory; a machine's agent's, read by its machine. Claims to check, not paths to open. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
-| `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `vendetta diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and callers no agent runs. 30 s; `args` at most 64 KiB. |
+| `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `vendetta diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and the owner. 30 s; `args` at most 64 KiB. |
 
 Everything a plugin published ends with its connection. Events: `ui {plugin}` (topic
 `ui`) when its contributions or a page changed, `ui_call {call, plugin}` (topic
@@ -886,7 +911,7 @@ plugin's (`service_taken`). Bounds:
 | methods per service | | 32 |
 
 `callers` lists who besides the worker may call, which always may: `plugin` (plugins
-the worker supervises), `owner` (any process of yours no agent runs), `master` (the configured Master's
+the worker supervises), `owner` (the owner, as [Who may call](#who-may-call) says; a refusal says why), `master` (the configured Master's
 process or one under it), and `any` (any process of this user's, agents and the CLI
 included). An empty list is the worker's alone. A call's `caller` is the first of
 those, in that order, the peer is and the method allows: `{kind, plugin?}`, with

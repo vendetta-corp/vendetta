@@ -12,7 +12,7 @@ pub(super) const METHODS: &[Method] = &[
 /// The owner's dashboard: agents by what they need, recent ends,
 /// the next scheduled runs, and today's personal tasks.
 fn overview(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_not_agent(name)?;
     empty(&arguments)?;
     let (agents, history) = control.one_scan(OVERVIEW_SCAN, |this| {
         anyhow::Ok((
@@ -89,7 +89,7 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
 /// Every kept project colour, what a client draws its lists in. A live
 /// project without one takes one first, the Master's before the rest.
 fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_not_agent(name)?;
     empty(&arguments)?;
     let agents = control.one_scan(OVERVIEW_SCAN, |this| this.call("list_agents", json!({})))?;
     let master = crate::config::load_current()
@@ -107,7 +107,7 @@ fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result
 }
 
 fn canvas_color(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_not_agent(name)?;
     let args: CanvasColor = serde_json::from_value(arguments)?;
     let project = match &args.person {
         Some(person) => {

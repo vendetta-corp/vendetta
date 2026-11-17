@@ -415,10 +415,13 @@ fn keys_call(
     if matches!(
         method,
         "mute_agents" | "assign_agents" | "release_agents" | "delete_agent" | "set_managers"
-    ) && !control.owner_caller()
-        && control.agent_caller()
-    {
-        bail!("machine_unsupported: an agent manages only its own team, never a machine's agents");
+    ) {
+        if control.agent_caller() {
+            bail!(
+                "machine_unsupported: an agent manages only its own team, never a machine's agents"
+            );
+        }
+        control.require_owner_or_worker(method)?;
     }
     let name = *machines.iter().next().unwrap();
     let mut args = args.clone();
@@ -577,9 +580,7 @@ fn ensure_attach(
 }
 
 fn focus(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
-    if !control.owner_caller() && control.agent_caller() {
-        bail!("focus_machine_agent is for the owner, not an agent");
-    }
+    control.require_not_agent("focus_machine_agent")?;
     let target = match (id_target(control, args)?, args["process_key"].as_str()) {
         (Some(target), _) if !target.history => target,
         (None, Some(key)) => {

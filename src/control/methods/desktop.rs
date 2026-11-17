@@ -21,13 +21,10 @@ pub(super) const METHODS: &[Method] = &[
     ("open_project", open_project),
 ];
 
-/// The owner moves desktop focus; an agent never does.
+/// The owner moves desktop focus, from a key or a link too, where no
+/// terminal shows; an agent never does.
 fn owner_only(control: &mut Control, name: &str) -> Result<()> {
-    ensure!(
-        control.owner_caller() || !control.agent_caller(),
-        "{name} is for the owner, not an agent"
-    );
-    Ok(())
+    control.require_not_agent(name)
 }
 
 /// Where the Master agent's pane is; see [`vendetta_protocol::rpc::desktop::MasterLocation`].
@@ -165,7 +162,7 @@ fn focus_window(control: &mut Control, name: &str, arguments: Value) -> Result<V
 /// The viewports in a desktop window, outermost first, and whether a full
 /// chooser shows in each; see [`WindowViewports`].
 fn window_viewports(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner(name)?;
+    control.require_not_agent(name)?;
     let args: WindowViewports = serde_json::from_value(arguments)?;
     let hosts = control.hosts();
     let mut inside: Vec<Viewport> = hosts
