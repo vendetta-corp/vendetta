@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_chat_router::router::*;
+use vendetta_chat_router::testing::*;
 #[allow(unused_imports)]
 use vendetta_chat_router::{
     Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
@@ -101,9 +102,9 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let options = worker
         .call("launch_options", serde_json::json!({}))
         .unwrap();
-    router.configure_default_provider(vendetta_chat_router::run::default_provider(&options));
+    router.configure_default_provider(vendetta_chat_router::testing::default_provider(&options));
     router.configure_master_start(options["master_start"] == true);
-    router.configure_launch_providers(vendetta_chat_router::run::launch_providers(&options));
+    router.configure_launch_providers(vendetta_chat_router::testing::launch_providers(&options));
     (owned, router)
 }
 

@@ -20,7 +20,7 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    pub fn push(&self, event: Event) {
+    pub(crate) fn push(&self, event: Event) {
         let mut state = self.state.lock().unwrap();
         state.events.push(event);
         state.generation += 1;
@@ -41,7 +41,7 @@ impl Inbox {
         !self.state.lock().unwrap().events.is_empty()
     }
 
-    pub fn take(&self) -> Vec<Event> {
+    pub(crate) fn take(&self) -> Vec<Event> {
         std::mem::take(&mut self.state.lock().unwrap().events)
     }
 

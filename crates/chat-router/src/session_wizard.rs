@@ -6,7 +6,7 @@ const MENU_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
+pub struct Receipt {
     destination: Destination,
     id: String,
 }
@@ -33,7 +33,7 @@ pub(super) struct Launch {
 }
 
 #[derive(Clone)]
-struct Project {
+pub struct Project {
     name: String,
     cwd: PathBuf,
 }
@@ -52,7 +52,10 @@ pub struct Wizard {
     token: String,
     receipt: Option<String>,
     text_receipt: Option<String>,
+    #[cfg(feature = "testing")]
     pub expires: Instant,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) expires: Instant,
     projects: Vec<Project>,
     profiles: Vec<vendetta_protocol::Profile>,
     project: Option<Project>,
@@ -103,7 +106,7 @@ fn profile_for(profile: &vendetta_protocol::Profile, provider: Provider) -> bool
     profile.provider.as_str() == provider.as_str()
 }
 
-fn label(path: &Path) -> String {
+pub fn label(path: &Path) -> String {
     let mut name: String = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -129,12 +132,12 @@ fn label(path: &Path) -> String {
 }
 
 impl Router {
-    pub fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings) {
+    pub(crate) fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings) {
         self.sessions = settings;
     }
 
     /// The providers the worker launches, from its `launch_options`.
-    pub fn configure_launch_providers(&mut self, providers: Vec<Provider>) {
+    pub(crate) fn configure_launch_providers(&mut self, providers: Vec<Provider>) {
         self.launch_providers = providers;
     }
 

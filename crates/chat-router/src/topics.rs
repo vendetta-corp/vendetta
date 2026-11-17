@@ -124,7 +124,7 @@ impl Router {
         Ok(Some(id))
     }
 
-    pub fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
+    pub(crate) fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
         if self.state.topics.iter().any(|topic| {
             recovery::quarantined_create(topic)
                 && (topic.conversation_key == agent.conversation_key

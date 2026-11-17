@@ -29,17 +29,17 @@ pub(super) struct RetiredOperation {
 
 #[derive(Serialize)]
 pub struct Inspection {
-    pub checkpoint: String,
-    pub revision: String,
-    pub operations: Vec<Operation>,
+    pub(crate) checkpoint: String,
+    pub(crate) revision: String,
+    pub(crate) operations: Vec<Operation>,
 }
 
 #[derive(Serialize)]
-pub struct Operation {
-    pub operation: String,
-    pub kind: &'static str,
-    pub name: String,
-    pub retire_supported: bool,
+pub(crate) struct Operation {
+    pub(crate) operation: String,
+    pub(crate) kind: &'static str,
+    pub(crate) name: String,
+    pub(crate) retire_supported: bool,
 }
 
 pub(super) fn revision(raw: &[u8]) -> String {

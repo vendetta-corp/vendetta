@@ -10,7 +10,7 @@ enum Reference {
     Local(PathBuf),
 }
 
-pub fn load(
+pub(crate) fn load(
     references: &[String],
     cwd: &Path,
     local_root: Option<&Path>,
@@ -31,7 +31,7 @@ pub fn load(
 /// The local images, videos, audio files, and subtitle files a final reply links, resolved against the
 /// agent's working directory, images first, for history copies. Artifact
 /// (`local://`) images are left out: their session root is not known here.
-pub fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
+pub(crate) fn reply_files(text: &str, cwd: &Path) -> Vec<PathBuf> {
     let resolve = |path: PathBuf| {
         if path.is_absolute() {
             Some(path)

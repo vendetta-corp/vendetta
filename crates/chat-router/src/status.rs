@@ -60,7 +60,7 @@ impl Router {
         self.transport.answer_view(&callback.id, &rendered)
     }
 
-    pub fn status_callback(&mut self, update: &Incoming) -> Result<()> {
+    pub(crate) fn status_callback(&mut self, update: &Incoming) -> Result<()> {
         self.active()?;
         ensure!(
             update.authorized && self.transport.status_root().is_some(),
@@ -474,7 +474,7 @@ impl Router {
         }
     }
 
-    pub fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
+    pub(crate) fn sync_status(&mut self, agents: Option<&[Agent]>) -> Result<()> {
         self.active()?;
         let root = self
             .transport

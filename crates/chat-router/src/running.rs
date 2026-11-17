@@ -476,7 +476,7 @@ impl Router {
     }
 
     /// Returns true only when every available final reply page has been drained.
-    pub fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
+    pub(crate) fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
         if !agent.provider.has_transcripts() {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);

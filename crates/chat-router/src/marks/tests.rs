@@ -254,22 +254,22 @@ fn reads_the_block_back() {
 }
 
 /// A small seeded generator, so a failure repeats.
-pub struct Random(u64);
+pub(crate) struct Random(u64);
 
 impl Random {
-    pub fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
 
-    pub fn below(&mut self, bound: u64) -> u64 {
+    pub(crate) fn below(&mut self, bound: u64) -> u64 {
         self.next() % bound.max(1)
     }
 
     /// Any UTF-8, weighted toward what the block is made of.
-    pub fn text(&mut self, length: usize) -> String {
+    pub(crate) fn text(&mut self, length: usize) -> String {
         const PIECES: [&str; 14] = [
             "0", "a", "f", "-", ".", " ", "\n", "\"", "(", ")", "/", "x", "é", "😀",
         ];

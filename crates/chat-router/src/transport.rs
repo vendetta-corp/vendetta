@@ -140,12 +140,12 @@ pub struct StyledText {
 }
 
 impl StyledText {
-    pub fn push(&mut self, text: &str) {
+    pub(crate) fn push(&mut self, text: &str) {
         self.text.push_str(text);
         self.units += text.encode_utf16().count();
     }
 
-    pub fn push_bold(&mut self, text: &str) {
+    pub(crate) fn push_bold(&mut self, text: &str) {
         let start = self.units;
         self.push(text);
         if self.units > start {
@@ -209,7 +209,7 @@ pub fn utf16_tail(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
 
 /// Private owner chats with per-conversation topics: Telegram and the native
 /// app share owner-chat features such as resets, `/stop`, and the personal hub.
-pub fn owner_chat(platform: &str) -> bool {
+pub(crate) fn owner_chat(platform: &str) -> bool {
     matches!(platform, "telegram" | "app")
 }
 
@@ -218,8 +218,14 @@ pub const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct IdleTimeoutSettings {
+    #[cfg(feature = "testing")]
     pub enabled: bool,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) enabled: bool,
+    #[cfg(feature = "testing")]
     pub timeout_secs: u64,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) timeout_secs: u64,
 }
 
 impl Default for IdleTimeoutSettings {
@@ -253,7 +259,7 @@ impl std::fmt::Display for OversizedVoice {
 
 impl std::error::Error for OversizedVoice {}
 
-pub fn oversized_voice(error: &anyhow::Error) -> bool {
+pub(crate) fn oversized_voice(error: &anyhow::Error) -> bool {
     error.downcast_ref::<OversizedVoice>().is_some()
 }
 
@@ -273,9 +279,9 @@ impl Default for VoiceSettings {
 }
 
 impl VoiceSettings {
-    pub const MIN_SECONDS: u32 = 60;
+    pub(crate) const MIN_SECONDS: u32 = 60;
     /// What the transcription service takes of one recording.
-    pub const MAX_SECONDS: u32 = 1800;
+    pub(crate) const MAX_SECONDS: u32 = 1800;
 
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -330,6 +336,9 @@ pub struct Incoming {
     pub album_invalid: bool,
     /// Additional members in message order; only populated after quiet collection.
     pub album: Vec<Incoming>,
+    #[cfg(feature = "testing")]
+    pub album_target: Option<(String, String)>,
+    #[cfg(not(feature = "testing"))]
     pub album_target: Option<(String, String)>,
     /// How many members the album has, on each member, when the transport
     /// sends an album whole (the app): it goes once all are in, without the
@@ -341,9 +350,15 @@ pub struct Incoming {
     pub marks: Option<marks::Pending>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
+    #[cfg(feature = "testing")]
+    pub heard_voice: Option<HeardVoice>,
+    #[cfg(not(feature = "testing"))]
     pub heard_voice: Option<HeardVoice>,
     /// The exact agent (ID, process, conversation) a voice Retry is bound to:
     /// the input is refused if the chat's agent is now another.
+    #[cfg(feature = "testing")]
+    pub expected_agent: Option<(String, String, String)>,
+    #[cfg(not(feature = "testing"))]
     pub expected_agent: Option<(String, String, String)>,
 }
 
@@ -384,11 +399,11 @@ impl Incoming {
 #[derive(Clone)]
 pub struct HeardVoice {
     /// The exact agent (ID, process, conversation) when the audio went out.
-    pub agent: (String, String, String),
+    pub(crate) agent: (String, String, String),
     /// The input's own voice note.
-    pub voice: Option<spoken::Said>,
+    pub(crate) voice: Option<spoken::Said>,
     /// Replied-to voice notes, by album member (0 is the input itself).
-    pub replies: Vec<(usize, spoken::Said)>,
+    pub(crate) replies: Vec<(usize, spoken::Said)>,
 }
 
 #[derive(Clone)]
@@ -528,7 +543,7 @@ impl std::fmt::Display for MessageGone {
 impl std::error::Error for MessageGone {}
 
 /// A bounded single-line journal form of an internal error chain.
-pub fn diagnostic(error: &anyhow::Error) -> String {
+pub(crate) fn diagnostic(error: &anyhow::Error) -> String {
     format!("{error:#}")
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -646,7 +661,7 @@ pub struct PersonNote {
 
 impl PersonNote {
     /// Whether a listed note is well formed: bounded text and names.
-    pub fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let person = |person: &crate::app_wire::NotePerson| {
             vendetta_protocol::valid_person_name(&person.name)
                 && vendetta_protocol::sharing::valid_display_name(&person.display_name)
@@ -665,7 +680,7 @@ impl PersonNote {
     }
 
     /// The note as one plain line for chat platforms.
-    pub fn plain(&self) -> String {
+    pub(crate) fn plain(&self) -> String {
         let names: Vec<&str> = self
             .mentions
             .iter()

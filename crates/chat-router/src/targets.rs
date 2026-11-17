@@ -8,7 +8,7 @@ const RUNNING_RETRIES: u32 = 5;
 const RUNNING_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 impl Router {
-    pub fn discover(&mut self) -> Result<Vec<Agent>> {
+    pub(crate) fn discover(&mut self) -> Result<Vec<Agent>> {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
         self.personal_master = None;
@@ -239,7 +239,7 @@ impl Router {
         Ok(())
     }
 
-    pub fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
+    pub(crate) fn target(&mut self, key: &str, root: bool) -> Result<Agent> {
         let agents = self.discover()?;
         self.target_in(&agents, key, root)
     }

@@ -6,6 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::mpsc,
 };
+use vendetta_chat_router::testing::*;
 
 #[test]
 fn input_acknowledgement_targets_exact_user_message_over_native_http() {

@@ -1,4 +1,5 @@
 use super::*;
+use vendetta_chat_router::testing::*;
 
 fn joined(chunks: &[Rendered]) -> String {
     chunks

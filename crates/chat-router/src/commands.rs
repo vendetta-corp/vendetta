@@ -120,7 +120,7 @@ const COMMANDS: &[Command] = &[
     },
 ];
 
-pub(super) enum Parsed<'a> {
+pub enum Parsed<'a> {
     Plain,
     OtherBot,
     Invalid(String),
@@ -131,7 +131,7 @@ pub(super) enum Parsed<'a> {
     },
 }
 
-pub(super) fn parse<'a>(text: &'a str, bot: Option<&str>) -> Parsed<'a> {
+pub(crate) fn parse<'a>(text: &'a str, bot: Option<&str>) -> Parsed<'a> {
     let trimmed = text.trim_start();
     if !trimmed.starts_with('/') {
         return Parsed::Plain;

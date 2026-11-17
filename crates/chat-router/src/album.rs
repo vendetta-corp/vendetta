@@ -7,7 +7,7 @@ const DEADLINE: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt {
+pub struct Receipt {
     pub(super) destination: Destination,
     pub(super) group: String,
     pub(super) collecting: bool,
@@ -19,8 +19,14 @@ pub(super) struct Receipt {
 
 pub struct Collection {
     receipt: usize,
+    #[cfg(feature = "testing")]
     pub first: Instant,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) first: Instant,
+    #[cfg(feature = "testing")]
     pub last: Instant,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) last: Instant,
     members: Vec<Incoming>,
     target: Option<(String, String)>,
     rejection: Option<Rejection>,

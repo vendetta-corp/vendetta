@@ -75,7 +75,7 @@ pub struct StatusSource {
 
 /// What the status shows of each provider's windows: one provider's weekly
 /// and 5-hour, several providers' weekly each (the owner cares most for it).
-pub fn shown_usage(
+pub(crate) fn shown_usage(
     read: &[(String, Vec<vendetta_kit::live::Usage>)],
 ) -> Vec<vendetta_kit::live::Usage> {
     match read {
@@ -92,7 +92,10 @@ pub fn shown_usage(
 /// for its provider, as the apps' strip reads it, else the provider's first
 /// agent of the lanes (needing the owner, working, ready), this machine's
 /// before a project machine's; never another person's. One per provider with limits, Claude first.
-pub fn usage_targets(overview: &serde_json::Value, master: Option<&str>) -> Vec<(String, String)> {
+pub(crate) fn usage_targets(
+    overview: &serde_json::Value,
+    master: Option<&str>,
+) -> Vec<(String, String)> {
     let mut agents: Vec<&serde_json::Value> = ["attention", "running", "ready"]
         .iter()
         .flat_map(|lane| overview[*lane].as_array().into_iter().flatten())
@@ -129,7 +132,7 @@ pub fn usage_targets(overview: &serde_json::Value, master: Option<&str>) -> Vec<
 
 /// Each project with agents in Needs you or Working, counted as the lanes
 /// count them, in the order the status shows them.
-pub fn project_counts(
+pub(crate) fn project_counts(
     lanes: &vendetta_protocol::overview::Lanes,
     colors: &[(String, Option<String>, u32)],
 ) -> Vec<ProjectCount> {
@@ -186,10 +189,17 @@ pub fn project_counts(
 pub struct Listed {
     pub id: String,
     #[serde(default)]
+    #[cfg(feature = "testing")]
     pub conversation_key: Option<String>,
+    #[serde(default)]
+    #[cfg(not(feature = "testing"))]
+    pub(crate) conversation_key: Option<String>,
     pub content: vendetta_kit::live::Content,
     pub started_ms: i64,
+    #[cfg(feature = "testing")]
     pub updated_ms: i64,
+    #[cfg(not(feature = "testing"))]
+    pub(crate) updated_ms: i64,
     pub state: String,
     #[serde(default)]
     pub dismiss_ms: Option<i64>,

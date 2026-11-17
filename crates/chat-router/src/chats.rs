@@ -35,24 +35,24 @@ pub(super) struct Chats {
 /// What a listing says of a conversation's chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Flags {
-    pub muted: bool,
-    pub kept: bool,
+    pub(crate) muted: bool,
+    pub(crate) kept: bool,
     /// It goes once idle.
-    pub ephemeral: bool,
+    pub(crate) ephemeral: bool,
     /// When auto-delete will remove the conversation.
-    pub deletes_ms: Option<i64>,
+    pub(crate) deletes_ms: Option<i64>,
     /// The project machine it runs in.
-    pub machine: Option<crate::app_wire::AgentMachine>,
+    pub(crate) machine: Option<crate::app_wire::AgentMachine>,
     /// The project file that declares it.
-    pub declared: Option<crate::app_wire::Declared>,
+    pub(crate) declared: Option<crate::app_wire::Declared>,
     /// Another person shares it with this one.
-    pub shared: Option<crate::app_wire::SharedFrom>,
+    pub(crate) shared: Option<crate::app_wire::SharedFrom>,
     /// The sharer's own conversation key.
-    pub shared_key: Option<String>,
+    pub(crate) shared_key: Option<String>,
     /// Who this person shares it with.
-    pub shares: Vec<crate::app_wire::ShareTo>,
+    pub(crate) shares: Vec<crate::app_wire::ShareTo>,
     /// It reloads for the admin's new tools once idle.
-    pub reload_pending: bool,
+    pub(crate) reload_pending: bool,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -64,7 +64,7 @@ pub(super) enum Flag {
 }
 
 impl Flag {
-    fn word(self, on: bool) -> &'static str {
+    pub(crate) fn word(self, on: bool) -> &'static str {
         match (self, on) {
             (Flag::Mute, true) => "mute",
             (Flag::Mute, false) => "unmute",
@@ -116,8 +116,8 @@ impl Flag {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReplyReceipt {
-    pub anchor: String,
-    pub message_id: String,
+    pub(crate) anchor: String,
+    pub(crate) message_id: String,
 }
 
 impl ReplyReceipt {

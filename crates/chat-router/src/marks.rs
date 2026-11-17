@@ -11,11 +11,11 @@ use crate::app_wire::{CueEdit, Mark, MarkRect, MarkStroke, SubtitleRole};
 use vendetta_media::subtitles::Cue;
 
 pub const MAX_MARKS: usize = 20;
-pub const MAX_NOTE: usize = 1000;
+pub(crate) const MAX_NOTE: usize = 1000;
 const MAX_POINTS: usize = 64;
 const MAX_STROKE_WIDTH: f64 = 0.25;
 /// What the block begins with, after the owner's text and a blank line.
-pub const START: &str = "Vendetta marks: ";
+pub(crate) const START: &str = "Vendetta marks: ";
 const EPSILON: f64 = 1e-6;
 
 /// What the header says when the owner's message above the block was spoken.
@@ -27,7 +27,7 @@ const ONSCREEN: &str = " On-screen text cues are text drawn on the frames: chang
 const CAPTIONS: &str = " Subtitle cues are captions: change the caption text.";
 const SUGGESTED: &str = " Suggested: lines are the owner's exact wording.";
 /// A suggested cue's text.
-pub const MAX_SUGGEST: usize = vendetta_media::subtitles::MAX_CUE_CHARS;
+pub(crate) const MAX_SUGGEST: usize = vendetta_media::subtitles::MAX_CUE_CHARS;
 /// The block's typed parts, before any spoken note.
 pub const MAX_TYPED_BLOCK: usize = 48 * 1024;
 
@@ -187,7 +187,7 @@ impl MediaKind {
         }
     }
 
-    pub fn timed(self) -> bool {
+    pub(crate) fn timed(self) -> bool {
         self != Self::Photo
     }
 }
@@ -391,15 +391,15 @@ pub struct Clip {
 #[derive(Clone)]
 pub struct Heard {
     /// The message's own text, spoken.
-    pub said: Option<String>,
-    pub notes: BTreeMap<u32, String>,
+    pub(crate) said: Option<String>,
+    pub(crate) notes: BTreeMap<u32, String>,
     /// The exact agent (ID, process, conversation) when the clips went out.
-    pub agent: (String, String, String),
+    pub(crate) agent: (String, String, String),
 }
 
 impl Pending {
     /// Recordings wait for their transcripts before the block can be written.
-    pub fn awaiting(&self) -> bool {
+    pub(crate) fn awaiting(&self) -> bool {
         !self.clips.is_empty() && self.heard.is_none()
     }
 
@@ -416,7 +416,7 @@ impl Pending {
     }
 
     /// What each clip said, by its mark (`None` for the message's text).
-    pub fn transcripts(&self) -> Vec<(Option<u32>, String)> {
+    pub(crate) fn transcripts(&self) -> Vec<(Option<u32>, String)> {
         let Some(heard) = &self.heard else {
             return Vec::new();
         };
@@ -452,7 +452,7 @@ fn single_line(text: &str) -> String {
 }
 
 /// `m:ss.mmm`, or `h:mm:ss.mmm` from an hour.
-pub fn clock(ms: u32) -> String {
+pub(crate) fn clock(ms: u32) -> String {
     let (hours, rest) = (ms / 3_600_000, ms % 3_600_000);
     let (minutes, rest) = (rest / 60_000, rest % 60_000);
     let (seconds, millis) = (rest / 1000, rest % 1000);

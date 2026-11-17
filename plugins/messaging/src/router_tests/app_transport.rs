@@ -2160,7 +2160,7 @@ Photo 2 plot.png
   Highlight path (width 0.1000): 0.2000,0.2000 0.6000,0.4000",
             video_path.display(),
             video_file.display(),
-            crate::marks::clock(duration),
+            vendetta_chat_router::testing::clock(duration),
             photo_file.display(),
         )
     );
@@ -2574,7 +2574,7 @@ Video 1 intro.mp4
 - Mark 2 from 0:00.100 to 0:00.900 (100-900 ms). Note: \"note 2\". Spoken note: \"move the \\\"logo\\\"\"",
         spoken.video_path.display(),
         video_file.display(),
-        crate::marks::clock(duration),
+        vendetta_chat_router::testing::clock(duration),
     );
     assert_eq!(sent[0], format!("make the intro calmer\n\n{block}"));
     assert_eq!(sent[1], "after");

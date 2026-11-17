@@ -22,16 +22,16 @@ pub const GRACE_SECONDS: u32 = 5;
 /// A marked send's recordings' bytes together, beside the 16 MiB of marked pictures.
 pub const SPOKEN_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 /// Recordings transcribed at once, across every send of a router.
-pub const AT_ONCE: usize = 2;
+pub(crate) const AT_ONCE: usize = 2;
 /// From the first recording's start to the last transcript.
-pub const DEADLINE: Duration = Duration::from_secs(600);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(600);
 /// Later input to the same chat waits behind a send being transcribed.
-pub const MAX_HELD: usize = 16;
+pub(crate) const MAX_HELD: usize = 16;
 
 #[cfg(any(test, feature = "testing"))]
 thread_local! {
     /// Fails starting a send's second thread, after its first started.
-    pub static FAIL_SECOND_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FAIL_SECOND_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The places for transcribing, shared by every send of a router.
@@ -83,18 +83,18 @@ pub fn clock(seconds: u32) -> String {
 /// One recording to transcribe: what the owner calls it (such as "the spoken
 /// note of mark 2"), its audio, and how much of it to hear.
 pub struct Clip {
-    pub label: String,
-    pub audio: Audio,
-    pub max_seconds: u32,
+    pub(crate) label: String,
+    pub(crate) audio: Audio,
+    pub(crate) max_seconds: u32,
 }
 
 /// One recording's transcript, and how much of it was heard.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
-    pub text: String,
-    pub seconds: u32,
+    pub(crate) text: String,
+    pub(crate) seconds: u32,
     /// The recording ran past its limit; only the first `seconds` were heard.
-    pub cut: bool,
+    pub(crate) cut: bool,
 }
 
 /// What became of a send's recordings.
@@ -119,7 +119,7 @@ pub struct Job {
 impl Job {
     /// Starts transcribing `clips` of a `subject` ("marked message" or
     /// "voice note"). On an error nothing keeps running.
-    pub fn start(
+    pub(crate) fn start(
         transcriber: Arc<dyn Transcriber>,
         places: &Places,
         subject: &'static str,
@@ -181,7 +181,7 @@ impl Job {
     }
 
     /// The outcome once settled; `None` while clips are still being heard.
-    pub fn poll(&mut self, now: Instant) -> Option<Outcome> {
+    pub(crate) fn poll(&mut self, now: Instant) -> Option<Outcome> {
         let subject = self.subject;
         loop {
             match self.receiver.try_recv() {
@@ -244,7 +244,7 @@ impl Drop for Job {
 }
 
 /// The check every transcript passes before it reaches an agent.
-pub fn acceptable(text: &str) -> bool {
+pub(crate) fn acceptable(text: &str) -> bool {
     !text.trim().is_empty()
         && text.len() <= 65536
         && !text

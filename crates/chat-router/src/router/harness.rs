@@ -5,6 +5,9 @@ use parking_lot::Mutex;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 
+#[cfg(feature = "testing")]
+pub use crate::testing::*;
+
 pub fn hub_snapshot(generation: &str, count: usize) -> Value {
     json!({"generation":generation,"complete":true,"errors":[],"timezone":"Europe/Athens",
             "as_of":"2026-10-01T12:00:00Z","tasks":

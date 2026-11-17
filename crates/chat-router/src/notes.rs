@@ -17,8 +17,8 @@ pub(super) struct Notes {
 }
 
 #[derive(Deserialize)]
-struct Listed {
-    id: u64,
+pub struct Listed {
+    pub id: u64,
     conversation_key: String,
     text: String,
 }

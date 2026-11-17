@@ -142,7 +142,12 @@ impl Router {
         self.transport.edit(destination, menu, part).is_ok()
     }
 
-    pub fn sync_question(&mut self, index: usize, agent: &Agent, announce: bool) -> Result<bool> {
+    pub(crate) fn sync_question(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        announce: bool,
+    ) -> Result<bool> {
         let state = self.question_state(agent)?;
         let key = &agent.conversation_key;
         let pending = state.question.is_some()
