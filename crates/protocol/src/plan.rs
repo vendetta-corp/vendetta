@@ -517,4 +517,39 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind, ChangeKind::Done);
     }
+
+    /// `fixtures/progress/plan.json`, which the apps build against, holds
+    /// what the worker takes and derives.
+    #[test]
+    fn the_progress_fixture_is_what_the_worker_derives() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/progress/plan.json")).unwrap();
+        for (list, wire) in [
+            (&fixture["snapshot"], &fixture["progress"]),
+            (
+                &fixture["all_done"]["snapshot"],
+                &fixture["all_done"]["progress"],
+            ),
+        ] {
+            let snapshot: TodoSnapshot = serde_json::from_value(list.clone()).unwrap();
+            snapshot.validate().unwrap();
+            let summary = snapshot.summary();
+            let wire = &wire["summary"];
+            assert_eq!(
+                [
+                    summary.done,
+                    summary.total,
+                    summary.in_progress,
+                    summary.pending
+                ],
+                ["done", "total", "active", "pending"]
+                    .map(|key| wire[key].as_u64().unwrap() as u32)
+            );
+            let text =
+                |item: Option<TodoItem>| item.map(|item| json!(item.text)).unwrap_or_default();
+            assert_eq!(text(summary.now), wire["now"]["text"]);
+            assert_eq!(text(summary.next), wire["next"]["text"]);
+            assert_eq!(text(summary.last_done), wire["last_done"]["text"]);
+        }
+    }
 }
