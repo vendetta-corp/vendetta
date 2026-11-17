@@ -1,0 +1,98 @@
+---
+import Text from "../layouts/Text.astro";
+import Logo from "../components/Logo.astro";
+import Media from "../components/Media.astro";
+import { getMedia } from "../lib/media";
+import { GITHUB_URL } from "../lib/site";
+const page = Astro.url.pathname;
+const stills = ["still-overview", "still-chooser", "still-chat", "still-question", "still-approval", "still-schedules"]
+  .map((slug) => getMedia(slug, page))
+  .filter((m) => m !== undefined);
+const films = ["tour", "hero"].map((slug) => getMedia(slug, page)).filter((m) => m !== undefined);
+---
+<Text
+  title="Press kit: Vendetta"
+  description="The Vendetta logo, screenshots, films, and a paragraph you can paste."
+  h1="Press kit"
+  lead="Logo, screenshots, films, and a paragraph you can paste."
+>
+  <h2>A paragraph you can paste</h2>
+  <p>Vendetta is remote control for the coding agents on your computer. It shows every Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider session running on your machine and puts each one in a chat on your phone, your browser, and your terminal, so you can answer, approve, and start work from anywhere, alone or with people you add. It is free, open source under AGPL-3.0, and self-hosted on Linux or macOS.</p>
+  <p>In one line: remote control for the coding agents on your computer: terminal, web, iPhone, Telegram, Discord. Self-hosted.</p>
+
+  <h2>Logo</h2>
+  <p>The VT mark with its red cursor. Use it unchanged, on a plain light or dark background.</p>
+  <div class="logo-box"><Logo /></div>
+  <p><a class="link" href="/press/vendetta-logo.svg" download>Download the logo, SVG</a></p>
+
+  {stills.length > 0 && (
+    <Fragment>
+      <h2>Screenshots</h2>
+      <p>The real product on an invented demo project. Each links to the full-size file.</p>
+      <ul class="shots">
+        {stills.map((m) => (
+          <li>
+            <Media slug={m.slug} />
+            <a class="link" href={m.src} download>{m.alt}</a>
+          </li>
+        ))}
+      </ul>
+    </Fragment>
+  )}
+
+  {films.length > 0 && (
+    <Fragment>
+      <h2>Films</h2>
+      <ul>
+        {films.map((m) => <li><a class="link" href={m.src} download>{m.alt}</a>{m.seconds && <span class="mono muted"> {m.seconds} s, MP4</span>}</li>)}
+      </ul>
+    </Fragment>
+  )}
+
+  <h2>Facts</h2>
+  <div class="table-wrap">
+    <table class="pairs">
+      <tbody>
+        <tr><td>What it is</td><td>Remote control for coding agents running on your own computer</td></tr>
+        <tr><td>Price</td><td>Free. You run it yourself.</td></tr>
+        <tr><td>Licence</td><td>AGPL-3.0, with a commercial licence available</td></tr>
+        <tr><td>Runs on</td><td>Linux and macOS</td></tr>
+        <tr><td>Clients</td><td>Terminal, web, iPhone, Telegram, Discord</td></tr>
+        <tr><td>Source</td><td><a class="link" href={GITHUB_URL}>{GITHUB_URL.replace("https://", "")}</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+</Text>
+
+<style>
+  .logo-box {
+    margin-top: 20px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    padding: 48px;
+    display: flex;
+    justify-content: center;
+  }
+  .logo-box :global(.logo) {
+    height: auto;
+    pointer-events: none;
+  }
+  .logo-box :global(.logo svg) {
+    width: 147px;
+    height: 96px;
+  }
+  .shots {
+    grid-template-columns: 1fr 1fr;
+    gap: 24px !important;
+  }
+  .shots li {
+    padding: 0 !important;
+    font-size: var(--s-small);
+  }
+  .shots li::before {
+    display: none;
+  }
+  .shots :global(.media) {
+    margin-bottom: 8px;
+  }
+</style>

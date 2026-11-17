@@ -1,0 +1,107 @@
+---
+import Base from "../layouts/Base.astro";
+import Path from "../components/Path.astro";
+import { GITHUB_URL, TESTFLIGHT_URL, docs } from "../lib/site";
+
+const needs: [string, string][] = [
+  ["A computer", "Linux, or macOS 13 or newer. It should stay on while you're away."],
+  ["Rust", "A stable toolchain. Vendetta is built from source."],
+  ["To build on Linux", "A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files."],
+  ["A provider you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI, or Aider, with its own login."],
+  ["tmux", "Optional. 3.3 or newer adds pane navigation, live previews, and managed agents."],
+  ["Bun", "Optional. With it, the installer builds the web client."],
+  ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a>, or any browser.` : "The iPhone app on TestFlight (TestFlight link coming), or any browser."],
+];
+
+const steps = [
+  {
+    title: "Build and install",
+    text: "<code>install.sh</code> puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds without touching your other settings. Put that folder on your <code>PATH</code>.",
+    code: `git clone ${GITHUB_URL}.git\ncd vendetta\nbash install.sh`,
+  },
+  {
+    title: "Start the worker",
+    text: "The chooser, the apps, and every plugin get their agents from it. Restart any agents that were already running, so they load their integration.",
+    code: "vendetta notify start",
+  },
+  {
+    title: "Open the chooser",
+    text: `Run it anywhere, or press <span class="key">Alt</span> <span class="key">s</span> in tmux, which the worker binds for you. Agents you start in any terminal are listed.`,
+    code: "vendetta tui",
+  },
+  {
+    title: "Publish the app port privately",
+    text: "The apps talk to one WebSocket on your machine. It listens on loopback until you publish it, for example on your tailnet. Set the address, restart the worker, and serve the port.",
+    code: `[plugins.messaging.app]\npublic_url = "wss://workstation.your-tailnet.ts.net:8743/v1"`,
+    lang: "text" as const,
+    file: "~/.config/vendetta/config.toml",
+  },
+  {
+    title: "Serve it and pair your phone",
+    text: "Scan the QR code in the iPhone app, or open the address in a browser and enter the server and code. A code works once, within 10 minutes.",
+    code: "vendetta notify stop && vendetta notify start\ntailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta messaging app pair",
+  },
+  {
+    title: "Start an agent",
+    text: "Start Claude Code, Codex, or any provider the way you always do. It shows in the chooser with its state, and as a chat on your phone.",
+  },
+];
+---
+<Base
+  title="Install Vendetta"
+  description="Install Vendetta from source on Linux or macOS: what you need, the commands, pairing your phone, and starting your first agent."
+>
+  <section class="page-head">
+    <div class="wrap text">
+      <h1 class="rise">Install Vendetta</h1>
+      <p class="lead rise" style="--i:1">Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair.</p>
+    </div>
+  </section>
+
+  <section class="section plain">
+    <div class="wrap text">
+      <h2 class="h">What you need</h2>
+      <div class="table-wrap block-s">
+        <table class="pairs">
+          <tbody>{needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}</tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap text">
+      <h2 class="h">From clone to first agent</h2>
+      <div class="block-s"><Path steps={steps} compact /></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap text prose">
+      <h2 class="h first">Where to go next</h2>
+      <ul>
+        <li><a class="link" href={docs("start/install")}>The full install guide</a>: provider integrations, upgrading, macOS, tmux setup.</li>
+        <li><a class="link" href={docs("start/connect")}>Connect your phone and browser</a>: publishing the port, pairing, and revoking a device.</li>
+        <li><a class="link" href={docs("start/first-agent")}>Your first agent</a>: starting one, answering it, and restoring it.</li>
+        <li><a class="link" href={docs("guides/telegram-discord")}>Telegram and Discord</a> take a bot token and your user ID.</li>
+      </ul>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .h {
+    font-size: var(--s-h3);
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  .h.first {
+    margin-top: 0;
+  }
+  .block-s {
+    margin-top: 32px;
+  }
+  .section :global(.path-step.bare .path-text) {
+    grid-column: 1 / -1;
+  }
+</style>

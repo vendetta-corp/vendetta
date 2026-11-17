@@ -1,0 +1,28 @@
+---
+import Text from "../layouts/Text.astro";
+import { CONTACT_EMAIL } from "../lib/site";
+---
+<Text
+  title="Privacy: vendetta.sh"
+  description="What this website collects: no cookies, no analytics, and one email address if you ask to hear about the hosted version."
+  h1="Privacy"
+  lead="This page is about this website. Vendetta itself runs on your computer and sends nothing here."
+>
+  <h2>What this site collects</h2>
+  <ul>
+    <li><b>No cookies and no analytics.</b> The pages set no cookies and load no tracking script.</li>
+    <li><b>No third-party requests.</b> Fonts, images, and films are served from this domain.</li>
+    <li><b>Your email address, if you give it.</b> The form that says "Tell me when it opens" stores the address you type and the time you sent it. It is used for one email, when the hosted version opens.</li>
+  </ul>
+
+  <h2>Where it is kept</h2>
+  <p>The site is served by Cloudflare Pages, and waitlist addresses are kept in a Cloudflare key-value store that only the site's owner can read. Cloudflare handles each request, including your IP address, in order to serve the page.</p>
+
+  <h2>Removing your address</h2>
+  {CONTACT_EMAIL
+    ? <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from that address and it will be deleted.</p>
+    : <p>Ask, from that address, and it will be deleted. A contact address is coming.</p>}
+
+  <h2>The product</h2>
+  <p>Vendetta has no account and no server of its own. What leaves your machine is what you turn on, and <a class="link" href="/security">the security page</a> lists each connection.</p>
+</Text>

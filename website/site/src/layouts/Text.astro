@@ -1,0 +1,22 @@
+---
+// A narrow text page: headline, lead, and prose at a reading measure.
+import Base from "./Base.astro";
+interface Props { title: string; description: string; h1: string; lead?: string; noindex?: boolean }
+const { title, description, h1, lead, noindex } = Astro.props;
+---
+<Base title={title} description={description} noindex={noindex}>
+  <section class="page-head">
+    <div class="wrap text">
+      <h1 class="rise">{h1}</h1>
+      {lead && <p class="lead rise" style="--i:1">{lead}</p>}
+    </div>
+  </section>
+  <div class="wrap text prose body"><slot /></div>
+</Base>
+<style>
+  .body {
+    margin-top: var(--s-block);
+    padding-top: 8px;
+    border-top: 1px solid var(--color-rule);
+  }
+</style>

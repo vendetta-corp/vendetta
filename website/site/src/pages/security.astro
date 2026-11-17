@@ -1,0 +1,79 @@
+---
+import Text from "../layouts/Text.astro";
+import Code from "../components/Code.astro";
+import Glyph from "../components/Glyph.astro";
+import { CONTACT_EMAIL, docs } from "../lib/site";
+
+const outbound: [string, string, string][] = [
+  ["Your agents' own traffic", "Their providers, as before. Vendetta is not in that path.", "Running the agent"],
+  ["Telegram or Discord bot", "What those chats show. Bot chats are not end-to-end encrypted.", "<code>[plugins.messaging]</code> with a <code>telegram</code> or <code>discord</code> table"],
+  ["Voice notes and dictation", "The audio, to the transcription provider you pick. A local command sends nothing.", "<code>[plugins.speech]</code>, its <code>transcription</code> table"],
+  ["Replies read aloud", "The reply's text, to the voice provider you pick. A local command or the device's own voice sends nothing.", "<code>[plugins.speech]</code>, its <code>narration</code> table"],
+  ["iPhone push", "Alert text, to Apple's push service.", "<code>[plugins.messaging.app.apns]</code>"],
+  ["Web push", "Alert text, to the browser's push service.", "Push notifications in the web client's Settings"],
+  ["ntfy", "Alert text, to the topic you name.", "<code>[plugins.ntfy] url</code>"],
+  ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
+  ["The app port", "Nothing by itself. Paired devices connect in to it over the network you publish it on.", "Publishing the port, for example on your tailnet"],
+  ["Webhooks", "Nothing. Services you choose call in, with signed requests.", "<code>[plugins.webhooks]</code>"],
+];
+---
+<Text
+  title="Security: what runs where"
+  description="What Vendetta can do on your machine, what it can't, what leaves the computer and what turns it on, how pairing works, and what a person you add can reach."
+  h1="What runs where"
+  lead="Your agents run with your privileges on your machine. This page says what Vendetta can do, what it can't, and what leaves the computer."
+>
+  <h2>What Vendetta does and doesn't do</h2>
+  <ul>
+    <li><b>Approvals are yours alone.</b> A Claude Code session's permission dialog shows Allow once and Deny in the iPhone and web apps, and you answer it there or at the terminal. Telegram, Discord, agents, the Master, and schedules never answer one.</li>
+    <li><b>Nothing uncertain is repeated.</b> If a prompt, launch, or deletion may or may not have happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.</li>
+    <li><b>Input goes to one exact process.</b> Each is pinned and revalidated, so a stale button can't reach a replacement agent. Terminal output is treated as untrusted.</li>
+    <li><b>Nothing listens on the network by default.</b> The app port is on loopback until you publish it, every connection needs a paired device, and only the owner you configure can talk to the bots.</li>
+    <li><b>History holds no conversations.</b> Journals keep states and metadata, never prompts, messages, or tool arguments.</li>
+    <li><b>It is not a sandbox.</b> Agents on the host run with your privileges. Agents you start by hand keep their own settings.</li>
+  </ul>
+
+  <h2><span class="with-glyph"><Glyph kind="appr" />Approvals</span></h2>
+  <p>Agents that Vendetta starts on the host ask before they run a command or edit a file, as their provider's own settings decide. You can change the arguments they launch with, per provider, in the configuration. <a class="link" href={docs("using/agents")}>Launch arguments</a></p>
+  <p>Agents in a container don't ask. The container is the boundary: it holds a private clone of the repository, and your logins reach it through a proxy and are never copied in.</p>
+
+  <h2>What leaves the computer</h2>
+  <p>Nothing, until you turn something on. Each row is off until you set what the last column names.</p>
+  <div class="table-wrap">
+    <table class="wide">
+      <thead><tr><th>Connection</th><th>What goes out</th><th>Turned on by</th></tr></thead>
+      <tbody>
+        {outbound.map(([what, goes, by]) => <tr><td>{what}</td><td>{goes}</td><td set:html={by} /></tr>)}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Pairing and revoking</h2>
+  <p>Each phone and each browser is paired once. A pairing code works once, within 10 minutes, and every connection after that needs the device's token. Messages and media stay in memory on your machine, and each device keeps its own history.</p>
+  <Code lang="sh" code={`vendetta messaging app pair        # a new code\nvendetta messaging app devices     # list paired devices\nvendetta messaging app revoke ID   # disconnect one`} />
+
+  <h2>What a person you add can reach</h2>
+  <ul>
+    <li>A person is a Vendetta of their own on your computer: their own worker, schedules, app endpoint, and paired devices, running under your account.</li>
+    <li>Their agents run only in their container projects, in rootless Podman, never on the host. A container sees its own clone and its own sockets.</li>
+    <li>Their Vendetta never sees your agents, and yours never sees theirs, apart from a project one of you shares.</li>
+    <li>In a shared project they can prompt agents, answer questions, and start new ones. Stopping and deleting stay with the person who shared it.</li>
+    <li>None of your skills or MCP servers reach them until you pick each one. A shared MCP server runs on your side, as you.</li>
+    <li>You set each person's limits: memory, CPUs, and how many containers.</li>
+    <li>Your own agents run as you, so they can read the folders of the people you add.</li>
+  </ul>
+  <p><a class="link" href={docs("running/people")}>People</a> and <a class="link" href={docs("running/security")}>the security page in the docs</a> have the details.</p>
+
+  <h2>Reporting a vulnerability</h2>
+  {CONTACT_EMAIL
+    ? <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Please don't open a public issue for it.</p>
+    : <p>Please don't open a public issue for it. A private address for reports is coming.</p>}
+</Text>
+
+<style>
+  .with-glyph {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+</style>
