@@ -1,0 +1,41 @@
+---
+// The front page: the groups, a line on each, and their pages. No hero.
+import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
+import { getCollection } from "astro:content";
+import { presentGroups } from "../sidebar";
+
+const titles = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data.title]));
+const groups = presentGroups().filter((group) => group.listed.length + group.extra.length > 0);
+---
+
+<StarlightPage
+  frontmatter={{
+    title: "Vendetta documentation",
+    description: "Remote control for coding agents running on your own computer. Pick where to start.",
+    tableOfContents: false,
+    pagefind: false,
+  }}
+>
+  <div class="vt-index">
+    {
+      groups.map((group) => (
+        <section>
+          <h2>{group.label}</h2>
+          <p>{group.line}</p>
+          <ul>
+            {group.listed.map(([slug, label]) => (
+              <li>
+                <a href={`/${group.dir}/${slug}/`}>{label}</a>
+              </li>
+            ))}
+            {group.extra.map((slug) => (
+              <li>
+                <a href={`/${group.dir}/${slug}/`}>{titles.get(`${group.dir}/${slug}`) ?? slug}</a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))
+    }
+  </div>
+</StarlightPage>
