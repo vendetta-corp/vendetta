@@ -67,7 +67,7 @@ function FoldedResponses({ run, active, open, onToggle }: { run: Message[]; acti
 export function Reader({ message, onClose }: { message: Message; onClose: () => void }) {
   return (
     <Dialog
-      title={message.format === "progress" ? "Progress" : "Message"}
+      title={message.format === "progress" ? "Activity" : "Message"}
       onClose={onClose}
       wide
       actions={

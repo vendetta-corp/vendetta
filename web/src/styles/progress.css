@@ -223,6 +223,10 @@
   .working__blocked-short {
     display: inline-flex;
   }
+  /* ⚠1 follows the count with no middot; "· 1 blocked" keeps its own. */
+  .working__toggle > .working__blocked::before {
+    content: none;
+  }
 }
 .working__elapsed,
 .working__count,
