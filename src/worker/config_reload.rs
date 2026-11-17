@@ -370,21 +370,37 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let watched = path.clone();
         thread::spawn(move || watch(&watched, &sender));
-        thread::sleep(Duration::from_millis(200));
-        for index in 0..5 {
-            // An editor's atomic save: a temporary file renamed over it.
+        // An editor's atomic save: a temporary file renamed over it.
+        let save = |text: &str| {
             let temporary = directory.path().join(".config.toml.tmp");
-            std::fs::write(&temporary, format!("tui.view = 'all'\n# {index}\n")).unwrap();
+            std::fs::write(&temporary, text).unwrap();
             std::fs::rename(&temporary, &path).unwrap();
-            thread::sleep(Duration::from_millis(100));
+        };
+        // However late the watcher starts on a loaded machine: it reads the file
+        // when it starts, so saves go on until one is told, and whatever else it
+        // tells of them is drained before the burst.
+        let seen = BACKSTOP + DEBOUNCE + Duration::from_secs(3);
+        let started = std::time::Instant::now();
+        for attempt in 0.. {
+            save(&format!("tui.view = 'all'\n# start {attempt}\n"));
+            if matches!(receiver.recv_timeout(DEBOUNCE * 3), Ok(Trigger::Changed)) {
+                break;
+            }
+            assert!(
+                started.elapsed() < seen * 2,
+                "the watcher never told of a change"
+            );
         }
-        assert!(matches!(
-            receiver.recv_timeout(Duration::from_secs(4)),
-            Ok(Trigger::Changed)
-        ));
+        while receiver.recv_timeout(DEBOUNCE * 2).is_ok() {}
+        // The burst's writes are far closer than DEBOUNCE, whatever the load.
+        for index in 0..5 {
+            save(&format!("tui.view = 'all'\n# {index}\n"));
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(receiver.recv_timeout(seen), Ok(Trigger::Changed)));
         assert!(receiver.recv_timeout(Duration::from_millis(1500)).is_err());
-        // Touching it alone is no change.
-        std::fs::write(&path, "tui.view = 'all'\n# 4\n").unwrap();
+        // Saving it unchanged is no change.
+        save("tui.view = 'all'\n# 4\n");
         assert!(receiver.recv_timeout(Duration::from_millis(2500)).is_err());
     }
 }
