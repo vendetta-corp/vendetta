@@ -84,13 +84,13 @@ struct Snapshot {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Approval {
     pub(crate) id: String,
-    pub(crate) tool: String,
-    pub(crate) input: std::collections::BTreeMap<String, String>,
+    pub(super) tool: String,
+    pub(super) input: std::collections::BTreeMap<String, String>,
     /// The command, or an edit's text and replacement, a write's content,
     /// whole as far as the Mod clips them, for the owner deciding.
     #[serde(default)]
-    pub(crate) full: std::collections::BTreeMap<String, String>,
-    pub(crate) reason: Option<String>,
+    pub(super) full: std::collections::BTreeMap<String, String>,
+    pub(super) reason: Option<String>,
 }
 impl Approval {
     pub(crate) fn validate(&self) -> Result<()> {

@@ -67,7 +67,7 @@ pub(crate) fn install() -> Result<()> {
 
 /// Install the Mod into the Claude config directory `config`, checking the
 /// version of the `claude` executable and pointing the Mod at `executable`.
-pub(crate) fn install_into(claude: &Path, config: &Path, executable: &Path) -> Result<PathBuf> {
+pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> Result<PathBuf> {
     let version = Command::new(claude)
         .arg("--version")
         .output()
