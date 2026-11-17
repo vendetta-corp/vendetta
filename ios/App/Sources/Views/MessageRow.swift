@@ -775,7 +775,7 @@ struct ProgressContent: View {
                     StateGlyph(state: .running, size: 8)
                     Text("Working")
                 } else {
-                    Text("Progress")
+                    Text("Activity")
                 }
             }
             .font(Quiet.Fonts.kicker)
@@ -832,7 +832,7 @@ struct MessageReader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }
-            .navigationTitle(message.format == .progress ? "Progress" : "Message")
+            .navigationTitle(message.format == .progress ? "Activity" : "Message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
