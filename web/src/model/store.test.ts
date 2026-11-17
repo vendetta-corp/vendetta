@@ -373,51 +373,60 @@ describe("managers and their teams", () => {
     return connection;
   }
 
-  it("starts a manager with its team and request, waiting minutes for its brief while its row shows starting", async () => {
-    vi.useFakeTimers();
-    try {
-      const { store, sent, receive } = synced();
-      const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "  Ship 2.4  " });
-      expect(sent[0]).toMatchObject({ type: "agents", action: "create", args: { project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "Ship 2.4" } });
-      expect(store.launches).toMatchObject([{ project: "vendetta", manager: true }]);
-      // Longer than any other call waits.
-      vi.advanceTimersByTime(199_000);
-      expect(store.launches).toHaveLength(1);
-      receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { conversation_key: "k-new", briefed: true } });
-      expect(await started).toMatchObject({ kind: "done" });
-      expect(store.toast).toMatchObject({ text: "Started a manager in vendetta", error: false });
-      // Its chat ends the placeholder.
-      receive({ type: "topic", seq: 2, topic: topic("new", "New manager", { manager: true }) });
-      expect(store.launches).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("leaves out an empty team and request, and warns when the manager did not take its brief", async () => {
+  it("starts a manager with its team and request, and opens its chat as soon as Vendetta replies with it", async () => {
     const { store, sent, receive } = synced();
-    const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: [], task: "  " });
-    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", manager: true });
-    receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { briefed: false, brief_error: "It did not take input within 30 seconds" } });
+    const shown = vi.spyOn(store, "show");
+    const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "  Ship 2.4  " });
+    expect(sent[0]).toMatchObject({ type: "agents", action: "create", args: { project: "vendetta", cwd: "/p/mux", provider: "claude", manager: true, members: ["a", "c"], task: "Ship 2.4" } });
+    receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { topic: "new" } });
     expect(await started).toMatchObject({ kind: "done" });
-    expect(store.toast).toMatchObject({ warning: true, error: false });
-    expect(store.toast?.text).toContain("It did not take input within 30 seconds");
+    // Opened before its chat arrives, which shows it starting meanwhile.
+    expect(shown).toHaveBeenCalledWith({ kind: "topic", topic: "new" });
+    expect([...store.opening]).toEqual(["new"]);
+    receive({ type: "topic", seq: 2, topic: { ...topic("new", "New manager", { manager: true }), state: "starting", start: { phase: "launching", since_ms: 1, manager: true } } });
+    expect([...store.opening]).toEqual([]);
+    expect(store.state.topics.new.start).toEqual({ phase: "launching", since_ms: 1, manager: true });
   });
 
-  it("drops a refused manager's row at once", async () => {
+  it("leaves out an empty team and request", async () => {
+    const { store, sent } = synced();
+    void store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: [], task: "  " });
+    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", manager: true });
+  });
+
+  it("opens nothing for a refused create, and says why", async () => {
     const { store, sent, receive } = synced();
+    const shown = vi.spyOn(store, "show");
     const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", manager: true, members: ["lead"] });
     receive({ type: "agents_result", request: sent[0].request, action: "create", ok: false, uncertain: false, message: "A manager cannot join another team" });
     expect(await started).toMatchObject({ kind: "failed" });
-    expect(store.launches).toEqual([]);
+    expect(shown).not.toHaveBeenCalled();
+    expect([...store.opening]).toEqual([]);
     expect(store.toast).toMatchObject({ text: "A manager cannot join another team", error: true });
   });
 
-  it("starts a plain agent as before, without team arguments", async () => {
-    const { store, sent } = synced();
-    void store.createAgent({ project: "vendetta", cwd: "/p/mux" });
-    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux" });
-    expect(store.launches).toEqual([]);
+  it("starts a plain agent with its first message, without team arguments, and opens a chat that already arrived", async () => {
+    const { store, sent, receive } = synced();
+    const shown = vi.spyOn(store, "show");
+    const started = store.createAgent({ project: "vendetta", cwd: "/p/mux", prompt: "  Fix it  " });
+    expect(sent[0].args).toEqual({ project: "vendetta", cwd: "/p/mux", prompt: "Fix it" });
+    receive({ type: "topic", seq: 2, topic: { ...topic("t9", "Claude"), state: "starting", start: { phase: "launching", since_ms: 1 } } });
+    receive({ type: "agents_result", request: sent[0].request, action: "create", ok: true, value: { topic: "t9" } });
+    await started;
+    expect(shown).toHaveBeenCalledWith({ kind: "topic", topic: "t9" });
+    expect([...store.opening]).toEqual([]);
+  });
+
+  it("retries a failed start in its chat, once at a time", async () => {
+    const { store, sent, receive } = synced();
+    const retried = store.retryStart("t9");
+    expect(sent[0]).toMatchObject({ type: "agents", action: "retry", args: { topic: "t9" } });
+    expect(store.startRetries.has("t9")).toBe(true);
+    expect(await store.retryStart("t9")).toMatchObject({ kind: "failed" });
+    expect(sent).toHaveLength(1);
+    receive({ type: "agents_result", request: sent[0].request, action: "retry", ok: true, value: { topic: "t9" } });
+    expect(await retried).toMatchObject({ kind: "done" });
+    expect(store.startRetries.has("t9")).toBe(false);
   });
 
   it("adds chats to a manager's team, warning when the manager was not told", async () => {

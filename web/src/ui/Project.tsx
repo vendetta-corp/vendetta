@@ -13,7 +13,7 @@ import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Empty, Menu, ProjectTile, SkeletonRows, colorItems, useColorTarget, useDark, useMenu, useProjectColor } from "./common";
 import { HistoryRow } from "./HistoryRow";
 import { NewChat } from "./NewChat";
-import { LaunchRow, TopicRow, teamProps } from "./TopicRow";
+import { TopicRow, teamProps } from "./TopicRow";
 import { resumeConfirmation } from "./chatActions";
 import { DeclaredRow, ProjectFileCard } from "./ProjectFiles";
 import { ProjectSharing, useSharedStart } from "./Sharing";
@@ -25,8 +25,6 @@ export function Project({ project }: { project: string }) {
   const history = useApp((s) => s.history);
   const historyError = useApp((s) => s.historyError);
   const resuming = useApp((s) => s.resuming);
-  const allLaunches = useApp((s) => s.launches);
-  const launches = useMemo(() => allLaunches.filter((l) => l.project === project), [allLaunches, project]);
   const route = useApp((s) => s.route);
   const foldedTeams = useApp((s) => s.foldedTeams);
   const tasks = useApp((s) => countIn(s.tasks, project));
@@ -166,15 +164,12 @@ export function Project({ project }: { project: string }) {
             )}
           </nav>
           {!simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
-          {placed.length + launches.length > 0 && (
+          {placed.length > 0 && (
             <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
-                {simple ? "Chats" : "Agents"} <span className="num muted">{(simple ? simpleList.shown.length + simpleList.hidden.length : placed.length) + launches.length}</span>
+                {simple ? "Chats" : "Agents"} <span className="num muted">{(simple ? simpleList.shown.length + simpleList.hidden.length : placed.length)}</span>
               </h2>
               <div className="list">
-                {launches.map((launch) => (
-                  <LaunchRow key={launch.id} launch={launch} />
-                ))}
                 {placed.map((p) => (p.kind === "chat" ? row(shownLive.teams)(p.row) : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
                 {moreChats > 0 && (
                   <button type="button" className="see-all" onClick={() => setAllChats(true)}>
@@ -216,7 +211,7 @@ export function Project({ project }: { project: string }) {
               No agent in {project} matches “{query.trim()}”.
             </Empty>
           )}
-          {!searching && !topics.length && !launches.length && placed.length === 0 && (simple || (!resumable.length && !loadingHistory)) && (
+          {!searching && !topics.length && placed.length === 0 && (simple || (!resumable.length && !loadingHistory)) && (
             <Empty title="No agents" action={newHere && <Button variant="primary" icon={<Plus size={16} />} onClick={newHere}>New agent</Button>}>
               Nothing is running in {project} right now.
             </Empty>

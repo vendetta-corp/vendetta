@@ -7,7 +7,7 @@ import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
-import { type HistoryEntry, arrange, historyMatches, shownEntry, withLaunches } from "../kit/support";
+import { type HistoryEntry, arrange, historyMatches, shownEntry } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
@@ -27,7 +27,7 @@ import { NewAgentDialog } from "./NewAgentDialog";
 import { MarkAllRead } from "./MarkAllRead";
 import { NewChat } from "./NewChat";
 import { PinsDialog } from "./PinsDialog";
-import { highlight, teamProps, TopicRow, LaunchRow } from "./TopicRow";
+import { highlight, teamProps, TopicRow } from "./TopicRow";
 import { chatTarget, deleteConfirmation, removeFromManager, resumeConfirmation } from "./chatActions";
 import { HintChip, Hinted, JumpHint, useHint, useShortcut } from "./shortcuts";
 
@@ -283,8 +283,8 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
   const selected = route.kind === "topic" ? route.topic : undefined;
   const containers = s.containers[""];
   const tree = useMemo(
-    () => arrange(chat.withProjects(withLaunches(chat.tree(state, query, true), query ? [] : s.launches), state, containers ?? [], query), s.pins),
-    [state, query, s.launches, containers, s.pins],
+    () => arrange(chat.withProjects(chat.tree(state, query, true), state, containers ?? [], query), s.pins),
+    [state, query, containers, s.pins],
   );
   /** Projects whose every chat shows. */
   const [more, setMore] = useState<ReadonlySet<string>>(new Set());
@@ -300,7 +300,6 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
         return (
           <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
             <ProjectHeader section={section} collapsed={hidden} pinned={false} onNewAgent={onNewAgent} />
-            {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
             {!hidden && listed.map((topic) => <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={onConfirm} query={query} />)}
             {!hidden && !all && more_.length > 0 && (
               <button type="button" className="see-all" onClick={() => setMore(new Set(more).add(section.id))}>
@@ -340,10 +339,9 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const selected = route.kind === "topic" ? route.topic : undefined;
   const searching = searchable(query);
   const titles = !searching || findsTitles(scope);
-  const launches = searching ? [] : s.launches;
   const tree = useMemo(
-    () => arrange(chat.withProjects(withLaunches(chat.tree(state, titles ? query : "", s.showExited || searching), launches), state, s.containers[""] ?? [], titles ? query : ""), s.pins),
-    [state, titles, query, s.pins, s.showExited, searching, launches, s.containers],
+    () => arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.containers[""] ?? [], titles ? query : ""), s.pins),
+    [state, titles, query, s.pins, s.showExited, searching, s.containers],
   );
   const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
@@ -406,7 +404,6 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
           return (
             <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
               <ProjectHeader section={section} summary={summaryOf.get(section.title)} collapsed={hidden} pinned={s.pins.projects.includes(section.title)} onNewAgent={onNewAgent} />
-              {!hidden && section.launches?.map((launch) => <LaunchRow key={launch.id} launch={launch} />)}
               {!hidden &&
                 rowsOf(section)
                   .slice(0, limit)
@@ -524,7 +521,6 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
   const filtering = !!q;
   const live = foldTeams(chat.keepRows(rows, (t) => t.state !== "exited"), filtering ? [] : s.foldedTeams);
   const exited = foldTeams(chat.keepRows(rows, (t) => t.state === "exited"), filtering ? [] : s.foldedTeams);
-  const launches = q ? [] : s.launches.filter((l) => l.project === summary.name);
   // Exited conversations of this project without a chat here, ready to resume.
   const resumable = (s.history ?? []).filter((e) => e.exited && e.project === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
   const row =
@@ -560,16 +556,13 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         <ProjectLinks project={summary.name} />
         <NewHere project={summary.name} group={summary.section?.group} onNewAgent={onNewAgent} />
       </div>
-      {launches.map((launch) => (
-        <LaunchRow key={launch.id} launch={launch} />
-      ))}
       {live.rows.map(row(live.teams))}
       {exited.rows.length + resumable.length > 0 && <div className="list__label">Exited</div>}
       {exited.rows.map(row(exited.teams))}
       {resumable.map((e) => (
         <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
       ))}
-      {!rows.length && !resumable.length && !launches.length && (q ? <Empty title="No matches">No agent in {summary.name} matches "{query}".</Empty> : <Empty title="No agents here">Start one with New agent.</Empty>)}
+      {!rows.length && !resumable.length && (q ? <Empty title="No matches">No agent in {summary.name} matches "{query}".</Empty> : <Empty title="No agents here">Start one with New agent.</Empty>)}
     </section>
   );
 }

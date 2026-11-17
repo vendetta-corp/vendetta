@@ -4,9 +4,9 @@ import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, type Topic, machineDown, needsAttention, simpleMachine, simpleState, stateLabel, toolText } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
-import { type Launch } from "../kit/support";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
+import { StartStatus } from "./Start";
 import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
@@ -186,7 +186,10 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__bottom">
           {/* The name keeps the first line: its team tag leads the second. */}
           {!simple && <TeamTags topic={topic.id} under={under} opens className="line-tag" />}
-          {needsAttention(topic.state) ? (
+          {topic.start ? (
+            // A new agent's start, as its chat says it; the first message waits under it.
+            <StartStatus start={topic.start} className="row__status" />
+          ) : needsAttention(topic.state) ? (
             // The mark's corner carries the glyph; the words take the colour.
             <TintedStatus state={topic.state} glyph={false} className="row__status">
               {stateLabel[topic.state]}
@@ -279,24 +282,3 @@ export const TopicRow = memo(function TopicRow({
     </div>
   );
 });
-
-/** An agent started from here, until its chat appears. */
-export function LaunchRow({ launch }: { launch: Launch }) {
-  const provider = launch.provider ? (PROVIDER_NAMES[launch.provider] ?? launch.provider) : undefined;
-  const title = launch.manager ? `New ${provider ? `${provider} manager` : "manager"}` : `New ${provider ?? "agent"}`;
-  return (
-    <div className="row row--launch" aria-busy="true">
-      <span className="row__link">
-        <ChatMark state="starting" />
-        <span className="row__body">
-          <span className="row__top">
-            <span className="row__title">{title}</span>
-          </span>
-          <span className="row__bottom">
-            <span className="row__subtitle">{stateLabel.starting}</span>
-          </span>
-        </span>
-      </span>
-    </div>
-  );
-}

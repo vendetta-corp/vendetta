@@ -8,6 +8,7 @@ import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
 import { keptUpload, uploadRefusal } from "./uploads";
+import { endStart, firstMessage, playStart, retryStart } from "./start";
 
 /** Why the worker would refuse a provider's model and effort, as it checks a launch's; nothing when it takes them. */
 function choiceRefusal(provider: string | undefined, choice: J): string | undefined {
@@ -349,6 +350,14 @@ export function handleAgents(ws: any, frame: J) {
     case "delete": {
       // The worker's delete_agent: by chat, or a history entry's conversation key; refused, changing nothing.
       const args = frame.args ?? {};
+      // A starting chat goes at once, and its first message never goes.
+      if (typeof args.topic === "string" && topics[args.topic]?.start) {
+        deleteRequests.push(structuredClone(args));
+        endStart(args.topic);
+        delete topics[args.topic];
+        emit({ type: "topic_deleted", topic: args.topic });
+        return ok({ conversation_key: keyOf(args.topic) });
+      }
       const entry = historyEntries().find((e) => (args.topic ? e.topic === args.topic : e.conversation_key === args.conversation_key));
       if (!entry) return fail(args.topic ? "That chat has no agent conversation. Nothing was deleted." : "No conversation has that key. Nothing was deleted.");
       const topic = entry.topic ? topics[entry.topic] : undefined;
@@ -390,6 +399,7 @@ export function handleAgents(ws: any, frame: J) {
       // The guarded shutdown: the agent exits and its chat says so; nothing is added to it.
       const topic = topics[frame.args?.topic];
       if (!topic) return fail("That chat has no agent to stop");
+      if (topic.start) return fail("It is still starting; delete the chat to end its start. Nothing was stopped.");
       if (topic.state === "exited") return fail("No live agent has this conversation. Nothing was stopped.");
       if (topic.state === "question" || topic.state === "approval") return fail("The agent is waiting for a question or an approval in its terminal; resolve it there first. Nothing was stopped.");
       return later(() => {
@@ -409,6 +419,7 @@ export function handleAgents(ws: any, frame: J) {
       // Escape in the agent's terminal: the turn ends and the agent waits for the next prompt, then the chat says so; nothing is added to it, its newest message is marked.
       const topic = topics[frame.args?.topic];
       if (!topic) return fail("That chat has no agent to interrupt");
+      if (topic.start) return fail("It is still starting. Nothing was interrupted.");
       if (topic.state === "question") return fail("A question is waiting; answer or cancel it first. Nothing was interrupted.");
       if (topic.state === "approval") return fail("An approval is waiting in the agent's terminal; resolve it there first. Nothing was interrupted.");
       if (topic.state !== "running") return fail("The agent isn't working on a turn. Nothing was interrupted.");
@@ -604,37 +615,36 @@ export function handleAgents(ws: any, frame: J) {
       }
       const topicId = "t" + newId();
       if (args.ephemeral === true) ephemeral.add(keyOf(topicId));
-      const receipt = { target: "%99", server_key: "srv", launch_token: "tok", conversation_key: `k-${topicId}`, ephemeral: args.ephemeral === true };
+      // As the server: the chat is made and Create replies with it at once; the agent starts after, its start on the chat.
       const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
-      later(() => {
-        topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now() };
-        if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
-        if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
-        emit({ type: "topic", topic: topics[topicId] });
-        if (!managing && (prompt !== undefined || atts.length))
-          return later(() => {
-            if (!topics[topicId]) return;
-            setState(topicId, "idle");
-            const sent = atts.map((a) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })));
-            for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
-            emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: prompt ?? "", format: "plain", outcome: "accepted", ...(sent.length ? { blobs: sent } : {}) }) });
-            ok({ ...receipt, topic: topicId, prompted: true });
-            later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
-          }, 1500);
-        if (!managing) return later(() => topics[topicId] && setState(topicId, "idle"), 1500);
-        // A manager's team is recorded at launch; Vendetta answers once it has taken its brief.
-        join(topics[topicId], team.filter((m) => topics[m.id]));
-        later(() => {
-          if (!topics[topicId]) return;
-          setState(topicId, "idle");
-          if (failures.brief) return ok({ ...receipt, briefed: false, brief_error: failures.brief.message });
+      topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(managing ? { manager: true } : {}) };
+      if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
+      if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
+      if (managing) join(topics[topicId], team.filter((m) => topics[m.id]));
+      const sent = atts.map((a) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })));
+      for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
+      const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
+      const first = !managing && (prompt !== undefined || atts.length) ? firstMessage(topicId, prompt, sent, kind) : undefined;
+      ok({ topic: topicId });
+      playStart(topicId, first, managing, () => {
+        if (managing) {
+          // Briefed: the owner's request with its team, as the brief the manager took.
           const names = team.map((m) => m.title).join(", ") || "none yet";
           const brief = `You manage agents in ${project}. Your team: ${names}.${typeof args.task === "string" && args.task.trim() ? `\n\nThe owner asks:\n${args.task.trim()}` : ""}`;
           emit({ type: "message", message: add({ topic: topicId, from: "owner", ts: Date.now(), text: brief, format: "plain", outcome: "accepted" }) });
-          ok({ ...receipt, briefed: true });
-        }, delays.brief ?? 800);
-      }, delays.launch ?? 1200);
-      return managing || prompt !== undefined ? undefined : ok(receipt);
+        } else if (first) later(() => topics[topicId] && emit({ type: "message", message: add({ topic: topicId, from: "agent", ts: Date.now(), text: "On it." }) }), 600);
+        // Its first turn over, the queue goes on.
+        later(() => {
+          if (!topics[topicId]) return;
+          if (topics[topicId].state !== "idle") setState(topicId, "idle");
+          drainQueue(topicId);
+        }, first ? 1200 : 300);
+      });
+      return;
+    }
+    case "retry": {
+      const why = retryStart(frame.args?.topic);
+      return why ? fail(why) : ok({ topic: frame.args.topic });
     }
     case "assign": {
       const manager = topics[frame.args?.manager];

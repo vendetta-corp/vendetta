@@ -5,7 +5,7 @@ import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
 import { obj, str } from "../../kit/models";
-import { type HistoryEntry, LAUNCH_WAIT, type Launch, RESUME_WAIT, claimLaunches, launchedChat, launchesSeeing, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
+import { type HistoryEntry, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
@@ -151,29 +151,32 @@ export class AgentsSlice {
 
   /**
    * Ends what reads as starting once the server answers for it: resumes whose
-   * chat or reported conversation is live, and launches whose chat appeared.
+   * chat or reported conversation is live, and new agents' chats that arrived.
    */
   settleStarting(this: AppStore, reported: { key: string; state: Wire.TopicState }[] = []): boolean {
     const resuming = stillResuming(this.resuming, this.state.topics, reported);
-    const { pending: launches, claims } = claimLaunches(this.launches, this.state);
-    if (resuming === this.resuming && launches === this.launches) return false;
+    const opening = [...this.opening].some((t) => this.state.topics[t]) ? new Set([...this.opening].filter((t) => !this.state.topics[t])) : this.opening;
+    if (resuming === this.resuming && opening === this.opening) return false;
     this.resuming = resuming;
-    this.launches = launches;
-    // An agent started here opens once its chat appears, unless the owner went to another chat.
-    const opened = launchedChat(claims);
-    if (opened) this.show({ kind: "topic", topic: opened });
+    this.opening = opening;
     return true;
   }
 
   /**
-   * Starts a new agent in a project's Agents window. Launches are never retried.
-   * A manager also takes `members`, chats to put in its team, and `task`, the
-   * owner's request; Vendetta answers once it has its brief, which can take
-   * minutes, so its row shows starting from the start.
+   * Starts a new agent and opens its chat as soon as Vendetta replies with it;
+   * the chat shows the start (`Topic.start`) until the agent is ready. Never
+   * retried. A manager also takes `members`, chats to put in its team, `task`,
+   * the owner's request, and `team`, its members' model and effort.
    */
   async createAgent(this: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
-    if (args.manager) return createManager(this, args);
     const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
+    if (args.manager) {
+      payload.manager = true;
+      if (args.members?.length) payload.members = args.members;
+      if (args.team && Object.keys(args.team).length) payload.team = args.team;
+      const task = args.task?.trim();
+      if (task) payload.task = task;
+    }
     // Deleted once idle for the server's time, as the owner asked for this chat.
     if (args.ephemeral) payload.ephemeral = true;
     // A project another person shares is named by its group: it starts in their machine.
@@ -181,13 +184,11 @@ export class AgentsSlice {
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
-    // Its first message: the worker sends it once the agent takes input, and answers after.
+    // Its first message: photos and files with the text as their caption, or a voice note alone.
     const prompt = args.prompt?.trim();
-    // Photos and files, or a voice note alone, go with the first message: Vendetta sends them in its chat once it takes input.
-    // A voice note goes alone.
-    const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
+    const files: Outgoing[] = args.manager ? [] : args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
     if (files.some(uploaded)) {
-      // Videos and large files upload first; the request names them, and they go once it replied.
+      // Videos and large files upload first; the request names them.
       try {
         await this.uploadFiles(files, (fraction) => {
           this.creatingUpload = fraction;
@@ -203,24 +204,34 @@ export class AgentsSlice {
       }
     }
     if (files.length) payload.attachments = await uploads(files);
-    const caption = args.voice ? undefined : prompt;
-    if (caption || files.length) {
-      const outcome = await createPrompted(this, { ...args, prompt: caption }, payload);
-      if (outcome.kind !== "uncertain") for (const f of files) if (f.upload) this.videoUploads.cancel(f.upload);
-      return outcome;
-    }
-    const known = Object.keys(this.state.topics);
-    const from = this.openChat;
+    if (!args.manager && !args.voice && prompt) payload.prompt = prompt;
+    // Vendetta checks everything, makes the chat, and replies at once; the agent starts after.
     const outcome = await this.call("agents", "create", payload, 60);
+    if (outcome.kind !== "uncertain") for (const f of files) if (f.upload) this.videoUploads.cancel(f.upload);
     if (outcome.kind === "done") {
-      // Its row shows starting until its chat appears.
-      const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since: Date.now(), known, from };
-      this.launches = [...this.launches, ...launchesSeeing([launch], this.openChat)];
-      this.settleStarting();
-      setTimeout(() => this.settleStarting() && this.changed(), LAUNCH_WAIT);
-      this.showToast(`Starting an agent in ${args.project}`);
+      const topic = str(obj(outcome.value).topic);
+      if (topic) {
+        if (!this.state.topics[topic]) this.opening = new Set(this.opening).add(topic);
+        this.show({ kind: "topic", topic });
+      }
     } else if (outcome.kind === "failed") this.showToast(outcome.message, true);
     else this.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
+    this.changed();
+    return outcome;
+  }
+
+  /** Runs a failed start again in the same chat (`agents retry`); the chat shows the new start. Never resent. */
+  async retryStart(this: AppStore, topic: string): Promise<RequestOutcome> {
+    if (this.startRetries.has(topic)) return { kind: "failed", message: "Already retrying" };
+    this.startRetries = new Set(this.startRetries).add(topic);
+    this.changed();
+    const outcome = await this.call("agents", "retry", { topic }, 30);
+    const left = new Set(this.startRetries);
+    left.delete(topic);
+    this.startRetries = left;
+    if (outcome.kind === "failed") this.showToast(outcome.message, true);
+    else if (outcome.kind === "uncertain") this.showToast(`${outcome.message} It may be starting again; the chat shows it.`, true);
+    this.changed();
     return outcome;
   }
 
@@ -553,59 +564,6 @@ async function fileAction(store: AppStore, key: string, action: string, args: Re
   else store.showToast(`${outcome.message} It may have changed; the project shows which.`, true);
   store.changed();
   if (outcome.kind !== "done") void store.refreshProjectFiles();
-  return outcome;
-}
-
-/** An agent with its first message: it shows as starting at once, since the worker answers once the message went in, up to about half a minute later. */
-async function createPrompted(store: AppStore, args: { project: string; provider?: string; prompt?: string }, payload: Record<string, unknown>): Promise<RequestOutcome> {
-  const since = Date.now();
-  const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(store.state.topics), until: since + MANAGER_TIMEOUT * 1000, from: store.openChat };
-  store.launches = [...store.launches, launch];
-  store.changed();
-  const outcome = await store.call("agents", "create", args.prompt ? { ...payload, prompt: args.prompt } : payload, MANAGER_TIMEOUT);
-  // Refused: nothing started. Otherwise its row waits a while longer for its chat.
-  const until = Date.now() + LAUNCH_WAIT;
-  store.launches = outcome.kind === "failed" ? store.launches.filter((l) => l.id !== launch.id) : store.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
-  store.settleStarting();
-  setTimeout(() => store.settleStarting() && store.changed(), LAUNCH_WAIT);
-  if (outcome.kind === "done") {
-    const receipt = obj(outcome.value);
-    // Started either way; a message that did not go in is said, never sent again.
-    if (receipt.prompted === false) store.showWarning(`The agent started in ${args.project}, but its first message wasn’t sent: ${typeof receipt.prompt_error === "string" ? receipt.prompt_error : "it did not take it"}. Write it in its chat.`);
-    else store.showToast(`Started an agent in ${args.project}`);
-  } else if (outcome.kind === "failed") store.showToast(outcome.message, true);
-  else store.showToast(`${outcome.message} The agent may have started; check the list before trying again.`, true);
-  store.changed();
-  return outcome;
-}
-
-async function createManager(store: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; ephemeral?: boolean; group?: string }): Promise<RequestOutcome> {
-  const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd, manager: true };
-  if (args.ephemeral) payload.ephemeral = true;
-  if (args.provider) payload.provider = args.provider;
-  if (args.model) payload.model = args.model;
-  if (args.effort) payload.effort = args.effort;
-  if (args.members?.length) payload.members = args.members;
-  if (args.team && Object.keys(args.team).length) payload.team = args.team;
-  const task = args.task?.trim();
-  if (task) payload.task = task;
-  const since = Date.now();
-  const launch: Launch = { id: crypto.randomUUID(), project: args.project, provider: args.provider, since, known: Object.keys(store.state.topics), manager: true, until: since + MANAGER_TIMEOUT * 1000, from: store.openChat };
-  store.launches = [...store.launches, launch];
-  store.changed();
-  const outcome = await store.call("agents", "create", payload, MANAGER_TIMEOUT);
-  // Refused: nothing started. Otherwise its row waits a while longer for its chat.
-  const until = Date.now() + LAUNCH_WAIT;
-  store.launches = outcome.kind === "failed" ? store.launches.filter((l) => l.id !== launch.id) : store.launches.map((l) => (l.id === launch.id ? { ...l, until } : l));
-  store.settleStarting();
-  setTimeout(() => store.settleStarting() && store.changed(), LAUNCH_WAIT);
-  if (outcome.kind === "done") {
-    const value = obj(outcome.value);
-    if (value.briefed === false) store.showWarning(`The manager in ${args.project} started without its brief: ${str(value.brief_error) ?? "it did not take it"}. Tell it what to do in its chat.`);
-    else store.showToast(`Started a manager in ${args.project}`);
-  } else if (outcome.kind === "failed") store.showToast(outcome.message, true);
-  else store.showToast(`${outcome.message} The manager may have started; check the list before trying again.`, true);
-  store.changed();
   return outcome;
 }
 

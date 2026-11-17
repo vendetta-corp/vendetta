@@ -6,7 +6,7 @@ import { questionCard } from "./question";
 import { taskDue, when } from "./overview";
 import { lastReply, teamBadge, todoShare } from "./ui";
 import { parseRuns, parseStatus, scheduleConfig, target } from "./schedules";
-import { Backoff, LAUNCH_WAIT, type Launch, RESUME_WAIT, type Resuming, claimLaunches, conversationHash, enteredPairing, launchedChat, launchesSeeing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming, withLaunches } from "./support";
+import { Backoff, RESUME_WAIT, type Resuming, conversationHash, enteredPairing, pairing, parseHistory, parsePairingLink, shownEntry, stillResuming } from "./support";
 import { agentMention, insertMention, mentionMatches, mentionRefs, noteForMe, noteHeading, noteWarning, peopleNamed, personMention, taskMention } from "./mentions";
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -667,73 +667,6 @@ describe("starting agents", () => {
     expect(shownEntry(entry, new Map(), exited)).toBe(entry);
     expect(shownEntry(entry, resuming("k3"), exited)).toMatchObject({ state: "starting", exited: false });
     expect(shownEntry(entry, new Map(), topics)).toMatchObject({ state: "idle", exited: false });
-  });
-
-  it("keeps a started agent's row until a new chat appears in its project", () => {
-    let state = loaded();
-    const known = Object.keys(state.topics);
-    const launches: Launch[] = [
-      { id: "a", project: "shop", provider: "codex", since: 1000, known },
-      { id: "b", project: "shop", since: 2000, known },
-      { id: "c", project: "dot", since: 3000, known },
-    ];
-    expect(claimLaunches(launches, state, 4000).pending).toBe(launches);
-    state = step(state, { type: "topic", seq: 6, topic: topic("t7", "elsewhere", "idle", "g1") });
-    expect(claimLaunches(launches, state, 4000).pending).toBe(launches);
-    state = step(state, { type: "topic", seq: 7, topic: topic("t8", "New codex", "starting", "g2") });
-    const left = claimLaunches(launches, state, 4000).pending;
-    expect(left.map((l) => l.id)).toEqual(["b", "c"]);
-    // The chat that ended one launch never ends another.
-    expect(claimLaunches(left, state, 4000).pending).toBe(left);
-    expect(claimLaunches(left, state, 2000 + LAUNCH_WAIT).pending.map((l) => l.id)).toEqual(["c"]);
-  });
-
-  it("opens a started agent's chat once it appears, unless the owner opened another chat since", () => {
-    let state = loaded();
-    const known = Object.keys(state.topics);
-    // Started from the chat of t1; the other from the list, with no chat open.
-    const fromChat: Launch = { id: "a", project: "shop", since: 1000, known, from: "t1" };
-    const fromList: Launch = { id: "b", project: "dot", since: 2000, known };
-    let launches = [fromChat, fromList];
-    expect(claimLaunches(launches, state, 3000)).toEqual({ pending: launches, claims: [] });
-    // Opening the chat it started from changes nothing, nor does a screen that is no chat.
-    const alone = [fromChat];
-    expect(launchesSeeing(alone, "t1")).toBe(alone);
-    expect(launchesSeeing(launches, undefined)).toBe(launches);
-    // Its chat appears: it opens.
-    state = step(state, { type: "topic", seq: 6, topic: topic("t7", "New codex", "starting", "g2") });
-    const { pending, claims } = claimLaunches(launches, state, 3000);
-    expect(pending.map((l) => l.id)).toEqual(["b"]);
-    expect(claims.map((c) => [c.launch.id, c.topic])).toEqual([["a", "t7"]]);
-    expect(launchedChat(claims)).toBe("t7");
-    // The owner opened another chat, the root chat counts too: it no longer opens.
-    launches = launchesSeeing([fromChat, fromList], "");
-    expect(launches.map((l) => l.moved)).toEqual([true, true]);
-    expect(launchesSeeing(launches, "t3")).toBe(launches);
-    expect(launchedChat(claimLaunches(launches, state, 3000).claims)).toBeUndefined();
-    // Of several that appear at once, the newest opens.
-    const later: Launch = { id: "c", project: "shop", since: 2500, known };
-    const both = claimLaunches([fromChat, later], step(state, { type: "topic", seq: 7, topic: topic("t9", "New claude", "starting", "g2") }), 3000);
-    expect(both.claims.map((c) => c.launch.id)).toEqual(["a", "c"]);
-    expect(launchedChat(both.claims)).toBe("t9");
-    // One that timed out never opens.
-    expect(claimLaunches([fromChat], state, 1000 + LAUNCH_WAIT).claims).toEqual([]);
-  });
-
-  it("places started agents in their projects' sections, a new project first", () => {
-    const tree = chat.tree(loaded());
-    expect(withLaunches(tree, [])).toBe(tree);
-    const launches: Launch[] = [
-      { id: "a", project: "shop", since: 1, known: [] },
-      { id: "b", project: "dot", since: 2, known: [] },
-    ];
-    const placed = withLaunches(tree, launches);
-    expect(placed.sections.map((s) => [s.title, s.topics.length, s.launches?.map((l) => l.id) ?? []])).toEqual([
-      ["dot", 0, ["b"]],
-      ["shop", 1, ["a"]],
-      ["vendetta", 2, []],
-    ]);
-    expect(placed.master).toBe(tree.master);
   });
 });
 

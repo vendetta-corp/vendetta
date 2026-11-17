@@ -5,6 +5,7 @@ import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
 import { isResolvedMenu } from "../kit/question";
+import type * as Wire from "../kit/wire";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
@@ -21,6 +22,7 @@ import { PinnedStrip } from "./Pins";
 import { chatTarget, deleteConfirmation, renameConfirmation, stopConfirmation } from "./chatActions";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
+import { StartCard, StartStatus, useStartView } from "./Start";
 import { VoicePanel, VoicePill } from "./Voice";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
 import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
@@ -119,6 +121,11 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
 
 export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: string; inspector: boolean; inspectorRoom?: boolean }) {
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
+  // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
+  const startView = useStartView(info?.start);
+  const awaited = useApp((s) => !!topic && !info && s.opening.has(topic));
+  const opened = useMemo((): Wire.Start => ({ phase: "launching", since_ms: Date.now() }), [topic, awaited]);
+  const opening = useStartView(awaited ? opened : undefined);
   const all = useApp((s) => s.state.messages[topic ?? ""]);
   const synced = useApp((s) => !!s.state.epoch);
   const awaitingHistory = useApp((s) => !!topic && s.awaitingHistory.has(topic));
@@ -422,7 +429,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   const pluginItems = useChatMenuItems(topic, info ? info.state !== "exited" : true);
   const allMenuItems = [
     // First in an agent's chat and always there, so its place never moves; it works only mid-turn.
-    ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
+    ...(topic && can("interrupt") ? [{ label: "Interrupt", icon: <Hand size={15} />, disabled: !running || interrupting || !!info?.start, onSelect: () => void store.interruptAgent(topic) }, separator] : []),
     ...(topic && shareableChat(info) ? [{ label: "Share project…", icon: <Share2 size={15} />, onSelect: () => setSharing(true) }, separator] : []),
     ...(voiceOn && can("send") ? [{ label: "Voice mode", icon: <AudioLines size={15} />, onSelect: () => store.startVoiceMode(topic) }] : []),
     { label: "Search in chat", icon: <Search size={15} />, onSelect: () => setFinding("") },
@@ -478,7 +485,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
-            disabled: info?.state === "exited" || busy === "Stopping",
+            // A starting agent cannot be stopped: Delete ends its start.
+            disabled: info?.state === "exited" || busy === "Stopping" || !!info?.start,
             onSelect: () =>
               info?.declared ? setConfirm(stopConfirmation(info)) : setConfirm({
                 title: "Stop this agent?",
@@ -505,7 +513,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
   if (topic && !info) {
     return (
       <main className="chat chat--empty">
-        {synced ? (
+        {opening ? (
+          // Create replied before the chat arrived: it starts, as its own chat will say.
+          <Empty icon={<Spinner size={22} label={opening.title} />} title={opening.title} />
+        ) : synced ? (
           <Empty title="This chat is gone">The agent’s chat was removed. Pick another from the list.</Empty>
         ) : (
           <Empty icon={<Spinner size={22} label="Loading the chat" />} title="Loading the chat" />
@@ -514,7 +525,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     );
   }
   // Nothing reads as empty while the chats, a resumed transcript, or a starting agent are still loading.
-  const loading = !synced ? "Loading the chat" : awaitingHistory ? "Loading history" : info?.state === "starting" ? stateLabel.starting : undefined;
+  // A new agent's start says itself above the composer.
+  const loading = !synced ? "Loading the chat" : awaitingHistory ? "Loading history" : info?.state === "starting" && !info.start ? stateLabel.starting : undefined;
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;
   const voiceElsewhere = voiceTopic !== null && !voiceHere;
@@ -575,7 +587,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             {info ? (
               <>
                 {/* Simple says only that the agent works or needs you; ready and not running look alike. */}
-                {!(simple && simpleState(info.state) === "idle") && (
+                {info.start ? (
+                  <StartStatus start={info.start} className="chat__state" />
+                ) : !(simple && simpleState(info.state) === "idle") && (
                   <>
                     <StateGlyph state={simple ? simpleState(info.state) : info.state} size={8} />
                     <span className="chat__state">{simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
@@ -665,7 +679,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             </button>
           )}
           {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !loading && (
+          {!messages.length && !loading && !info?.start && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Vendetta commands go here."}
             </Empty>
@@ -747,6 +761,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
         {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
         {speakingHere && !voiceHere && <ListenBar />}
+        {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
         {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {shared && blocked ? (
@@ -760,6 +775,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             setReplyTo={setReplyTo}
             progressReply={progressReply}
             running={running}
+            queuing={!!startView?.queues}
             pending={pending}
             clearPending={clearPending}
           />
