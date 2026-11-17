@@ -177,6 +177,18 @@ pub(super) fn session(
         readable = input;
         if output {
             crate::app::drain_waker(&waker);
+            // Events come in bursts, a turn's progress or a listing's
+            // changes: a moment's wait sends them as one deflated frame.
+            // A reply goes at once.
+            let replying = shared
+                .hub
+                .lock()
+                .direct
+                .iter()
+                .any(|item| item.connection == connection);
+            if !replying {
+                thread::sleep(COALESCE);
+            }
         }
     }
     Ok(())
