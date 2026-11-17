@@ -1,0 +1,440 @@
+//! Core events and per-tick reads across many chats.
+
+use super::*;
+
+fn call_names(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[test]
+fn a_reply_reaches_its_chat_at_the_next_tick_however_many_chats_there_are() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut harness = harness.lock();
+        for n in 0..30 {
+            let mut extra = agent("idle");
+            extra["id"] = json!(format!("live-{n}"));
+            extra["conversation_key"] = json!(format!("conversation-{n}"));
+            extra["process_key"] = json!(format!("process-{n}"));
+            extra["session_id"] = json!(format!("session-{n}"));
+            extra["pane"] = json!(format!("%{}", n + 10));
+            harness.agents.push(extra);
+        }
+    }
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..20 {
+        router.tick().unwrap();
+    }
+    let count = router.state.topics.len();
+    assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+    // Other agents keep changing; their agents events must not bury a reply.
+    for _ in 0..3 {
+        inbox.push(vendetta_protocol::Event::Agents);
+        router.tick().unwrap();
+    }
+    // The chat the rotation reaches last.
+    let far = (router.next_topic + count - 1) % count;
+    let key = router.state.topics[far].conversation_key.clone();
+    let (process, id) = {
+        let harness = harness.lock();
+        let agent = harness
+            .agents
+            .iter()
+            .find(|agent| agent["conversation_key"] == key.as_str())
+            .unwrap();
+        (
+            agent["process_key"].as_str().unwrap().to_owned(),
+            agent["id"].clone(),
+        )
+    };
+    harness.lock().calls.clear();
+    inbox.push(vendetta_protocol::Event::Transcript {
+        process_key: process,
+    });
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, args)| name == "read_agent_messages" && args["id"] == id),
+        "the chat whose agent wrote was not read this tick"
+    );
+}
+
+/// A router with 31 chats, ticked until each has been synced, and the
+/// chat its rotation reaches last.
+fn many_chats() -> (
+    tempfile::TempDir,
+    Arc<Mutex<Harness>>,
+    Router,
+    Arc<crate::inbox::Inbox>,
+    usize,
+) {
+    let (directory, harness, mut router) = fixture("idle");
+    {
+        let mut harness = harness.lock();
+        for n in 0..30 {
+            let mut extra = agent("idle");
+            extra["id"] = json!(format!("live-{n}"));
+            extra["conversation_key"] = json!(format!("conversation-{n}"));
+            extra["process_key"] = json!(format!("process-{n}"));
+            extra["session_id"] = json!(format!("session-{n}"));
+            extra["pane"] = json!(format!("%{}", n + 10));
+            harness.agents.push(extra);
+        }
+    }
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..20 {
+        router.tick().unwrap();
+    }
+    let count = router.state.topics.len();
+    assert!(count > 2 * TOPICS_PER_TICK, "{count} chats");
+    let far = (router.next_topic + count - 1) % count;
+    (directory, harness, router, inbox, far)
+}
+
+#[test]
+fn a_renamed_agent_s_chat_is_retitled_at_the_next_tick_however_many_chats_there_are() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    {
+        let mut harness = harness.lock();
+        let agent = harness
+            .agents
+            .iter_mut()
+            .find(|agent| agent["conversation_key"] == key.as_str())
+            .unwrap();
+        agent["title"] = json!("Owner name");
+    }
+    // A prompt sent right after the rename resolves the agent anew.
+    if let Some(handle) = router.handles.get_mut(&key) {
+        handle.title = "Owner name".into();
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(
+        router.state.topics[far].name.ends_with("/ Owner name"),
+        "{}",
+        router.state.topics[far].name
+    );
+}
+
+#[test]
+fn a_renamed_exited_conversation_s_chat_is_retitled_at_the_next_tick() {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    harness
+        .lock()
+        .agents
+        .retain(|agent| agent["conversation_key"] != key.as_str());
+    inbox.push(vendetta_protocol::Event::Agents);
+    harness.lock().history = vec![json!({
+        "conversation_key": key, "named": true, "title": "Owner name",
+        "state": "exited", "provider": "omp"
+    })];
+    inbox.push(vendetta_protocol::Event::History);
+    router.tick().unwrap();
+    assert!(
+        router.state.topics[far].name.ends_with("/ Owner name"),
+        "{}",
+        router.state.topics[far].name
+    );
+}
+
+/// An exited chat renamed to `name` is put first once, then never again
+/// until the next rename, whatever its platform makes of the name.
+fn exited_rename_settles(name: &str, discord: bool) {
+    let (_directory, harness, mut router, inbox, far) = many_chats();
+    let key = router.state.topics[far].conversation_key.clone();
+    harness
+        .lock()
+        .agents
+        .retain(|agent| agent["conversation_key"] != key.as_str());
+    harness.lock().status_enabled = discord;
+    inbox.push(vendetta_protocol::Event::Agents);
+    // Archived once under its own name first.
+    for _ in 0..8 {
+        router.tick().unwrap();
+    }
+    harness.lock().history = vec![json!({
+        "conversation_key": key, "named": true, "title": name,
+        "state": "exited", "provider": "omp"
+    })];
+    inbox.push(vendetta_protocol::Event::History);
+    let all: Vec<usize> = (0..router.state.topics.len()).collect();
+    let agents = router.discover_observed().unwrap();
+    assert!(
+        router.renamed_topics(&agents, &all, &[]).contains(&far),
+        "not put first"
+    );
+    harness.lock().renamed.clear();
+    router.tick().unwrap();
+    let renames = harness.lock().renamed.len();
+    assert!(renames <= 1, "{renames} renames");
+    for _ in 0..3 {
+        let agents = router.discover_observed().unwrap();
+        assert!(
+            !router.renamed_topics(&agents, &all, &[]).contains(&far),
+            "put first again: {}",
+            router.state.topics[far].name
+        );
+        router.tick().unwrap();
+    }
+    assert_eq!(harness.lock().renamed.len(), renames, "renamed again");
+    // The next rename puts it first again.
+    harness.lock().history[0]["title"] = json!("Another name");
+    inbox.push(vendetta_protocol::Event::History);
+    let agents = router.discover_observed().unwrap();
+    assert!(
+        router.renamed_topics(&agents, &all, &[]).contains(&far),
+        "next rename"
+    );
+}
+
+#[test]
+fn an_exited_chat_with_a_long_owner_name_is_put_first_once() {
+    exited_rename_settles(&"Long name ".repeat(20), false);
+}
+
+#[test]
+fn an_exited_chat_whose_owner_name_holds_a_control_character_is_put_first_once() {
+    exited_rename_settles("Owner\u{7}name", false);
+}
+
+#[test]
+fn an_exited_discord_chat_whose_name_stays_is_put_first_once() {
+    exited_rename_settles("Owner name", true);
+}
+
+#[test]
+fn an_exited_omp_chat_with_an_omp_styled_owner_name_is_put_first_once() {
+    exited_rename_settles("π Owner name", false);
+}
+
+#[test]
+fn a_chat_reports_each_listing_it_shows_once_it_read_what_the_agent_wrote() {
+    let reports = |harness: &Arc<Mutex<Harness>>| {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "report_shown")
+            .map(|(_, args)| args.clone())
+            .collect::<Vec<_>>()
+    };
+    let (_directory, harness, mut router) = fixture("running");
+    harness.lock().agents[0]["updated_ms"] = json!(1);
+    router.configure_alert_hold(true);
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(reports(&harness).is_empty(), "a running agent was reported");
+    // The turn ends with a reply.
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("reply", "done")], false),
+    );
+    {
+        let mut harness = harness.lock();
+        harness.agents[0]["state"] = json!("idle");
+        harness.agents[0]["updated_ms"] = json!(2);
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["done"]);
+    assert_eq!(
+        reports(&harness),
+        [json!({"conversation_key": "conversation-a", "updated_ms": 2})]
+    );
+    // Each listing once, however often the chat rereads it.
+    inbox.push(vendetta_protocol::Event::Transcript {
+        process_key: "process-a".into(),
+    });
+    router.tick().unwrap();
+    assert_eq!(reports(&harness).len(), 1);
+    harness.lock().agents[0]["updated_ms"] = json!(3);
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert_eq!(reports(&harness).len(), 2);
+    // Without the worker's hold, nothing is reported.
+    let (_directory, harness, mut router) = fixture("idle");
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(reports(&harness).is_empty());
+}
+
+#[test]
+fn an_agents_event_rereads_only_the_agents_whose_listing_changed() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut harness = harness.lock();
+        let mut other = agent("idle");
+        other["id"] = json!("live-b");
+        other["conversation_key"] = json!("conversation-b");
+        other["process_key"] = json!("process-b");
+        other["session_id"] = json!("session-b");
+        other["pane"] = json!("%2");
+        harness.agents.push(other);
+    }
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    harness.lock().calls.clear();
+    harness.lock().agents[1]["title"] = json!("Renamed");
+    inbox.push(vendetta_protocol::Event::Agents);
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let read: Vec<Value> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "read_agent_messages")
+        .map(|(_, args)| args["id"].clone())
+        .collect();
+    assert!(read.contains(&json!("live-b")), "{read:?}");
+    assert!(!read.contains(&json!("live-a")), "{read:?}");
+}
+
+#[test]
+fn an_agents_event_asks_about_inactivity_only_for_agents_whose_listing_changed() {
+    let asked = |harness: &Arc<Mutex<Harness>>| -> Vec<Value> {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "idle_agent_status")
+            .map(|(_, args)| args["id"].clone())
+            .collect()
+    };
+    // Inactivity applies to owner chats, such as Telegram's.
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    {
+        let mut harness = harness.lock();
+        let mut other = agent("idle");
+        other["id"] = json!("live-b");
+        other["conversation_key"] = json!("conversation-b");
+        other["process_key"] = json!("process-b");
+        other["session_id"] = json!("session-b");
+        other["pane"] = json!("%2");
+        harness.agents.push(other);
+    }
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let first = asked(&harness);
+    assert!(
+        first.contains(&json!("live-a")) && first.contains(&json!("live-b")),
+        "{first:?}"
+    );
+    harness.lock().calls.clear();
+    harness.lock().agents[1]["title"] = json!("Renamed");
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert_eq!(asked(&harness), [json!("live-b")]);
+    // An agent its listing shows running is not asked at all.
+    harness.lock().calls.clear();
+    harness.lock().agents[0]["state"] = json!("running");
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    assert!(asked(&harness).is_empty(), "{:?}", asked(&harness));
+    // A resync forgets every inspection.
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().calls.clear();
+    inbox.push(vendetta_protocol::Event::Resync);
+    router.tick().unwrap();
+    let resynced = asked(&harness);
+    assert!(
+        resynced.contains(&json!("live-a")) && resynced.contains(&json!("live-b")),
+        "{resynced:?}"
+    );
+}
+
+#[test]
+fn events_skip_unchanged_core_reads_and_resume_exactly_on_change() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    harness.lock().calls.clear();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(
+        call_names(&harness).is_empty(),
+        "{:?}",
+        call_names(&harness)
+    );
+
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("reply", "hello")], false),
+    );
+    router.tick().unwrap();
+    assert!(replies(&harness).is_empty());
+    inbox.push(vendetta_protocol::Event::Transcript {
+        process_key: "other-process".into(),
+    });
+    router.tick().unwrap();
+    assert!(replies(&harness).is_empty());
+    inbox.push(vendetta_protocol::Event::Transcript {
+        process_key: "process-a".into(),
+    });
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["hello"]);
+    // Delivery revalidates its exact target; that read is never cached.
+    assert!(call_names(&harness).contains(&"read_agent_messages".to_owned()));
+    harness.lock().calls.clear();
+    router.tick().unwrap();
+    assert!(
+        call_names(&harness).is_empty(),
+        "{:?}",
+        call_names(&harness)
+    );
+
+    harness.lock().calls.clear();
+    harness.lock().agents[0]["title"] = json!("Renamed");
+    router.tick().unwrap();
+    assert!(call_names(&harness).is_empty());
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    let names = call_names(&harness);
+    assert!(names.contains(&"list_agents".to_owned()), "{names:?}");
+    assert!(
+        names.contains(&"read_agent_messages".to_owned()),
+        "{names:?}"
+    );
+    assert_eq!(replies(&harness), ["hello"]);
+
+    harness.lock().calls.clear();
+    inbox.push(vendetta_protocol::Event::Resync);
+    router.tick().unwrap();
+    assert!(call_names(&harness).contains(&"list_agents".to_owned()));
+}
+
+#[test]
+fn failed_or_unchanged_reads_without_events_keep_today_s_per_tick_behavior() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().calls.clear();
+    router.tick().unwrap();
+    let names = call_names(&harness);
+    assert!(names.contains(&"list_agents".to_owned()));
+    assert!(names.contains(&"read_agent_messages".to_owned()));
+}

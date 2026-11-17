@@ -244,7 +244,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "src/launch.rs", "src/master_start.rs"]
+paths = ["plugins/messaging/src/router.rs", "plugins/messaging/src/targets.rs", "plugins/messaging/src/running.rs", "plugins/messaging/src/asking.rs", "plugins/messaging/src/reset.rs", "plugins/messaging/src/topics.rs", "plugins/messaging/src/voice.rs", "plugins/messaging/src/status.rs", "plugins/messaging/src/input.rs", "src/launch.rs", "src/master_start.rs", "plugins/messaging/src/router/tests/resuming.rs", "tests/tmux_message_resume.py"]
 before = ["release", "test-binary"]
 needs = "omp"
 

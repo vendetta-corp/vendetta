@@ -1,3 +1,7 @@
+//! Uncertain deliveries that time out without replay.
+
+use super::*;
+
 fn uncertain_delivery_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
@@ -134,7 +138,10 @@ fn pending_delivery_timeout_allows_transcript_reset_and_future_replies_after_res
     age_pending_delivery(&mut router);
     let mut reset = batch("rewritten", &[], false);
     reset["reset"] = json!(true);
-    harness.lock().batches.insert(Some("baseline".into()), reset);
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), reset);
     router.tick().unwrap();
     assert_eq!(replies(&harness), ["first"]);
     assert!(router.state.topics[0].progress.is_empty());
@@ -174,7 +181,10 @@ fn transcript_reset_still_preserves_incomplete_delivery_checkpoint() {
     router.save().unwrap();
     let mut reset = batch("rewritten", &[], false);
     reset["reset"] = json!(true);
-    harness.lock().batches.insert(Some("baseline".into()), reset);
+    harness
+        .lock()
+        .batches
+        .insert(Some("baseline".into()), reset);
     drop(router);
     let mut resumed = reopen(&directory, &harness);
     assert!(resumed.tick().is_err());
@@ -209,7 +219,9 @@ fn pending_delivery_timeout_never_retires_agent_mutations() {
     }
 }
 
-fn refused_delivery_fixture(retry_after: Option<Duration>) -> (TempDir, Arc<Mutex<Harness>>, Router) {
+fn refused_delivery_fixture(
+    retry_after: Option<Duration>,
+) -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     {
@@ -218,7 +230,10 @@ fn refused_delivery_fixture(retry_after: Option<Duration>) -> (TempDir, Arc<Mute
             Some("baseline".into()),
             batch(
                 "finished",
-                &[("reply", "first|refused|remainder"), ("later", "NEXT REPLY")],
+                &[
+                    ("reply", "first|refused|remainder"),
+                    ("later", "NEXT REPLY"),
+                ],
                 false,
             ),
         );
@@ -241,7 +256,10 @@ fn rate_limited_reply_waits_then_sends_without_uncertainty() {
         *until = Instant::now();
     }
     router.tick().unwrap();
-    assert_eq!(replies(&harness), ["first", "refused", "remainder", "NEXT REPLY"]);
+    assert_eq!(
+        replies(&harness),
+        ["first", "refused", "remainder", "NEXT REPLY"]
+    );
     assert!(router.state.notices.is_empty());
     assert_eq!(router.state.topics[0].cursor.as_deref(), Some("finished"));
 }

@@ -1,0 +1,583 @@
+//! /delete, /stop, local deletions from the chooser, orphan chats, and their confirmations.
+
+use super::*;
+
+#[test]
+fn delete_no_cancels_and_duplicate_callbacks_do_not_mutate() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    let click = delete_click(&router, false);
+    router.handle(&click).unwrap();
+    assert_eq!(harness.lock().cleared_keyboards.len(), 1);
+    assert!(
+        harness.lock().edits.last().unwrap().2["text"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled")
+    );
+    assert!(harness.lock().lifecycle.is_empty());
+    let mut replay = click;
+    replay.callback.as_mut().unwrap().data = "x:1:yes".into();
+    router.handle(&replay).unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert_eq!(harness.lock().agents[0]["id"], "live-a");
+}
+
+#[test]
+fn delete_rejects_wrong_destination_message_owner_and_restart() {
+    let (directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    let valid = delete_click(&router, true);
+    for kind in ["owner", "topic", "message", "token"] {
+        let mut invalid = valid.clone();
+        match kind {
+            "owner" => invalid.authorized = false,
+            "topic" => invalid.destination.thread = Some("other".into()),
+            "message" => invalid.callback.as_mut().unwrap().message_id = "other".into(),
+            _ => invalid.callback.as_mut().unwrap().data = "x:0:yes".into(),
+        }
+        router.handle(&invalid).unwrap();
+    }
+    assert!(harness.lock().lifecycle.is_empty());
+    assert!(harness.lock().cleared_keyboards.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.handle(&valid).unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert!(harness.lock().cleared_keyboards.is_empty());
+}
+
+#[test]
+fn delete_needs_acknowledged_resolved_controls_before_shutdown() {
+    for failure in ["ack", "keyboard", "edit"] {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let click = delete_click(&router, true);
+        if failure == "ack" {
+            harness.lock().fail_callback = true;
+        } else if failure == "keyboard" {
+            harness.lock().fail_edit = true;
+        } else {
+            harness.lock().fail_edit_only = true;
+        }
+        assert!(router.handle(&click).is_err());
+        assert!(harness.lock().lifecycle.is_empty());
+        harness.lock().fail_callback = false;
+        harness.lock().fail_edit = false;
+        harness.lock().fail_edit_only = false;
+        router.handle(&click).unwrap();
+        assert!(harness.lock().lifecycle.is_empty());
+    }
+}
+
+#[test]
+fn old_delete_confirmation_cannot_shutdown_replacement_or_ambiguous_agent() {
+    for change in [
+        "process",
+        "conversation",
+        "duplicate",
+        "approval",
+        "question",
+        "native-question",
+        "missing",
+    ] {
+        let (_directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        let click = delete_click(&router, true);
+        {
+            let mut h = harness.lock();
+            match change {
+                "process" => h.agents[0]["process_key"] = json!("replacement"),
+                "conversation" => {
+                    h.agents[0]["conversation_key"] = json!("process-a");
+                    h.agents[0]["session_id"] = json!("");
+                }
+                "duplicate" => {
+                    let copy = h.agents[0].clone();
+                    h.agents.push(copy);
+                }
+                "approval" => h.agents[0]["state"] = json!("approval"),
+                "missing" => h.agents.clear(),
+                _ => h.agents[0]["question_pending"] = json!(true),
+            }
+        }
+        if change == "native-question" {
+            pending_question(&harness);
+            harness.lock().agents[0]["question_pending"] = json!(false);
+        }
+        assert!(router.handle(&click).is_err(), "{change}");
+        assert!(harness.lock().lifecycle.is_empty(), "{change}");
+        assert!(router.state.topics[0].pending.is_none());
+    }
+}
+
+#[test]
+fn telegram_stop_terminates_once_and_preserves_archived_topic() {
+    for state in ["idle", "input", "running"] {
+        let (_directory, harness, mut router) = platform_fixture(state, true);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone();
+        update(&mut router, &harness, 1, "/stop", false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().lifecycle, ["terminated"]);
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert!(router.state.topics[0].closed);
+        assert!(!router.state.topics[0].deleted);
+        assert_eq!(router.state.topics[0].destination, destination);
+        update(&mut router, &harness, 2, "/stop", false);
+        router.tick().unwrap();
+        assert_eq!(harness.lock().lifecycle, ["terminated"]);
+    }
+}
+
+#[test]
+fn telegram_stop_blocks_approval_questions_and_uncertain_retry() {
+    for blocked in [
+        "approval",
+        "unknown",
+        "question",
+        "native-question",
+        "rejected",
+        "uncertain",
+    ] {
+        let (directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        match blocked {
+            "approval" | "unknown" => harness.lock().agents[0]["state"] = json!(blocked),
+            "question" => harness.lock().agents[0]["question_pending"] = json!(true),
+            "native-question" => {
+                pending_question(&harness);
+                harness.lock().agents[0]["question_pending"] = json!(false);
+            }
+            "rejected" => harness.lock().reject_close = true,
+            _ => harness.lock().fail_close = true,
+        }
+        update(&mut router, &harness, 1, "/stop", false);
+        let _ = router.tick();
+        assert!(harness.lock().lifecycle.is_empty());
+        assert!(harness.lock().deleted_topics.is_empty());
+        if blocked == "uncertain" {
+            drop(router);
+            let mut router = reopen(&directory, &harness);
+            update(&mut router, &harness, 2, "/stop", false);
+            let _ = router.tick();
+            assert_eq!(
+                harness
+                    .lock()
+                    .calls
+                    .iter()
+                    .filter(|(name, _)| name == "close_agent")
+                    .count(),
+                1
+            );
+            assert!(matches!(
+                router.state.topics[0].pending,
+                Some(Pending::Terminate { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn telegram_stop_allows_prompt_to_resume_exact_saved_conversation() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone();
+    update(&mut router, &harness, 1, "/stop", false);
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.history[0]["id"] = json!("archive-a");
+        h.history[0]["cwd"] = json!("/owned");
+        let mut resumed = agent("idle");
+        resumed["id"] = json!("resumed");
+        resumed["process_key"] = json!("process-resumed");
+        h.resumed_agents = Some(vec![resumed]);
+    }
+    update(&mut router, &harness, 2, "continue saved work", false);
+    router.tick().unwrap();
+    assert_eq!(resume_calls(&harness), [json!({"id":"archive-a"})]);
+    assert!(harness.lock().calls.iter().any(|(name, args)| {
+        name == "send_message" && args == &json!({"id":"resumed","text":"continue saved work"})
+    }));
+    assert_eq!(router.state.topics[0].destination, destination);
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert_eq!(harness.lock().creates, 1);
+}
+
+#[test]
+fn local_prepared_recovery_requires_exit_and_retains_history_tombstone() {
+    for exited in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let notifications = directory.path().join("notifications");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&notifications)
+            .unwrap();
+        let harness = Arc::new(Mutex::new(Harness {
+            telegram: true,
+            agents: vec![agent("idle")],
+            ..Harness::default()
+        }));
+        let mut router = open(
+            notifications.join("state.json"),
+            harness.clone(),
+            "",
+            Arc::new(AtomicBool::new(false)),
+        );
+        router.tick().unwrap();
+        local_request(&mut router, &harness, DeletionState::Prepared);
+        if exited {
+            harness.lock().agents.clear();
+        }
+        router.tick().unwrap();
+        let state = harness.lock().deletions[0].state;
+        assert_eq!(
+            state,
+            if exited {
+                DeletionState::Deleted
+            } else {
+                DeletionState::Prepared
+            }
+        );
+        assert_eq!(harness.lock().deleted_topics.len(), usize::from(exited));
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "close_agent")
+        );
+    }
+}
+
+#[test]
+fn local_deletion_survives_worker_downtime_and_only_removes_selected_topic() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    let mut other = agent("running");
+    other["id"] = json!("live-b");
+    other["conversation_key"] = json!("conversation-b");
+    other["process_key"] = json!("process-b");
+    other["session_id"] = json!("session-b");
+    harness.lock().agents.push(other.clone());
+    router.tick().unwrap();
+    let selected = router.state.topics[0].destination.clone().unwrap();
+    let request = local_request(&mut router, &harness, DeletionState::Ready);
+    harness.lock().agents = vec![other];
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().deleted_topics, [selected]);
+    assert!(router.state.topics[0].deleted);
+    assert!(!router.state.topics[1].deleted);
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Deleted);
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .all(|(name, _)| name != "close_agent")
+    );
+    let mut late = agent("running");
+    late["conversation_key"] = json!(request.conversation_key);
+    late["process_key"] = json!(request.process_key);
+    harness.lock().agents.push(late);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 2);
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+}
+
+#[test]
+fn local_uncertain_topic_deletion_never_replays_after_restart() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    local_request(&mut router, &harness, DeletionState::Ready);
+    harness.lock().agents.clear();
+    harness.lock().fail_delete = true;
+    assert!(router.tick().is_err());
+    assert_eq!(harness.lock().deletions[0].state, DeletionState::Uncertain);
+    drop(router);
+    harness.lock().fail_delete = false;
+    let mut router = reopen(&directory, &harness);
+    let _ = router.tick();
+    assert_eq!(harness.lock().deleted_topics.len(), 1);
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .all(|(name, _)| name != "close_agent")
+    );
+}
+
+#[test]
+fn local_delete_rejects_replacement_or_changed_destination_without_dispatch() {
+    for replacement in [true, false] {
+        let (_directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        local_request(&mut router, &harness, DeletionState::Ready);
+        if replacement {
+            harness.lock().agents[0]["process_key"] = json!("replacement");
+        } else {
+            harness.lock().agents.clear();
+            router.state.topics[0].destination.as_mut().unwrap().thread =
+                Some("replacement".into());
+            router.save().unwrap();
+        }
+        router.tick().unwrap();
+        assert!(harness.lock().deleted_topics.is_empty());
+        assert!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .all(|(name, _)| name != "close_agent")
+        );
+        assert_eq!(harness.lock().deletions[0].state, DeletionState::Blocked);
+    }
+}
+
+/// A chat whose agent, history, and project are gone, as one made before
+/// removing a project ended its chats.
+fn orphan(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        h.agents.clear();
+        h.history.clear();
+    }
+    router.state.topics[0].closed = true;
+    router.save().unwrap();
+}
+
+#[test]
+fn an_orphan_chat_whose_process_the_core_proves_gone_is_deleted() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    harness.lock().gone = (true, true);
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    // Nothing to stop: its chat goes, through the confirmed path.
+    assert!(!harness.lock().lifecycle.contains(&"terminated"));
+    assert_eq!(harness.lock().deleted_topics, [destination]);
+    assert!(router.state.topics[0].deleted);
+}
+
+#[test]
+fn an_orphan_chat_whose_process_is_not_proven_gone_is_kept() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    assert!(router.handle(&delete_click(&router, true)).is_err());
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(!router.state.topics[0].deleted);
+}
+
+#[test]
+fn a_prompt_to_an_orphan_chat_says_plainly_it_cannot_continue() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    harness.lock().gone = (true, true);
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    let texts = sent_texts(&harness);
+    assert_eq!(
+        texts,
+        [
+            "Nothing was submitted and this prompt will not be replayed. This conversation's project was removed; delete it or start a new chat"
+        ]
+    );
+    // Without a project removed, the same plain way out.
+    harness.lock().gone = (false, false);
+    update(&mut router, &harness, 2, "again", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.contains("its saved conversation is gone"))
+    );
+}
+
+#[test]
+fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_history() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    let topic = &router.state.topics[0];
+    let exited = json!({"id": "history-1", "conversation_key": topic.conversation_key,
+            "process_key": topic.process_key, "provider": topic.provider, "exited": true});
+    harness.lock().history = vec![exited];
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    let click = delete_click(&router, true);
+    router.handle(&click).unwrap();
+    // Stopped first; then its history entry goes, and the topic with the
+    // deletion request that brings, never deleted here on its own.
+    assert_eq!(
+        harness.lock().lifecycle,
+        ["terminated", "conversation deleted"]
+    );
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert!(harness.lock().history.is_empty());
+    let calls: Vec<String> = harness
+        .lock()
+        .calls
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let at = |name: &str| calls.iter().position(|call| call == name).unwrap();
+    assert!(at("close_agent") < at("plan_history_deletion"));
+    assert!(at("plan_history_deletion") < at("delete_history"));
+}
+
+#[test]
+fn delete_terminates_before_removing_topic_and_stays_deleted_until_resumed() {
+    let (directory, harness, mut router) = fixture("running");
+    // The worker cannot plan its conversation's deletion: its topic goes alone.
+    harness.lock().refuse_history_plan = true;
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    let click = delete_click(&router, true);
+    router.handle(&click).unwrap();
+    router.handle(&click).unwrap();
+    assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
+    assert_eq!(
+        harness.lock().deleted_topics,
+        std::slice::from_ref(&destination)
+    );
+    assert!(harness.lock().agents.is_empty());
+    drop(router);
+    // Even rediscovery of this conversation must not recreate the topic.
+    harness.lock().agents = vec![agent("idle")];
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    update(&mut router, &harness, 2, "/help", false);
+    let sent = harness.lock().send_attempts;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 1);
+    assert_eq!(harness.lock().lifecycle, ["terminated", "deleted"]);
+    assert_eq!(harness.lock().send_attempts, sent);
+    // Another process of the conversation, not proven a replacement of
+    // the deleted one, gets nothing either.
+    harness.lock().agents[0]["process_key"] = json!("process-resumed");
+    harness.lock().agents[0]["id"] = json!("live-resumed");
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 1);
+    assert!(router.state.topics[0].deleted);
+    // Once the core proves the deleted process exited and this one holds the
+    // conversation, the resumed conversation gets a new topic in its place.
+    harness
+        .lock()
+        .replaced
+        .push(("process-a".into(), "process-resumed".into()));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 2);
+    assert_eq!(router.state.topics.len(), 1);
+    let topic = &router.state.topics[0];
+    assert!(!topic.deleted && !topic.closed && topic.pending.is_none());
+    assert_eq!(topic.process_key, "process-resumed");
+    assert_ne!(topic.destination.as_ref(), Some(&destination));
+    assert_eq!(harness.lock().deleted_topics, [destination]);
+}
+
+#[test]
+fn deletion_does_not_replay_uncertain_termination_or_topic_removal() {
+    for fail_close in [true, false] {
+        let (directory, harness, mut router) = fixture("running");
+        router.tick().unwrap();
+        harness.lock().fail_close = fail_close;
+        harness.lock().fail_delete = !fail_close;
+        harness.lock().refuse_history_plan = true;
+        update(&mut router, &harness, 1, "/delete", false);
+        router.tick().unwrap();
+        assert!(router.handle(&delete_click(&router, true)).is_err());
+        assert_eq!(
+            harness.lock().deleted_topics.len(),
+            usize::from(!fail_close)
+        );
+        drop(router);
+        let mut router = reopen(&directory, &harness);
+        let _ = router.tick();
+        update(&mut router, &harness, 2, "/delete", false);
+        let _ = router.tick();
+        assert_eq!(
+            harness
+                .lock()
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "close_agent")
+                .count(),
+            1
+        );
+        assert_eq!(
+            harness.lock().deleted_topics.len(),
+            usize::from(!fail_close)
+        );
+        assert!(router.state.topics[0].pending.is_some());
+    }
+}
+
+#[test]
+fn deleting_old_topic_never_terminates_a_different_conversation() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let old_destination = router.state.topics[0].destination.clone().unwrap();
+    let mut replacement = agent("running");
+    replacement["id"] = json!("replacement");
+    replacement["session_id"] = json!("different-session");
+    replacement["conversation_key"] = json!("different-conversation");
+    harness.lock().agents = vec![replacement];
+    update(&mut router, &harness, 1, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    assert_eq!(harness.lock().lifecycle, ["deleted"]);
+    assert_eq!(harness.lock().deleted_topics, [old_destination]);
+    assert_eq!(harness.lock().agents[0]["id"], "replacement");
+    assert!(
+        !harness
+            .lock()
+            .calls
+            .iter()
+            .any(|(name, _)| name == "close_agent")
+    );
+}
+
+#[test]
+fn root_unauthorized_and_rejected_deletions_preserve_process_and_topic() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    router.master_project = "project".into();
+    update(&mut router, &harness, 1, "/delete", true);
+    router.tick().unwrap();
+    update(&mut router, &harness, 2, "/delete", false);
+    harness.lock().updates.last_mut().unwrap().3 = false;
+    router.tick().unwrap();
+    assert!(
+        harness
+            .lock()
+            .calls
+            .iter()
+            .all(|(name, _)| name != "close_agent")
+    );
+    harness.lock().reject_close = true;
+    update(&mut router, &harness, 3, "/delete", false);
+    router.tick().unwrap();
+    router.handle(&delete_click(&router, true)).unwrap();
+    assert!(harness.lock().lifecycle.is_empty());
+    assert!(harness.lock().deleted_topics.is_empty());
+    assert_eq!(harness.lock().agents[0]["id"], "live-a");
+    assert!(router.state.topics[0].pending.is_none());
+}

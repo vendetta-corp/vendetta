@@ -1,0 +1,521 @@
+//! Input outcomes: receipts and reactions on the owner's message, never replayed.
+
+use super::*;
+
+#[test]
+fn a_dropped_prompt_is_marked_on_telegram_once_and_never_sent_again() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    update(&mut router, &harness, 42, "held prompt", false);
+    router.tick().unwrap();
+    // Still waiting: nothing more is shown.
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().acknowledgments.len(), 1);
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"dropped"})];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    router.receipts.due = true;
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().acknowledgments,
+        [
+            (
+                destination.clone(),
+                "owner-message-42".into(),
+                InputOutcome::Accepted
+            ),
+            (
+                destination,
+                "owner-message-42".into(),
+                InputOutcome::Rejected
+            ),
+        ]
+    );
+    let notices = harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|value| value["text"] == receipts::DROPPED)
+        .count();
+    assert_eq!(notices, 1);
+    assert_eq!(
+        mutations(&harness).len(),
+        1,
+        "A dropped prompt is never sent again"
+    );
+}
+
+#[test]
+fn rejected_input_display_failure_never_replays_or_blocks_later_acceptance_and_final() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    {
+        let mut h = harness.lock();
+        h.reject_input = true;
+        h.fail_acknowledgment = true;
+        h.acknowledgment_state_path = Some(directory.path().join("state.json"));
+    }
+    update(&mut router, &harness, 42, "rejected prompt", false);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(router.state.notices.is_empty());
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
+    assert_eq!(
+        harness.lock().acknowledgments,
+        [(
+            destination.clone(),
+            "owner-message-42".into(),
+            InputOutcome::Rejected
+        )]
+    );
+    harness.lock().reject_input = false;
+    update(&mut router, &harness, 43, "accepted prompt", false);
+    router.tick().unwrap();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("reply", "completed answer")], false),
+    );
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 2);
+    assert_eq!(replies(&harness), ["completed answer"]);
+    assert_eq!(
+        harness.lock().acknowledgments,
+        [
+            (
+                destination.clone(),
+                "owner-message-42".into(),
+                InputOutcome::Rejected
+            ),
+            (
+                destination,
+                "owner-message-43".into(),
+                InputOutcome::Accepted
+            ),
+        ]
+    );
+}
+
+#[test]
+fn rejection_receipts_require_exact_id_and_explicit_false_submission() {
+    for receipt in [
+        json!({"id":"different-agent","submitted":false,"rejected":true}),
+        json!({"id":"live-a","rejected":true}),
+        json!({"id":"live-a","submitted":false}),
+        json!({"id":"live-a","submitted":false,"rejected":false}),
+    ] {
+        let (directory, harness, mut router) = platform_fixture("idle", true);
+        router.tick().unwrap();
+        harness.lock().input_receipt = Some(receipt.clone());
+        update(&mut router, &harness, 42, "prompt", false);
+        assert!(router.tick().is_err(), "{receipt}");
+        assert!(matches!(
+            router.state.topics[0].pending,
+            Some(Pending::Input { sequence: 42 })
+        ));
+        assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+        drop(router);
+        let mut router = reopen(&directory, &harness);
+        let _ = router.tick();
+        assert_eq!(mutations(&harness).len(), 1, "{receipt}");
+        assert!(harness.lock().acknowledgments.is_empty(), "{receipt}");
+    }
+}
+
+#[test]
+fn confirmed_preflight_refusals_react_without_submitting() {
+    for refusal in [
+        "approval",
+        "unknown",
+        "invalid",
+        "oversized",
+        "blocked",
+        "identity",
+        "photo",
+        "voice-unconfigured",
+        "voice-download",
+        "transcription",
+        "empty-transcription",
+        "question",
+        "question-mismatch",
+        "stale-reply",
+        "empty-queue",
+    ] {
+        let (directory, harness, mut router) = platform_fixture(
+            if matches!(refusal, "approval" | "unknown") {
+                refusal
+            } else {
+                "idle"
+            },
+            true,
+        );
+        if matches!(refusal, "question" | "question-mismatch") {
+            pending_question(&harness);
+        }
+        tick_voice(&mut router).unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let mut incoming = rich_update(42, destination.clone());
+        incoming.text = Some("owner prompt".into());
+        match refusal {
+            "invalid" => incoming.text = Some("invalid\u{1}".into()),
+            "empty-queue" => incoming.text = Some("/q@owned_bot".into()),
+            "oversized" => incoming.text = Some("a".repeat(65537)),
+            "blocked" => router.state.topics[0].superseded = true,
+            "identity" => {
+                let mut changed = agent("idle");
+                changed["process_key"] = json!("different-process");
+                harness.lock().after_read = Some(vec![changed]);
+            }
+            "photo" => {
+                incoming.photo = Some(super::super::super::RemotePhoto {
+                    id: "missing-photo".into(),
+                    unique_id: "photo".into(),
+                    size: None,
+                })
+            }
+            "voice-unconfigured" | "voice-download" | "transcription" | "empty-transcription" => {
+                incoming.text = None;
+                incoming.voice = Some(super::super::super::RemoteVoice {
+                    id: "voice".into(),
+                    unique_id: "voice".into(),
+                    size: None,
+                    duration: 1,
+                });
+                if refusal != "voice-unconfigured" {
+                    router.transcriber = Some(Arc::new(FakeTranscriber {
+                        harness: harness.clone(),
+                        text: if refusal == "empty-transcription" {
+                            ""
+                        } else {
+                            "spoken"
+                        }
+                        .into(),
+                    }));
+                }
+                if matches!(refusal, "transcription" | "empty-transcription") {
+                    harness.lock().voices.insert(
+                        "voice".into(),
+                        STANDARD
+                            .decode(
+                                "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==",
+                            )
+                            .unwrap(),
+                    );
+                    harness.lock().fail_transcription = refusal == "transcription";
+                }
+            }
+            "question-mismatch" | "stale-reply" => incoming.reply_to = Some("stale-menu".into()),
+            _ => {}
+        }
+        harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+        harness.lock().rich_updates.push(incoming);
+        let _ = tick_voice(&mut router);
+        assert!(mutations(&harness).is_empty(), "{refusal}");
+        assert!(native_answers(&harness).is_empty(), "{refusal}");
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [(
+                destination,
+                "owner-message-42".into(),
+                InputOutcome::Rejected
+            )],
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn informational_and_control_commands_do_not_display_input_outcomes() {
+    for command in [
+        "/help",
+        "/agents",
+        "/status",
+        "/status invalid",
+        "/read",
+        "/photo missing",
+        "/stop",
+        "/delete",
+        "/q@another_bot",
+    ] {
+        let (_directory, harness, mut router) = platform_fixture("approval", true);
+        router.tick().unwrap();
+        update(&mut router, &harness, 42, command, false);
+        let _ = router.tick();
+        assert!(harness.lock().acknowledgments.is_empty(), "{command}");
+    }
+}
+
+#[test]
+fn accepted_input_reaction_failure_never_replays_or_blocks_replies() {
+    let (directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    {
+        let mut h = harness.lock();
+        h.fail_acknowledgment = true;
+        h.acknowledgment_state_path = Some(directory.path().join("state.json"));
+    }
+    update(&mut router, &harness, 42, "accepted prompt", false);
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
+    assert_eq!(
+        harness.lock().acknowledgments,
+        [(
+            destination.clone(),
+            "owner-message-42".into(),
+            InputOutcome::Accepted
+        )]
+    );
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(router.state.notices.is_empty());
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("reply", "completed answer")], false),
+    );
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["completed answer"]);
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 1);
+    assert_eq!(harness.lock().acknowledgments.len(), 1);
+    update(&mut router, &harness, 43, "next prompt", false);
+    router.tick().unwrap();
+    assert_eq!(mutations(&harness).len(), 2);
+    assert_eq!(
+        harness.lock().acknowledgments,
+        [
+            (
+                destination.clone(),
+                "owner-message-42".into(),
+                InputOutcome::Accepted
+            ),
+            (
+                destination,
+                "owner-message-43".into(),
+                InputOutcome::Accepted
+            ),
+        ]
+    );
+}
+
+#[test]
+fn input_reactions_require_owner_message_and_confirmed_durable_outcome() {
+    for boundary in [
+        "unauthorized",
+        "callback",
+        "no-id",
+        "discord",
+        "help",
+        "approval",
+        "rejected",
+        "uncertain",
+        "shutdown",
+        "save-failure",
+    ] {
+        let (directory, harness, mut router) = platform_fixture(
+            if boundary == "approval" {
+                "approval"
+            } else {
+                "idle"
+            },
+            boundary != "discord",
+        );
+        router.tick().unwrap();
+        let mut incoming = rich_update(42, router.state.topics[0].destination.clone().unwrap());
+        incoming.text = Some("owner prompt".into());
+        match boundary {
+            "unauthorized" => incoming.authorized = false,
+            "callback" => {
+                incoming.callback = Some(super::super::super::Callback {
+                    id: "callback".into(),
+                    data: "stale-question".into(),
+                    message_id: "bot-message".into(),
+                })
+            }
+            "no-id" => incoming.message_id = None,
+            "help" => incoming.text = Some("/help".into()),
+            "rejected" => harness.lock().reject_input = true,
+            "uncertain" => harness.lock().fail_input = true,
+            "shutdown" => harness.lock().stop_after_input = Some(router.stop.clone()),
+            "save-failure" => {
+                harness.lock().break_store_after_input = Some(directory.path().join("state.json"))
+            }
+            _ => {}
+        }
+        harness.lock().rich_updates.push(incoming);
+        let result = router.tick();
+        assert_eq!(
+            result.is_err(),
+            matches!(boundary, "uncertain" | "shutdown" | "save-failure"),
+            "{boundary}"
+        );
+        let expected = if matches!(boundary, "approval" | "rejected") {
+            vec![(
+                router.state.topics[0].destination.clone().unwrap(),
+                "owner-message-42".into(),
+                InputOutcome::Rejected,
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(harness.lock().acknowledgments, expected, "{boundary}");
+        assert_eq!(
+            mutations(&harness).len(),
+            usize::from(matches!(
+                boundary,
+                "no-id" | "discord" | "rejected" | "uncertain" | "shutdown" | "save-failure"
+            )),
+            "{boundary}"
+        );
+    }
+}
+
+#[test]
+fn accepted_native_queue_photo_and_voice_react_to_current_owner_message() {
+    for kind in ["queue", "photo", "voice"] {
+        let (directory, harness, mut router) = platform_fixture("running", true);
+        router.tick().unwrap();
+        harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        if kind == "voice" {
+            harness.lock().voices.insert(
+                "private-voice-file".into(),
+                STANDARD
+                    .decode("UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==")
+                    .unwrap(),
+            );
+            router.transcriber = Some(Arc::new(FakeTranscriber {
+                harness: harness.clone(),
+                text: "spoken prompt".into(),
+            }));
+            queue_voice(&router, &harness, 42);
+        } else {
+            let mut incoming = rich_update(42, destination.clone());
+            incoming.text = Some(
+                if kind == "queue" {
+                    "/queue next prompt"
+                } else {
+                    "describe"
+                }
+                .into(),
+            );
+            if kind == "photo" {
+                let mut h = harness.lock();
+                h.native_images.insert("live-a".into());
+                h.photos.insert("photo".into(), image_bytes());
+                incoming.photo = Some(super::super::super::RemotePhoto {
+                    id: "photo".into(),
+                    unique_id: "private-photo".into(),
+                    size: None,
+                });
+            }
+            harness.lock().rich_updates.push(incoming);
+        }
+        router.tick().unwrap();
+        router.tick().unwrap();
+        assert_eq!(
+            harness.lock().acknowledgments,
+            [(
+                destination,
+                "owner-message-42".into(),
+                InputOutcome::Accepted
+            )],
+            "{kind}"
+        );
+        let h = harness.lock();
+        let submissions: Vec<_> = h
+            .calls
+            .iter()
+            .filter(|(name, _)| matches!(name.as_str(), "send_message" | "send_image"))
+            .collect();
+        assert_eq!(submissions.len(), 1, "{kind}");
+        assert_eq!(
+            submissions[0].0,
+            if kind == "photo" {
+                "send_image"
+            } else {
+                "send_message"
+            }
+        );
+    }
+}
+
+#[test]
+fn typed_question_reacts_only_after_confirmed_outcome() {
+    for outcome in [
+        "accepted",
+        "rejected",
+        "uncertain",
+        "wrong-id",
+        "missing-submitted",
+        "callback",
+        "callback-rejected",
+    ] {
+        let (directory, harness, mut router) = platform_fixture("input", true);
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        harness.lock().acknowledgment_state_path = Some(directory.path().join("state.json"));
+        if matches!(outcome, "callback" | "callback-rejected") {
+            harness.lock().reject_answer = outcome == "callback-rejected";
+            click(&harness, 1, destination, &button(&harness, "1"));
+        } else {
+            click(
+                &harness,
+                1,
+                destination.clone(),
+                &button(&harness, "Other / custom"),
+            );
+            router.tick().unwrap();
+            assert!(harness.lock().acknowledgments.is_empty());
+            let mut incoming = rich_update(2, destination);
+            incoming.reply_to = Some(harness.lock().send_attempts.to_string());
+            incoming.text = Some("typed answer".into());
+            let mut h = harness.lock();
+            h.reject_answer = outcome == "rejected";
+            h.fail_input = outcome == "uncertain";
+            h.answer_receipt = match outcome {
+                "wrong-id" => {
+                    Some(json!({"id":"different-agent","submitted":false,"rejected":true}))
+                }
+                "missing-submitted" => Some(json!({"id":"live-a","rejected":true})),
+                _ => None,
+            };
+            h.rich_updates.push(incoming);
+        }
+        assert_eq!(
+            router.tick().is_err(),
+            matches!(outcome, "uncertain" | "wrong-id"),
+            "{outcome}"
+        );
+        assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
+        let expected = if matches!(outcome, "accepted" | "rejected") {
+            vec![(
+                router.state.topics[0].destination.clone().unwrap(),
+                "owner-message-2".into(),
+                if outcome == "accepted" {
+                    InputOutcome::Accepted
+                } else {
+                    InputOutcome::Rejected
+                },
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
+        drop(router);
+        let mut router = reopen(&directory, &harness);
+        let _ = router.tick();
+        assert_eq!(native_answers(&harness).len(), 1, "{outcome}");
+        assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
+    }
+}

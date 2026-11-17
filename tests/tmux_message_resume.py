@@ -16,7 +16,7 @@ import tmux_control
 from fixtures import openai_model, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST = 'router::tests::router_resume_owned_control_smoke'
+TEST = 'router::tests::resuming::router_resume_owned_control_smoke'
 
 
 def wait_for(predicate, description, timeout=40):
