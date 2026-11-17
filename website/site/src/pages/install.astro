@@ -10,7 +10,7 @@ const needs: [string, string][] = [
   ["A provider you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI, or Aider, with its own login."],
   ["tmux", "Optional. 3.3 or newer adds pane navigation, live previews, and managed agents."],
   ["Bun", "Optional. With it, the installer builds the web client."],
-  ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a>, or any browser.` : "The iPhone app on TestFlight (TestFlight link coming), or any browser."],
+  ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a>, or any browser.` : "The iPhone app on TestFlight, or any browser."],
 ];
 
 const steps = [
@@ -26,7 +26,7 @@ const steps = [
   },
   {
     title: "Open the chooser",
-    text: `Run it anywhere, or press <span class="key">Alt</span> <span class="key">s</span> in tmux, which the worker binds for you. Agents you start in any terminal are listed.`,
+    text: `Run it anywhere. Agents you start in any terminal are listed. In tmux, the worker binds the key you name under <code>[plugins.host-tmux.keys]</code> in the config, such as <code>chooser = "alt+s"</code>.`,
     code: "vendetta tui",
   },
   {

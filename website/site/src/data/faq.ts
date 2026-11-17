@@ -16,7 +16,7 @@ export const faq = [
   },
   {
     q: "Can I approve a tool call from my phone?",
-    a: "For Claude Code, yes, in the iPhone or web app. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the chooser can reach over SSH.",
+    a: "For Claude Code, yes, in the iPhone app or the web client. The chat shows a card with the command or edit and why Claude asks, with Allow once and Deny. Other providers, and a subagent's dialog, you approve at the terminal, which the chooser can reach over SSH.",
   },
   {
     q: "Is there an iPhone app?",

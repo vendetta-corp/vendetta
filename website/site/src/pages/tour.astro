@@ -10,13 +10,15 @@ const shown = groups
   .filter((group) => group.clips.length > 0);
 ---
 <Base
-  title="Tour: ninety seconds of Vendetta"
-  description="The Vendetta film, then every capability as a short clip: the chooser, questions as buttons, voice, marks, teams, sharing, and schedules."
+  title={film ? "Tour: ninety seconds of Vendetta" : "Tour: Vendetta in short clips"}
+  description={film
+    ? "The Vendetta film, then every capability as a short clip, from the chooser to schedules."
+    : "Vendetta as short clips of the real product, from the chooser to schedules."}
 >
   <section class="page-head">
     <div class="wrap">
-      <h1 class="rise">Ninety seconds of Vendetta</h1>
-      <p class="lead rise" style="--i:1">The film, then every clip by capability.</p>
+      <h1 class="rise">{film ? "Ninety seconds of Vendetta" : "Vendetta in short clips"}</h1>
+      <p class="lead rise" style="--i:1">{film ? "The film, then every clip by capability." : "Each clip is the real product on a demo project."}</p>
     </div>
     {film && <div class="wrap wide block rise" style="--i:2"><Media slug="tour" eager /></div>}
   </section>
@@ -25,9 +27,9 @@ const shown = groups
     <section class="section">
       <div class="wrap">
         <div class="split bare">
-          <div class="split-head"><h2>The film isn't published yet</h2></div>
+          <div class="split-head"><h2>Read what each part does</h2></div>
           <div class="split-body">
-            <p>Until it is, the features page says what each part of Vendetta does, and the use case pages follow five people through a day with it.</p>
+            <p>The features page says what each part of Vendetta does, and the use case pages follow five kinds of work from start to finish.</p>
             <p class="actions"><a class="btn" href="/features">All features</a><a class="link" href="/use-cases">Use cases</a></p>
           </div>
         </div>

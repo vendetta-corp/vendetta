@@ -18,10 +18,12 @@ import { CONTACT_EMAIL } from "../lib/site";
   <h2>Where it is kept</h2>
   <p>The site is served by Cloudflare Pages, and waitlist addresses are kept in a Cloudflare key-value store that only the site's owner can read. Cloudflare handles each request, including your IP address, in order to serve the page.</p>
 
-  <h2>Removing your address</h2>
-  {CONTACT_EMAIL
-    ? <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from that address and it will be deleted.</p>
-    : <p>Ask, from that address, and it will be deleted. A contact address is coming.</p>}
+  {CONTACT_EMAIL && (
+    <Fragment>
+      <h2>Removing your address</h2>
+      <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> from that address and it will be deleted.</p>
+    </Fragment>
+  )}
 
   <h2>The product</h2>
   <p>Vendetta has no account and no server of its own. What leaves your machine is what you turn on, and <a class="link" href="/security">the security page</a> lists each connection.</p>
