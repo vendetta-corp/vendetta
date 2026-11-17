@@ -23,65 +23,65 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use runtime::Kind;
+pub(super) use runtime::Kind;
 
 /// Inside a machine, the worker's environment says so: only there does a
 /// reporter exec'd from outside get the owner's rights.
-pub const INSIDE_ENV: &str = "VENDETTA_MACHINE";
+pub(crate) const INSIDE_ENV: &str = "VENDETTA_MACHINE";
 /// What an attach pane's in-machine tmux client carries, so stale ones are reaped.
-pub const ATTACH_ENV: &str = "VENDETTA_ATTACH";
+pub(super) const ATTACH_ENV: &str = "VENDETTA_ATTACH";
 /// The in-machine tmux server.
-pub const TMUX_NAME: &str = "vendetta";
+pub(super) const TMUX_NAME: &str = "vendetta";
 /// The image's user and its home, which the volumes mount under.
-pub const HOME: &str = "/home/agent";
+pub(super) const HOME: &str = "/home/agent";
 /// Where Claude reads its managed `CLAUDE.md`: `[machines] instructions`,
 /// mounted read-only, so no agent changes it.
-pub const INSTRUCTIONS_MOUNT: &str = "/etc/claude-code";
-pub const LABEL_MACHINE: &str = "dev.vendetta.machine";
-pub const LABEL_INSTANCE: &str = "dev.vendetta.instance";
+pub(super) const INSTRUCTIONS_MOUNT: &str = "/etc/claude-code";
+pub(super) const LABEL_MACHINE: &str = "dev.vendetta.machine";
+pub(super) const LABEL_INSTANCE: &str = "dev.vendetta.instance";
 /// A person's machines also carry their name.
-pub const LABEL_PERSON: &str = "dev.vendetta.person";
+pub(super) const LABEL_PERSON: &str = "dev.vendetta.person";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub runtime: Kind,
-    pub runtime_path: Option<PathBuf>,
-    pub image: String,
+pub(crate) struct Settings {
+    pub(super) runtime: Kind,
+    pub(super) runtime_path: Option<PathBuf>,
+    pub(super) image: String,
     /// Where CI publishes the image (`:latest`); empty to build locally.
-    pub registry: String,
-    pub memory: String,
+    pub(super) registry: String,
+    pub(super) memory: String,
     /// Each machine's CPUs and processes, when limited.
-    pub cpus: Option<f64>,
-    pub pids: Option<u32>,
+    pub(super) cpus: Option<f64>,
+    pub(super) pids: Option<u32>,
     /// The most container projects, when limited.
-    pub max_projects: Option<usize>,
-    pub prefix: String,
+    pub(super) max_projects: Option<usize>,
+    pub(super) prefix: String,
     /// How machines' Claude reaches the admin's Claude proxy.
-    pub claude_proxy: ProxyMode,
+    pub(super) claude_proxy: ProxyMode,
     /// Where new and cloned container projects are made.
-    pub checkouts: PathBuf,
+    pub(super) checkouts: PathBuf,
     /// What every agent in these machines reads first, as Claude's managed
     /// `CLAUDE.md` (`/etc/claude-code`); empty for none.
-    pub instructions: String,
+    pub(super) instructions: String,
     /// The container projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
-    pub projects: BTreeMap<String, Project>,
+    pub(crate) projects: BTreeMap<String, Project>,
 }
 
 /// `socket`: Claude's native socket mode. `token`: a dummy token and a base
 /// URL on a forwarder inside the machine, for a Claude whose socket mode broke.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum ProxyMode {
+pub(crate) enum ProxyMode {
     #[default]
     Socket,
     Token,
 }
 
 impl ProxyMode {
-    pub fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Socket => "socket",
             Self::Token => "token",
@@ -110,13 +110,13 @@ impl Default for Settings {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Project {
-    pub repo: PathBuf,
-    pub memory: Option<String>,
+pub(crate) struct Project {
+    pub(super) repo: PathBuf,
+    pub(super) memory: Option<String>,
 }
 
 /// Bytes a memory limit such as `512m` or `2g` names.
-pub fn memory_bytes(memory: &str) -> Option<u64> {
+pub(super) fn memory_bytes(memory: &str) -> Option<u64> {
     let memory = memory.trim();
     let (number, unit) = match memory.char_indices().last()? {
         (index, unit) if unit.is_ascii_alphabetic() => (&memory[..index], Some(unit)),
@@ -172,7 +172,7 @@ fn valid_registry(registry: &str) -> bool {
 }
 
 /// Names of the host's own files beside machines' folders and clones.
-pub(crate) const RESERVED: [&str; 7] = [
+pub(super) const RESERVED: [&str; 7] = [
     "inbox",
     "history.json",
     "history.tmp",
@@ -182,7 +182,7 @@ pub(crate) const RESERVED: [&str; 7] = [
     "projects.lock",
 ];
 
-pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
+pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> {
     ensure!(
         valid_prefix(&settings.prefix),
         "machines.prefix must be lowercase letters, digits, '_', '.', or '-', starting with a letter"
@@ -232,36 +232,36 @@ pub fn validate(settings: &Settings, master_project: &str) -> Result<()> {
 
 /// One configured machine, with every name and path it uses.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Machine {
-    pub name: String,
-    pub container: String,
-    pub claude_volume: String,
-    pub state_volume: String,
+pub(crate) struct Machine {
+    pub(crate) name: String,
+    pub(super) container: String,
+    pub(super) claude_volume: String,
+    pub(super) state_volume: String,
     /// `~/.local/share`: tools agents install for their own MCP servers,
     /// kept across `recreate` as their Claude config is.
-    pub tools_volume: String,
-    pub repo: PathBuf,
-    pub clone: PathBuf,
-    pub inbox: PathBuf,
-    pub directory: PathBuf,
-    pub memory: String,
+    pub(super) tools_volume: String,
+    pub(crate) repo: PathBuf,
+    pub(crate) clone: PathBuf,
+    pub(super) inbox: PathBuf,
+    pub(crate) directory: PathBuf,
+    pub(super) memory: String,
     /// The Claude proxy target's folder, mounted at /run/vendetta-claude;
     /// none for a person with their own Claude and git.
-    pub claude_dir: Option<PathBuf>,
+    pub(super) claude_dir: Option<PathBuf>,
     /// A person's own Claude login, inside the machine.
-    pub own_claude: bool,
+    pub(super) own_claude: bool,
     /// Its CPUs and processes, when limited.
-    pub cpus: Option<f64>,
-    pub pids: Option<u32>,
+    pub(super) cpus: Option<f64>,
+    pub(super) pids: Option<u32>,
 }
 
 impl Machine {
     /// Its volumes: Claude's config, Vendetta's state, and installed tools.
-    pub fn volumes(&self) -> [&String; 3] {
+    pub(super) fn volumes(&self) -> [&String; 3] {
         [&self.claude_volume, &self.state_volume, &self.tools_volume]
     }
 
-    pub fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
+    pub(crate) fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
         let project = settings
             .projects
             .get(name)
@@ -292,14 +292,14 @@ impl Machine {
     }
 
     /// The folder mounted at `INSTRUCTIONS_MOUNT`.
-    pub fn instructions_dir(&self) -> PathBuf {
+    pub(super) fn instructions_dir(&self) -> PathBuf {
         self.directory.join("instructions")
     }
 
     /// Writes `[machines] instructions` where the machine reads it, only when
     /// it changed; empty removes it. Claude reads it at each session's start.
     /// A person's Master's machine gets none: they are for project work.
-    pub fn write_instructions(&self, text: &str) -> Result<()> {
+    pub(super) fn write_instructions(&self, text: &str) -> Result<()> {
         let dir = self.instructions_dir();
         let file = dir.join("CLAUDE.md");
         let master = crate::people::person::is_person()
@@ -325,13 +325,13 @@ impl Machine {
     }
 
     /// The host's last copy of the machine's history, for when it is stopped.
-    pub fn history_cache(&self) -> PathBuf {
+    pub(super) fn history_cache(&self) -> PathBuf {
         self.directory.join("history.json")
     }
 }
 
 /// `~` is this person's home: a person's own folder under the admin's.
-pub fn expand_home(path: &Path) -> PathBuf {
+pub(super) fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(rest) => match crate::people::person::current() {
             Some(person) => person.root.join("home").join(rest),
@@ -342,7 +342,7 @@ pub fn expand_home(path: &Path) -> PathBuf {
 }
 
 /// Every configured machine.
-pub fn configured(settings: &Settings, state: &Path) -> Vec<Machine> {
+pub(crate) fn configured(settings: &Settings, state: &Path) -> Vec<Machine> {
     settings
         .projects
         .keys()
@@ -352,7 +352,7 @@ pub fn configured(settings: &Settings, state: &Path) -> Vec<Machine> {
 
 /// This instance's label value: its state directory, hashed, so two
 /// instances on one runtime never act on each other's machines.
-pub fn instance(state: &Path) -> String {
+pub(super) fn instance(state: &Path) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(state.as_os_str().as_encoded_bytes());
     digest[..8]
@@ -364,7 +364,7 @@ pub fn instance(state: &Path) -> String {
 /// Refuses a host launch or session in a machine's folder: a clone there is
 /// the container's, and whatever runs in it on the host (an agent's hooks, a
 /// shell prompt's git) runs what the container put there.
-pub fn refuse_clone(cwd: &str) -> Result<()> {
+pub(crate) fn refuse_clone(cwd: &str) -> Result<()> {
     let machines = vendetta_protocol::state_directory().join("machines");
     let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let cwd = Path::new(cwd);
@@ -378,7 +378,7 @@ pub fn refuse_clone(cwd: &str) -> Result<()> {
 
 /// The current settings, read afresh, so config and project changes apply
 /// without a restart.
-pub fn settings(config: Option<PathBuf>) -> Result<Settings> {
+pub(crate) fn settings(config: Option<PathBuf>) -> Result<Settings> {
     let mut settings = crate::config::Config::load(config)?.machines;
     let state = vendetta_protocol::state_directory();
     settings.projects = projects::as_settings(&projects::read(&state)?);

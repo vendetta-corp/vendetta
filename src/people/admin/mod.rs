@@ -50,7 +50,7 @@ const METHODS: &[&str] = &[
 ];
 
 /// Starts the worker's jobs, which tell its subscribers each step.
-pub fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
+pub(crate) fn start(publish: Box<dyn Fn(&Event) + Send + Sync>) {
     jobs::start(publish);
     // A create the last worker's end cut off is finished, not left half made.
     let _ = std::thread::Builder::new()
@@ -65,7 +65,7 @@ fn publish(event: Event) {
 }
 
 /// Whether this worker's person is the admin: no `[person]`.
-pub fn is_admin() -> bool {
+pub(crate) fn is_admin() -> bool {
     match crate::people::peers::peers() {
         Some(peers) => peers.directory().me.admin,
         None => {
@@ -117,7 +117,7 @@ fn machine_name(args: &Value) -> Result<&str> {
 }
 
 /// Routes one call, or `None` for the rest of the worker.
-pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
     if !METHODS.contains(&name) {
         return Ok(None);
     }
@@ -468,7 +468,7 @@ fn instance_update(args: &Value) -> Result<Value> {
 /// Turns one of the admin's capabilities on or off for a person, as
 /// `instance update` does, in a job titled with what it switches. The People
 /// page's switches (`crate::people::connections`) start it; the job is returned at once.
-pub(crate) fn share_capability(name: &str, capability: &str, on: bool) -> Result<jobs::Job> {
+pub(super) fn share_capability(name: &str, capability: &str, on: bool) -> Result<jobs::Job> {
     use crate::people::instances::registry::Capability;
     ensure!(crate::people::instances::valid_name(name), "No such person");
     require_admin("share")?;
@@ -733,7 +733,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
 }
 
 /// A pairing code of this person's app, for the admin to hand over.
-pub fn pair_here() -> Result<Value> {
+pub(super) fn pair_here() -> Result<Value> {
     let file = crate::agents::master_start::config_path();
     let config = crate::config::Config::load(file.map(Into::into))?;
     let argv: Vec<OsString> = crate::plugins::pairing(&config, file, true)?

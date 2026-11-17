@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, hash::Hash, marker::PhantomData, time::Duration};
 
 /// A remote worker's agent or entry, as a handle names it.
-pub trait Target: Clone + Eq + Hash {
+pub(crate) trait Target: Clone + Eq + Hash {
     /// What starts each handle for this kind: `PREFIX-NAMESPACE-N`.
     const PREFIX: &'static str;
 }
@@ -18,7 +18,7 @@ pub trait Target: Clone + Eq + Hash {
 const MAX_HANDLES: usize = 8192;
 
 /// Each connection's handles for remote agents, alongside its own.
-pub struct Handles<T> {
+pub(crate) struct Handles<T> {
     by_id: HashMap<String, T>,
     by_target: HashMap<T, String>,
     next: u64,
@@ -37,7 +37,7 @@ impl<T> Default for Handles<T> {
 }
 
 impl<T: Target> Handles<T> {
-    pub fn handle(&mut self, namespace: &str, target: T) -> String {
+    pub(crate) fn handle(&mut self, namespace: &str, target: T) -> String {
         if let Some(id) = self.by_target.get(&target) {
             return id.clone();
         }
@@ -54,7 +54,7 @@ impl<T: Target> Handles<T> {
         id
     }
 
-    pub fn get(&self, id: &str) -> Option<&T> {
+    pub(crate) fn get(&self, id: &str) -> Option<&T> {
         self.by_id.get(id)
     }
 }
@@ -69,22 +69,22 @@ const KEY_FIELDS: [&str; 5] = [
 ];
 
 /// How one kind of remote worker's answers are made safe to hand on.
-pub struct Wrapping {
+pub(super) struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
     /// is not its own.
-    pub key: fn(&str, &str) -> Option<String>,
+    pub(super) key: fn(&str, &str) -> Option<String>,
     /// The field marking a final reference as the remote's.
-    pub marker: &'static str,
+    pub(super) marker: &'static str,
     /// Fields removed wherever they appear.
-    pub removed: &'static [&'static str],
+    pub(super) removed: &'static [&'static str],
     /// Fields emptied wherever they appear.
-    pub emptied: &'static [&'static str],
+    pub(super) emptied: &'static [&'static str],
 }
 
 impl Wrapping {
     /// Every key wrapped with `name` (one that cannot be is dropped), the
     /// remote's paths removed or emptied, and final references marked.
-    pub fn wrap(&self, name: &str, value: &mut Value) {
+    pub(super) fn wrap(&self, name: &str, value: &mut Value) {
         match value {
             Value::Object(map) => {
                 for field in self.removed {
@@ -134,7 +134,7 @@ impl Wrapping {
 
     /// For a `read_final` whose reference this kind marked: the remote's name
     /// and the arguments with the marker removed, as the remote wrote them.
-    pub fn final_reference(&self, args: &Value) -> Option<(String, Value)> {
+    pub(super) fn final_reference(&self, args: &Value) -> Option<(String, Value)> {
         let name = args["reference"][self.marker].as_str()?.to_owned();
         let mut args = args.clone();
         if let Some(reference) = args["reference"].as_object_mut() {
@@ -145,17 +145,17 @@ impl Wrapping {
 }
 
 /// How long a forwarded method may take: waits and launches long, the rest short.
-pub struct Bounds {
+pub(super) struct Bounds {
     /// The most a `wait_for_agent` may ask to wait, in seconds.
-    pub wait_max: u64,
+    pub(super) wait_max: u64,
     /// Methods that take `long`.
-    pub slow: &'static [&'static str],
-    pub long: Duration,
-    pub short: Duration,
+    pub(super) slow: &'static [&'static str],
+    pub(super) long: Duration,
+    pub(super) short: Duration,
 }
 
 impl Bounds {
-    pub fn timeout(&self, method: &str, args: &Value) -> Duration {
+    pub(super) fn timeout(&self, method: &str, args: &Value) -> Duration {
         if method == "wait_for_agent" {
             let asked = args["timeout_seconds"]
                 .as_u64()
@@ -171,12 +171,12 @@ impl Bounds {
     }
 }
 
-pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+pub(super) fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
 }
 
 /// Every key `args` names in `fields`, as a string or a list of them.
-pub fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
+pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
     let mut keys = Vec::new();
     for field in fields {
         match &args[*field] {
@@ -189,25 +189,25 @@ pub fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
 }
 
 /// A forwarded answer's handle, the caller's again in place of the remote's.
-pub fn restore_id(result: &mut Value, host_id: Value) {
+pub(super) fn restore_id(result: &mut Value, host_id: Value) {
     if result.get("id").is_some() {
         result["id"] = host_id;
     }
 }
 
 /// Adds remote entries after this worker's own in `listing[list]`.
-pub fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
+pub(super) fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
     if let Some(entries) = listing[list].as_array_mut() {
         entries.extend(added);
     }
 }
 
 /// The overview's sections of entries.
-pub const SECTIONS: [&str; 4] = ["attention", "running", "ready", "ended"];
+pub(super) const SECTIONS: [&str; 4] = ["attention", "running", "ready", "ended"];
 
 /// Sorts a merged overview as the worker sorts its own: attention oldest
 /// first, the rest newest first.
-pub fn sort_overview(board: &mut Value) {
+pub(super) fn sort_overview(board: &mut Value) {
     let by = |entry: &Value| entry["updated_ms"].as_i64().unwrap_or_default();
     if let Some(list) = board["attention"].as_array_mut() {
         list.sort_by_key(by);

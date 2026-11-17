@@ -864,12 +864,12 @@ impl Plan<'_> {
 
 /// Whether `name`'s worker lists a conversation in their Master's project,
 /// live or exited: their Master. False while their worker cannot be asked.
-pub(crate) fn master_listed(name: &str) -> bool {
+pub(super) fn master_listed(name: &str) -> bool {
     master_in(name, true)
 }
 
 /// Whether `name`'s worker lists their Master running.
-pub(crate) fn master_live(name: &str) -> bool {
+pub(super) fn master_live(name: &str) -> bool {
     master_in(name, false)
 }
 
@@ -1899,7 +1899,7 @@ fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
 }
 
 /// The registry's people, as `instance list --json` shows them.
-pub(crate) fn list_rows() -> Result<Vec<serde_json::Value>> {
+pub(super) fn list_rows() -> Result<Vec<serde_json::Value>> {
     rows(
         &System::from_environment()?,
         &vendetta_protocol::state_directory(),
@@ -1996,7 +1996,7 @@ fn wrapped(first: &str, rest: &str, text: &str) -> String {
 
 /// What the admin gives `name` now, each capability as `providers` words it,
 /// and their display name; none for someone Vendetta did not add.
-pub(crate) fn given(name: &str) -> Result<Option<(String, serde_json::Value)>> {
+pub(super) fn given(name: &str) -> Result<Option<(String, serde_json::Value)>> {
     let registry = Store::peek(&vendetta_protocol::state_directory())?;
     Ok(registry
         .instances

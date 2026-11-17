@@ -25,19 +25,19 @@ use std::sync::OnceLock;
 /// `[person]` in a person's config.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Settings {
+pub(crate) struct Settings {
     /// Their name: the admin's registry's.
-    pub name: String,
+    pub(super) name: String,
     /// The admin's name, whose worker they link to.
-    pub admin: String,
+    pub(super) admin: String,
     /// Their folder, `<admin state>/people/NAME`.
-    pub root: PathBuf,
+    pub(crate) root: PathBuf,
     /// Where every worker's link sockets are.
-    pub links: PathBuf,
+    pub(super) links: PathBuf,
 }
 
 impl Settings {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             vendetta_protocol::valid_person_name(&self.name),
             "[person] name is not a person's name"
@@ -54,7 +54,7 @@ impl Settings {
     }
 
     /// Their machines' Claude proxy target folder.
-    pub fn machine_target(&self, machine: &str) -> PathBuf {
+    pub(crate) fn machine_target(&self, machine: &str) -> PathBuf {
         machine_target(&self.root, machine)
     }
 }
@@ -63,17 +63,17 @@ impl Settings {
 /// and whether each person gets a Master.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
-pub struct Limits {
+pub(crate) struct Limits {
     /// Make each person's Master: an agent in their `master` container project.
-    pub master: bool,
+    pub(super) master: bool,
     /// Each machine's memory, as `podman run --memory` takes it.
-    pub memory: String,
+    pub(super) memory: String,
     /// Each machine's CPUs.
-    pub cpus: f64,
+    pub(super) cpus: f64,
     /// Each machine's processes.
-    pub pids: u32,
+    pub(super) pids: u32,
     /// Machines per person.
-    pub machines: usize,
+    pub(super) machines: usize,
 }
 
 impl Default for Limits {
@@ -89,7 +89,7 @@ impl Default for Limits {
 }
 
 impl Limits {
-    pub fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             crate::people::machines::memory_bytes(&self.memory)
                 .is_some_and(|bytes| bytes >= 128 << 20),
@@ -110,7 +110,7 @@ impl Limits {
 
 /// This worker's `[person]`, read once from its config: `None` for the admin
 /// and anyone else.
-pub fn current() -> Option<&'static Settings> {
+pub(crate) fn current() -> Option<&'static Settings> {
     static CURRENT: OnceLock<Option<Settings>> = OnceLock::new();
     CURRENT
         .get_or_init(|| {
@@ -121,12 +121,12 @@ pub fn current() -> Option<&'static Settings> {
 }
 
 /// Whether this worker is a person's.
-pub fn is_person() -> bool {
+pub(crate) fn is_person() -> bool {
     current().is_some()
 }
 
 /// The refusal for anything a person's worker never does on the host.
-pub fn refuse_host(what: &str) -> Result<()> {
+pub(crate) fn refuse_host(what: &str) -> Result<()> {
     if let Some(person) = current() {
         bail!(
             "contained: {}'s agents run only in their container projects; {what} needs one",
@@ -136,63 +136,63 @@ pub fn refuse_host(what: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn people_root(admin_state: &Path) -> PathBuf {
+pub(super) fn people_root(admin_state: &Path) -> PathBuf {
     admin_state.join("people")
 }
 
-pub fn root(admin_state: &Path, name: &str) -> PathBuf {
+pub(crate) fn root(admin_state: &Path, name: &str) -> PathBuf {
     people_root(admin_state).join(name)
 }
 
-pub fn state_home(root: &Path) -> PathBuf {
+pub(super) fn state_home(root: &Path) -> PathBuf {
     root.join("state")
 }
 
 /// Their state directory, as `vendetta_protocol::state_directory` gives it
 /// in their worker.
-pub fn state_directory(root: &Path) -> PathBuf {
+pub(super) fn state_directory(root: &Path) -> PathBuf {
     state_home(root).join("vendetta")
 }
 
-pub fn config_home(root: &Path) -> PathBuf {
+pub(super) fn config_home(root: &Path) -> PathBuf {
     root.join("config")
 }
 
-pub fn config_file(root: &Path) -> PathBuf {
+pub(super) fn config_file(root: &Path) -> PathBuf {
     config_home(root).join("vendetta/config.toml")
 }
 
-pub fn machine_target(root: &Path, machine: &str) -> PathBuf {
+pub(crate) fn machine_target(root: &Path, machine: &str) -> PathBuf {
     root.join("targets/machines").join(machine)
 }
 
 /// Every worker's link sockets: `<runtime>/vendetta/links`.
-pub fn links_root(admin_runtime: &Path) -> PathBuf {
+pub(super) fn links_root(admin_runtime: &Path) -> PathBuf {
     admin_runtime.join("vendetta/links")
 }
 
 /// A person's `XDG_RUNTIME_DIR`.
-pub fn runtime(admin_runtime: &Path, name: &str) -> PathBuf {
+pub(super) fn runtime(admin_runtime: &Path, name: &str) -> PathBuf {
     admin_runtime.join("vendetta/people").join(name)
 }
 
 /// The socket `server`'s worker serves `caller` on.
-pub fn link_socket(links: &Path, server: &str, caller: &str) -> PathBuf {
+pub(super) fn link_socket(links: &Path, server: &str, caller: &str) -> PathBuf {
     links.join(server).join(format!("{caller}.sock"))
 }
 
 /// The admin's `XDG_CONFIG_HOME` (empty when unset), which Podman reads
 /// its configuration from in a person's worker.
-pub const ADMIN_CONFIG_HOME: &str = "VENDETTA_ADMIN_CONFIG_HOME";
+pub(super) const ADMIN_CONFIG_HOME: &str = "VENDETTA_ADMIN_CONFIG_HOME";
 
 /// The admin's runtime directory, which the layout needs.
-pub fn admin_runtime() -> Result<PathBuf> {
+pub(super) fn admin_runtime() -> Result<PathBuf> {
     vendetta_protocol::runtime_directory().context("XDG_RUNTIME_DIR is not set")
 }
 
 /// `vendetta person NAME CMD…`: runs `vendetta CMD…` as NAME's worker, in
 /// their folders. The units run it; so do tests.
-pub fn run(name: &str, command: &[String]) -> Result<()> {
+pub(crate) fn run(name: &str, command: &[String]) -> Result<()> {
     ensure!(
         vendetta_protocol::valid_person_name(name),
         "Not a person's name: {name}"

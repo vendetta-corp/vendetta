@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The icons every app draws; any other is drawn as `box`.
-pub const SYMBOLS: [&str; 10] = [
+pub(super) const SYMBOLS: [&str; 10] = [
     "code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box",
 ];
 const MAX_PER_PLUGIN: usize = 8;
@@ -25,7 +25,7 @@ const CALL_TIME: Duration = Duration::from_secs(35);
 /// How often the worker's own connections are built again.
 const TICK: Duration = Duration::from_secs(2);
 /// Where a machine sees its providers' folders.
-pub const MOUNT: &str = "/run/vendetta-providers";
+pub(super) const MOUNT: &str = "/run/vendetta-providers";
 const GITCONFIG: &str = "gitconfig";
 
 fn text(value: &Value, field: &str, max: usize, required: bool) -> Result<Option<String>> {
@@ -55,7 +55,7 @@ fn word(value: &Value, field: &str) -> Result<String> {
     Ok(word.to_owned())
 }
 
-pub fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     bytes.next().is_some_and(|byte| byte.is_ascii_lowercase())
         && id.len() <= 32
@@ -75,7 +75,7 @@ fn valid_host(host: &str) -> bool {
 
 /// A provider as declared: its `id` and `offers` (`git_host {hosts}` only),
 /// rebuilt with those alone.
-pub fn validate(provider: &Value) -> Result<Value> {
+pub(super) fn validate(provider: &Value) -> Result<Value> {
     let id = provider["id"].as_str().unwrap_or_default();
     ensure!(valid_id(id), "provider id: a lowercase name of up to 32");
     let offers = provider["offers"].as_array().cloned().unwrap_or_default();
@@ -152,7 +152,7 @@ fn inherit(provider: &Value) -> Result<Map<String, Value>> {
 /// `provider_inherits {}`: each plugin's settings its copy for a person
 /// takes, `{plugins: {PLUGIN: {KEY: VALUE}}}`, which `instance add` and
 /// `update` write into their config.
-pub fn inherits() -> Value {
+pub(crate) fn inherits() -> Value {
     let registry = registry().lock().unwrap();
     let mut plugins = Map::new();
     for (plugin, table) in registry.inherits.values() {
@@ -167,7 +167,7 @@ pub fn inherits() -> Value {
 }
 
 /// A plugin's providers, replacing what it declared before.
-pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
+pub(crate) fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
     let listed = providers.as_array().context("providers is a list")?;
     let mut inherited = Map::new();
     for provider in listed {
@@ -217,14 +217,14 @@ pub fn set(connection: u64, plugin: &str, providers: &Value) -> Result<()> {
 }
 
 /// A plugin's connection ended: its providers go.
-pub fn forget(connection: u64) -> bool {
+pub(crate) fn forget(connection: u64) -> bool {
     let mut registry = registry().lock().unwrap();
     registry.inherits.remove(&connection);
     registry.plugins.remove(&connection).is_some()
 }
 
 /// The plugins' providers that serve a git host, by id.
-pub fn git_hosts() -> Vec<(String, Vec<String>)> {
+pub(crate) fn git_hosts() -> Vec<(String, Vec<String>)> {
     registry()
         .lock()
         .unwrap()
@@ -246,7 +246,7 @@ pub fn git_hosts() -> Vec<(String, Vec<String>)> {
 }
 
 /// This user's machines, by name, with their folders.
-pub fn machines() -> Vec<(String, PathBuf)> {
+pub(crate) fn machines() -> Vec<(String, PathBuf)> {
     let state = vendetta_protocol::state_directory();
     let settings = match crate::people::machines::link::links() {
         Some(links) => links.settings(),
@@ -268,7 +268,7 @@ pub fn machines() -> Vec<(String, PathBuf)> {
 
 /// The folders a git-host provider serves: this person's host, and each of
 /// their machines, as `{dir, inside, uid}`.
-pub fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf)]) -> Value {
+pub(crate) fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf)]) -> Value {
     // SAFETY: getuid has no failure mode.
     let uid = unsafe { libc::getuid() };
     let host = state.join("providers").join(provider);
@@ -286,7 +286,7 @@ pub fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf)]) -> 
 
 /// The include a folder of providers gets: one `include.path` per git-host
 /// provider, at `inside` (its path as git there sees it).
-pub fn includes(providers: &[String], inside: &Path) -> String {
+pub(super) fn includes(providers: &[String], inside: &Path) -> String {
     let mut out = String::from("# Vendetta: git through your connected providers.\n");
     for provider in providers {
         out.push_str(&format!(
@@ -298,7 +298,7 @@ pub fn includes(providers: &[String], inside: &Path) -> String {
 }
 
 /// Writes the root gitconfig of a providers folder, private, replacing it.
-pub fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Result<()> {
+pub(super) fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(folder)?;
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
@@ -316,7 +316,7 @@ pub fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Res
 
 /// This user's git includes the providers' root gitconfig, once, while any
 /// provider serves a git host; git skips an include whose file is missing.
-pub fn include_in_git(state: &Path) -> Result<()> {
+pub(super) fn include_in_git(state: &Path) -> Result<()> {
     // A person has no git on the host: the global config is the admin's.
     if crate::people::person::is_person() {
         return Ok(());
@@ -349,7 +349,7 @@ pub fn include_in_git(state: &Path) -> Result<()> {
 
 /// Keeps the git plumbing in step with the git-host providers: the host's
 /// root gitconfig, and each machine's.
-pub fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
+pub(crate) fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
     let ids: Vec<String> = git_hosts().into_iter().map(|(id, _)| id).collect();
     let host = state.join("providers");
     if ids.is_empty() && !host.exists() {
@@ -480,7 +480,7 @@ fn given_ui() -> (Vec<Value>, Vec<(String, Value)>) {
 // What the admin gives each person, as switches on People.
 
 /// The People pages the worker builds on request: `people-NAME`.
-pub const PEOPLE_PAGE: &str = "people-";
+pub(super) const PEOPLE_PAGE: &str = "people-";
 /// People pages kept at once; the least recently opened goes first.
 const PEOPLE_KEPT: usize = 24;
 
@@ -491,7 +491,7 @@ fn opened() -> &'static Mutex<BTreeMap<String, std::time::Instant>> {
 
 /// A device opened `page`: whether it is a People page of the worker's,
 /// which it builds from now on.
-pub fn open(page: &str) -> bool {
+pub(crate) fn open(page: &str) -> bool {
     let Some(person) = page.strip_prefix(PEOPLE_PAGE) else {
         return false;
     };
@@ -609,7 +609,7 @@ fn people_ui() -> (Vec<Value>, Vec<(String, Value)>) {
 
 /// Builds the worker's own UI again and publishes what changed: whether
 /// anything did, for the `ui` event.
-pub fn republish() -> Result<bool> {
+pub(crate) fn republish() -> Result<bool> {
     let (mut contributions, mut pages) = given_ui();
     let (people, people_pages) = people_ui();
     let on_demand = if people.is_empty() {
@@ -624,7 +624,7 @@ pub fn republish() -> Result<bool> {
 
 /// A device's call on one of the worker's own nodes: a People switch. The
 /// owner's alone; it starts the update and answers at once.
-pub fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Result<Value> {
+pub(crate) fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Result<Value> {
     ensure!(
         caller["owner"] == true,
         "Only you change what people take from you, from the apps or a terminal"
@@ -645,7 +645,7 @@ pub fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Re
 
 /// Keeps the worker's own UI current: built again every couple of seconds,
 /// and a `ui` event only when it changed.
-pub fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("connections".into())
         .spawn(move || {
@@ -684,7 +684,7 @@ fn git_proxy_hosts() -> Vec<String> {
 
 /// A person's own connections as the admin may see them: each plugin's
 /// `provider` node's name, icon, and state only, never a flow or an action.
-pub fn summaries() -> Vec<Value> {
+pub(super) fn summaries() -> Vec<Value> {
     crate::plugins::ui::connected_providers()
         .into_iter()
         .filter_map(|(id, node)| {
@@ -698,7 +698,7 @@ pub fn summaries() -> Vec<Value> {
 
 /// A summary from another person's worker, checked as untrusted input:
 /// `{id, name, icon, origin: "own", state: {status, account?}, actions: []}`.
-pub fn checked_summary(value: &Value) -> Option<Value> {
+pub(super) fn checked_summary(value: &Value) -> Option<Value> {
     let id = value["id"].as_str().filter(|id| valid_id(id))?;
     let name = text(value, "name", 40, true).ok()??;
     let icon = &value["icon"];
@@ -792,7 +792,7 @@ mod tests {
 /// `vendetta providers`: what this person can connect or is given, and
 /// connecting, from a terminal or an agent alike, through the plugins' UI.
 #[derive(clap::Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Every provider and its state.
     List {
         #[arg(long)]
@@ -914,7 +914,7 @@ fn call(
 }
 
 /// One line for a provider: name, id, status, and what it says.
-pub fn describe(id: &str, provider: &Value) -> String {
+pub(super) fn describe(id: &str, provider: &Value) -> String {
     let state = &provider["state"];
     let mut line = format!(
         "{} ({id})  {}",
@@ -942,7 +942,7 @@ pub fn describe(id: &str, provider: &Value) -> String {
     line
 }
 
-pub fn command(command: Command) -> Result<()> {
+pub(crate) fn command(command: Command) -> Result<()> {
     let client = worker()?;
     match command {
         Command::List { json } => {

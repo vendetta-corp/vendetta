@@ -24,12 +24,12 @@ static IN_WORKER: AtomicBool = AtomicBool::new(false);
 const FRESH: Duration = Duration::from_secs(1);
 
 /// The worker serves the live state from here on.
-pub fn serve() {
+pub(crate) fn serve() {
     IN_WORKER.store(true, Ordering::Release);
 }
 
 /// Whether this process is the worker, which asks its plugins directly.
-pub fn in_worker() -> bool {
+pub(crate) fn in_worker() -> bool {
     IN_WORKER.load(Ordering::Acquire)
 }
 
@@ -62,7 +62,7 @@ fn live() -> Offered {
 }
 
 /// `capabilities {}`: `{claude, git, services}`, what the admin has to give now.
-pub fn status() -> Value {
+pub(crate) fn status() -> Value {
     let offered = live();
     json!({"claude": offered.claude, "git": offered.git, "services": offered.services})
 }
@@ -87,7 +87,7 @@ fn asked() -> Offered {
 }
 
 /// Whether the admin has `capability` to give.
-pub fn available(capability: Capability) -> bool {
+pub(super) fn available(capability: Capability) -> bool {
     let offered = if IN_WORKER.load(Ordering::Acquire) {
         live()
     } else {
