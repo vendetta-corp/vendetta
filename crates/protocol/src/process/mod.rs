@@ -37,6 +37,19 @@ pub fn terminal(pid: u32) -> bool {
     imp::terminal(pid)
 }
 
+/// The device number of a process's controlling terminal; `None` when it
+/// has none or is gone.
+pub fn controlling_terminal(pid: u32) -> Option<u64> {
+    imp::controlling_terminal(pid)
+}
+
+/// The processes holding the other end of the pseudo-terminal that is
+/// `pid`'s controlling terminal: the terminal, multiplexer, or `sshd` that
+/// draws it. Empty when none can be found.
+pub fn terminal_holders(pid: u32) -> Vec<u32> {
+    imp::terminal_holders(pid)
+}
+
 /// Whether a process is in its terminal's foreground process group; `None`
 /// when it is gone.
 pub fn foreground(pid: u32) -> Option<bool> {
@@ -215,6 +228,67 @@ pub fn descendant(mut pid: u32, ancestor: u32) -> bool {
 mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, process::Command};
+
+    /// A child on a pseudo-terminal this test holds the master of, as its
+    /// controlling terminal; one with none.
+    #[test]
+    fn a_terminal_is_held_by_whoever_opened_its_master() {
+        use std::os::unix::process::CommandExt;
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: openpty writes two descriptors this test then owns.
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(opened, 0);
+        // SAFETY: the master is this test's; the child must not hold it too.
+        unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) };
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0 || libc::ioctl(slave, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while controlling_terminal(pid).is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(controlling_terminal(pid).is_some());
+        assert_eq!(terminal_holders(pid), vec![std::process::id()]);
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut detached = Command::new("sleep");
+        detached.arg("30");
+        // SAFETY: setsid is async-signal-safe.
+        unsafe {
+            detached.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut detached = detached.spawn().unwrap();
+        assert_eq!(controlling_terminal(detached.id()), None);
+        assert!(terminal_holders(detached.id()).is_empty());
+        let _ = detached.kill();
+        let _ = detached.wait();
+        // SAFETY: both descriptors are this test's.
+        unsafe {
+            libc::close(master);
+            libc::close(slave);
+        }
+    }
 
     #[test]
     fn this_process_is_seen_as_the_kernel_records_it() {

@@ -113,6 +113,71 @@ pub fn terminal(pid: u32) -> bool {
     stat(pid).is_some_and(|fields| fields.get(4).is_some_and(|tty| tty != "0"))
 }
 
+pub fn controlling_terminal(pid: u32) -> Option<u64> {
+    stat(pid)?
+        .get(4)?
+        .parse::<i64>()
+        .ok()
+        .filter(|tty| *tty != 0)
+        .map(|tty| tty as u64)
+}
+
+/// The kernel names a pseudo-terminal's master by the index of its
+/// `/dev/pts` entry, in `tty-index` of the holder's `fdinfo`.
+pub fn terminal_holders(pid: u32) -> Vec<u32> {
+    let Some(device) = controlling_terminal(pid) else {
+        return Vec::new();
+    };
+    let Some(index) = pts_index(device) else {
+        return Vec::new();
+    };
+    let wanted = format!("tty-index:\t{index}");
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut holders = Vec::new();
+    for entry in entries.flatten() {
+        let Some(holder) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+        else {
+            continue;
+        };
+        let Ok(descriptors) = fs::read_dir(format!("/proc/{holder}/fd")) else {
+            continue;
+        };
+        for descriptor in descriptors.flatten() {
+            let master = fs::read_link(descriptor.path()).is_ok_and(|target| {
+                target == std::path::Path::new("/dev/ptmx")
+                    || target == std::path::Path::new("/dev/pts/ptmx")
+            });
+            if !master {
+                continue;
+            }
+            let info = fs::read_to_string(format!(
+                "/proc/{holder}/fdinfo/{}",
+                descriptor.file_name().to_string_lossy()
+            ))
+            .unwrap_or_default();
+            if info.lines().any(|line| line == wanted) {
+                holders.push(holder);
+                break;
+            }
+        }
+    }
+    holders
+}
+
+/// The `/dev/pts` entry whose device is `device`.
+fn pts_index(device: u64) -> Option<u32> {
+    fs::read_dir("/dev/pts")
+        .ok()?
+        .flatten()
+        .find(|entry| fs::metadata(entry.path()).is_ok_and(|meta| meta.rdev() == device))
+        .and_then(|entry| entry.file_name().to_str()?.parse().ok())
+}
+
 /// In its terminal's foreground process group: `pgrp` equals `tpgid`, with a
 /// terminal (`tty_nr`).
 pub fn foreground(pid: u32) -> Option<bool> {
