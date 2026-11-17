@@ -576,8 +576,15 @@ impl Backend for Kitty {
                             width: window.columns,
                             height: window.lines,
                             terminal: "xterm-kitty".into(),
-                            pane_tty: String::new(),
+                            // The window's terminal, on its process's
+                            // standard input.
+                            pane_tty: vendetta_protocol::process::descriptor(window.pid, 0)
+                                .filter(|tty| tty.starts_with("/dev/"))
+                                .map(|tty| tty.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
                             zoomed: tab.zoomed(),
+                            // A tab its OS window does not show now.
+                            hidden: !tab.is_active,
                         });
                     }
                 }
