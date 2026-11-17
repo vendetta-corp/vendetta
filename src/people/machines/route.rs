@@ -336,8 +336,8 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
     if !target.history
         && let Some(link) = links.get(&target.machine)
         && let Some(entry) = link
-            .snapshot()
-            .agents
+            .agents_and_teams()
+            .0
             .iter()
             .find(|entry| text(entry, "process_key") == target.key)
         && let Some(key) = machine_key(&target.machine, text(entry, "conversation_key"))

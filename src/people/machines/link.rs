@@ -371,6 +371,17 @@ impl Link {
         self.snapshot.lock().unwrap().clone()
     }
 
+    /// Its agents and teams as last read, without the rest of its snapshot.
+    pub fn agents_and_teams(&self) -> (Vec<Value>, Vec<Value>) {
+        let snapshot = self.snapshot.lock().unwrap();
+        (snapshot.agents.clone(), snapshot.teams.clone())
+    }
+
+    /// Whether its history has been read since the host started.
+    pub fn history_read(&self) -> bool {
+        self.snapshot.lock().unwrap().history.is_some()
+    }
+
     /// A machine's event: what to refresh, never passed on as it came.
     fn machine_event(&self, event: Event) {
         let mut dirty = self.dirty.0.lock().unwrap();

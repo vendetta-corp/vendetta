@@ -113,7 +113,9 @@ pub(crate) struct View {
 }
 
 impl View {
-    pub(crate) fn now() -> Self {
+    /// The machines now; agents and teams only of those whose clone
+    /// `wanted` names, as a pass needs no others'.
+    pub(crate) fn now(wanted: impl Fn(&str) -> bool) -> Self {
         let mut view = Self::default();
         let Some(links) = super::link::links() else {
             return view;
@@ -126,13 +128,13 @@ impl View {
                 continue;
             };
             let up = running(&link);
-            if up {
-                let snapshot = link.snapshot();
-                for mut entry in snapshot.agents {
+            if up && wanted(&clone) {
+                let (agents, teams) = link.agents_and_teams();
+                for mut entry in agents {
                     super::route::wrap(&link.machine.name, &mut entry);
                     view.live.push(entry);
                 }
-                let mut teams = json!({"teams": snapshot.teams});
+                let mut teams = json!({"teams": teams});
                 super::route::wrap(&link.machine.name, &mut teams);
                 view.add_teams(&teams["teams"]);
             }
