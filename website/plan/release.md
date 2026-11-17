@@ -9,7 +9,7 @@ What has to be true before the repository is public and the site says "Install".
 | Domain | vendetta.sh | Register, point at Cloudflare Pages, mail address for security and licence contact |
 | Install | From source. The audience is the technical person who administers it. | None beyond keeping `install.sh` and the docs right on a clean machine |
 | iPhone app | Public TestFlight link at launch | Apple Developer account in the publishing name, beta review, a TestFlight description and screenshots, the push (APNs) setup a stranger's build needs |
-| Approvals | Agents Vendetta starts ask for approval by default | A change in the product: the launch arguments' default for each provider, the config key and example config, `docs/agents.md`, the README's Safety section, tests. Machines are separate: inside a container Claude runs without approvals and the container is the boundary. Confirm that stays. |
+| Approvals | Agents Vendetta starts ask for approval by default | A change in the product: the launch arguments' default for each provider, the config key and example config, `docs/agents.md`, the README's Safety section, tests. Containers ask too: Claude inside a machine no longer runs with `bypassPermissions`, so `docs/machines.md`, the machine's launch settings, and its tests change with it. Check that an approval raised inside a container reaches the apps as a host agent's does. |
 
 ## Open
 
