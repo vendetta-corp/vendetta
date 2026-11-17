@@ -1,0 +1,11 @@
+{
+  "slug": "still-question",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-question-dark.png",
+  "srcLight": "/media/still-question-light.png",
+  "width": 2880,
+  "height": 1800,
+  "alt": "An agent's question shown as a card with three options, the first marked Recommended",
+  "frame": "browser"
+}
