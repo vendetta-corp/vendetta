@@ -13,11 +13,15 @@ average as it ended. It prints a summary, slowest first, and appends each timing
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands
-first, then each test, and goes on past failures; it exits nonzero if any failed.
+first, then the tests, several at once (`--jobs`, default VENDETTA_INTEGRATION_SLOTS or 4;
+tests/slot caps how many run across checkouts and runs a map entry with `exclusive = true`
+alone). A test's output prints when it ends. It goes on past failures and exits nonzero if any
+failed.
 """
 
 import argparse
 import ast
+import concurrent.futures
 import os
 import re
 import shlex
@@ -147,6 +151,9 @@ def slot():
     return os.environ.get('VENDETTA_SLOT') or str(ROOT / 'tests' / 'slot')
 
 
+PRINTING = __import__('threading').Lock()
+
+
 def timings_file():
     if os.environ.get('VENDETTA_TIMINGS'):
         return Path(os.environ['VENDETTA_TIMINGS'])
@@ -154,18 +161,27 @@ def timings_file():
     return Path(locks) / 'timings.tsv'
 
 
-def run(command, integration, timings):
+def run(command, integration, timings, exclusive=False, capture=False):
     """Runs `command` in a slot; returns its exit code and records its time. The time
     counts from when the slot let it start, so waiting behind other checkouts is apart."""
     handle, name = tempfile.mkstemp(prefix='vendetta-run-')
     os.close(handle)
     started = Path(name)
     marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
-    argv = [slot(), *(['--integration'] if integration else []), 'bash', '-c', marked]
-    print(f'\n$ {command}', flush=True)
+    flags = ['--integration', *(['--exclusive'] if exclusive else [])] if integration else []
+    argv = [slot(), *flags, 'bash', '-c', marked]
+    if not capture:
+        print(f'\n$ {command}', flush=True)
     asked = time.time()
-    code = subprocess.run(argv, cwd=ROOT).returncode
+    done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL,
+                          **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+    code = done.returncode
     ended = time.time()
+    if capture:
+        with PRINTING:
+            print(f'\n$ {command}', flush=True)
+            sys.stdout.buffer.write(done.stdout)
+            sys.stdout.flush()
     try:
         began = float(started.read_text())
     except (OSError, ValueError):
@@ -173,10 +189,11 @@ def run(command, integration, timings):
     started.unlink(missing_ok=True)
     timing = {'command': command, 'seconds': ended - began, 'waited': max(0.0, began - asked),
               'code': code, 'load': os.getloadavg()[0]}
-    timings.append(timing)
-    print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
+    with PRINTING:
+        timings.append(timing)
+        print(f'[{timing["seconds"]:.1f}s{f", waited {timing["waited"]:.0f}s" if timing["waited"] >= 1 else ""}'
           f', load {timing["load"]:.1f}] {"ok" if code == 0 else f"exit {code}"}: {command}', flush=True)
-    record(timing)
+        record(timing)
     return code
 
 
@@ -242,6 +259,8 @@ def main():
     parser.add_argument('--run', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--all', action='store_true', help='every check the map selects by path')
+    parser.add_argument('--jobs', type=int, default=int(os.environ.get('VENDETTA_INTEGRATION_SLOTS') or 4),
+                        help='checks run at once (1: one by one, output as it comes)')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     config = load()
@@ -276,6 +295,8 @@ def main():
                 print(f'      {line}')
             if entry.get('needs'):
                 print(f'      needs: {entry["needs"]}')
+            if entry.get('exclusive'):
+                print('      exclusive: runs alone')
             if entry.get('note'):
                 print(f'      note: {entry["note"]}')
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
@@ -287,10 +308,14 @@ def main():
             summary(timings)
             print(f'\nfailed: {config["before"][name]}')
             return 1
-    for entry, _ in selected:
+    def one(entry):
         integration = not entry['run'].startswith('cargo ')
-        if run(entry['run'], integration, timings):
+        exclusive = bool(entry.get('exclusive'))
+        if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
             failed.append(entry['run'])
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        list(pool.map(one, [entry for entry, _ in selected]))
     summary(timings)
     print(f'\n{len(selected) - len(failed)} of {len(selected)} passed')
     for command in failed:

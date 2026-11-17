@@ -1,15 +1,31 @@
 #!/bin/bash
-# tests/slot CMD...               run CMD in one of the shared build slots (cargo build/test/clippy)
-# tests/slot --integration CMD... run CMD holding an integration-test lock: tmux/worker tests one
-#                                 at a time; iOS simulator/Swift has its own lock; web e2e runs up
-#                                 to VENDETTA_WEB_SLOTS (3) at once, each on its own ports
-# Waits for a free slot. Every checkout of this repo shares the locks, so agents in
-# separate worktrees take turns. VENDETTA_SLOTS sets the build slots (2).
+# tests/slot CMD...                           run CMD in one of the shared build slots (cargo build/test/clippy)
+# tests/slot --integration CMD...             run an integration test in one of the integration slots
+# tests/slot --integration --exclusive CMD... run it alone: no other integration test runs meanwhile
+#
+# Waits for a free slot. Every checkout of this repo shares the locks, so agents in separate
+# worktrees take turns. VENDETTA_SLOTS sets the build slots (2).
+#
+# Integration tests run up to VENDETTA_INTEGRATION_SLOTS (4) at once, across all checkouts: each
+# owns its state directory, tmux socket, worker, and loopback ports, so they do not meet. A test
+# marked `exclusive = true` in tests/map.toml runs alone, because it shares something one test at
+# a time can hold: the real desktop (Hyprland panels, Kitty, PipeWire), a fixed port, the
+# container image and runtime, or timing it measures, which other tests' load would skew. Holders
+# of the `integration` lock shared are the parallel tests; exclusive ones hold it alone, as every
+# integration test did before slots.
+#
+# iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (3) at once, each
+# on its own ports.
 set -u
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 if [ "${1:-}" = "--integration" ]; then
   shift
+  exclusive=0
+  if [ "${1:-}" = "--exclusive" ]; then
+    exclusive=1
+    shift
+  fi
   case "$*" in
     *isim*|*swift*|*xcodebuild*) lock=ios ;;
     *e2e*|*playwright*|*"bun run"*) lock=web ;;
@@ -26,7 +42,25 @@ if [ "${1:-}" = "--integration" ]; then
       sleep 3
     done
   fi
-  exec flock "$dir/$lock" "$@"
+  if [ "$lock" = ios ]; then
+    exec flock "$dir/$lock" "$@"
+  fi
+  if [ "$exclusive" = 1 ]; then
+    # The gate, held while waiting, keeps new parallel tests from starving this one.
+    exec flock "$dir/integration-gate" flock "$dir/integration" "$@"
+  fi
+  # A parallel test: past the gate, the integration lock shared, then a counted slot.
+  n=${VENDETTA_INTEGRATION_SLOTS:-4}
+  flock "$dir/integration-gate" true
+  exec 9>"$dir/integration"
+  flock -s 9
+  while :; do
+    for i in $(seq 1 "$n"); do
+      flock -n -E 200 "$dir/integration-slot$i" "$@" 9>&-; rc=$?
+      [ "$rc" -ne 200 ] && exit "$rc"
+    done
+    sleep 1
+  done
 fi
 n=${VENDETTA_SLOTS:-2}
 while :; do
