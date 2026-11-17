@@ -368,7 +368,7 @@ def chat_commands(agents, chat):
     assert value['live'] is False, value
     names = [command['name'] for command in value['commands']]
     assert names == sorted(names), names
-    assert {'help', 'status', 'stop', 'delete', 'todo'} <= set(names), names
+    assert {'help', 'status', 'stop', 'delete', 'progress'} <= set(names), names
     assert 'queue' not in names and 'session' not in names, names
     assert all(command['source'] == 'vendetta' for command in value['commands']), value
     photo = next(command for command in value['commands'] if command['name'] == 'photo')
