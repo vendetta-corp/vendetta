@@ -641,6 +641,11 @@ pub(super) struct Trusted {
     /// added since. An id leaving the file leaves this too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) approved: BTreeSet<String>,
+    /// Each approved item's content as last approved or applied, by its
+    /// digest ([`versions_in`]): in a shared container project, a changed
+    /// one waits for the owner's approval of that version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) versions: BTreeMap<String, String>,
 }
 
 impl Trusted {
@@ -668,6 +673,53 @@ impl Trust {
     pub(super) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
         self.trusts(folder) && self.folders[folder].approved.contains(&item(kind, id))
     }
+
+    /// The version of `item` last approved or applied in `folder`.
+    pub(super) fn version(&self, folder: &str, item: &str) -> Option<&str> {
+        self.folders
+            .get(folder)
+            .and_then(|trusted| trusted.versions.get(item))
+            .map(String::as_str)
+    }
+}
+
+/// Each agent's and schedule's content in a file's text, by approval key:
+/// a digest of its table, so any change to one shows. Empty for text that
+/// does not parse.
+pub(super) fn versions_in(text: &str) -> BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return BTreeMap::new();
+    };
+    let mut versions = BTreeMap::new();
+    for (section, kind) in [("agents", "agent"), ("schedules", "schedule")] {
+        for (id, value) in table
+            .get(section)
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flatten()
+        {
+            let digest = format!("{:x}", Sha256::digest(value.to_string().as_bytes()));
+            versions.insert(item(kind, id), digest[..16].to_owned());
+        }
+    }
+    versions
+}
+
+/// Records `versions` as the approved ones of `items` in a trusted folder.
+pub(super) fn approve_versions(
+    folder: &str,
+    versions: &BTreeMap<String, String>,
+    items: impl Fn(&str) -> bool,
+) -> Result<()> {
+    update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
+        if let Some(entry) = store.folders.get_mut(folder) {
+            for (item, version) in versions.iter().filter(|(item, _)| items(item)) {
+                entry.versions.insert(item.clone(), version.clone());
+            }
+        }
+        Ok(())
+    })
 }
 
 /// The agent and schedule ids a file's text names, valid or not, as
@@ -766,9 +818,9 @@ pub(crate) fn set_trust(
     let meta = fs::metadata(&folder)?;
     // What trusting approves is the file the owner was shown.
     let shown = shown.context("Trusting a folder takes the hash of the file you were shown")?;
-    let approved = as_shown(&folder, shown, master)?
-        .map(|text| items_in(&text))
-        .unwrap_or_default();
+    let text = as_shown(&folder, shown, master)?;
+    let approved = text.as_deref().map(items_in).unwrap_or_default();
+    let versions = text.as_deref().map(versions_in).unwrap_or_default();
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
         if store.trusts(&folder) {
             return Ok(());
@@ -786,6 +838,7 @@ pub(crate) fn set_trust(
                 ino: meta.ino(),
                 trusted_ms: chrono::Utc::now().timestamp_millis(),
                 approved: approved.clone(),
+                versions: versions.clone(),
             },
         );
         Ok(())
@@ -821,6 +874,11 @@ pub(crate) fn approve(
             "Too many approvals"
         );
         entry.approved.insert(item(kind, id));
+        // This version of it: in a shared container project, approving a
+        // changed one is how it applies.
+        if let Some(version) = versions_in(&text).remove(&item(kind, id)) {
+            entry.versions.insert(item(kind, id), version);
+        }
         Ok(())
     })?;
     bump();
@@ -833,6 +891,7 @@ pub(super) fn keep_approvals(folder: &str, present: &BTreeSet<String>) -> Result
     update_in(&directory(), TRUST, TRUST_LOCK, |store: &mut Trust| {
         if let Some(entry) = store.folders.get_mut(folder) {
             entry.approved.retain(|item| present.contains(item));
+            entry.versions.retain(|item, _| present.contains(item));
         }
         Ok(())
     })
@@ -1593,6 +1652,28 @@ prompt = "Deps"
     }
 
     #[test]
+    fn each_item_has_a_version_that_any_change_to_it_changes() {
+        let text = "project = \"x\"\n[agents.a]\nbrief = \"one\"\n[agents.b]\n[schedules.s]\nprompt = \"p\"\n";
+        let before = versions_in(text);
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            ["agent:a", "agent:b", "schedule:s"]
+        );
+        let after = versions_in(
+            &text
+                .replace("one", "two")
+                .replace("project = \"x\"", "project = \"y\""),
+        );
+        assert_ne!(
+            before["agent:a"], after["agent:a"],
+            "a changed brief is a new version"
+        );
+        assert_eq!(before["agent:b"], after["agent:b"]);
+        assert_eq!(before["schedule:s"], after["schedule:s"]);
+        assert!(versions_in("not toml [").is_empty());
+    }
+
+    #[test]
     fn reading_refuses_links() {
         let (_temp, folder) = folder();
         assert!(read(&folder).unwrap().is_none());
@@ -1615,6 +1696,7 @@ prompt = "Deps"
                     ino: meta.ino(),
                     trusted_ms: 1,
                     approved: items_in("[agents.a]\n[schedules.s]\nprompt = \"x\"\n"),
+                    versions: Default::default(),
                 },
             );
             Ok(())

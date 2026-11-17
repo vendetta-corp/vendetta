@@ -136,6 +136,9 @@ and what it declares runs in the machine:
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.
 - The host reads the file through the machine, never from the clone itself, at least
   every 30 seconds while the machine runs.
+- Shared with another person, every change to an agent or schedule waits for your
+  approval, as an added one does: it shows as awaiting approval and runs on as you last
+  approved it until you approve the change.
 - A person's container projects work the same for that person: their app or chooser
   trusts and approves, as their owner; the admin is not asked. Nothing runs on the host.
 
@@ -186,7 +189,8 @@ In the state directory, each 0600 with a `.lock`, written atomically, bounded:
 - `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms, approved}}}`,
   at most 256 live ones. A folder whose `(dev, ino)` differs is untrusted. `approved`
   holds `agent:ID` and `schedule:ID`: the file's ids when it was trusted, then each one
-  the owner approved; a valid file that drops an id drops its approval.
+  the owner approved; a valid file that drops an id drops its approval. `versions` holds
+  each one's content digest as approved, or as applied while the project is not shared.
 - `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per
   `(folder, id)`:
   `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
@@ -276,7 +280,7 @@ otherwise); it never launches.
 | `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: what the file `hash` names runs, never a prompt or brief; while it does not check or is missing, what is in effect, and no `pending` |
 | `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The owner and supervised plugins only; the app plugin offers it only to app devices. The owner's terminal must show to a person ([protocol](protocol.md#who-may-call)): a detached tmux window or `setsid`, which an agent can start outside its ancestry, is refused. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
-| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
+| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted, or in a shared container project changed since it was approved; the next pass starts, schedules, or applies it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
 agent's state changed; `agents` and `history` follow.

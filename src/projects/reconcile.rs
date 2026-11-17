@@ -123,6 +123,9 @@ struct Seen {
     text: Option<String>,
     /// The last file that checked, applied while a newer one does not.
     checked: Option<Checked>,
+    /// What of it applies: what the owner approved, at the version they
+    /// approved in a shared container project.
+    applied: Option<Checked>,
     error: Option<String>,
     project: String,
     /// The project the folder was known as when the file was last checked.
@@ -542,10 +545,14 @@ impl Reconciler {
                         }))
                         .collect();
                     file::keep_approvals(&folder, &present)?;
-                    Some(approved_only(checked, &file::trust()?))
+                    let approved = approved_only(checked, &file::trust()?);
+                    Some(self.as_approved(&folder, approved)?)
                 }
                 other => other,
             };
+            if let Some(seen) = self.files.get_mut(&folder) {
+                seen.applied = checked.clone();
+            }
             let schedules = checked
                 .as_ref()
                 .map(|checked| checked.schedules.clone())
@@ -1260,7 +1267,7 @@ impl Reconciler {
             .files
             .get(&declared.folder)
             .filter(|seen| seen.error.is_none() && !seen.missing)
-            .and_then(|seen| seen.checked.as_ref());
+            .and_then(|seen| seen.applied.as_ref().or(seen.checked.as_ref()));
         let approved = self
             .last_trust
             .as_ref()
@@ -1276,6 +1283,86 @@ impl Reconciler {
                 .recorded()
                 .map(|(agent, project)| (agent, project, false)),
         }
+    }
+
+    /// Whether `folder` is a container project shared with another person:
+    /// then every change to its file waits for the owner.
+    fn shared(&self, folder: &str) -> bool {
+        self.view.of(folder).is_some_and(|(machine, _)| {
+            crate::people::peers::shares::current()
+                .shares
+                .iter()
+                .any(|share| share.project == machine)
+        })
+    }
+
+    /// The approved part of a trusted folder's file at the versions that
+    /// apply. Unshared, every approved item applies as it reads now, which
+    /// becomes its version. Shared, a changed item keeps its last approved
+    /// version (an agent as its binding recorded it, a schedule as last
+    /// synced) until the owner approves the change; one with no version yet
+    /// takes the one it has now.
+    fn as_approved(&self, folder: &str, mut checked: Checked) -> Result<Checked> {
+        let Some(text) = self.files.get(folder).and_then(|seen| seen.text.clone()) else {
+            return Ok(checked);
+        };
+        let versions = file::versions_in(&text);
+        let trust = file::trust()?;
+        let shared = self.shared(folder);
+        let is_new = |item: &str| {
+            versions
+                .get(item)
+                .is_some_and(|now| trust.version(folder, item) != Some(now.as_str()))
+        };
+        let unversioned = |item: &str| trust.version(folder, item).is_none();
+        let record: Vec<String> = versions
+            .keys()
+            .filter(|item| is_new(item) && (!shared || unversioned(item)))
+            .cloned()
+            .collect();
+        if !record.is_empty() {
+            file::approve_versions(folder, &versions, |item| record.iter().any(|r| r == item))?;
+        }
+        if !shared {
+            return Ok(checked);
+        }
+        let changed = |item: &str| is_new(item) && !unversioned(item);
+        let store = file::store()?;
+        checked.agents = std::mem::take(&mut checked.agents)
+            .into_iter()
+            .filter_map(|agent| {
+                if !changed(&file::item("agent", &agent.id)) {
+                    return Some(agent);
+                }
+                store
+                    .agents
+                    .iter()
+                    .find(|bound| {
+                        bound.folder == folder && bound.id == agent.id && !bound.superseded
+                    })
+                    .and_then(Declared::recorded)
+                    .map(|(recorded, _)| recorded)
+            })
+            .collect();
+        let synced = self
+            .files
+            .get(folder)
+            .and_then(|seen| seen.synced.clone())
+            .unwrap_or_default();
+        checked.schedules = std::mem::take(&mut checked.schedules)
+            .into_iter()
+            .filter_map(|schedule| {
+                let id = schedule.source.as_ref()?.id.clone();
+                if !changed(&file::item("schedule", &id)) {
+                    return Some(schedule);
+                }
+                synced
+                    .iter()
+                    .find(|old| old.source.as_ref().is_some_and(|source| source.id == id))
+                    .cloned()
+            })
+            .collect();
+        Ok(checked)
     }
 
     /// Tells each running machine which of its agents its project file
@@ -1341,6 +1428,19 @@ impl Reconciler {
             };
             let mut agents = Vec::new();
             let mut pending = Vec::new();
+            // In a shared container project, an approved item changed since
+            // it was approved waits for the owner too, its last version on.
+            let versions = match (self.shared(folder), seen.text.as_deref()) {
+                (true, Some(text)) => file::versions_in(text),
+                _ => BTreeMap::new(),
+            };
+            let changed = |item: &str| {
+                versions.get(item).is_some_and(|now| {
+                    trust
+                        .version(folder, item)
+                        .is_some_and(|approved| approved != now)
+                })
+            };
             // The file as hashed, when it checks; else what its bindings
             // recorded, which runs on while it does not.
             let fresh = seen
@@ -1394,7 +1494,7 @@ impl Reconciler {
                     reason,
                     binding.and_then(|binding| binding.conversation_key.clone()),
                 );
-                if trusted && !approved && fresh.is_some() {
+                if trusted && fresh.is_some() && (!approved || changed(&file::item("agent", id))) {
                     pending.push(file::Pending::agent(status.clone()));
                 }
                 agents.push(status);
@@ -1437,8 +1537,9 @@ impl Reconciler {
                     if trusted && let Some(checked) = fresh {
                         pending.extend(checked.schedules.iter().filter_map(|schedule| {
                             let shown = schedule_status(schedule)?;
-                            (!trust.approves(folder, "schedule", &shown.id))
-                                .then(|| file::Pending::schedule(shown))
+                            (!trust.approves(folder, "schedule", &shown.id)
+                                || changed(&file::item("schedule", &shown.id)))
+                            .then(|| file::Pending::schedule(shown))
                         }));
                     }
                     pending
@@ -1995,6 +2096,7 @@ mod tests {
                     ino: meta.ino(),
                     trusted_ms: 1,
                     approved: approved.iter().map(|item| (*item).to_owned()).collect(),
+                    versions: Default::default(),
                 },
             )]),
         };
