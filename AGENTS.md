@@ -9,13 +9,13 @@ messaging is explicitly configured.
 
 ## Map
 
-- `src/`: the `vendetta` binary: worker, scheduler, and CLI. Each file starts with a `//!` line saying what it holds.
+- `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `http` (the strict client for requests that change something).
 - `plugins/`: one binary each, supervised by the worker: `messaging`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `vendetta` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the messaging plugin's app transport.
-- `docs/`: user docs; `docs/dev/`: area rules for flat `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
+- `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
 ## Read before you change an area
 
@@ -25,17 +25,17 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 |---|---|
 | `plugins/messaging` (not the app transport), Telegram, Discord | `plugins/messaging/AGENTS.md` |
 | app transport (`plugins/messaging/src/app*.rs`, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `plugins/messaging/AGENTS.md` |
-| `integrations/claude`, `src/claude/bridge.rs`, `src/claude/install.rs` | `integrations/claude/AGENTS.md` |
-| hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/host.rs`, `plugins/host-*`, `plugins/shortcuts`, `src/hosts/shortcut.rs` | `crates/host/AGENTS.md` |
+| `integrations/claude`, `src/claude/` | `integrations/claude/AGENTS.md` |
+| hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
 | dictation and speech: `plugins/dictation*`, `plugins/speech`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
-| `plugins/claude-proxy`, `src/claude_proxy.rs`, shared skills and MCP servers | `plugins/claude-proxy/AGENTS.md` |
+| `plugins/claude-proxy`, `src/claude_proxy.rs` and `src/claude_proxy/`, shared skills and MCP servers | `plugins/claude-proxy/AGENTS.md` |
 | `plugins/tailscale`, `src/plugins/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
-| the chooser: `apps/tui` | `docs/dev/chooser.md` |
-| agents: discovery, providers, launch, control, CLI, teams, mutes, auto-delete, schedules, webhooks | `docs/dev/agents.md` |
-| people, instances, sharing, machines, providers, `plugins/github` | `docs/dev/people.md` |
-| worker, control socket, plugin supervision, services, `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
+| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
+| agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
+| people, instances, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
+| worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 

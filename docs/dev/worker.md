@@ -1,6 +1,6 @@
 # Worker, plugins, and services
 
-The worker's control socket, plugin supervision, services, alerts, and the plugins with no rules of their own (ntfy, Personal Hub).
+The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin supervision, commands, and services (`src/plugins.rs`, `src/plugins/`), alerts, and the plugins with no rules of their own (ntfy, Personal Hub).
 
 ## Files
 
