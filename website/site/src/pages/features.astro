@@ -156,6 +156,11 @@ import { groups, rest, plugins } from "../data/features";
     width: min(100%, 250px);
     margin-left: 0;
   }
+  /* The text lies over the cut-off end of a phone clip, on the page's own surface. */
+  .feature-grid li > div {
+    position: relative;
+    background: var(--color-paper);
+  }
   .feature-grid h3 {
     font-size: 1.125rem;
     line-height: 1.4;
@@ -253,7 +258,7 @@ import { groups, rest, plugins } from "../data/features";
   }
   @media (max-width: 640px) {
     .feature-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 32px;
     }
     .feature-grid li {

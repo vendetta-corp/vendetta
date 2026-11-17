@@ -8,7 +8,7 @@ const page = Astro.url.pathname;
 const stills = ["still-overview", "still-chooser", "still-chat", "still-question", "still-approval", "still-schedules"]
   .map((slug) => getMedia(slug, page))
   .filter((m) => m !== undefined);
-const films = ["tour", "hero"].map((slug) => getMedia(slug, page)).filter((m) => m !== undefined);
+const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => getMedia(slug, page)).filter((m) => m !== undefined);
 ---
 <Text
   title="Press kit: Vendetta"
@@ -44,7 +44,7 @@ const films = ["tour", "hero"].map((slug) => getMedia(slug, page)).filter((m) =>
     <Fragment>
       <h2>Films</h2>
       <ul>
-        {films.map((m) => <li><a class="link" href={m.src} download>{m.alt}</a>{m.seconds && <span class="mono muted"> {m.seconds} s, MP4</span>}</li>)}
+        {films.map((m) => <li><a class="link" href={m.src} download>{m.alt}</a>{m.seconds && <span class="mono muted"> {m.seconds} s, MP4</span>}{m.captions && <Fragment> <a class="link" href={m.captions} download>Its on-screen text, SRT</a></Fragment>}</li>)}
       </ul>
     </Fragment>
   )}
@@ -82,7 +82,7 @@ const films = ["tour", "hero"].map((slug) => getMedia(slug, page)).filter((m) =>
     height: 96px;
   }
   .shots {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 24px !important;
   }
   .shots li {
@@ -91,6 +91,11 @@ const films = ["tour", "hero"].map((slug) => getMedia(slug, page)).filter((m) =>
   }
   .shots li::before {
     display: none;
+  }
+  /* Thumbnails of files to download: whole, never panned. */
+  .shots :global(.media.pan .media-box),
+  .shots :global(.media.pan .frame-bar) {
+    width: auto;
   }
   .shots :global(.media) {
     margin-bottom: 8px;

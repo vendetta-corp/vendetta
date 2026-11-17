@@ -26,6 +26,8 @@ const audiences = [
 ];
 const films = audiences.filter((audience) => hasMedia(audience.film, page));
 const heroFilm = films.some((audience) => audience.film === "hero");
+// The portrait cut of the hero film, for a phone.
+const heroTall = heroFilm && hasMedia("hero-vertical", page);
 
 const states = [
   { glyph: "run", name: "Working", text: "It is in a turn. A line shows the step it's on." },
@@ -111,7 +113,14 @@ call("ui_set_page", {
           <div class="hero-film rise" style="--i:2">
             {films.map((audience) => (
               <div data-audience-film={audience.id} hidden={audience.film !== "hero"}>
-                <Media slug={audience.film} mode="loop" eager sizes="(max-width: 1000px) 100vw, 800px" />
+                {audience.film === "hero" ? (
+                  <Fragment>
+                    <Media slug="hero" class={heroTall ? "hero-wide" : undefined} sizes="(max-width: 1000px) 100vw, 800px" />
+                    {heroTall && <Media slug="hero-vertical" mode="loop" class="hero-tall" sizes="340px" />}
+                  </Fragment>
+                ) : (
+                  <Media slug={audience.film} sizes="(max-width: 1000px) 100vw, 800px" />
+                )}
               </div>
             ))}
           </div>
@@ -360,10 +369,12 @@ call("ui_set_page", {
       // An audience whose film isn't made yet keeps the film that is showing.
       if (![...films].some((film) => film.dataset.audienceFilm === id)) return;
       for (const film of films) {
-        const video = film.querySelector("video");
         film.hidden = film.dataset.audienceFilm !== id;
-        if (film.hidden) video?.pause();
-        else if (!still.matches) video?.play().catch(() => {});
+        // Only a clip that loops starts by itself, and only the cut that is showing.
+        for (const video of film.querySelectorAll("video")) {
+          if (film.hidden || video.dataset.mode !== "loop" || video.offsetParent === null) video.pause();
+          else if (!still.matches) video.play().catch(() => {});
+        }
       }
     });
   }
@@ -436,14 +447,22 @@ call("ui_set_page", {
       margin-right: calc(-1 * var(--s-bleed));
     }
   }
-  /* On a phone the hero film shows its right half, where the phone and its question
-     card are, so the card stays readable. */
-  @media (max-width: 600px) {
-    .hero-film :global([data-slug="hero"] .media-box) {
-      aspect-ratio: 4 / 5;
+  /* The whole frame at every width: the landscape cut beside the text, the portrait
+     cut under it on a phone. Neither is ever cropped. */
+  .hero-film :global(.media-el) {
+    object-fit: contain;
+  }
+  .hero-film :global(.hero-tall) {
+    display: none;
+  }
+  @media (max-width: 700px) {
+    .hero-film :global(.hero-wide) {
+      display: none;
     }
-    .hero-film :global([data-slug="hero"] .media-el) {
-      object-position: right center;
+    .hero-film :global(.hero-tall) {
+      display: block;
+      width: min(100%, 340px);
+      margin-inline: auto;
     }
   }
   .hero-film :global(.frame),
@@ -669,6 +688,8 @@ call("ui_set_page", {
     margin-bottom: 0;
   }
   .card-text {
+    position: relative;
+    background: var(--color-paper-2);
     padding-top: 20px;
   }
   @media (min-width: 901px) {

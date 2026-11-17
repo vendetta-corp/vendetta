@@ -15,7 +15,8 @@ interface Props {
 }
 const { slug, title, caption, eager = false, class: cls } = Astro.props;
 const m = getMedia(slug, Astro.url.pathname);
-const mode = Astro.props.mode ?? (m && (m.kind === "clip" || slug === "hero") ? "loop" : "player");
+// Clips loop, and so does a short film with no words on it; a film with words is played.
+const mode = Astro.props.mode ?? (m && (m.kind === "clip" || (!m.captions && (m.seconds ?? 0) <= 20)) ? "loop" : "player");
 const video = m && m.kind !== "still";
 const window = m && (m.frame === "browser" || m.frame === "terminal");
 // A wide window keeps a readable scale on a phone and pans inside its frame.
@@ -42,7 +43,6 @@ const img = { width: m?.width, height: m?.height, sizes, loading: eager ? "eager
             <video class="media-el" width={m.width} height={m.height} preload="none" poster={loop ? undefined : poster}
               playsinline controls={!loop} muted={loop} loop={loop} data-mode={mode} aria-label={m.alt}>
               <source src={m.src} type="video/mp4" />
-              {m.captions && <track kind="captions" src={m.captions} srclang="en" label="English" default />}
             </video>
           </Fragment>
         ) : m.srcLight ? (
@@ -57,5 +57,8 @@ const img = { width: m?.width, height: m?.height, sizes, loading: eager ? "eager
       </div>
     </div>
     {caption && <figcaption>{caption}</figcaption>}
+    {!caption && !loop && m.captions && (
+      <figcaption>The words are on screen. <a class="link" href={m.captions}>Read them as text</a></figcaption>
+    )}
   </figure>
 )}

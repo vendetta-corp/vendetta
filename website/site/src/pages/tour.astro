@@ -96,10 +96,15 @@ const shown = groups
     width: min(100%, 250px);
     margin-left: 0;
   }
+  .clips h3,
+  .clips p {
+    position: relative;
+    background: var(--color-paper);
+  }
   .clips h3 {
     font-size: 1.125rem;
     line-height: 1.4;
-    margin-top: 16px;
+    padding-top: 16px;
   }
   .clips p {
     font-size: var(--s-small);
@@ -115,7 +120,7 @@ const shown = groups
   }
   @media (max-width: 560px) {
     .clips {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

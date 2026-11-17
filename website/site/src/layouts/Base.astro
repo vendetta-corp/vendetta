@@ -115,15 +115,20 @@ const current = (href: string) => (path === href ? "page" : undefined);
         });
       }
 
-      // Clips play while in view and pause out of it; with reduced motion they stay on
-      // their poster behind a Play control. Films keep their controls and pause off screen.
+      // Clips play while in view and pause out of it. The Play control shows only when a
+      // clip can't start by itself: with reduced motion, or when the browser blocks
+      // autoplay. Films keep their controls and pause off screen.
+      const ask = (video: HTMLVideoElement) => {
+        const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
+        if (play && video.paused) play.hidden = false;
+      };
       const inView = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             const video = entry.target as HTMLVideoElement;
             if (!entry.isIntersecting) video.pause();
             else if (video.dataset.mode === "loop" && !reduced.matches && !video.closest("[hidden]")) {
-              video.play().catch(() => {});
+              video.play().catch((error) => error.name === "NotAllowedError" && ask(video));
             }
           }
         },
@@ -132,14 +137,14 @@ const current = (href: string) => (path === href ? "page" : undefined);
       for (const video of document.querySelectorAll<HTMLVideoElement>("video.media-el")) {
         if (video.dataset.mode === "loop") {
           const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
-          if (play && reduced.matches) {
-            play.hidden = false;
-            play.addEventListener("click", () => {
-              play.hidden = true;
-              video.controls = true;
-              video.play().catch(() => {});
-            });
-          }
+          play?.addEventListener("click", () => {
+            play.hidden = true;
+            // Reduced motion gets the controls, to stop it again; otherwise it just loops.
+            if (reduced.matches) video.controls = true;
+            video.play().catch(() => ask(video));
+          });
+          video.addEventListener("playing", () => play && (play.hidden = true));
+          if (reduced.matches) ask(video);
         }
         inView.observe(video);
       }

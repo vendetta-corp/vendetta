@@ -41,11 +41,13 @@ const page = Astro.url.pathname;
         {more.map((item) => {
           const shown = hasMedia(item.slug, page);
           return (
-            <li class:list={[shown && "has-media"]}>
+            <li class:list={[shown ? "has-media" : "plain"]}>
               <div>
                 <h3>{item.title}</h3>
-                <p>{item.text}</p>
-                <p><a class="link" href={docs(item.guide)}>Read how</a></p>
+                <div>
+                  <p>{item.text}</p>
+                  <p><a class="link" href={docs(item.guide)}>Read how</a></p>
+                </div>
               </div>
               {shown && <Media slug={item.slug} />}
             </li>
@@ -100,8 +102,21 @@ const page = Astro.url.pathname;
     padding: 28px 24px 28px 0;
     border-bottom: 1px solid var(--color-rule);
   }
-  .more li.has-media {
+  /* Every job is one row on the same two columns: its clip on the right, or, without
+     one, its text there. */
+  .more li {
     grid-column: 1 / -1;
+  }
+  .more li.plain > div {
+    display: grid;
+    grid-template-columns: 5fr 7fr;
+    gap: 0 var(--s-gap);
+    align-items: baseline;
+  }
+  .more li.plain p:first-child {
+    margin-top: 0;
+  }
+  .more li.has-media {
     display: grid;
     grid-template-columns: 5fr 7fr;
     gap: var(--s-gap);
@@ -123,8 +138,12 @@ const page = Astro.url.pathname;
   @media (max-width: 900px) {
     .case-list li,
     .more,
-    .more li.has-media {
+    .more li.has-media,
+    .more li.plain > div {
       grid-template-columns: 1fr;
+    }
+    .more li.plain p:first-child {
+      margin-top: 8px;
     }
     .case-list .link {
       justify-self: start;
