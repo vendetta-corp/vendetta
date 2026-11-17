@@ -16,7 +16,7 @@ use std::{
 use anyhow::Result;
 use vendetta_transcription::{Audio, Transcriber};
 
-/// How far past `[plugins.messaging.voice] max_seconds` a marked send's
+/// How far past the plugin's `voice.max_seconds` a marked send's
 /// measured voice may run before it is refused: recorders stop a little late.
 pub const GRACE_SECONDS: u32 = 5;
 /// A marked send's recordings' bytes together, beside the 16 MiB of marked pictures.

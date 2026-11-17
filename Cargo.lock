@@ -3849,6 +3849,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "flate2",
+ "image-webp",
+ "imagesize",
+ "libc",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "ureq",
+ "vendetta-app-wire",
+ "vendetta-chat-router",
+ "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-kit",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-transcription",
+]
+
+[[package]]
 name = "vendetta-app-wire"
 version = "0.1.0"
 dependencies = [
@@ -3866,6 +3900,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
+ "clap",
  "libc",
  "parking_lot",
  "png",
@@ -3874,6 +3909,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "vendetta-app-wire",
  "vendetta-kit",
  "vendetta-media",
@@ -3982,6 +4018,29 @@ dependencies = [
  "tempfile",
  "vendetta-protocol",
  "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-discord"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tungstenite",
+ "ureq",
+ "vendetta-chat-router",
+ "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-transcription",
 ]
 
 [[package]]
@@ -4143,40 +4202,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vendetta-messaging"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "chrono-tz",
- "clap",
- "flate2",
- "image-webp",
- "imagesize",
- "libc",
- "parking_lot",
- "png",
- "pulldown-cmark",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "tungstenite",
- "ureq",
- "vendetta-app-wire",
- "vendetta-chat-router",
- "vendetta-credentials",
- "vendetta-http",
- "vendetta-kit",
- "vendetta-media",
- "vendetta-protocol",
- "vendetta-transcription",
-]
-
-[[package]]
 name = "vendetta-ntfy"
 version = "0.1.0"
 dependencies = [
@@ -4275,6 +4300,30 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-protocol",
  "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-telegram"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "image-webp",
+ "parking_lot",
+ "png",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "vendetta-chat-router",
+ "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-media",
+ "vendetta-protocol",
+ "vendetta-transcription",
 ]
 
 [[package]]

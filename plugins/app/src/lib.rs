@@ -1,0 +1,235 @@
+//! The native apps' endpoint for Vendetta agents: the iOS app and the web
+//! client, paired devices over a loopback WebSocket, push, and media, routed by
+//! `vendetta-chat-router`. The plugin reaches the core only through its
+//! control socket.
+
+mod apns;
+mod app;
+mod app_devices;
+mod app_media;
+mod app_server;
+mod app_upload;
+mod app_web;
+mod live_activity;
+mod media_store;
+mod narration;
+mod page_marks;
+#[cfg(test)]
+mod router_tests;
+mod web_push;
+
+// The router and everything it shares with its transports.
+pub use vendetta_chat_router::run::Runtime;
+pub(crate) use vendetta_chat_router::*;
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use std::sync::Arc;
+
+/// This plugin's name, its `[plugins.app]` table, and its platform.
+pub const PLUGIN: &str = "app";
+
+/// The plugin-owned `[plugins.app]` table: the native app endpoint on a
+/// loopback address. `command` and `enabled` are recognized by the core's
+/// supervisor.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    #[serde(default = "app_listen")]
+    pub listen: std::net::SocketAddr,
+    /// The private `wss://` URL devices use, shown when pairing.
+    pub public_url: String,
+    pub apns: Option<apns::ApnsSettings>,
+    /// Web Push for browsers that subscribe; on by default.
+    #[serde(default)]
+    pub web_push: web_push::WebPushSettings,
+    /// The built web client's folder, served on the same port. Without it, the
+    /// default install location is served when it holds a built client.
+    pub web: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub(crate) narration: NarrationSettings,
+    /// What progress shows besides the response, thinking, and tool calls the
+    /// app always gets, for each device to show or hide.
+    #[serde(default)]
+    pub(crate) progress: vendetta_protocol::ProgressContent,
+    #[serde(default)]
+    pub idle_timeout: IdleTimeoutSettings,
+    #[serde(default)]
+    pub voice: VoiceSettings,
+    /// Read by the core's supervisor.
+    #[serde(default, rename = "command")]
+    _command: serde::de::IgnoredAny,
+    #[serde(default, rename = "enabled")]
+    _enabled: serde::de::IgnoredAny,
+}
+
+/// `[plugins.app.narration]`: how the app's replies are read aloud with the
+/// speech service's voice.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct NarrationSettings {
+    /// A small model that first turns each reply into something made for listening.
+    pub rewrite: Option<crate::narration::RewriteSettings>,
+}
+
+/// What the app transport and its endpoint run with.
+#[derive(Clone)]
+pub struct AppSettings {
+    pub listen: std::net::SocketAddr,
+    pub public_url: String,
+    pub apns: Option<apns::ApnsSettings>,
+    pub web_push: web_push::WebPushSettings,
+    pub web: Option<std::path::PathBuf>,
+}
+
+fn app_listen() -> std::net::SocketAddr {
+    ([127, 0, 0, 1], 8743).into()
+}
+
+impl Settings {
+    fn app(&self) -> AppSettings {
+        AppSettings {
+            listen: self.listen,
+            public_url: self.public_url.clone(),
+            apns: self.apns.clone(),
+            web_push: self.web_push.clone(),
+            web: self.web.clone(),
+        }
+    }
+
+    /// The endpoint devices pair with, which the worker may move.
+    pub fn endpoint(&self) -> vendetta_protocol::services::Endpoint {
+        vendetta_protocol::services::Endpoint {
+            listen: self.listen.to_string(),
+            public_url: self.public_url.clone(),
+        }
+    }
+}
+
+/// What the app's running-turn progress shows: each response as its own
+/// message, with readable thinking and tool calls always, for each device to
+/// show or hide.
+fn progress(
+    mut progress: vendetta_protocol::ProgressContent,
+) -> vendetta_protocol::ProgressContent {
+    progress.tool_calls = true;
+    progress.separate_responses = true;
+    progress.reasoning = true;
+    progress
+}
+
+pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Result<()> {
+    vendetta_chat_router::plugin::validate_shared(
+        PLUGIN,
+        master,
+        &settings.idle_timeout,
+        &settings.voice,
+    )?;
+    if let Some(rewrite) = &settings.narration.rewrite {
+        crate::narration::validate_rewrite(rewrite).context("plugins.app.narration.rewrite")?;
+    }
+    ensure!(
+        settings.listen.ip().is_loopback(),
+        "plugins.app.listen must be a loopback address; publish it privately with a proxy"
+    );
+    ensure!(
+        settings.public_url.starts_with("wss://")
+            && settings.public_url.len() <= 512
+            && !settings.public_url.contains(char::is_whitespace),
+        "plugins.app.public_url must be a wss:// URL"
+    );
+    if let Some(apns) = &settings.apns {
+        apns::validate(apns)?;
+    }
+    web_push::validate(&settings.web_push)
+}
+
+pub use app_devices::pairing as app_pairing;
+
+/// Starts the app's endpoint and its router.
+pub fn start(
+    mut settings: Settings,
+    master: vendetta_protocol::Master,
+    serving: &vendetta_chat_router::plugin::Serving,
+) -> Result<Runtime> {
+    validate(&settings, &master)?;
+    // Devices, links, and pages use the address the worker moved it to.
+    if let Some(url) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN) {
+        settings.public_url = url;
+    }
+    let app = settings.app();
+    let options = Arc::new(app_server::Options {
+        directory: serving.directory.clone(),
+        control: serving.control.clone(),
+        teams: true,
+        voice_max_seconds: settings.voice.max_seconds,
+        rewrite: settings.narration.rewrite.clone(),
+        master_project: master.project.clone(),
+        kept_project: master.kept.clone(),
+        idle: app_server::IDLE,
+    });
+    // References that open nowhere else link to the web client there.
+    let public_url = Some(settings.public_url.clone());
+    Runtime::start(
+        vec![vendetta_chat_router::run::Platform {
+            name: PLUGIN,
+            progress: progress(settings.progress),
+            connect: Box::new(move |stop| {
+                Ok(Box::new(app::App::connect(&app, &options, stop)?) as Box<dyn Transport>)
+            }),
+        }],
+        vendetta_chat_router::run::Shared {
+            plugin: PLUGIN,
+            master,
+            directory: serving.directory.clone(),
+            control: serving.control.clone(),
+            idle_timeout: settings.idle_timeout,
+            voice: settings.voice,
+            public_url,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_always_gets_marked_thinking_and_tool_calls() {
+        let hidden = vendetta_protocol::ProgressContent {
+            commentary: true,
+            reasoning: false,
+            tool_calls: false,
+            separate_responses: false,
+        };
+        let progress = progress(hidden);
+        assert!(progress.reasoning && progress.separate_responses && progress.commentary);
+        assert!(progress.tool_calls);
+    }
+
+    #[test]
+    fn the_listening_rewrite_is_messagings_own_and_checked() {
+        let master = vendetta_protocol::Master::default();
+        let parse = |text: &str| -> Result<Settings> {
+            let settings: Settings =
+                toml::from_str(&format!("public_url = 'wss://example.invalid/v1'\n{text}"))?;
+            validate(&settings, &master)?;
+            Ok(settings)
+        };
+        let settings =
+            parse("[narration.rewrite]\nprovider = 'claude'\nmodel = 'haiku'\neffort = 'low'\n")
+                .unwrap();
+        assert!(settings.narration.rewrite.is_some());
+        assert!(parse("[narration.rewrite]\ncommand = ['/bin/rewrite']\n").is_ok());
+        for bad in [
+            "[narration.rewrite]\nprovider = 'gemini'\n",
+            "[narration.rewrite]\nprovider = 'claude'\ncommand = ['x']\n",
+            "[narration.rewrite]\nprovider = 'claude'\neffort = 'max'\n",
+            "[narration.rewrite]\nprovider = 'claude'\ntimeout_seconds = 1\n",
+            "[narration]\nvoice = 'abc'\n",
+            "[speech]\nvoice = 'cove'\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+}

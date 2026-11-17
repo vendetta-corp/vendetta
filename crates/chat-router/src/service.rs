@@ -1,5 +1,5 @@
-//! The `messaging` service: what the worker asks of this plugin by method
-//! name (docs/protocol.md, "Methods the worker asks for"): the app endpoint it
+//! A chat plugin's service, named after its platform: what the worker asks
+//! of it by method name (docs/protocol.md, "Methods the worker asks for"): the app endpoint it
 //! runs (`endpoint`) and the chats bound to a conversation (`bound_topics`),
 //! read from its own checkpoints, so the core never reads them.
 
@@ -17,37 +17,48 @@ use std::{
 use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
 use vendetta_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
 
-/// This plugin's service name.
-pub(crate) const SERVICE: &str = "messaging";
-/// The platforms whose checkpoints bind conversations to chats.
-const PLATFORMS: [&str; 3] = ["telegram", "discord", "app"];
 /// The largest checkpoint read; the router keeps its own under this.
 const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
 
-fn declaration() -> Value {
-    json!([{"name": SERVICE, "methods": [
-        {"name": ENDPOINT, "deadline_ms": 2000, "max_calls": 4},
-        // The owner's chooser plans a deletion with them; the worker checks them again.
-        {"name": BOUND_TOPICS, "callers": ["owner"], "deadline_ms": 5000, "max_calls": 4},
-    ]}])
+/// `endpoint` only where the plugin serves the apps; `bound_topics` always.
+fn declaration(platform: &str, endpoint: bool) -> Value {
+    // The owner's chooser plans a deletion with them; the worker checks them again.
+    let mut methods = vec![
+        json!({"name": BOUND_TOPICS, "callers": ["owner"], "deadline_ms": 5000, "max_calls": 4}),
+    ];
+    if endpoint {
+        methods.insert(
+            0,
+            json!({"name": ENDPOINT, "deadline_ms": 2000, "max_calls": 4}),
+        );
+    }
+    json!([{"name": platform, "methods": methods}])
 }
 
 /// Declares the service, then answers its calls on a thread of its own until
 /// the worker's connection ends. Declared before it returns, so the worker
 /// can ask for the endpoint at once.
-pub fn start(control: &Path, endpoint: Option<Endpoint>, directory: PathBuf) -> Result<()> {
-    let client = Client::connect(control, "messaging")?;
+pub fn start(
+    control: &Path,
+    platform: &'static str,
+    endpoint: Option<Endpoint>,
+    directory: PathBuf,
+) -> Result<()> {
+    let client = Client::connect(control, platform)?;
     client.subscribe(&[Topic::ServiceCalls])?;
-    client.call("set_services", json!({"services": declaration()}))?;
+    client.call(
+        "set_services",
+        json!({"services": declaration(platform, endpoint.is_some())}),
+    )?;
     thread::Builder::new()
-        .name("messaging-service".into())
+        .name(format!("{platform}-service"))
         .spawn(move || {
-            let heartbeat = Heartbeat::new("Messaging service", Duration::from_secs(120));
+            let heartbeat = Heartbeat::new(format!("{platform} service"), Duration::from_secs(120));
             while !client.closed() {
                 heartbeat.beat();
                 match client.next_event(Duration::from_secs(1)) {
-                    Ok(Some(Event::ServiceCall { call, service })) if service == SERVICE => {
-                        serve(&client, call, endpoint.as_ref(), &directory);
+                    Ok(Some(Event::ServiceCall { call, service })) if service == platform => {
+                        serve(&client, platform, call, endpoint.as_ref(), &directory);
                     }
                     Ok(_) => {}
                     // The main loop sees the worker go and ends the plugin.
@@ -61,8 +72,8 @@ pub fn start(control: &Path, endpoint: Option<Endpoint>, directory: PathBuf) -> 
 /// The address devices use for this worker's app endpoint, where the worker
 /// moved it (`app_address`); `None` without a worker or an answer, and then
 /// the configured `public_url` is.
-pub fn address_in_use(control: &Path) -> Option<String> {
-    let client = Client::connect(control, "messaging").ok()?;
+pub fn address_in_use(control: &Path, plugin: &str) -> Option<String> {
+    let client = Client::connect(control, plugin).ok()?;
     let answer = client
         .call_timeout("app_address", json!({}), Duration::from_secs(3))
         .ok()?;
@@ -74,7 +85,13 @@ pub fn address_in_use(control: &Path) -> Option<String> {
 }
 
 /// Reads one call and answers it, once.
-fn serve(client: &Client, call: u64, endpoint: Option<&Endpoint>, directory: &Path) {
+fn serve(
+    client: &Client,
+    platform: &str,
+    call: u64,
+    endpoint: Option<&Endpoint>,
+    directory: &Path,
+) {
     let Ok(taken) = client
         .call("service_take", json!({"call": call}))
         .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?))
@@ -91,7 +108,12 @@ fn serve(client: &Client, call: u64, endpoint: Option<&Endpoint>, directory: &Pa
                     .filter(|key| !key.is_empty())
                     .with_context(|| format!("bound_topics needs {name}"))
             };
-            let topics = bound(directory, key("conversation_key")?, key("process_key")?)?;
+            let topics = bound(
+                directory,
+                &[platform],
+                key("conversation_key")?,
+                key("process_key")?,
+            )?;
             Ok(json!({"topics": topics}))
         })(),
         other => Err(anyhow::anyhow!("No method {other}")),
@@ -129,6 +151,7 @@ struct Binding {
 /// credentials, and never a messaging service.
 pub(crate) fn bound(
     directory: &Path,
+    platforms: &[&str],
     conversation: &str,
     process: &str,
 ) -> Result<Vec<BoundTopic>> {
@@ -142,7 +165,7 @@ pub(crate) fn bound(
         let file = file?;
         let name = file.file_name();
         let name = name.to_string_lossy();
-        let Some(platform) = PLATFORMS.into_iter().find(|platform| {
+        let Some(platform) = platforms.iter().copied().find(|platform| {
             name.strip_prefix("messaging-")
                 .and_then(|rest| rest.strip_prefix(platform))
                 .is_some_and(|rest| rest.starts_with('-'))
@@ -223,6 +246,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    const ALL: [&str; 3] = ["telegram", "discord", "app"];
+
     fn write(directory: &Path, name: &str, value: Value) {
         let path = directory.join(name);
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
@@ -255,7 +280,7 @@ mod tests {
         );
         // Not a checkpoint of a platform that binds chats.
         write(directory.path(), "messaging-other-1-2.json", json!({}));
-        let found = bound(directory.path(), "c", "p").unwrap();
+        let found = bound(directory.path(), &ALL, "c", "p").unwrap();
         assert_eq!(
             found
                 .iter()
@@ -264,9 +289,9 @@ mod tests {
             [("app", "Chat title"), ("telegram", "Owned")]
         );
         assert_eq!(found[1].destination.thread.as_deref(), Some("7"));
-        assert!(bound(directory.path(), "x", "p").unwrap().is_empty());
+        assert!(bound(directory.path(), &ALL, "x", "p").unwrap().is_empty());
         assert!(
-            bound(&directory.path().join("missing"), "c", "p")
+            bound(&directory.path().join("missing"), &ALL, "c", "p")
                 .unwrap()
                 .is_empty()
         );
@@ -282,9 +307,9 @@ mod tests {
                 {"conversation_key": "c", "process_key": "p",
                  "destination": {"channel": "200", "thread": null}, "name": "x"}]}),
         );
-        assert!(bound(directory.path(), "c", "p").is_err());
+        assert!(bound(directory.path(), &ALL, "c", "p").is_err());
         let path = directory.path().join("messaging-discord-1-2.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(bound(directory.path(), "c", "p").is_err());
+        assert!(bound(directory.path(), &ALL, "c", "p").is_err());
     }
 }

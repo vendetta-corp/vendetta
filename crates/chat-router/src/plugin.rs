@@ -1,0 +1,194 @@
+//! What every chat plugin's binary does alike: read its own table beside the
+//! shared `[master]`, run under the worker (health, its service, shutdown),
+//! and the offline `recovery` command for its own checkpoints.
+
+use crate::{IdleTimeoutSettings, VoiceSettings, router::recovery, run::Runtime, service};
+use anyhow::{Context, Result, ensure};
+use clap::Subcommand;
+use serde::de::DeserializeOwned;
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
+};
+use vendetta_protocol::{Client, Master, SOCKET_ENV, services::Endpoint};
+
+pub use vendetta_protocol::CONFIG_ENV;
+
+/// A plugin's table, when the file has one, and the shared `[master]`.
+pub struct Loaded<T> {
+    pub master: Master,
+    pub settings: Option<T>,
+}
+
+/// Reads `[plugins.NAME]` and `[master]` from the config file Vendetta uses,
+/// or `explicit`; a missing default file reads as empty.
+pub fn load<T: DeserializeOwned>(explicit: Option<PathBuf>, plugin: &str) -> Result<Loaded<T>> {
+    let (path, explicit) = vendetta_protocol::config_path(explicit);
+    if !explicit && !path.exists() {
+        return parse("", plugin);
+    }
+    let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
+    parse(&raw, plugin).with_context(|| format!("Parse {}", path.display()))
+}
+
+/// Reads `[plugins.NAME]` and `[master]` from a config file's text; every
+/// other table is the core's or another plugin's.
+pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> {
+    let mut file: toml::Table = toml::from_str(raw)?;
+    let master = match file.remove("master") {
+        Some(master) => master.try_into().context("[master]")?,
+        None => Master::default(),
+    };
+    let settings = match file
+        .get_mut("plugins")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|plugins| plugins.remove(plugin))
+    {
+        Some(table) => Some(
+            table
+                .try_into()
+                .with_context(|| format!("[plugins.{plugin}]"))?,
+        ),
+        None => None,
+    };
+    Ok(Loaded { master, settings })
+}
+
+/// Checks what every chat plugin's table has besides its own settings.
+pub fn validate_shared(
+    plugin: &str,
+    master: &Master,
+    idle_timeout: &IdleTimeoutSettings,
+    voice: &VoiceSettings,
+) -> Result<()> {
+    master.validate()?;
+    idle_timeout
+        .validate()
+        .with_context(|| format!("plugins.{plugin}"))?;
+    voice
+        .validate()
+        .with_context(|| format!("plugins.{plugin}"))
+}
+
+/// Where a plugin serving under the worker runs.
+pub struct Serving {
+    /// The core's control socket.
+    pub control: PathBuf,
+    /// The notification state directory holding router checkpoints.
+    pub directory: PathBuf,
+}
+
+static TERMINATE: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_terminate(_: i32) {
+    TERMINATE.store(true, Ordering::Release);
+}
+
+/// Runs until the supervising worker closes stdin or the plugin is
+/// terminated: reports health, declares the plugin's service (with `endpoint`
+/// when it serves the apps), and runs what `start` starts.
+pub fn serve(
+    plugin: &'static str,
+    endpoint: Option<Endpoint>,
+    start: impl FnOnce(&Serving) -> Result<Option<Runtime>>,
+) -> Result<()> {
+    let control = std::env::var_os(SOCKET_ENV)
+        .map(PathBuf::from)
+        .with_context(|| {
+            format!("{SOCKET_ENV} is not set; this plugin is started by the worker")
+        })?;
+    vendetta_protocol::exit_on_panic();
+    // SAFETY: the handler only stores to an atomic flag.
+    unsafe {
+        unsafe extern "C" {
+            fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+        }
+        signal(15, on_terminate);
+    }
+    thread::Builder::new()
+        .name("supervisor-pipe".into())
+        .spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            TERMINATE.store(true, Ordering::Release);
+        })?;
+    let health = Client::connect(&control, plugin)?;
+    health.call("report_health", serde_json::json!({"state":"starting"}))?;
+    let directory = vendetta_protocol::notifications_directory();
+    vendetta_protocol::private_state_directory(&directory)?;
+    service::start(&control, plugin, endpoint, directory.clone())?;
+    let runtime = start(&Serving { control, directory })?;
+    let mut reported = "starting";
+    while !TERMINATE.load(Ordering::Acquire) {
+        let state = runtime.as_ref().map_or("running", Runtime::status);
+        if state != reported {
+            health.call("report_health", serde_json::json!({"state":state}))?;
+            reported = state;
+        }
+        ensure!(!health.closed(), "Control connection closed");
+        thread::sleep(Duration::from_millis(250));
+    }
+    drop(runtime);
+    Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum RecoveryCommand {
+    /// List checkpoint revisions and exact operation handles as JSON.
+    List,
+    /// Retire one supported fence, accepting lost input or an untracked topic.
+    Retire {
+        /// The checkpoint's basename, as `recovery list` names it.
+        #[arg(long)]
+        checkpoint: String,
+        /// The checkpoint's revision from `recovery list`; a stale one is refused.
+        #[arg(long)]
+        revision: String,
+        /// The operation handle from `recovery list`.
+        #[arg(long)]
+        operation: String,
+        /// Required: the operation is never replayed.
+        #[arg(long, required = true)]
+        without_replay: bool,
+    },
+}
+
+/// Inspects or retires this platform's checkpoints offline, without replay.
+pub fn recover(platform: &str, command: RecoveryCommand) -> Result<()> {
+    let directory = vendetta_protocol::notifications_directory();
+    vendetta_protocol::private_state_directory(&directory)?;
+    let prefix = format!("messaging-{platform}-");
+    match command {
+        RecoveryCommand::List => {
+            let mine: Vec<_> = recovery::inspect(&directory)?
+                .into_iter()
+                .filter(|inspection| inspection.checkpoint.starts_with(&prefix))
+                .collect();
+            println!("{}", serde_json::to_string(&mine)?);
+        }
+        RecoveryCommand::Retire {
+            checkpoint,
+            revision,
+            operation,
+            without_replay,
+        } => {
+            ensure!(without_replay, "Retirement requires --without-replay");
+            ensure!(
+                checkpoint.starts_with(&prefix),
+                "{checkpoint} is not a {platform} checkpoint"
+            );
+            retire(&directory, &checkpoint, &revision, &operation)?;
+        }
+    }
+    Ok(())
+}
+
+fn retire(directory: &Path, checkpoint: &str, revision: &str, operation: &str) -> Result<()> {
+    let _launch = vendetta_protocol::launch_lock(directory)?;
+    let _worker = vendetta_protocol::lock_state_file(directory, "worker.lock")?
+        .context("Notification worker is active; stop it before retiring a messaging operation")?;
+    let inspection = recovery::retire(directory, checkpoint, revision, operation)?;
+    println!("{}", serde_json::to_string(&inspection)?);
+    Ok(())
+}

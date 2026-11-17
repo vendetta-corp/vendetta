@@ -1,11 +1,11 @@
 # Apps
 
-The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, and the iOS app. Their rules: `crates/chat-router/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `crates/app-wire/src/lib.rs`: read and edit that.
+The app transport (`plugins/app/src/app*.rs`), app media, the web client, and the iOS app. Their rules: `crates/chat-router/AGENTS.md`. Generated `web/src/kit/wire.ts` and `Wire.swift` come from `crates/app-wire/src/lib.rs`: read and edit that.
 
 ## Files
 
-- Live Activities: `plugins/messaging/src/live_activity.rs`, `app/live.rs`, `ios/Widgets`, VendettaKit's `LiveActivity`; their files and rules are in `docs/dev/plans/live-activities.md`.
-- `plugins/messaging/src/app*.rs`, `app/`, `app_server/`, and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
+- Live Activities: `plugins/app/src/live_activity.rs`, `app/live.rs`, `ios/Widgets`, VendettaKit's `LiveActivity`; their files and rules are in `docs/dev/plans/live-activities.md`.
+- `plugins/app/src/app*.rs`, `app/`, `app_server/`, and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests: its fixtures and state in `mock/world.ts`, frames and the event log in `mock/engine.ts`, and each area's requests in their own file (`agents`, `chat`, `questions`, `schedules`, `pages`, `sharing`, `providers` (the providers' plugins: their contributions, pages, and actions, through `ui`), `marks`).
 - `ios/`: the SwiftUI iOS app (`App/`), its share extension (`Share/`), and `Packages/VendettaKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `ios/Share` and VendettaKit's `ShareQueue` library: the share extension never connects to
@@ -21,7 +21,7 @@ The app transport (`plugins/messaging/src/app*.rs`), app media, the web client, 
 - `crates/media` and the router's `photo_cache.rs`: validated image bytes and private bounded input files;
   `crates/media/src/video.rs`, video and audio links and the MP4/QuickTime probe;
   `audio.rs`, the M4A, MP3, WAV, and FLAC probe.
-- `plugins/messaging/src/media_store.rs`, `app_media.rs`, and the router's `marks.rs`: the app's kept photos, videos, and audio by
+- `plugins/app/src/media_store.rs`, `app_media.rs`, and the router's `marks.rs`: the app's kept photos, videos, and audio by
   content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 
 ## Validation

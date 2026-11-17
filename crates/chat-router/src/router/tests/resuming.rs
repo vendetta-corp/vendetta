@@ -625,7 +625,7 @@ fn router_resume_owned_control_smoke() {
         "Smoke needs a fresh owned router checkpoint"
     );
     let backend = Backend::Client(Arc::new(
-        vendetta_protocol::Client::from_env("messaging").unwrap(),
+        vendetta_protocol::Client::from_env("telegram").unwrap(),
     ));
     let harness = Arc::new(Mutex::new(Harness::default()));
     let make_router = || {

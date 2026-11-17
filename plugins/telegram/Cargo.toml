@@ -1,0 +1,37 @@
+[package]
+name = "vendetta-telegram"
+version = "0.1.0"
+edition = "2024"
+description = "Telegram plugin for Vendetta"
+license = "AGPL-3.0-only"
+
+[lib]
+name = "vendetta_telegram"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vendetta-telegram"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+clap.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+vendetta-chat-router = { path = "../../crates/chat-router" }
+vendetta-credentials = { path = "../../crates/credentials" }
+vendetta-http = { path = "../../crates/http" }
+vendetta-media = { path = "../../crates/media" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-transcription = { path = "../../crates/transcription" }
+
+[dev-dependencies]
+vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
+image-webp.workspace = true
+png.workspace = true
+parking_lot.workspace = true
+tempfile.workspace = true

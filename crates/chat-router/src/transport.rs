@@ -129,6 +129,10 @@ pub trait StatusDrawing: Send + Sync {
     fn action(&self, data: &str) -> Option<DashboardAction>;
 }
 
+/// What a chat platform's question message and its reply prompt start with.
+pub const QUESTION_PREFIX: &str = "Vendetta question:\n";
+pub const QUESTION_REPLY_PREFIX: &str = "Vendetta question reply:\n";
+
 /// Literal text with explicit UTF-16 bold ranges, never parsed as user Markdown.
 #[derive(Default)]
 pub struct StyledText {
@@ -241,7 +245,7 @@ impl IdleTimeoutSettings {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.timeout_secs > 0 && self.timeout_secs <= (i64::MAX as u64) / 1000,
-            "plugins.messaging.idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
+            "idle_timeout.timeout_secs must be positive and fit a millisecond timestamp"
         );
         Ok(())
     }
@@ -263,7 +267,7 @@ pub(crate) fn oversized_voice(error: &anyhow::Error) -> bool {
     error.downcast_ref::<OversizedVoice>().is_some()
 }
 
-/// `[plugins.messaging.voice]`: owner voice on every transport.
+/// A chat plugin's `voice` table: owner voice on its transport.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoiceSettings {
@@ -286,7 +290,7 @@ impl VoiceSettings {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             (Self::MIN_SECONDS..=Self::MAX_SECONDS).contains(&self.max_seconds),
-            "plugins.messaging.voice.max_seconds must be between {} and {}",
+            "voice.max_seconds must be between {} and {}",
             Self::MIN_SECONDS,
             Self::MAX_SECONDS
         );
@@ -1079,3 +1083,6 @@ pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 pub fn pages_directory() -> std::path::PathBuf {
     vendetta_protocol::state_directory().join("pages")
 }
+
+#[cfg(test)]
+mod tests;
