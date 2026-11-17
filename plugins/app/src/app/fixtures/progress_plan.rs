@@ -41,7 +41,7 @@ struct Names {
     plans: HashMap<String, String>,
     plan_revs: HashMap<u64, u64>,
     message_revs: HashMap<u64, u64>,
-    times: HashMap<i64, i64>,
+    edits: i64,
 }
 
 impl Names {
@@ -67,9 +67,15 @@ impl Names {
         json!(*map.entry(rev.as_u64().unwrap()).or_insert(next))
     }
 
-    fn time(&mut self, at: &Value) -> Value {
-        let next = 1_700_000_100_000 + self.times.len() as i64 * 1000;
-        json!(*self.times.entry(at.as_i64().unwrap()).or_insert(next))
+    /// A message's time follows its name: clock milliseconds can repeat.
+    fn time(id: &str) -> Value {
+        json!(1_700_000_000_000 + id.parse::<i64>().unwrap() * 1000)
+    }
+
+    /// Each edit's time, in order.
+    fn edited(&mut self) -> Value {
+        self.edits += 1;
+        json!(1_700_000_500_000 + self.edits * 1000)
     }
 
     fn progress(&mut self, progress: &mut Value) {
@@ -91,14 +97,15 @@ impl Names {
             frame["id"] = json!(self.message(&id));
         }
         if let Some(message) = frame.get_mut("message") {
-            message["id"] = json!(self.message(message["id"].as_str().unwrap()));
+            let id = self.message(message["id"].as_str().unwrap());
+            message["id"] = json!(id);
             message["topic"] = json!(LEAD);
-            message["ts"] = self.time(&message["ts"]);
+            message["ts"] = Self::time(&id);
             if message.get("rev").is_some() {
                 message["rev"] = Self::rev(&mut self.message_revs, &message["rev"]);
             }
             if message.get("edited").is_some() {
-                message["edited"] = self.time(&message["edited"]);
+                message["edited"] = self.edited();
             }
             if message.get("progress").is_some() {
                 self.progress(&mut message["progress"]);
