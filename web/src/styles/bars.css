@@ -111,7 +111,7 @@
   background: var(--q-paper-2);
 }
 /* One line, its parts joined by middots: ● Working · 2m 10s · 1/5 · 1 blocked · the item. */
-.working__toggle > :is(.working__count, .working__blocked, .working__step)::before {
+.working__toggle > :is(.working__count, .working__blocked, .working__focus)::before {
   content: "·";
   margin-right: 6px;
   color: var(--q-faint);
@@ -133,6 +133,13 @@
   flex: none;
   font-family: var(--font-body);
   color: var(--tone-alarm);
+}
+.working__focus {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .working__step {
   flex: 1;

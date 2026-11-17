@@ -27,6 +27,7 @@ test("the strip sums up the plan, whatever the agent's state, and goes when it i
   await expect(strip.locator(".dots")).toHaveCount(0);
   await expect(strip.locator(".working__count")).toHaveText("0/5");
   await expect(strip.locator(".working__step")).toHaveText("Fix login token refresh");
+  await expect(strip.locator(".working__focus").getByRole("img", { name: "In progress" })).toBeVisible();
   await expect(strip.locator(".working__blocked")).toHaveCount(0);
   await step("t4", 1);
   await expect(strip.locator(".working__count")).toHaveText("1/5");
@@ -99,10 +100,12 @@ test("the strip opens the plan: each item with its status, chat, change, and rep
   await expect(items.nth(1).getByRole("link", { name: "Changes" })).toHaveCount(0);
   // Every item takes a reply; only linked ones open a chat.
   await expect(list.getByRole("button", { name: /^Reply to / })).toHaveCount(5);
-  await expect(items.nth(3).getByRole("button", { name: /^Open who does/ })).toHaveCount(0);
+  await expect(items.nth(3).locator(".progress-link")).toHaveCount(0);
+  // Who does it, by the chat's name; a reply in it says so.
+  await expect(items.nth(0).getByRole("button", { name: "Open Reply in Web client parity" })).toBeVisible();
   await shot(page, "strip-expanded");
   // Its chat opens as a reference does.
-  await items.nth(1).getByRole("button", { name: "Open who does Tests for expired tokens" }).click();
+  await items.nth(1).getByRole("button", { name: "Open Resumed audit" }).click();
   await expect(page.getByRole("main", { name: "Resumed audit" })).toBeVisible();
   // Open stays open, chat to chat.
   await page.goto("/#/topic/t4");

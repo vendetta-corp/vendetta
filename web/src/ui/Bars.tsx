@@ -11,7 +11,7 @@ import { Speaker } from "../model/speech";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner, cx } from "./common";
-import { ProgressList, progressFocus } from "./Progress";
+import { ProgressList, ProgressMark, progressFocus } from "./Progress";
 
 /** The link when it is not online, as iOS words it: above the chat list and in a chat. */
 export function ConnectionBanner() {
@@ -152,7 +152,12 @@ export function WorkingBar({ working, progress, topic, accessory, since, label =
                 {progress.summary.done}/{progress.summary.total}
               </span>
               {blocked > 0 && <span className="working__blocked">{blocked} blocked</span>}
-              {focus && <span className="working__step">{focus.text}</span>}
+              {focus && (
+                <span className="working__focus">
+                  <ProgressMark status={focus.status} />
+                  <span className="working__step">{focus.text}</span>
+                </span>
+              )}
             </>
           )}
           {opens && <ChevronUp size={14} className={cx("working__chevron", expanded && "is-open")} aria-hidden />}
