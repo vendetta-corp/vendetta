@@ -2211,4 +2211,6 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case notGit = "not_git"
 	/// Only the admin's devices manage instances.
 	case adminOnly = "admin_only"
+	/// The chat's agent is still starting: clients queue the message instead.
+	case starting
 }

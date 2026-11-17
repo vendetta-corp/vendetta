@@ -1064,7 +1064,8 @@ the chat's `topic` carries `start` until it is ready:
 
 `since_ms` is when the phase began. `manager: true` marks a manager's start, which goes
 from `launching` to ready, never `waiting` or `needs_you`. Once the agent takes input and
-its first message went, `start` is gone and the chat shows the agent's own state. Clients
+its first message went, `start` is gone and the chat shows the agent's own state
+(`running` with a first message, `idle` without, until the agent's own reports arrive). Clients
 render `start` only as the kit's `start_view` words it, and show nothing else of the start.
 
 Its first message shows in the chat at once as the owner's (the caption, its photos and
@@ -1084,8 +1085,8 @@ started again with the same choices. The first message goes with it. Failures th
 Retry: the launch was refused, the process exited before it took input, it took no input
 within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
 and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
-A plugin restart keeps the start's choices and the message's text; its attachments are
-lost, so the message then goes without them.
+A plugin restart keeps the start's choices, never the first message: Retry then starts
+the agent without it.
 
 Leaving the chat changes nothing: the start goes on. `delete {topic}` on a starting
 chat deletes the chat at once and never sends its first message; a process of the start

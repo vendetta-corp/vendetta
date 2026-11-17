@@ -34,11 +34,6 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     assert_eq!(history["value"]["entries"][0]["topic"], thread);
     for (request, action, args) in [
         ("p", "projects", json!(null)),
-        (
-            "c",
-            "create",
-            json!({"project":"coach","cwd":"/home/me/coach","provider":"claude"}),
-        ),
         ("r", "resume", json!({"id":"history-1"})),
     ] {
         write(
@@ -81,17 +76,16 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         [
             "list_history",
             "list_tmux_sessions",
-            "create_agent",
             "resume_agent",
             "rename_agent",
             "agent_info"
         ]
     );
     assert_eq!(
-        calls[4].1,
+        calls[3].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
-    assert_eq!(calls[5].1, json!({"conversation_key":"conv-coach"}));
+    assert_eq!(calls[4].1, json!({"conversation_key":"conv-coach"}));
 }
 
 #[test]
@@ -267,197 +261,6 @@ fn ephemeral_names_a_chats_or_history_entrys_conversation_to_the_worker() {
             ),
         ]
     );
-}
-
-#[test]
-fn create_with_attachments_sends_them_first_and_its_chat_shows_them() {
-    let directory = tempfile::tempdir().unwrap();
-    let socket_path = directory.path().join("control.sock");
-    let calls = fake_control(socket_path.clone(), |method, params| match method {
-        "create_agent" if params["project"] == "machine" => Some(Err(
-            "Documents cannot reach an agent in a project machine yet. Nothing was started.".into(),
-        )),
-        "create_agent" => Some(Ok(json!({"conversation_key":"conv-new","prompted":true,
-            "ephemeral":params["ephemeral"] == true,"pane":"%1"}))),
-        _ => None,
-    });
-    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
-    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let (mut socket, _, _) = pair(&fixture);
-    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-    let photo = json!({"kind":"photo","mime":"image/png","data":png});
-    let notes = json!({"kind":"document","mime":"text/plain","file_name":"notes.txt",
-        "data":STANDARD.encode(b"file body")});
-    // Refused before anything starts.
-    for (args, why) in [
-        (
-            json!({"cwd":"/tmp","project":"p","attachments":[{"kind":"photo","mime":"image/heic","data":"bm9wZQ=="}]}),
-            "",
-        ),
-        (
-            json!({"cwd":"/tmp","project":"p","manager":true,"attachments":[photo]}),
-            "request",
-        ),
-        (
-            json!({"cwd":"/tmp","placement":"terminal","attachments":[photo]}),
-            "terminal",
-        ),
-    ] {
-        write(
-            &mut socket,
-            json!({"type":"agents","request":"n","action":"create","args":args}),
-        );
-        let refused = next_of(&mut socket, "error");
-        assert_eq!(refused["id"], "n", "{refused}");
-        assert!(refused.to_string().contains(why), "{refused}");
-    }
-    assert!(calls.lock().unwrap().is_empty());
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp","project":"p",
-            "ephemeral":true,"prompt":"What is in these?","attachments":[photo, notes]}}),
-    );
-    let reply = next_of(&mut socket, "agents_result");
-    assert_eq!(reply["ok"], true, "{reply}");
-    let created = &reply["value"];
-    assert_eq!(created["topic"], Value::Null, "no chat yet");
-    assert_eq!(created["prompted"], true);
-    assert_eq!(created["ephemeral"], true);
-    // The worker sends the photo with the first message; the document is a
-    // private file the prompt names, as a chat's send gives it.
-    let recorded = calls.lock().unwrap().clone();
-    let [(method, sent)] = recorded.as_slice() else {
-        panic!("{recorded:?}");
-    };
-    assert_eq!(method, "create_agent");
-    assert_eq!(
-        sent["images"],
-        json!([{"mime_type":"image/png","data":png}])
-    );
-    // The prompt names files here, so a project machine refuses it.
-    assert_eq!(sent["files"], true);
-    let prompt = sent["prompt"].as_str().unwrap();
-    assert!(
-        prompt.starts_with("Current document:\nOriginal filename (quoted): \"notes.txt\""),
-        "{prompt}"
-    );
-    assert!(
-        prompt.ends_with("\n\nCurrent message:\nWhat is in these?"),
-        "{prompt}"
-    );
-    let path: String = serde_json::from_str(
-        prompt
-            .lines()
-            .find_map(|line| line.strip_prefix("Private local path (quoted): "))
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), b"file body");
-    assert!(
-        fixture.hub.lock().incoming.is_empty(),
-        "nothing is delivered twice"
-    );
-    // Once the router binds its chat, the chat shows the owner's message.
-    let destination = app.create("✓ omp / New", None).unwrap();
-    let thread = destination.thread.clone().unwrap();
-    fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
-        topic: thread.clone(),
-        conversation_key: "conv-new".into(),
-        ..Default::default()
-    }]);
-    fixture.hub.show_firsts();
-    let shown = next_of(&mut socket, "message")["message"].clone();
-    assert_eq!(shown["topic"], thread.as_str());
-    assert_eq!(shown["from"], "owner");
-    assert_eq!(shown["kind"], "album");
-    assert_eq!(shown["text"], "What is in these?");
-    let blobs = shown["blobs"].as_array().unwrap();
-    assert_eq!(blobs.len(), 2, "{shown}");
-    assert_eq!(blobs[1]["file_name"], "notes.txt");
-    // Its key is the transcript prompt's, so the history copy is this message.
-    let mut history = wire::Message::new(
-        "h".into(),
-        Some(thread.clone()),
-        wire::Sender::Owner,
-        0,
-        wire::Kind::Text,
-        "What is in these?".into(),
-    );
-    crate::app_wire::derive(&mut history);
-    let same: Vec<String> = serde_json::from_value(shown["same"].clone()).unwrap();
-    assert!(
-        history.same.iter().all(|key| same.contains(key)),
-        "{same:?}"
-    );
-    // Shown once.
-    fixture.hub.show_firsts();
-    assert_eq!(
-        fixture
-            .hub
-            .lock()
-            .messages
-            .get(&Some(thread))
-            .map_or(0, |messages| messages
-                .iter()
-                .filter(|m| m.from == wire::Sender::Owner)
-                .count()),
-        1
-    );
-    // An uploaded video goes as a private file the prompt names.
-    let video = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
-    )
-    .unwrap();
-    write(
-        &mut socket,
-        json!({"type":"upload_start","upload":"first","kind":"video","mime":"video/mp4",
-               "size":video.len(),"file_name":"first.mp4"}),
-    );
-    next_of(&mut socket, "upload_status");
-    write(
-        &mut socket,
-        json!({"type":"upload_chunk","upload":"first","offset":0,"data":STANDARD.encode(&video)}),
-    );
-    assert_eq!(next_of(&mut socket, "upload_status")["complete"], true);
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"v","action":"create","args":{"cwd":"/tmp","project":"p",
-            "prompt":"Edit this","attachments":[{"kind":"video","mime":"video/mp4","upload":"first"}]}}),
-    );
-    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
-    let sent = calls.lock().unwrap().last().unwrap().1.clone();
-    let prompt = sent["prompt"].as_str().unwrap();
-    assert!(
-        prompt.starts_with("Current video:\nOriginal filename (quoted): \"first.mp4\""),
-        "{prompt}"
-    );
-    let path: String = serde_json::from_str(
-        prompt
-            .lines()
-            .find_map(|line| line.strip_prefix("Private local path (quoted): "))
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(path.ends_with(".mp4"), "{path}");
-    assert_eq!(std::fs::read(&path).unwrap(), video);
-    // A project machine refuses files on this computer, as a chat's send does;
-    // the files written for it go.
-    let cache = fixture.directory.join("messaging-app-native-owner.media");
-    let before = std::fs::read_dir(&cache).unwrap().count();
-    write(
-        &mut socket,
-        json!({"type":"agents","request":"m","action":"create","args":{"cwd":"/tmp",
-            "project":"machine","attachments":[notes]}}),
-    );
-    let refused = next_of(&mut socket, "agents_result");
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert!(
-        refused["message"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("Documents cannot reach")),
-        "{refused}"
-    );
-    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), before);
 }
 
 #[test]

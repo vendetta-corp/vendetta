@@ -54,7 +54,7 @@ const POLL_WAIT: Duration = Duration::from_millis(5);
 
 #[cfg(test)]
 use self::transport::{chunks, owner_text};
-pub(crate) use self::{avatars::*, firsts::*, pins_pages::*, state::*, submit::*};
+pub(crate) use self::{avatars::*, firsts::*, pins_pages::*, starting::*, state::*, submit::*};
 use self::{media::*, reads::*, topics::*};
 pub(crate) use crate::app_wire::{TopicState, parse_name};
 
@@ -78,6 +78,12 @@ pub(crate) struct TopicMeta {
     /// they were pinned.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<String>,
+    /// A new agent's start, until it is ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<StartRecord>,
+    /// The launch the router binds a new agent here by, until it is bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchRecord>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -184,8 +190,8 @@ pub(crate) struct State {
     /// Each bound chat by its conversation's reference hash, as the router
     /// last reported them. Never persisted.
     chats: HashMap<String, String>,
-    /// New agents' first messages, by conversation, until their chats appear.
-    first_messages: HashMap<String, FirstMessage>,
+    /// What this process knows of each new agent's start, by chat.
+    starts: HashMap<String, Run>,
     /// The chats whose agent is muted, as the router last reported them.
     muted: HashSet<String>,
     /// The chats whose conversation is kept from auto-delete, as the router
@@ -274,7 +280,8 @@ pub(crate) struct Hub {
 
 impl Hub {
     pub(crate) fn open(directory: PathBuf) -> Result<Self> {
-        let persisted = read_persisted(&directory)?;
+        let mut persisted = read_persisted(&directory)?;
+        starting::restarted_starts(&mut persisted.topics);
         sweep_avatars(&directory, &persisted);
         let media = crate::media_store::Store::open(directory.join("media"))?;
         let epoch = crate::random_bytes::<8>()?
@@ -312,7 +319,7 @@ impl Hub {
                 pins_checked: None,
                 teams: HashMap::new(),
                 chats: HashMap::new(),
-                first_messages: HashMap::new(),
+                starts: HashMap::new(),
                 muted: HashSet::new(),
                 kept: HashSet::new(),
                 ephemeral: HashSet::new(),
@@ -422,6 +429,7 @@ mod media;
 mod pins_pages;
 mod queue;
 mod reads;
+mod starting;
 mod state;
 mod submit;
 mod topics;

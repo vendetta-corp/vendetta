@@ -1,12 +1,5 @@
-//! A new agent's first message, held until its chat exists and then shown
-//! there.
+//! A new agent's first message, shown in its chat as the owner's.
 use super::*;
-
-/// How long a new agent's first message waits for its chat.
-pub(super) const FIRST_MESSAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
-
-/// New agents' first messages held at once.
-pub(super) const MAX_FIRST_MESSAGES: usize = 16;
 
 /// A new agent's first message as its chat will show it.
 pub(crate) struct FirstMessage {
@@ -15,58 +8,11 @@ pub(crate) struct FirstMessage {
     pub transcript: Option<String>,
     pub attachments: Vec<Attachment>,
     pub ts_ms: i64,
-    pub at: std::time::Instant,
 }
 
 impl Hub {
-    /// Holds a new agent's first message, which went through the worker, to
-    /// show in its chat once that appears: the provider names its
-    /// conversation, for OMP after its first turn.
-    pub(crate) fn expect_first(&self, conversation_key: String, first: FirstMessage) {
-        {
-            let mut state = self.lock();
-            state
-                .first_messages
-                .retain(|_, held| held.at.elapsed() < FIRST_MESSAGE_WAIT);
-            if state.first_messages.len() >= MAX_FIRST_MESSAGES {
-                return;
-            }
-            state.first_messages.insert(conversation_key, first);
-        }
-        self.show_firsts();
-    }
-
-    /// Shows each held first message whose chat has appeared, as the owner's
-    /// message, never delivered again. Its text is the prompt's, so the
-    /// transcript's copy of it is the same message to clients.
-    pub(crate) fn show_firsts(&self) {
-        let ready: Vec<(String, FirstMessage)> = {
-            let mut state = self.lock();
-            if state.first_messages.is_empty() {
-                return;
-            }
-            let keys: Vec<(String, String)> = state
-                .first_messages
-                .keys()
-                .filter_map(|key| {
-                    let topic = state
-                        .chats
-                        .get(&vendetta_protocol::reference::conversation_hash(key))?;
-                    Some((key.clone(), topic.clone()))
-                })
-                .collect();
-            keys.into_iter()
-                .filter_map(|(key, topic)| Some((topic, state.first_messages.remove(&key)?)))
-                .collect()
-        };
-        for (topic, first) in ready {
-            if let Err(error) = self.show_first(Some(topic), first) {
-                eprintln!("app: a new agent's first message was not shown: {error:#}");
-            }
-        }
-    }
-
-    pub(super) fn show_first(&self, topic: Option<String>, first: FirstMessage) -> Result<()> {
+    /// Shows it now; its message ID.
+    pub(super) fn show_first(&self, topic: Option<String>, first: FirstMessage) -> Result<String> {
         let mut state = self.lock();
         ensure!(
             topic.as_deref().is_some_and(|id| state.topic(id).is_some()),
@@ -102,6 +48,6 @@ impl Hub {
         state.push_message(message);
         drop(state);
         self.changed.notify_all();
-        Ok(())
+        Ok(id.to_string())
     }
 }

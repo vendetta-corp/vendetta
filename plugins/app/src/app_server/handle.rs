@@ -42,6 +42,11 @@ pub(super) fn handle(
                     .context("Missing client message ID")?
                     .to_owned();
                 let outcome = (|| -> Result<String> {
+                    if let Some(topic) = topic_arg(value)?
+                        && shared.hub.lock().start_of(&topic).is_some()
+                    {
+                        bail!("starting: {}", wire::Refusal::Starting.sentence());
+                    }
                     let attachments = attachments(shared, device, &value["attachments"])?;
                     let kinds: Vec<AttachmentKind> = attachments
                         .iter()
@@ -511,23 +516,38 @@ pub(super) fn handle(
                     )?;
                     return Ok(None);
                 }
+                // A new agent's chat opens at once; a terminal window's agent
+                // has none and is the worker's reply alone.
                 if kind == "agents"
                     && action == "create"
-                    && value["args"]["attachments"]
-                        .as_array()
-                        .is_some_and(|list| !list.is_empty())
+                    && value["args"]["placement"] != "terminal"
                 {
-                    let (arguments, first) =
-                        create_with_attachments(shared, device, &value["args"])?;
+                    let owner = shared.clone();
+                    let device = device.to_owned();
+                    let args = value["args"].clone();
                     spawn_request(
                         shared,
                         connection,
                         kind,
                         request,
                         action.to_owned(),
-                        move |worker| create_and_send(worker, arguments, first),
+                        move |_| starting::create(&owner, &device, &args),
                     )?;
                     return Ok(None);
+                }
+                if kind == "agents" && action == "retry" {
+                    let retried = starting::retry(shared, &value["args"])?;
+                    return Ok(Some(json!({"type":"agents_result","request":request,
+                        "action":action,"ok":true,"value":retried})));
+                }
+                if kind == "agents"
+                    && action == "delete"
+                    && let Some(topic) = value["args"]["topic"].as_str()
+                    && starting::starting_chat(shared, topic)
+                {
+                    let deleted = starting::delete_starting(shared, topic)?;
+                    return Ok(Some(json!({"type":"agents_result","request":request,
+                        "action":action,"ok":true,"value":deleted})));
                 }
                 if kind == "agents" && action == "delete" {
                     let conversation = chat_or_key(shared, &value["args"], "delete")?;

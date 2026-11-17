@@ -5,6 +5,25 @@ use super::*;
 impl State {
     pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
         let (state, name) = parse_name(&topic.name);
+        // A starting chat is starting until its agent is ready, or exited once its start failed.
+        let state = match &topic.start {
+            Some(start) if start.phase == wire::StartPhase::Failed => TopicState::Exited,
+            Some(_) => TopicState::Starting,
+            // Ready, and the router has not bound it yet: working on its
+            // first message, or waiting for the owner's.
+            None if topic.launch.is_some() => {
+                if self
+                    .starts
+                    .get(&topic.id)
+                    .is_some_and(|run| run.message.is_some())
+                {
+                    TopicState::Running
+                } else {
+                    TopicState::Idle
+                }
+            }
+            None => state,
+        };
         let project = topic
             .group
             .as_ref()
@@ -48,7 +67,7 @@ impl State {
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
-            start: None,
+            start: topic.start.as_ref().map(StartRecord::wire),
         }
     }
 

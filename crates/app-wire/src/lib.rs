@@ -1549,6 +1549,9 @@ pub enum Refusal {
     /// Only the admin's devices manage instances.
     #[serde(rename = "admin_only")]
     AdminOnly,
+    /// The chat's agent is still starting: clients queue the message instead.
+    #[serde(rename = "starting")]
+    Starting,
 }
 
 impl Refusal {
@@ -1570,6 +1573,7 @@ impl Refusal {
             "not_container" => Self::NotContainer,
             "not_git" => Self::NotGit,
             "admin_only" => Self::AdminOnly,
+            "starting" => Self::Starting,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -1599,6 +1603,9 @@ impl Refusal {
             Self::NotContainer => "Only container projects and their chats can be shared.",
             Self::NotGit => "This folder is not a git repository.",
             Self::AdminOnly => "Only the admin's devices can do this.",
+            Self::Starting => {
+                "This agent is still starting. Queue your message; it goes once the agent is up."
+            }
         }
     }
 }
