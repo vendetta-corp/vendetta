@@ -6,10 +6,15 @@ import { hasMedia } from "../lib/media";
 
 // Features with a clip come first in each group, so rows pair like with like.
 const shown = (slug?: string) => (slug ? hasMedia(slug, Astro.url.pathname) : false);
-const ordered = groups.map((group) => ({
-  ...group,
-  features: [...group.features.filter((f) => shown(f.slug)), ...group.features.filter((f) => !shown(f.slug))],
-}));
+// An odd last clip lies across the row, so no clip sits beside a feature that has none.
+const ordered = groups.map((group) => {
+  const clips = group.features.filter((f) => shown(f.slug));
+  return {
+    ...group,
+    features: [...clips, ...group.features.filter((f) => !shown(f.slug))],
+    across: clips.length % 2 === 1 ? clips.length - 1 : -1,
+  };
+});
 import { groups, rest, plugins } from "../data/features";
 ---
 <Base
@@ -37,12 +42,14 @@ import { groups, rest, plugins } from "../data/features";
           <h2>{group.title}</h2>
           <p class="group-intro">{group.intro}</p>
           <ul class="feature-grid">
-            {group.features.map((feature) => (
-              <li>
+            {group.features.map((feature, i) => (
+              <li class:list={[i === group.across && "across"]}>
                 {feature.slug && <Media slug={feature.slug} />}
-                <h3>{feature.title}</h3>
-                <p set:html={feature.text} />
-                <p><a class="link" href={docs(feature.docs)} aria-label={`${feature.title} in the docs`}>Docs</a></p>
+                <div>
+                  <h3>{feature.title}</h3>
+                  <p set:html={feature.text} />
+                  <p><a class="link" href={docs(feature.docs)} aria-label={`${feature.title} in the docs`}>Docs</a></p>
+                </div>
               </li>
             ))}
           </ul>
@@ -163,9 +170,25 @@ import { groups, rest, plugins } from "../data/features";
   .feature-grid p:last-child {
     font-size: var(--s-small);
   }
+  .feature-grid p:last-child .link {
+    display: inline-block;
+    padding: 4px 0;
+  }
+  @media (min-width: 641px) {
+    .feature-grid li.across {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--s-gap);
+      align-items: center;
+      padding-right: 0;
+    }
+    .feature-grid li.across :global(.media) {
+      margin-bottom: 0;
+    }
+  }
   .plugin-clip :global(.media) {
     margin-top: 32px;
-    max-width: 560px;
   }
   .group .table-wrap {
     margin-top: 32px;

@@ -42,23 +42,37 @@ const screens = [
   { slug: "screen-telegram", name: "Telegram and Discord", text: "A topic or channel per conversation, with questions as buttons." },
   { slug: "screen-desktop", name: "Desktop", text: "Cards over your windows that never take the keyboard." },
 ];
-const screensShown = screens.map((screen) => hasMedia(screen.slug, page)).every(Boolean);
+const screenStills = screens.filter((screen) => hasMedia(screen.slug, page));
 
 const ratio = (slug: string) => {
   const m = getMedia(slug, page)!;
   return (m.width / m.height).toFixed(3);
 };
 
-const cards = [
-  { slug: "page-pinned", span: 5, title: "Pages in the chat", text: "An agent can answer with a checklist, a comparison, or a form that opens in the chat and sends your choices back." },
-  { slug: "change-diff", span: 4, title: "Read the diff", text: "Committed work shows as a change. Mark a line and the agent gets your comment." },
-  { slug: "schedule-history", span: 3, title: "Prompts on a schedule", text: "Every night, once on Friday, or when a webhook calls. Each run is recorded, and a failed one stops until you look." },
-  { slug: "restore", span: 4, title: "Pick up where it ended", text: "Ended conversations stay listed. Enter, or a message in the chat, restores the exact one." },
-  { slug: "alert-timer", span: 5, title: "Alerts and timers", text: "An agent on your computer can ring your phone in 20 minutes or count down a break. You hear it even with notifications muted." },
-  { slug: "share-sheet", span: 3, title: "Share from any app", text: "Send a photo, a file, or a link from the iPhone share sheet into a chat." },
-  { slug: "dictation", span: 5, title: "Dictate at your desk", text: "Press a shortcut and talk. The words go to the agent in the window you're in." },
-  { slug: "container-project", span: 7, title: "Agents in containers", text: "Run a project's agents in a container on a private clone of the repository." },
+const features = [
+  { slug: "page-pinned", title: "Pages in the chat", text: "An agent can answer with a checklist, a comparison, or a form that opens in the chat and sends your choices back." },
+  { slug: "change-diff", title: "Read the diff", text: "Committed work shows as a change. Mark a line and the agent gets your comment." },
+  { slug: "schedule-history", title: "Prompts on a schedule", text: "Every night, once on Friday, or when a webhook calls. Each run is recorded, and a failed one stops until you look." },
+  { slug: "restore", title: "Pick up where it ended", text: "Ended conversations stay listed. Enter, or a message in the chat, restores the exact one." },
+  { slug: "alert-timer", title: "Alerts and timers", text: "An agent on your computer can ring your phone in 20 minutes or count down a break. You hear it even with notifications muted." },
+  { slug: "share-sheet", title: "Share from any app", text: "Send a photo, a file, or a link from the iPhone share sheet into a chat." },
+  { slug: "dictation", title: "Dictate at your desk", text: "Press a shortcut and talk. The words go to the agent in the window you're in." },
+  { slug: "container-project", title: "Agents in containers", text: "Run a project's agents in a container on a private clone of the repository." },
 ];
+
+// Cards hold the features that have a clip, two to a row with unequal widths: a phone
+// takes the narrow side, and of two windows the narrow one shows its left part at the
+// wide one's scale. An odd last card lies across the row. The rest are a plain list.
+const frame = (slug: string) => getMedia(slug, page)!.frame;
+const withClip = features.filter((feature) => hasMedia(feature.slug, page));
+const cards = withClip.map((card, i) => {
+  if (i === withClip.length - 1 && i % 2 === 0) return { ...card, span: 12, kind: "across" };
+  const mate = withClip[i % 2 === 0 ? i + 1 : i - 1];
+  const phone = frame(card.slug) === "phone";
+  const wide = phone === (frame(mate.slug) === "phone") ? (Math.floor(i / 2) % 2 === 0) === (i % 2 === 0) : !phone;
+  return { ...card, span: wide ? 7 : 5, kind: wide || phone ? "" : "crop" };
+});
+const listed = features.filter((feature) => !withClip.includes(feature));
 
 const conversation = hasMedia("one-conversation", page);
 const pluginPage = hasMedia("plugin-page", page);
@@ -102,15 +116,17 @@ call("ui_set_page", {
             ))}
           </div>
         ) : (
-          <dl class="hero-states rise" style="--i:2">
-            <dt class="hero-states-title">Every agent is in one of four states</dt>
-            {states.map((state) => (
-              <div>
-                <dt><Glyph kind={state.glyph} />{state.name}</dt>
-                <dd>{state.text}</dd>
-              </div>
-            ))}
-          </dl>
+          <div class="hero-states rise" style="--i:2">
+            <p id="states">Every agent is in one of four states</p>
+            <dl aria-labelledby="states">
+              {states.map((state) => (
+                <div>
+                  <dt><Glyph kind={state.glyph} />{state.name}</dt>
+                  <dd>{state.text}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         )}
       </div>
     </div>
@@ -183,17 +199,21 @@ call("ui_set_page", {
   <section class="section">
     <div class="wrap">
       <h2>Six places your agents show up</h2>
-      {screensShown && (
-        <ul class="screens block">
-          {screens.map((screen) => (
+    </div>
+    {screenStills.length > 1 && (
+      <div class="wrap wide block">
+        <ul class="screens">
+          {screenStills.map((screen) => (
             <li style={`--ar:${ratio(screen.slug)}`}>
-              <Media slug={screen.slug} caption={screen.name} />
+              <Media slug={screen.slug} caption={screen.name} sizes="(max-width: 1000px) 640px, 560px" />
             </li>
           ))}
         </ul>
-      )}
+      </div>
+    )}
+    <div class="wrap">
       <div class="block">
-        <dl class="screen-list">
+        <dl class="pair-list">
           {screens.map((screen) => (
             <div>
               <dt>{screen.name}</dt>
@@ -211,15 +231,29 @@ call("ui_set_page", {
         <h2>What else it does</h2>
         <a class="link" href="/features">All features</a>
       </div>
-      <div class="cards block">
-        {cards.map((card) => (
-          <article class="card" style={`--span:${card.span}`}>
-            <Media slug={card.slug} />
-            <h3>{card.title}</h3>
-            <p>{card.text}</p>
-          </article>
-        ))}
-      </div>
+      {cards.length > 0 && (
+        <div class="cards block">
+          {cards.map((card) => (
+            <article class:list={["card", card.kind]} style={`--span:${card.span}`}>
+              <Media slug={card.slug} />
+              <div class="card-text">
+                <h3>{card.title}</h3>
+                <p>{card.text}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {listed.length > 0 && (
+        <dl class:list={["pair-list", cards.length > 0 ? "after-cards" : "block"]}>
+          {listed.map((feature) => (
+            <div>
+              <dt>{feature.title}</dt>
+              <dd>{feature.text}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   </section>
 
@@ -229,22 +263,42 @@ call("ui_set_page", {
     <TeamTree slot="visual" />
   </Split>
 
-  <section class="section">
-    <div class="wrap">
-      <div class:list={["split", "plugins", pluginPage && "pair"]}>
-        <div class="split-text">
-          <h2>Most of Vendetta is plugins, and you can write your own</h2>
-          <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
-          <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. The example in the docs is one short Python file.</p>
-          <p><a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
+  {pluginPage ? (
+    <section class="section">
+      <div class="wrap">
+        <div class="split bare">
+          <div class="split-head">
+            <h2>Most of Vendetta is plugins, and you can write your own</h2>
+          </div>
+          <div class="split-body">
+            <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
+            <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. The example in the docs is one short Python file.</p>
+            <p><a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
+          </div>
         </div>
-        <div class:list={["split-visual", "plugin-visual", pluginPage && "pair"]}>
+      </div>
+      <div class="wrap wide block">
+        <div class="plugin-pair">
           <Code code={plugin} file="notes.py" />
           <Media slug="plugin-page" />
         </div>
       </div>
-    </div>
-  </section>
+    </section>
+  ) : (
+    <section class="section">
+      <div class="wrap">
+        <div class="split">
+          <div class="split-text">
+            <h2>Most of Vendetta is plugins, and you can write your own</h2>
+            <p>Telegram and Discord, the desktop HUD, dictation, tmux and Kitty, webhooks, and the overview are each a separate program that Vendetta starts and keeps running. A plugin of yours uses the same socket they do, in any language.</p>
+            <p>It can add a page or a button to the apps, serve a command your agents call, and react when an agent asks, finishes, or fails. The example in the docs is one short Python file.</p>
+            <p><a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
+          </div>
+          <div class="split-visual plugin-alone"><Code code={plugin} file="notes.py" /></div>
+        </div>
+      </div>
+    </section>
+  )}
 
   <Split rev title="Share a project and work in it together" slugs={["share-project", "simple-advanced"]}>
     <p>Share a project with someone and you both prompt its agents, answer their questions, and start new ones, each from your own phone. Every message says who sent it, and the agent answers that person. Stopping and deleting stay with you, and you can end the share whenever you like.</p>
@@ -326,6 +380,12 @@ call("ui_set_page", {
     align-items: end;
     padding-bottom: 72px;
   }
+  /* Without a film the two columns are centred on each other and fill the first screen
+     down to the tabs. */
+  .hero-grid:not(.has-film) {
+    align-items: center;
+    min-height: clamp(0px, calc(100svh - var(--s-nav) - 72px - 56px), 600px);
+  }
   .hero-text {
     grid-column: 1 / span 7;
   }
@@ -377,30 +437,44 @@ call("ui_set_page", {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
   }
+
+  /* The four states, set as a table the height of the text beside it. */
   .hero-states {
-    grid-column: 9 / span 4;
-    margin: 0;
-    border-top: 1px solid var(--color-rule);
+    grid-column: 8 / span 5;
   }
-  .hero-states-title {
-    padding: 12px 0;
-    font-size: var(--s-small);
+  .hero-states > p {
+    padding-bottom: 12px;
+    font: 500 var(--s-small) / 1.5 var(--font-body);
     color: var(--color-muted);
   }
-  .hero-states > div {
-    border-top: 1px solid var(--color-rule);
-    padding: 12px 0;
+  .hero-states dl {
+    margin: 0;
+    display: grid;
+    grid-auto-rows: minmax(104px, auto);
+    border-bottom: 1px solid var(--color-rule);
   }
-  .hero-states > div dt {
+  .hero-states dl > div {
+    display: grid;
+    grid-template-columns: 8em minmax(0, 1fr);
+    column-gap: 24px;
+    align-items: center;
+    padding: 16px 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .hero-states dt {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
+    font-size: 1.25rem;
     font-weight: 500;
-    font-size: var(--s-ui);
+    line-height: 1.3;
+  }
+  .hero-states dt :global(.glyph) {
+    width: 12px;
+    height: 12px;
   }
   .hero-states dd {
-    margin: 2px 0 0 20px;
-    font-size: var(--s-small);
+    font-size: var(--s-ui);
     line-height: 1.5;
     color: var(--color-ink-2);
   }
@@ -438,6 +512,9 @@ call("ui_set_page", {
     .hero-grid.has-film {
       padding-bottom: 48px;
     }
+    .hero-grid:not(.has-film) {
+      min-height: 0;
+    }
     .hero-grid .hero-text,
     .hero-grid.has-film .hero-text,
     .hero-film,
@@ -448,6 +525,10 @@ call("ui_set_page", {
     .hero-film,
     .hero-states {
       margin-top: 40px;
+    }
+    .hero-states dl {
+      grid-auto-rows: auto;
+      border-bottom: 0;
     }
     .hero-grid.has-film {
       padding-bottom: 0;
@@ -460,6 +541,19 @@ call("ui_set_page", {
       padding: 0 0 16px;
     }
   }
+  @media (max-width: 520px) {
+    .hero-states dl > div {
+      grid-template-columns: 1fr;
+      row-gap: 4px;
+      padding: 12px 0;
+    }
+    .hero-states dt {
+      font-size: 1.125rem;
+    }
+    .hero-states dd {
+      padding-left: 24px;
+    }
+  }
 
   .measure-h {
     max-width: 16em;
@@ -468,9 +562,10 @@ call("ui_set_page", {
     max-width: 38em;
   }
 
+  /* The screens at one height and their own widths. On a phone the row scrolls. */
   .screens {
     display: flex;
-    gap: 12px;
+    gap: var(--s-gap);
   }
   .screens li {
     flex: var(--ar) 1 0;
@@ -479,58 +574,70 @@ call("ui_set_page", {
   .screens :global(.phone) {
     width: auto;
     padding: 4px;
-    border-radius: 18px;
+    border-radius: 20px;
   }
   .screens :global(.phone .media-box) {
-    border-radius: 13px;
+    border-radius: 16px;
   }
   .screens :global(.frame-bar) {
     display: none;
+  }
+  .screens :global(.media.pan .media-box) {
+    width: auto;
   }
   @media (max-width: 1000px) {
     .screens {
       overflow-x: auto;
       margin-inline: calc(-1 * var(--s-gutter));
       padding-inline: var(--s-gutter);
+      scroll-padding-inline: var(--s-gutter);
+      scroll-snap-type: x proximity;
       scrollbar-width: none;
+    }
+    .screens::-webkit-scrollbar {
+      display: none;
     }
     .screens li {
       flex: none;
-      width: calc(var(--ar) * 260px);
-      min-width: 150px;
+      width: calc(var(--ar) * 280px);
+      scroll-snap-align: start;
     }
   }
-  .screen-list {
+  .pair-list {
     margin: 0;
     border-top: 1px solid var(--color-rule);
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--s-gap);
   }
-  .screen-list > div {
+  .pair-list.after-cards {
+    margin-top: 16px;
+    border-top: 0;
+  }
+  .pair-list > div {
     display: grid;
     grid-template-columns: 11em minmax(0, 1fr);
     gap: 4px 16px;
     padding: 16px 24px 16px 0;
     border-bottom: 1px solid var(--color-rule);
   }
-  .screen-list dt {
+  .pair-list dt {
     font-weight: 500;
   }
-  .screen-list dd {
+  .pair-list dd {
     margin: 0;
     color: var(--color-ink-2);
   }
   @media (max-width: 900px) {
-    .screen-list {
+    .pair-list {
       grid-template-columns: 1fr;
     }
-    .screen-list > div {
+    .pair-list > div {
       padding-right: 0;
     }
   }
   @media (max-width: 520px) {
-    .screen-list > div {
+    .pair-list > div {
       grid-template-columns: 1fr;
     }
   }
@@ -543,37 +650,67 @@ call("ui_set_page", {
   .cards .card {
     grid-column: span var(--span);
   }
+  .cards .card :global(.media) {
+    margin-bottom: 0;
+  }
+  .card-text {
+    padding-top: 20px;
+  }
+  @media (min-width: 901px) {
+    /* A phone shows as much of itself as the row is tall. */
+    .cards .card :global(.media-phone) {
+      flex: 1;
+      height: auto;
+      min-height: 300px;
+    }
+    /* The narrow window of a pair fills the row and shows its left part. */
+    .cards .card.crop :global(.media),
+    .cards .card.crop :global(.frame) {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .cards .card.crop :global(.media-box) {
+      flex: 1;
+      aspect-ratio: auto;
+      min-height: 240px;
+    }
+    .cards .card.crop :global(.media-el) {
+      position: absolute;
+      inset: 0;
+      object-position: left top;
+    }
+    .cards .card.across {
+      display: grid;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      column-gap: 32px;
+      align-items: center;
+    }
+    .cards .card.across .card-text {
+      padding-top: 0;
+    }
+    .cards .card.across :global(.media-phone) {
+      height: 340px;
+    }
+  }
   @media (max-width: 900px) {
     .cards .card {
       grid-column: 1 / -1;
     }
   }
 
-  .plugin-visual {
-    flex-direction: column;
+  .plugin-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--s-gap);
     align-items: stretch;
   }
-  .plugin-visual.pair {
-    flex-direction: row;
-    align-items: stretch;
-  }
-  @media (min-width: 901px) {
-    .plugins.pair > .split-text {
-      grid-column: 1 / span 4;
-    }
-    .plugins.pair > .split-visual {
-      grid-column: 5 / span 8;
-    }
-  }
-  .plugin-visual :global(.code) {
-    flex: 1.5;
-  }
-  .plugin-visual :global(.media) {
+  .plugin-alone :global(.code) {
     flex: 1;
   }
-  @media (max-width: 760px) {
-    .plugin-visual.pair {
-      flex-direction: column;
+  @media (max-width: 900px) {
+    .plugin-pair {
+      grid-template-columns: 1fr;
     }
   }
 </style>
