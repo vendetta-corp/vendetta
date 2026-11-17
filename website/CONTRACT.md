@@ -96,6 +96,20 @@ stills: `screen-terminal`, `screen-browser`, `screen-iphone`, `screen-lock`,
 `screen-telegram`, `screen-desktop`, `still-chooser`, `still-overview`, `still-chat`,
 `still-question`, `still-approval`, `still-schedules`, `still-tasks`, `still-settings-people`, `still-agent-terminal`, `still-chooser-full`, `screen-terminal-full`.
 
+Added by the web capture (`media/README.md`):
+
+- The web client at phone width, `"surface": "web-phone"`: `question-buttons-web`,
+  `approval-web`, `voice-note-web`, `listen-web`, `working-line-web`, `marks-video-web`,
+  `cue-sheet-web`, `page-pinned-web`, `new-agent-web`, `share-project-web`,
+  `simple-advanced-web`.
+- The full 1440×900 window of a desktop web clip or still whose slug is the focused view:
+  `<slug>-full` for `overview-answer`, `usage`, `queue`, `schedule-history`, `search`,
+  `change-diff`, `marks-photo`, `marks-audio`, `webhook-run`, `container-project`,
+  `team-tree`, `plugin-page`, `screen-browser`, `still-overview`.
+- The focused view of a still whose slug is the full window: `<slug>-focus` for
+  `still-chat`, `still-question`, `still-approval`, `still-schedules`, `still-tasks`,
+  `still-settings-people`.
+
 A capture agent may add slugs; it adds them to this list.
 
 ## Rules that hold everywhere
