@@ -14,7 +14,7 @@ Open the editor from the agent's reply:
 | | Where |
 | --- | --- |
 | A photo or video | **Mark** in the media viewer. In the web client, also **Mark** in the message's menu. |
-| An audio file | The highlighter button on the file |
+| An audio file | **Mark**, the highlighter button on the file |
 
 The editor opens on every photo, video, and audio file of that reply, so one send can carry marks on all of them. With more than one, a strip of thumbnails switches between them. The button reads **Marks (n)** while a draft waits.
 
