@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-17
 lead: false
 ---
 
@@ -16,7 +16,7 @@ topic, and other payload types are defined in
 `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 
 Plain HTTP `GET` and `HEAD` requests on the same port serve the built web
-client from `[plugins.messaging.app] web` (by default
+client from `[plugins.app] web` (by default
 `~/.local/share/vendetta/web` when it holds `index.html`), so the page and its
 WebSocket share an origin. Only regular files inside that folder are served.
 `/media/…` on the same port streams [photos, videos, and audio](#photos-videos-and-audio), with
@@ -31,7 +31,7 @@ The first client frame must arrive within 10 seconds and is one of:
 | `{"type":"pair","code":"…","device_name":"…"}` | `{"type":"paired","device":"…","token":"…"}`, then a snapshot |
 | `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` then the missed events, or a `snapshot` |
 
-`vendetta messaging app pair` creates a single-use code valid for 10 minutes;
+`vendetta app pair` creates a single-use code valid for 10 minutes;
 five wrong codes discard it. The token is shown once and stored by the server
 only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|"pairing"|"busy"}`
 and close. Ten failures in a minute make every new attempt wait. Revoked devices
@@ -214,7 +214,7 @@ The server prepares what clients show:
   `{text,bold}`. `thinking` lists the indices of `responses` that are the
   agent's readable thinking, plain text that clients style apart or hide by a
   device setting. The app always receives thinking; Telegram and Discord follow
-  `[plugins.messaging.progress] reasoning`. A turn whose progress outgrows a
+  their `progress.reasoning`. A turn whose progress outgrows a
   message's 8,000 UTF-16 units continues in a new `progress` message below; the
   full one keeps every response it showed and gives its plan to the new one.
   Final replies are `markdown`; nothing else is.
@@ -1144,7 +1144,7 @@ blob ID pins its file's content, so `fetch` still finds it after the server
 restarts or drops it from memory, until the file changes.
 
 A page's web link is `<web base>/?page=<name>`: `<web base>` is
-`[plugins.messaging.app] public_url` as an origin, `wss://` read as `https://`
+`[plugins.app] public_url` as an origin, `wss://` read as `https://`
 (`ws://` as `http://`) and its path dropped, and `<name>` the file name without
 `.html`, URL-encoded; `vendetta page link FILE` prints it. In a final reply, a
 web link with exactly that base, written as a Markdown link or bare, attaches
@@ -1251,7 +1251,7 @@ One rule makes them agree:
   agrees with the notice as it lands.
 
 Browsers get the pushes APNs gives the iPhone app: the same notices, at the same
-moments, worded the same (`[plugins.messaging.app.web_push] preview`, on by default,
+moments, worded the same (`[plugins.app.web_push] preview`, on by default,
 as APNs's `preview`). The plugin makes a VAPID key pair once and keeps it in its state
 (`web-push.json`, 0600); `features.web_push_key` is its public key, base64url, absent
 when `enabled = false`. A browser subscribes with that key as its

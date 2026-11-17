@@ -77,7 +77,7 @@ The notification worker stops managed omp, Codex, and Claude conversations that
 are bound to Telegram or the app after **six hours without activity**:
 
 ```toml
-[plugins.messaging.idle_timeout]
+[plugins.telegram.idle_timeout]   # and the same in [plugins.app]
 enabled = true
 timeout_secs = 21600
 ```
