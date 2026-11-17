@@ -1,0 +1,12 @@
+{
+  "slug": "screen-iphone",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/screen-iphone.mp4",
+  "poster": "/media/screen-iphone.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 9.0,
+  "alt": "On iPhone, the chat list while an agent is working; it turns to a question, and the list shows the question and the count of agents that need you. Shown as a sequence of states.",
+  "frame": "phone"
+}

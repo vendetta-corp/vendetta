@@ -112,8 +112,8 @@ state 1.2
 tap 188 268
 wait 2
 state 1.6
-tap 60 225
-wait 6
+tap 200 225
+wait 8
 state 3.0
 """, env={"MUX_SHARING": "1"}, poster=4)
 clip("simple-advanced", "dev", """
@@ -147,9 +147,9 @@ wait 2
 tapid alert-Allow
 wait 2
 holdid record 4
-wait 3
+wait 4
 state 2.5
-wait 5
+wait 9
 state 4.0
 """, env={"ISIM_AUDIO_INPUT": os.path.join(ASSETS, "voice-mara-flag.wav")}, poster=2)
 clip("cue-sheet", "video-review", """
@@ -160,17 +160,17 @@ tapid video-expand
 wait 4
 tapid viewer-mark
 wait 5
-state 3.0
+state 4.0
 tapid cue-menu-1
 wait 3
-state 2.5
+state 4.5
 """, env=MEDIA)
 clip("new-agent", "dev", """
 wait 4
 tapid new-agent
 wait 4
-state 3.0
+state 4.0
 tapid new-chat-provider
 wait 3
-state 2.0
+state 4.0
 """, env={"CAPTURE_NO_KEYBOARD": "1", "CAPTURE_DRAFT": "Add pagination to /v2/invoices, 50 a page, newest first."})
