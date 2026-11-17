@@ -125,7 +125,7 @@ not be told; the footer says why.
 | n / N | New agent, or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
-| w, Alt+w | [Overview](/using/overview/#overview) |
+| w, Alt+w | [Overview](/using/overview/) |
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |

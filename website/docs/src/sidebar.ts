@@ -123,10 +123,15 @@ function slugsOnDisk(dir: string): string[] {
     .map((name) => name.replace(/\.mdx?$/, ""));
 }
 
-/** The groups with only the pages that exist, in order. */
-export function presentGroups() {
+/**
+ * The groups with only the pages that exist, in order. `ids` are the pages there are
+ * ("start/install"); without them the content folder is read.
+ */
+export function presentGroups(ids?: string[]) {
   return groups.map((group) => {
-    const onDisk = slugsOnDisk(group.dir);
+    const onDisk = ids
+      ? ids.filter((id) => id.startsWith(`${group.dir}/`)).map((id) => id.slice(group.dir.length + 1))
+      : slugsOnDisk(group.dir);
     const listed = group.pages.filter(([slug]) => onDisk.includes(slug));
     const extra = onDisk.filter((slug) => !group.pages.some(([known]) => known === slug)).sort();
     return { ...group, listed, extra };

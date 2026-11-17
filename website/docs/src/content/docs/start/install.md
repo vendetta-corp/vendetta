@@ -154,7 +154,7 @@ tmux needs `[plugins.host-tmux]` in your config, which a new install's config ha
 worker serves one tmux server: tmux's default, or the one in `[plugins.host-tmux] socket`.
 A chooser on any other server says so instead of opening.
 
-- **Alt+w** opens the [overview](/using/overview/#overview); Esc closes it.
+- **Alt+w** opens the [overview](/using/overview/); Esc closes it.
 - **Alt+Shift+A** selects the running Master inside an open chooser. Otherwise it
   switches to the Master's pane. It never launches anything.
 - **Alt+Shift+D** toggles between the current and previously focused agent. The

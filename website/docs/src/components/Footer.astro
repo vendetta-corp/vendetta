@@ -10,7 +10,7 @@ const date = lastUpdated?.toISOString().slice(0, 10);
 
 <footer class="vt-foot">
   <Pagination />
-  <p class="vt-foot-meta print:hidden">
+  <p class="vt-foot-meta print:hidden" hidden={Astro.url.pathname === "/"}>
     {editUrl && <a href={editUrl}>Edit this page</a>}
     <a href={issue}>Wrong or unclear? Open an issue</a>
     {date && <time datetime={date}>{date}</time>}

@@ -5,7 +5,7 @@ import { getCollection } from "astro:content";
 import { presentGroups } from "../sidebar";
 
 const titles = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data.title]));
-const groups = presentGroups().filter((group) => group.listed.length + group.extra.length > 0);
+const groups = presentGroups([...titles.keys()]).filter((group) => group.listed.length + group.extra.length > 0);
 ---
 
 <StarlightPage

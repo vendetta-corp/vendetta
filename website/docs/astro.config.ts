@@ -1,10 +1,11 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import { unified } from "@astrojs/markdown-remark";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DOCS_URL, REPO_BRANCH, SITE_REPO } from "./src/consts";
 import { sidebar } from "./src/sidebar";
-import { missingMedia, remarkVendetta } from "./src/plugins/remark-vendetta";
+import { MISSING_MEDIA, remarkVendetta } from "./src/plugins/remark-vendetta";
 
 const shared = fileURLToPath(new URL("../shared", import.meta.url));
 
@@ -44,9 +45,23 @@ export default defineConfig({
     {
       name: "vendetta-missing-media",
       hooks: {
-        "astro:build:done": ({ logger }) => {
-          if (missingMedia.size === 0) return;
-          logger.warn(`missing media (pages render without them): ${[...missingMedia].sort().join(", ")}`);
+        "astro:build:done": ({ dir, pages, logger }) => {
+          const missing = new Set<string>();
+          for (const page of pages) {
+            const file = new URL(`${page.pathname}${page.pathname.endsWith(".html") ? "" : "index.html"}`, dir);
+            let html = "";
+            try {
+              html = readFileSync(file, "utf8");
+            } catch {
+              continue;
+            }
+            for (const match of html.matchAll(new RegExp(`<!-- ${MISSING_MEDIA}([a-z0-9-]+) -->`, "g"))) {
+              missing.add(match[1]!);
+            }
+          }
+          if (missing.size > 0) {
+            logger.warn(`missing media (pages render without them): ${[...missing].sort().join(", ")}`);
+          }
         },
       },
     },

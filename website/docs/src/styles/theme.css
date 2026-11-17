@@ -186,7 +186,8 @@ site-search button[data-open-modal] svg {
     justify-content: center;
   }
   .vt-search site-search {
-    flex: 0 1 420px;
+    display: block;
+    width: min(420px, 100%);
   }
   .vt-github {
     display: block;
@@ -327,7 +328,7 @@ site-search button[data-open-modal] svg {
 }
 .content-panel + .content-panel {
   border-top: 0;
-  padding-top: 0;
+  padding-top: 24px;
 }
 .content-panel:first-child {
   padding-top: 40px;
@@ -523,7 +524,13 @@ site-search dialog::backdrop {
   --pagefind-ui-border-width: 1px;
   --pagefind-ui-border-radius: 6px;
   --pagefind-ui-font: var(--font-body);
-  --sl-search-cancel-space: 5rem;
+  --sl-search-result-pad-inline-start: 12px;
+  --sl-search-result-nested-pad-block: 6px;
+}
+/* Results are text: no page icon, no tree drawing. */
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title::before,
+#starlight__search .pagefind-ui__result-nested::before {
+  display: none;
 }
 #starlight__search .pagefind-ui__search-input {
   height: 44px;

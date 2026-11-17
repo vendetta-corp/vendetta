@@ -1,0 +1,4 @@
+# Cloudflare Pages project for docs.vendetta.sh. Build settings are in README.md.
+name = "vendetta-docs"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-11-01"
