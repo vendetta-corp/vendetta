@@ -1,0 +1,276 @@
+//! Topics, groups, teams, and what each chat's binding shows.
+use super::*;
+
+#[test]
+fn names_split_into_state_and_display_text() {
+    assert_eq!(parse_name("⚠ p / t"), (TopicState::Approval, "p / t"));
+    assert_eq!(parse_name("? Master"), (TopicState::Question, "Master"));
+    assert_eq!(parse_name("■ p / t"), (TopicState::Exited, "p / t"));
+    assert_eq!(
+        parse_name("plain name"),
+        (TopicState::Unknown, "plain name")
+    );
+}
+
+#[test]
+fn topics_persist_metadata_but_not_messages() {
+    let (directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    app.send(
+        &destination,
+        &rendered(json!({"text":"secret reply","format":"markdown"})),
+    )
+    .unwrap();
+    let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
+    assert!(raw.contains("vendetta / tests") && !raw.contains("secret reply"));
+    let reopened = Hub::open(directory.path().to_path_buf()).unwrap();
+    let snapshot = reopened.lock().snapshot_json();
+    assert_eq!(snapshot["topics"][0]["state"], "running");
+    assert!(snapshot["messages"].as_array().unwrap().is_empty());
+    assert_ne!(snapshot["epoch"], hub.lock().snapshot_json()["epoch"]);
+}
+
+#[test]
+fn a_chats_team_place_shows_on_its_topic_and_changes_reemit_it() {
+    let (_directory, hub, mut app) = hub();
+    let manager = topic(&mut app).thread.unwrap();
+    let group = hub.lock().topic(&manager).unwrap().group.clone();
+    let member = app
+        .create("▶ vendetta / member", group.as_deref())
+        .unwrap()
+        .thread
+        .unwrap();
+    let mut state = hub.lock();
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    state.set_teams(HashMap::from([
+        (
+            manager.clone(),
+            Placement {
+                manager: true,
+                managers: Vec::new(),
+            },
+        ),
+        (
+            member.clone(),
+            Placement {
+                manager: false,
+                managers: vec![manager.clone(), "t-missing".into()],
+            },
+        ),
+        // A chat this hub does not have is never named as a manager.
+        (
+            "t-elsewhere".into(),
+            Placement {
+                manager: false,
+                managers: vec!["t-missing".into()],
+            },
+        ),
+    ]));
+    let shown: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+        .collect();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    let by_id = |id: &str| {
+        shown
+            .iter()
+            .find(|topic| topic["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_id(&manager)["manager"], true);
+    assert!(by_id(&manager).get("managers").is_none());
+    assert_eq!(by_id(&member)["manager"], false);
+    assert_eq!(by_id(&member)["managers"], json!([manager]));
+    let snapshot = state.snapshot_json();
+    assert!(
+        snapshot["topics"].as_array().unwrap().iter().any(|topic| {
+            topic["id"] == member.as_str() && topic["managers"] == json!([manager])
+        })
+    );
+    // The same places again tell no one; a release re-emits only the member.
+    let seq = state.seq;
+    let teams = state.teams.clone();
+    state.set_teams(teams);
+    assert_eq!(state.seq, seq);
+    state.set_teams(HashMap::from([(
+        manager.clone(),
+        Placement {
+            manager: true,
+            managers: Vec::new(),
+        },
+    )]));
+    let released: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+        .collect();
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0]["id"], member.as_str());
+    assert!(released[0].get("managers").is_none());
+}
+
+#[test]
+fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let muted_events = |state: &State, from: u64| -> Vec<bool> {
+        state
+            .events_after(&state.epoch, from)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "topic")
+            .map(|event| event["topic"]["muted"].as_bool().unwrap())
+            .collect()
+    };
+    let report = |muted| {
+        vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "conversation-a".to_owned(),
+            muted,
+            ..Default::default()
+        }]
+    };
+    let start = state.seq;
+    state.set_chats(report(false));
+    assert!(muted_events(&state, start).is_empty(), "nothing changed");
+    state.set_chats(report(true));
+    state.set_chats(report(true));
+    assert_eq!(muted_events(&state, start), [true]);
+    assert!(state.wire_topic(state.topic(&chat).unwrap()).muted);
+    state.set_chats(report(false));
+    assert_eq!(muted_events(&state, start), [true, false]);
+    // A chat the router no longer reports is not muted.
+    state.set_chats(report(true));
+    state.set_chats(Vec::new());
+    assert_eq!(muted_events(&state, start), [true, false, true, false]);
+}
+
+#[test]
+fn a_machine_agents_chat_shows_its_machine_and_devices_hear_its_state_change() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let machines = |state: &State, from: u64| -> Vec<Value> {
+        state
+            .events_after(&state.epoch, from)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "topic")
+            .map(|event| event["topic"]["machine"].clone())
+            .collect()
+    };
+    let report = |machine: Option<wire::MachineState>| {
+        vec![crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "vendetta:machine:v1/9:groceries/4:abcd".to_owned(),
+            machine: machine.map(|state| wire::AgentMachine {
+                name: "groceries".into(),
+                state,
+            }),
+            ..Default::default()
+        }]
+    };
+    let start = state.seq;
+    state.set_chats(report(Some(wire::MachineState::Running)));
+    state.set_chats(report(Some(wire::MachineState::Running)));
+    state.set_chats(report(Some(wire::MachineState::Unreachable)));
+    assert_eq!(
+        machines(&state, start),
+        [
+            json!({"name": "groceries", "state": "running"}),
+            json!({"name": "groceries", "state": "unreachable"}),
+        ]
+    );
+    state.set_chats(report(None));
+    assert_eq!(machines(&state, start).last(), Some(&Value::Null));
+    assert_eq!(state.wire_topic(state.topic(&chat).unwrap()).machine, None);
+}
+
+#[test]
+fn a_shared_project_is_its_own_group_with_its_sharer_and_its_chats_say_who_shares_them() {
+    let (_directory, hub, mut app) = hub();
+    let project = crate::shared_project("georgi", "groceries");
+    let group = app.create_group(&project).unwrap();
+    let own = app.create_group("groceries").unwrap();
+    let chat = app
+        .create(
+            &format!("✓ {} / Pantry", crate::project_label(&project)),
+            Some(&group),
+        )
+        .unwrap()
+        .thread
+        .unwrap();
+    let mine = app
+        .create("✓ groceries / Shopping", Some(&own))
+        .unwrap()
+        .thread
+        .unwrap();
+    let mut state = hub.lock();
+    let start = state.seq;
+    let shared = wire::SharedFrom {
+        by: "Georgi".into(),
+        state: wire::PeerState::Linked,
+    };
+    let machine = wire::AgentMachine {
+        name: "groceries".into(),
+        state: wire::MachineState::Running,
+    };
+    let given = wire::ShareTo {
+        id: "s-1".into(),
+        name: "Ana".into(),
+    };
+    state.set_chats(vec![
+        crate::app::BoundChat {
+            topic: chat.clone(),
+            conversation_key: "peer-key".into(),
+            machine: Some(machine.clone()),
+            shared: Some(shared.clone()),
+            shared_key: Some("sharer-key".into()),
+            ..Default::default()
+        },
+        crate::app::BoundChat {
+            topic: mine.clone(),
+            conversation_key: "own-key".into(),
+            machine: Some(machine.clone()),
+            shares: vec![given.clone()],
+            ..Default::default()
+        },
+    ]);
+    let topic = state.wire_topic(state.topic(&chat).unwrap());
+    assert_eq!(topic.shared, Some(shared));
+    assert_eq!(topic.title, "Pantry");
+    assert_eq!(
+        state.wire_topic(state.topic(&mine).unwrap()).shares,
+        [given]
+    );
+    let groups: Vec<Value> = state
+        .events_after(&state.epoch, start)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|event| event["type"] == "group")
+        .map(|event| event["group"].clone())
+        .collect();
+    assert!(
+        groups.contains(
+            &json!({"id": group, "name": "groceries", "shared_by": "Georgi",
+        "machine": {"name": "groceries", "state": "running"}})
+        ),
+        "{groups:?}"
+    );
+    assert!(
+        groups.contains(&json!({"id": own, "name": "groceries",
+        "machine": {"name": "groceries", "state": "running"}})),
+        "{groups:?}"
+    );
+    // A reference link to the sharer's key opens the shared chat.
+    let hash = vendetta_protocol::reference::conversation_hash("sharer-key");
+    assert_eq!(state.chats.get(&hash), Some(&chat));
+}

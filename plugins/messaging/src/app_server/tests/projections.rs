@@ -1,0 +1,263 @@
+//! The worker's answers as wire shapes: overview, colours, references, teams, and machines.
+use super::*;
+
+#[test]
+fn an_overview_agent_reaches_the_app_with_a_clean_title_and_its_app_state() {
+    let attention = overview_agent(
+        &json!({"id":"agent-1","title":"✳ Review","provider":"claude",
+        "project":"coach","state":"question","detail":"Which file?","updated_ms":4,
+        "conversation_key":"conv-coach","schedule":"daily"}),
+    );
+    assert_eq!(attention.title, "Review");
+    assert_eq!(attention.state, wire::TopicState::Question);
+    assert!(!attention.ephemeral && !attention.kept);
+    assert_eq!(attention.deletes_ms, None);
+    assert_eq!(attention.schedule.as_deref(), Some("daily"));
+    let ended = overview_agent(
+        &json!({"id":"history-2","title":"","provider":"codex","project":"site",
+        "state":"exited","updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,
+        "deletes_ms":99}),
+    );
+    assert_eq!(ended.title, "Codex");
+    assert_eq!(ended.state, wire::TopicState::Exited);
+    assert_eq!(ended.topic, None);
+    assert_eq!(ended.deletes_ms, Some(99));
+    assert!(ended.ephemeral);
+}
+
+#[test]
+fn project_colours_reach_the_app_and_drop_what_it_cannot_draw() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let _calls = fake_control(socket_path.clone(), |method, _| match method {
+        "project_colors" => Some(Ok(json!({
+            "colors": [{"project": "coach", "color": 5}, {"project": "theirs", "person": "ana", "color": 2},
+                       {"project": "bad", "color": 12}, {"color": 1}]
+        }))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"project_colors"}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let colors: wire::ProjectColors = serde_json::from_value(reply["value"].clone()).unwrap();
+    assert_eq!(
+        colors.colors,
+        [
+            wire::ProjectColor {
+                project: "coach".into(),
+                person: None,
+                color: 5
+            },
+            wire::ProjectColor {
+                project: "theirs".into(),
+                person: Some("ana".into()),
+                color: 2
+            },
+        ]
+    );
+}
+
+#[test]
+fn mentions_add_a_references_block_for_names_still_in_the_text() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta").unwrap();
+    let other = app.create("✓ vendetta / ✳ Helper", Some(&group)).unwrap();
+    let helper = other.thread.clone().unwrap();
+    let destination = app.create("✓ vendetta / tests", Some(&group)).unwrap();
+    let topic = destination.thread.clone().unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-owner.json"),
+        json!({"topics":[{"provider":"claude","conversation_key":"k1",
+                          "destination":{"thread":helper}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"m","topic":topic,"text":"ask @Helper",
+               "mentions":[{"kind":"agent","id":helper},{"kind":"agent","id":topic}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "ask @Helper\n\nVendetta references:\n- @Helper: Vendetta agent in project vendetta (claude), conversation_key k1"
+    );
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"t","topic":topic,"text":"see @task",
+               "mentions":[{"kind":"task","id":"x"}]}),
+    );
+    assert_eq!(next_of(&mut socket, "send_failed")["client_id"], "t");
+}
+
+#[test]
+fn photo_mentions_name_the_album_member_the_agent_gets() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let destination = app.create("✓ vendetta / tests", None).unwrap();
+    let topic = destination.thread.clone().unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    let photo = json!({"kind":"photo","mime":"image/png","data":png});
+    let file = json!({"kind":"document","mime":"text/plain","data":STANDARD.encode(b"notes"),"file_name":"a.txt"});
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"a","topic":topic,"text":"Circle @Photo 3 like @Photo 1",
+               "attachments":[photo, file, photo],
+               "mentions":[{"kind":"photo","id":"1"},{"kind":"photo","id":"3"}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "Circle @Photo 3 like @Photo 1\n\nVendetta references:\n- @Photo 1: album member 1, a photo attached to this message\n- @Photo 3: album member 3, a photo attached to this message"
+    );
+    // The kit shows each as the message's own photo.
+    let (_, links) = vendetta_kit::mentions::shown(message["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| link.link.as_str())
+            .collect::<Vec<_>>(),
+        ["vendetta://photo/1", "vendetta://photo/3"]
+    );
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"b","topic":topic,"text":"Look at @Photo 1",
+               "attachments":[photo], "mentions":[{"kind":"photo","id":"1"}]}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(
+        message["text"],
+        "Look at @Photo 1\n\nVendetta references:\n- @Photo 1: the photo attached to this message"
+    );
+    // A number that is a file, or past the attachments, is refused.
+    for (client, number) in [("c", "2"), ("d", "4")] {
+        write(
+            &mut socket,
+            json!({"type":"send","client_id":client,"topic":topic,"text":"@Photo 2 @Photo 4",
+                   "attachments":[photo, file, photo], "mentions":[{"kind":"photo","id":number}]}),
+        );
+        assert_eq!(next_of(&mut socket, "send_failed")["client_id"], client);
+    }
+}
+
+#[test]
+fn overview_agents_carry_their_peek() {
+    let running = overview_agent(
+        &json!({"id":"a1","title":"Work","provider":"codex","project":"p",
+        "state":"running","detail":"","updated_ms":1,"conversation_key":"k1",
+        "peek":[{"owner":true,"response":false,"text":"Fix it","ts_ms":1},
+            {"owner":false,"response":true,"text":"Reading","ts_ms":2}]}),
+    );
+    let ready = overview_agent(
+        &json!({"id":"a2","title":"Idle","provider":"pi","project":"p",
+        "state":"idle","detail":"","updated_ms":1,"conversation_key":"k2"}),
+    );
+    assert_eq!(
+        running.peek,
+        [
+            wire::OverviewMessage {
+                owner: true,
+                response: false,
+                text: "Fix it".into(),
+                ts_ms: 1
+            },
+            wire::OverviewMessage {
+                owner: false,
+                response: true,
+                text: "Reading".into(),
+                ts_ms: 2
+            }
+        ]
+    );
+    // An agent without a transcript has none, and the wire leaves it out.
+    assert!(ready.peek.is_empty());
+    assert!(json!(ready).get("peek").is_none());
+}
+
+#[test]
+fn team_places_map_conversations_to_bound_chats() {
+    let bindings = std::collections::HashMap::from([
+        (
+            "t-lead".to_owned(),
+            json!({"conversation_key": "conv-lead"}),
+        ),
+        ("t-a".to_owned(), json!({"conversation_key": "conv-a"})),
+        ("t-b".to_owned(), json!({"conversation_key": "conv-b"})),
+        (
+            "t-free".to_owned(),
+            json!({"conversation_key": "conv-free"}),
+        ),
+    ]);
+    let teams = json!({"teams": [
+        {"manager": "conv-lead", "members": ["conv-a", "conv-unbound"]},
+        // A manager without a chat still leaves its members in a team.
+        {"manager": "conv-chatless", "members": ["conv-b", "conv-a"]},
+    ], "managers": {"conv-a": ["conv-chatless", "conv-lead"], "conv-unbound": ["conv-lead"],
+        "conv-b": ["conv-chatless"]}});
+    let places = placements(&bindings, &teams);
+    assert!(places["t-lead"].manager && places["t-lead"].managers.is_empty());
+    assert_eq!(places["t-a"].managers, vec!["t-lead".to_owned()]);
+    assert!(!places["t-b"].manager && places["t-b"].managers.is_empty());
+    assert!(!places.contains_key("t-free"));
+    assert_eq!(places.len(), 3);
+}
+
+/// A worker entry of a machine agent: pid 0, empty host tmux fields, and
+/// `machine` with the machine's own place.
+fn machine_entry(state: &str) -> Value {
+    json!({
+        "id": "h1", "provider": "claude", "title": "Groceries", "project": "groceries",
+        "state": "idle", "pid": 0, "pane": "", "window": "", "tmux_session_id": "",
+        "sessions": [], "updated_ms": 5,
+        "conversation_key": "vendetta:machine:v1/9:groceries/4:abcd",
+        "machine": {"name": "groceries", "state": state, "pid": 170, "pane": "%3",
+                    "window": "@1", "session": "$0", "host_pane": null},
+    })
+}
+
+#[test]
+fn machine_agents_carry_their_machine() {
+    let entries = history_entries(&json!([machine_entry("stopped"), {
+        "id": "h2", "provider": "omp", "title": "Local", "project": "vendetta",
+        "state": "idle", "updated_ms": 4, "conversation_key": "local", "pane": "%1",
+    }]));
+    assert_eq!(
+        entries[0].machine,
+        Some(wire::AgentMachine {
+            name: "groceries".into(),
+            state: wire::MachineState::Stopped
+        })
+    );
+    assert_eq!(entries[1].machine, None);
+    let value = serde_json::to_value(&entries[1]).unwrap();
+    assert!(value.get("machine").is_none(), "absent for local agents");
+
+    // A name no machine can have is not a machine.
+    let mut bad = machine_entry("running");
+    bad["machine"]["name"] = json!("Not A Name");
+    assert_eq!(crate::app_wire::machine_from_entry(&bad), None);
+    // A state this plugin does not know reads unreachable, never running.
+    let mut unknown = machine_entry("running");
+    unknown["machine"]["state"] = json!("rebooting");
+    assert_eq!(
+        crate::app_wire::machine_from_entry(&unknown).unwrap().state,
+        wire::MachineState::Unreachable
+    );
+
+    let ended = overview_agent(&machine_entry("stopped"));
+    assert_eq!(
+        ended.machine.as_ref().unwrap().state,
+        wire::MachineState::Stopped
+    );
+}

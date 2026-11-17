@@ -1,0 +1,210 @@
+//! Owner input: presses, replies, uploads, and albums.
+use super::*;
+
+#[test]
+fn presses_require_a_currently_offered_choice() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"pick","format":"question",
+                "reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"x:1:yes"}]]}})),
+        )
+        .unwrap();
+    let topic = destination.thread.clone();
+    assert!(hub.press(1, topic.clone(), &id, "x:1:no").is_err());
+    hub.press(1, topic.clone(), &id, "x:1:yes").unwrap();
+    let update = hub.lock().incoming.pop_front().unwrap();
+    let callback = update.callback.unwrap();
+    assert_eq!(
+        (callback.data.as_str(), callback.message_id.as_str()),
+        ("x:1:yes", id.as_str())
+    );
+    app.clear_keyboard(&destination, &id).unwrap();
+    assert!(hub.press(1, topic, &id, "x:1:yes").is_err());
+    // The toast goes only to the pressing connection.
+    app.answer_callback(&callback.id, "Deleted").unwrap();
+    let direct = hub.lock().direct.pop().unwrap();
+    assert_eq!(direct.connection, 1);
+}
+
+#[test]
+fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let prompt = app.request_reply(&destination, "Type your answer").unwrap();
+    let plain = app
+        .send_tracked(&destination, &rendered(json!({"text":"fyi"})))
+        .unwrap();
+    for (target, bound) in [(prompt.clone(), true), (plain, false)] {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("answer".into()),
+            reply_to: Some(target),
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap();
+        let update = hub.lock().incoming.pop_front().unwrap();
+        assert_eq!(update.reply_to.is_some(), bound);
+        // A prompt takes the reply as its answer; other text is only quoted.
+        assert_eq!(update.reply_text.is_none(), bound);
+        assert!(update.authorized && update.message_id.is_some());
+    }
+    assert!(
+        hub.submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: None,
+            text: Some("answer".into()),
+            reply_to: Some(prompt),
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn text_replies_quote_owner_and_agent_text_and_single_responses() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let submit = |text: Option<&str>, reply_to: &str| {
+        hub.submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: text.map(str::to_owned),
+            reply_to: Some(reply_to.into()),
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .map(|_| hub.lock().incoming.pop_front().unwrap())
+    };
+    let quoted = |update: &crate::Incoming| {
+        update
+            .reply_text
+            .as_ref()
+            .map(|reply| (reply.text.clone(), reply.owner))
+    };
+    let owner = submit(Some("Opening a chat is slow"), "missing")
+        .err()
+        .unwrap();
+    assert!(owner.to_string().contains("no longer available"));
+    let owner = hub
+        .submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("Opening a chat is slow".into()),
+            reply_to: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap();
+    hub.lock().incoming.clear();
+    let answer = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Fixed **it**","format":"markdown"})),
+        )
+        .unwrap();
+    let progress = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"First step\u{2029}Second step","format":"progress"})),
+        )
+        .unwrap();
+    let update = submit(Some("Did you see this?"), &owner).unwrap();
+    assert_eq!(
+        quoted(&update),
+        Some(("Opening a chat is slow".into(), true))
+    );
+    assert!(update.reply_to.is_none() && update.reply_photo.is_none());
+    assert_eq!(
+        quoted(&submit(Some("Why?"), &answer).unwrap()),
+        Some(("Fixed **it**".into(), false))
+    );
+    assert_eq!(
+        quoted(&submit(Some("Why?"), &format!("{progress}~1")).unwrap()),
+        Some(("Second step".into(), false))
+    );
+    // The status left once a turn's responses show alone has nothing to quote.
+    assert!(
+        submit(Some("Why?"), &progress)
+            .unwrap()
+            .reply_text
+            .is_none()
+    );
+    for target in [
+        format!("{progress}~2"),
+        format!("{progress}~-1"),
+        format!("{answer}~0"),
+        format!("{owner}~0"),
+    ] {
+        let error = submit(Some("Why?"), &target).err().unwrap();
+        assert!(
+            error.to_string().contains("no longer available"),
+            "{target}"
+        );
+        assert!(hub.lock().incoming.is_empty());
+    }
+}
+
+#[test]
+fn uploads_are_validated_before_queueing() {
+    assert!(validate_upload(AttachmentKind::Photo, "image/heic", b"not an image").is_err());
+    assert!(validate_upload(AttachmentKind::Voice, "audio/mp4", b"garbage").is_err());
+    assert!(validate_upload(AttachmentKind::Document, "text/plain", b"").is_err());
+    validate_upload(AttachmentKind::Document, "text/plain", b"notes").unwrap();
+}
+
+#[test]
+fn albums_share_a_group_and_exact_member_ids() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let document = |name: &str| Attachment {
+        kind: AttachmentKind::Document,
+        mime: "text/plain".into(),
+        bytes: name.as_bytes().to_vec(),
+        file_name: Some(name.into()),
+        duration: None,
+        marks: Vec::new(),
+        video: None,
+    };
+    let id = hub
+        .submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: destination.thread.clone(),
+            text: Some("two files".into()),
+            reply_to: None,
+            page: None,
+            attachments: vec![document("a.txt"), document("b.txt")],
+            marks: Vec::new(),
+        })
+        .unwrap();
+    let state = hub.lock();
+    let updates: Vec<_> = state.incoming.iter().collect();
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].media_group_id, updates[1].media_group_id);
+    assert!(updates[0].media_group_id.is_some());
+    assert_eq!(updates[0].message_id.as_deref(), Some(id.as_str()));
+    assert_ne!(updates[0].message_id, updates[1].message_id);
+    assert!(updates[0].sequence < updates[1].sequence);
+    assert_eq!(updates[0].text.as_deref(), Some("two files"));
+    assert!(updates[1].text.is_none());
+    assert_eq!(
+        state.message_json(&destination.thread, &id).unwrap()["kind"],
+        "album"
+    );
+}

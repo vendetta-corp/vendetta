@@ -1,0 +1,387 @@
+//! The event log, snapshots, and running turns' deltas.
+use super::*;
+
+#[test]
+fn older_events_are_kept_deflated_and_replay_exactly() {
+    let (_directory, hub, _app) = hub();
+    let mut state = hub.lock();
+    let (epoch, start) = (state.epoch.clone(), state.seq);
+    let total = PLAIN_EVENTS * 3;
+    let sent: Vec<String> = (0..total)
+        .map(|n| {
+            state.emit(json!({"type":"edit","text": format!("update {n} ").repeat(40)}));
+            state.recorded().pop().unwrap().1.to_string()
+        })
+        .collect();
+    assert!(
+        matches!(state.events.front(), Some((_, Event::Packed { .. }))),
+        "the oldest events are deflated"
+    );
+    assert!(matches!(state.events.back(), Some((_, Event::Plain(_)))));
+    let (packed, text) = state
+        .events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            Event::Packed { bytes, len } => Some((bytes.len(), *len)),
+            Event::Plain(_) => None,
+        })
+        .fold((0, 0), |(packed, text), (bytes, len)| {
+            (packed + bytes, text + len)
+        });
+    assert_eq!(
+        state
+            .events
+            .iter()
+            .filter(|(_, event)| matches!(event, Event::Plain(_)))
+            .count(),
+        PLAIN_EVENTS
+    );
+    assert!(packed * 4 < text, "{packed} of {text}");
+    // The bounds count text as before, so a device reaches as far back.
+    assert_eq!(
+        state.event_bytes,
+        sent.iter().map(String::len).sum::<usize>() + state.events_bytes_before(start)
+    );
+    for cursor in [
+        start,
+        start + 1,
+        start + total as u64 - PLAIN_EVENTS as u64 - 1,
+        state.seq - 1,
+        state.seq,
+    ] {
+        let replayed = state.events_after(&epoch, cursor).unwrap();
+        let from = usize::try_from(cursor - start).unwrap();
+        assert_eq!(
+            replayed
+                .iter()
+                .map(|text| text.as_str())
+                .collect::<Vec<_>>(),
+            sent[from..].iter().map(String::as_str).collect::<Vec<_>>(),
+            "after {cursor}"
+        );
+    }
+}
+
+#[test]
+fn resume_replays_missed_events_and_resyncs_otherwise() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (epoch, seq) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    app.send(&destination, &rendered(json!({"text":"one"})))
+        .unwrap();
+    app.send(&destination, &rendered(json!({"text":"two"})))
+        .unwrap();
+    let state = hub.lock();
+    let events = state.events_after(&epoch, seq).unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events[1].contains("\"two\""));
+    assert!(state.events_after("other-epoch", seq).is_none());
+    assert!(state.events_after(&epoch, state.seq + 1).is_none());
+}
+
+#[test]
+fn a_batch_keeps_the_last_project_files_list() {
+    let events: Vec<Arc<String>> = [
+        json!({"type": "project_files", "seq": 1, "files": [{"folder": "/p", "state": "untrusted"}]}),
+        json!({"type": "delivered", "seq": 2, "id": "4"}),
+        json!({"type": "project_files", "seq": 3, "files": [{"folder": "/p", "state": "trusted"}]}),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    assert_eq!(
+        batch(&events, 3, &HashMap::new()),
+        json!({"type": "events", "seq": 3, "events": [
+            {"type": "project_files", "seq": 1, "files": [{"folder": "/p", "state": "trusted"}]},
+            {"type": "delivered", "seq": 2, "id": "4"},
+        ]})
+    );
+}
+
+#[test]
+fn a_batch_keeps_each_subject_once_in_its_first_place() {
+    let events: Vec<Arc<String>> = [
+        json!({"type": "message", "seq": 1, "message": {"id": "5", "text": "a"}}),
+        json!({"type": "topic", "seq": 2, "topic": {"id": "t1", "state": "running"}}),
+        json!({"type": "edit", "seq": 3, "message": {"id": "5", "text": "ab"}}),
+        json!({"type": "delivered", "seq": 4, "id": "4"}),
+        json!({"type": "edit", "seq": 5, "message": {"id": "6", "text": "x"}}),
+        json!({"type": "edit", "seq": 6, "message": {"id": "5", "text": "abc"}}),
+        json!({"type": "topic", "seq": 7, "topic": {"id": "t1", "state": "idle"}}),
+        json!({"type": "read", "seq": 8, "topic": null, "upto": "4"}),
+        json!({"type": "read", "seq": 9, "topic": "t1", "upto": "5"}),
+        json!({"type": "read", "seq": 10, "topic": "t1", "upto": "6"}),
+    ]
+    .iter()
+    .map(|event| Arc::new(event.to_string()))
+    .collect();
+    assert_eq!(
+        batch(&events, 10, &HashMap::new()),
+        json!({"type": "events", "seq": 10, "events": [
+            {"type": "message", "seq": 1, "message": {"id": "5", "text": "abc"}},
+            {"type": "topic", "seq": 2, "topic": {"id": "t1", "state": "idle"}},
+            {"type": "delivered", "seq": 4, "id": "4"},
+            {"type": "edit", "seq": 5, "message": {"id": "6", "text": "x"}},
+            {"type": "read", "seq": 8, "topic": null, "upto": "4"},
+            {"type": "read", "seq": 9, "topic": "t1", "upto": "6"},
+        ]})
+    );
+}
+
+#[test]
+fn a_snapshot_leaves_out_history_the_device_already_holds() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let entry = |owner: bool, text: &str, key: u64| crate::HistoryEntry {
+        owner,
+        text: text.into(),
+        ts_ms: 1_700_000_000_000 + key as i64,
+        key,
+        response: false,
+        thinking: false,
+        anchor: None,
+        origin: None,
+        files: Vec::new(),
+    };
+    app.show_history(
+        &destination,
+        &[entry(true, "Fix it", 1), entry(false, "Fixed", 2)],
+    )
+    .unwrap();
+    let rendered = app.render("Live reply", Format::Plain).unwrap();
+    app.send(&destination, rendered.last().unwrap()).unwrap();
+    let state = hub.lock();
+    let texts = |known: &HashSet<String>| -> Vec<String> {
+        state
+            .snapshot("d", wire::Features::default(), known)
+            .messages
+            .iter()
+            .map(|message| message.text.clone())
+            .collect()
+    };
+    assert_eq!(texts(&HashSet::new()), ["Fix it", "Fixed", "Live reply"]);
+    // The device holds "Fixed" and "Live reply": only history it lacks comes,
+    // and live messages always do.
+    let held: HashSet<String> = state
+        .messages
+        .values()
+        .flatten()
+        .filter(|message| message.text != "Fix it")
+        .flat_map(|message| message.same.clone())
+        .collect();
+    assert_eq!(texts(&held), ["Fix it", "Live reply"]);
+}
+
+#[test]
+fn a_message_shows_until_the_hub_restarts() {
+    let (directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Pick one","format":"markdown"})),
+        )
+        .unwrap();
+    assert_eq!(app.shows_message(&destination, &id), Some(true));
+    assert_eq!(app.shows_message(&destination, "1"), Some(false));
+    // Chats keep their messages in memory: a restarted hub holds none of them.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let app = App::with_hub(reopened, Arc::new(AtomicBool::new(false)));
+    assert_eq!(app.shows_message(&destination, &id), Some(false));
+}
+
+#[test]
+fn a_running_turn_reaches_devices_as_deltas_that_rebuild_it() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let progress = |text: &str| rendered(json!({"text": text, "format": "progress"}));
+    let id = app
+        .send_tracked(&destination, &progress("\u{2029}Looking"))
+        .unwrap();
+    let (epoch, start) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    let mut copy = hub.lock().message_json(&topic, &id).unwrap();
+    let plan = json!({"title": "Fix it", "done": 1, "total": 2, "phases": [{"name": "Work", "items": [
+        {"text": "Find it", "status": "done"}, {"text": "Fix it", "status": "active"}]}]});
+    let edits = [
+        // Appended, the newest replaced, a plan, then the plan unchanged.
+        progress("\u{2029}Looking\u{2029}Found it"),
+        progress("\u{2029}Looking\u{2029}Found it in app.rs"),
+        rendered(
+            json!({"text": "\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing",
+            "format": "progress", "plan": plan}),
+        ),
+        rendered(
+            json!({"text": "\u{2029}Looking\u{2029}Found it in app.rs\u{2029}Fixing\u{2029}Testing",
+            "format": "progress", "plan": plan}),
+        ),
+    ];
+    for edit in &edits {
+        app.edit(&destination, &id, edit).unwrap();
+    }
+    let events: Vec<Value> = hub
+        .lock()
+        .events_after(&epoch, start)
+        .unwrap()
+        .iter()
+        .map(|text| serde_json::from_str(text).unwrap())
+        .collect();
+    assert_eq!(events.len(), edits.len());
+    for event in &events {
+        assert_eq!(event["type"], "progress", "{event}");
+        assert!(applied(&mut copy, event), "{event}");
+    }
+    assert_eq!(
+        [
+            events[0]["from"].clone(),
+            events[1]["from"].clone(),
+            events[3]["from"].clone()
+        ],
+        [json!(1), json!(1), json!(3)]
+    );
+    assert_eq!(events[2]["plan"], plan);
+    assert_eq!(events[3]["plan_unchanged"], true);
+    assert!(events[3].get("plan").is_none());
+    // Only the new response travels.
+    assert_eq!(events[3]["responses"], json!(["Testing"]));
+    let held = hub.lock().message_json(&topic, &id).unwrap();
+    assert_eq!(normalized(&copy), normalized(&held));
+    let revs: Vec<u64> = events
+        .iter()
+        .map(|event| event["rev"].as_u64().unwrap())
+        .collect();
+    assert!(revs.windows(2).all(|pair| pair[0] < pair[1]), "{revs:?}");
+
+    // A batch of several carries the message whole, as it is now.
+    let state = hub.lock();
+    let missed = state.events_after(&epoch, start).unwrap();
+    let copies = state.copies(&missed, true);
+    let batched = batch(&missed, state.seq, &copies);
+    let events = batched["events"].as_array().unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "edit");
+    assert_eq!(normalized(&events[0]["message"]), normalized(&held));
+    // get_message answers with the same copy; a message it lacks, without one.
+    let answer = state.message_copy(topic.clone(), &id);
+    assert_eq!(answer["type"], "message_copy");
+    assert_eq!(normalized(&answer["message"]), normalized(&held));
+    assert!(
+        state
+            .message_copy(topic.clone(), "1")
+            .get("message")
+            .is_none()
+    );
+    let seq = state.seq;
+    drop(state);
+
+    // Losing a kept response, or the final reply, comes whole.
+    app.edit(
+        &destination,
+        &id,
+        &progress("\u{2029}Looked\u{2029}Found it"),
+    )
+    .unwrap();
+    app.edit(
+        &destination,
+        &id,
+        &rendered(json!({"text": "Done", "format": "markdown"})),
+    )
+    .unwrap();
+    let state = hub.lock();
+    let tail: Vec<Value> = state
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|text| serde_json::from_str(text).unwrap())
+        .collect();
+    assert_eq!(
+        tail.iter()
+            .map(|event| event["type"].clone())
+            .collect::<Vec<_>>(),
+        [json!("edit"), json!("edit")]
+    );
+    assert!(tail[1]["message"]["rev"].as_u64() > tail[0]["message"]["rev"].as_u64());
+}
+
+#[test]
+fn a_live_batch_keeps_one_delta_per_message_and_copies_several() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let progress = |text: &str| rendered(json!({"text": text, "format": "progress"}));
+    let first = app
+        .send_tracked(&destination, &progress("\u{2029}One"))
+        .unwrap();
+    let second = app
+        .send_tracked(&destination, &progress("\u{2029}Two"))
+        .unwrap();
+    let (epoch, start) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    app.edit(&destination, &first, &progress("\u{2029}One\u{2029}more"))
+        .unwrap();
+    app.edit(&destination, &second, &progress("\u{2029}Two\u{2029}more"))
+        .unwrap();
+    let types = |batched: &Value| -> Vec<Value> {
+        batched["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["type"].clone())
+            .collect()
+    };
+    let state = hub.lock();
+    let events = state.events_after(&epoch, start).unwrap();
+    let live = batch(&events, state.seq, &state.copies(&events, false));
+    assert_eq!(types(&live), [json!("progress"), json!("progress")]);
+    // After a welcome, every changed message comes whole.
+    let missed = batch(&events, state.seq, &state.copies(&events, true));
+    assert_eq!(types(&missed), [json!("edit"), json!("edit")]);
+    drop(state);
+    app.edit(
+        &destination,
+        &first,
+        &progress("\u{2029}One\u{2029}more\u{2029}again"),
+    )
+    .unwrap();
+    let state = hub.lock();
+    let events = state.events_after(&epoch, start).unwrap();
+    let live = batch(&events, state.seq, &state.copies(&events, false));
+    assert_eq!(types(&live), [json!("edit"), json!("progress")]);
+}
+
+#[test]
+fn an_interrupt_marks_the_chats_newest_message_once_for_every_device() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    app.send(&destination, &rendered(json!({"text":"working on it"})))
+        .unwrap();
+    let mut state = hub.lock();
+    let (epoch, seq) = (state.epoch.clone(), state.seq);
+    assert!(state.mark_interrupted(&topic));
+    let newest = state.messages[&topic].back().unwrap().clone();
+    assert!(newest.interrupted);
+    // Every device hears it as an edit, and a snapshot keeps it.
+    let events = state.events_after(&epoch, seq).unwrap();
+    assert_eq!(events.len(), 1);
+    let event: Value = serde_json::from_str(&events[0]).unwrap();
+    assert_eq!(
+        (
+            event["type"].as_str(),
+            event["message"]["interrupted"].as_bool()
+        ),
+        (Some("edit"), Some(true))
+    );
+    // Marked already: no second edit.
+    assert!(state.mark_interrupted(&topic));
+    assert_eq!(state.events_after(&epoch, seq).unwrap().len(), 1);
+    // A chat with no messages has nothing to mark.
+    assert!(!state.mark_interrupted(&Some("no-such-chat".into())));
+}
