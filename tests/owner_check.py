@@ -22,10 +22,13 @@ BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
 # connection, each answer to `<name>.N.json`; double-forks itself first with
 # `--detach`, leaving its session and terminal.
 PROBE = r'''
-import json, os, socket, sys, time
+import json, os, signal, socket, sys, time
 detach = sys.argv[1] == "--detach"
 if detach:
     sys.argv.pop(1)
+    # The pane closes as the first parent exits; its hangup must not reach a
+    # child still on the way out of its session, as nohup does.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     if os.fork():
         os._exit(0)
     os.setsid()
