@@ -41,7 +41,7 @@ const NOTIFICATIONS: usize = 100;
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 /// Files are stat'ed every tick, and as soon as a live agent's transcript is
-/// written (see [`crate::file_wake`]), at most once per [`WAKE_GAP`]. Status
+/// written (see [`crate::worker::file_wake`]), at most once per [`WAKE_GAP`]. Status
 /// records wait for the tick: Claude's helpers rewrite theirs many times a
 /// second as heartbeats, which would keep the loop awake for nothing. Agent discovery queries tmux and walks /proc, so it runs on
 /// a slower cadence, or at once when a status record changes.
@@ -154,9 +154,9 @@ struct Hub {
     /// Each test notification's deliveries: by plugin, whether it reported delivery.
     tests: HashMap<u64, std::collections::BTreeMap<String, Option<bool>>>,
     /// Agents' alerts, pending and recently fired, kept in memory only.
-    alerts: crate::alerts::Alerts,
+    alerts: crate::worker::alerts::Alerts,
     /// Agents' and plugins' Live Activities, kept in memory only.
-    live: crate::live::Live,
+    live: crate::worker::live::Live,
     /// The actions for desktop-wide keys each plugin's connection offers, with
     /// its name; the worker's own under [`OWN_ACTIONS`].
     actions: std::collections::BTreeMap<u64, (String, Vec<vendetta_protocol::Action>)>,
@@ -360,13 +360,13 @@ impl Server {
         let hub = self.hub.clone();
         Arc::new(move |title: &str, text: &str| {
             let now = chrono::Utc::now().timestamp_millis();
-            if let Ok(text) = crate::alerts::text(text) {
+            if let Ok(text) = crate::worker::alerts::text(text) {
                 let mut locked = hub.lock().unwrap();
                 if locked
                     .alerts
                     .add(
                         text.clone(),
-                        crate::alerts::Sound::default(),
+                        crate::worker::alerts::Sound::default(),
                         now,
                         None,
                         now,
@@ -1106,7 +1106,7 @@ fn serve(
                 }
                 "test_notification" => Ok(test_notification(hub, stop)),
                 // Read and apply config.toml now, as when it changes.
-                "config_reload" => crate::config_reload::ask(),
+                "config_reload" => crate::worker::config_reload::ask(),
                 "deliver_notifications" => {
                     deliver_notifications(hub, supervision.plugin(peer_pid), connection)
                 }
@@ -1463,10 +1463,10 @@ fn actions(hub: &Mutex<Hub>) -> Value {
 }
 
 /// A test alert, `vendetta notify test`'s: shown in the HUD, pushed by every
-/// plugin that delivers alerts, waiting up to [`crate::notifications::TEST_WAIT`]
+/// plugin that delivers alerts, waiting up to [`crate::worker::notifications::TEST_WAIT`]
 /// for each to say whether it delivered it. One that never says failed.
 fn test_notification(hub: &Mutex<Hub>, stop: &AtomicBool) -> Value {
-    let wait = crate::notifications::TEST_WAIT;
+    let wait = crate::worker::notifications::TEST_WAIT;
     let deadline = Instant::now() + wait;
     // Plugins give up first, so their answer arrives within the wait.
     let expires_ms = chrono::Utc::now().timestamp_millis()
@@ -1556,7 +1556,7 @@ fn notification_delivered(
 struct AlertRequest {
     text: String,
     #[serde(default)]
-    sound: crate::alerts::Sound,
+    sound: crate::worker::alerts::Sound,
     at_ms: Option<i64>,
 }
 
@@ -1565,15 +1565,15 @@ struct AlertRequest {
 /// One due now fires at once. Subscribers hear of it either way.
 fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> Result<Value> {
     let request: AlertRequest = serde_json::from_value(params)?;
-    let text = crate::alerts::text(&request.text)?;
+    let text = crate::worker::alerts::text(&request.text)?;
     let now = chrono::Utc::now().timestamp_millis();
-    let at_ms = crate::alerts::time(request.at_ms, now)?;
+    let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
     let listing = control.call("list_agents", json!({}))?;
     let agents = listing["agents"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let conversation = crate::alerts::caller(
+    let conversation = crate::worker::alerts::caller(
         peer,
         &crate::agents::discovery::processes(),
         agents,
@@ -1590,7 +1590,7 @@ fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> R
 
 /// Cancels a pending alert by its ID, so it never sounds.
 fn cancel_alert(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
-    let request: crate::alerts::Cancel = serde_json::from_value(params)?;
+    let request: crate::worker::alerts::Cancel = serde_json::from_value(params)?;
     let mut hub = hub.lock().unwrap();
     let alert = hub
         .alerts
@@ -1739,9 +1739,9 @@ struct Observed {
     listing: Option<Listing>,
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
-    history_changes: crate::file_wake::Changes,
+    history_changes: crate::worker::file_wake::Changes,
     deletions: Option<u64>,
-    deletion_changes: crate::file_wake::Changes,
+    deletion_changes: crate::worker::file_wake::Changes,
     statuses: Option<u64>,
     names: Option<u64>,
     teams: Option<u64>,
@@ -1767,7 +1767,7 @@ impl Observed {
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
-    let mut wake = crate::file_wake::Wake::new();
+    let mut wake = crate::worker::file_wake::Wake::new();
     // The last pass that looked at everything; one a transcript write wakes
     // between ticks looks at transcripts alone.
     let mut swept: Option<Instant> = None;
@@ -1836,9 +1836,9 @@ fn live_caller(
     control: &mut Control,
     supervision: &Supervision,
     peer: u32,
-) -> Result<crate::live::Caller> {
+) -> Result<crate::worker::live::Caller> {
     if let Some(plugin) = supervision.plugin(peer) {
-        return Ok(crate::live::Caller::Plugin(plugin));
+        return Ok(crate::worker::live::Caller::Plugin(plugin));
     }
     let listing = control.call("list_agents", json!({}))?;
     let agents = listing["agents"]
@@ -1846,14 +1846,14 @@ fn live_caller(
         .map(Vec::as_slice)
         .unwrap_or_default();
     Ok(
-        match crate::alerts::caller(
+        match crate::worker::alerts::caller(
             peer,
             &crate::agents::discovery::processes(),
             agents,
             crate::agents::discovery::process_start,
         ) {
-            Some(key) => crate::live::Caller::Agent(key),
-            None => crate::live::Caller::Root,
+            Some(key) => crate::worker::live::Caller::Agent(key),
+            None => crate::worker::live::Caller::Root,
         },
     )
 }
@@ -1865,7 +1865,7 @@ fn live_set(
     peer: u32,
     params: Value,
 ) -> Result<Value> {
-    let set: crate::live::Set = serde_json::from_value(params)?;
+    let set: crate::worker::live::Set = serde_json::from_value(params)?;
     let caller = live_caller(control, supervision, peer)?;
     let mut hub = hub.lock().unwrap();
     let activity = serde_json::to_value(hub.live.set(
@@ -1884,7 +1884,7 @@ fn live_end(
     peer: u32,
     params: Value,
 ) -> Result<Value> {
-    let end: crate::live::End = serde_json::from_value(params)?;
+    let end: crate::worker::live::End = serde_json::from_value(params)?;
     let caller = live_caller(control, supervision, peer)?;
     let mut hub = hub.lock().unwrap();
     let activity = hub

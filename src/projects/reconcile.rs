@@ -153,7 +153,7 @@ struct Reconciler {
     files: BTreeMap<String, Seen>,
     runs: HashMap<(String, String), Run>,
     starts: VecDeque<Instant>,
-    wake: crate::file_wake::Wake,
+    wake: crate::worker::file_wake::Wake,
     /// Started with the worker: a recorded start whose outcome is unknown.
     first: bool,
     /// A watched folder changed.
@@ -176,7 +176,7 @@ impl Reconciler {
             files: BTreeMap::new(),
             runs: HashMap::new(),
             starts: VecDeque::new(),
-            wake: crate::file_wake::Wake::named(file::FILE_NAME),
+            wake: crate::worker::file_wake::Wake::named(file::FILE_NAME),
             first: true,
             woken: false,
             born: Instant::now(),

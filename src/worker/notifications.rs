@@ -436,8 +436,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Some(path) => path.clone(),
         None => std::path::absolute(crate::config::default_path())?,
     };
-    let mut current = crate::config_reload::Loaded::read(&watched)?;
-    let triggers = crate::config_reload::start(watched.clone())?;
+    let mut current = crate::worker::config_reload::Loaded::read(&watched)?;
+    let triggers = crate::worker::config_reload::start(watched.clone())?;
     let config = current.config.clone();
     // Detached startup already holds this gate in its parent. Foreground startup
     // takes it itself, so start/stop cannot observe stale state during initialization.
@@ -548,8 +548,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
         for trigger in triggers.try_iter() {
             let asked = match trigger {
-                crate::config_reload::Trigger::Changed => None,
-                crate::config_reload::Trigger::Asked(reply) => Some(reply),
+                crate::worker::config_reload::Trigger::Changed => None,
+                crate::worker::config_reload::Trigger::Asked(reply) => Some(reply),
             };
             let result = reload(&watched, &mut current, &mut dispatcher, supervisor.as_mut());
             match &result {
@@ -565,7 +565,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 }
                 Err(error) => {
                     eprintln!("Config {} not applied: {error:#}", watched.display());
-                    let text = crate::config_reload::alert_text(error);
+                    let text = crate::worker::config_reload::alert_text(error);
                     if reported.as_deref() != Some(text.as_str()) {
                         if let Some(alert) = &owner_alert {
                             alert("Vendetta config", &text);
@@ -701,13 +701,13 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
 /// applied, changes nothing. A change only a restart applies is left to it.
 fn reload(
     watched: &Path,
-    current: &mut crate::config_reload::Loaded,
+    current: &mut crate::worker::config_reload::Loaded,
     dispatcher: &mut Dispatcher,
     supervisor: Option<&mut Supervisor>,
-) -> Result<crate::config_reload::Outcome> {
-    let new = crate::config_reload::Loaded::read(watched)?;
-    let plan = crate::config_reload::Plan::new(current, &new);
-    let mut outcome = crate::config_reload::Outcome {
+) -> Result<crate::worker::config_reload::Outcome> {
+    let new = crate::worker::config_reload::Loaded::read(watched)?;
+    let plan = crate::worker::config_reload::Plan::new(current, &new);
+    let mut outcome = crate::worker::config_reload::Outcome {
         sections: plan.sections.clone(),
         restart: plan.restart.clone(),
         ..Default::default()

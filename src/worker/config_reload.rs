@@ -253,7 +253,7 @@ fn watch(path: &Path, sender: &Sender<Trigger>) {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut wake = crate::file_wake::Wake::named(&name);
+    let mut wake = crate::worker::file_wake::Wake::named(&name);
     let mut last = std::fs::read(path).ok();
     loop {
         wake.watch(&HashSet::from([directory.clone()]));
@@ -358,7 +358,7 @@ mod tests {
         let error = anyhow::anyhow!("line one\nline\ttwo {}", "x".repeat(400));
         let text = alert_text(&error);
         assert!(text.chars().count() <= 280);
-        assert!(crate::alerts::text(&text).is_ok());
+        assert!(crate::worker::alerts::text(&text).is_ok());
         assert!(text.contains("line one line two"));
     }
 
