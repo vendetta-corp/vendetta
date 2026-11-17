@@ -226,8 +226,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
-- A schedule in a machine project starts a new agent each run; reusing schedules stay on
-  the host.
+- A schedule in a machine project starts a new agent in the machine, or with `--reuse`
+  prompts the conversation its first run started there, resumed once exited and replaced
+  only once the machine no longer has it. An exact `--session-id` is the host's only.
 - An agent's `vendetta alert` and `vendetta timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's
