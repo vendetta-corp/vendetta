@@ -1,0 +1,11 @@
+{
+  "slug": "still-tasks",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-tasks-dark.png",
+  "srcLight": "/media/still-tasks-light.png",
+  "width": 2880,
+  "height": 1800,
+  "alt": "Tasks grouped by project, with due dates, priorities, and a snoozed task",
+  "frame": "browser"
+}
