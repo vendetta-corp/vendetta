@@ -3,8 +3,8 @@
   "kind": "still",
   "surface": "terminal",
   "src": "/media/still-chooser.png",
-  "width": 3020,
-  "height": 1752,
+  "width": 2102,
+  "height": 1392,
   "alt": "The chooser in a terminal: four projects with their agents' states, the atlas-api agents with jump hints, activity history, and a live preview of a Claude Code agent looping a test suite",
   "frame": "terminal"
 }
