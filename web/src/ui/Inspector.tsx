@@ -169,7 +169,7 @@ export function Inspector({ topic }: { topic?: string }) {
             Team
           </Button>
         )}
-        {voiceOn && (
+        {voiceOn && !info.start && (
           <Button size="sm" icon={<AudioLines size={15} />} onClick={() => store.startVoiceMode(topic)}>
             Voice
           </Button>

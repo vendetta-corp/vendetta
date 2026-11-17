@@ -776,7 +776,8 @@ export function Composer({
           <RecordingBar recorder={recorder} cancelling={cancelling} />
         ) : (
           <>
-            <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} className="composer__attach" />
+            {/* Starting: photos, files, and voice wait until it is ready, as on iOS. */}
+            {!queuing && <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} className="composer__attach" />}
             <RichField
               ref={field}
               className="composer__field"
@@ -901,8 +902,8 @@ export function Composer({
             type="button"
             className={queuing ? "send-button queue-button" : "stop-button queue-button"}
             onClick={() => void enqueue()}
-            aria-label={queuing ? "Queue for when it starts" : "Queue for after this turn"}
-            title={queuing ? "Queue for when it starts (Enter)" : `Queue for after this turn (${mod}+Enter)`}
+            aria-label={queuing ? "Queue" : "Queue for after this turn"}
+            title={queuing ? "Sends it once the agent is ready (Enter)" : `Queue for after this turn (${mod}+Enter)`}
           >
             <ListPlus size={17} />
           </button>
@@ -910,7 +911,7 @@ export function Composer({
         {stops && !voiceOn ? null : queuing && !recording ? (
           // Starting: Queue alone; photos, files, and voice notes wait until it has started.
           queues ? null : (
-            <button type="button" className="send-button" disabled aria-label="Queue for when it starts" title={attachments.length ? "Photos and files can be sent once it has started" : "Type a message to queue"}>
+            <button type="button" className="send-button" disabled aria-label="Queue" title={attachments.length ? "Photos and files go once the agent is ready" : "Type a message to queue"}>
               <ListPlus size={17} />
             </button>
           )

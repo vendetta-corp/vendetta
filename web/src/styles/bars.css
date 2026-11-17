@@ -416,31 +416,33 @@
   }
 }
 
-/* A new agent's start, above the composer: the kit's words beside a spinner or warning, and Retry once failed. */
-.start-slot {
-  padding: 0 var(--space-md) var(--space-2xs);
-  container: start / inline-size;
-}
+/* A new agent's start: a bar above the composer, as iOS's StartBar, its title in its tone and Retry once failed. */
 .start {
+  --start-ink: var(--q-ink-2);
+  --start-mark: var(--q-muted);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: var(--q-inset-pad) 12px;
-  border-radius: var(--q-inset-radius);
-  background: var(--q-paper-2);
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px var(--q-gutter);
+  border-top: 1px solid var(--q-rule);
+  background: var(--q-paper);
 }
-.start__mark {
+.start.tone-ask,
+.start-line.tone-ask {
+  --start-ink: var(--tone-ask);
+  --start-mark: var(--tone-ask);
+}
+.start.tone-alarm,
+.start-line.tone-alarm {
+  --start-ink: var(--tone-alarm);
+  --start-mark: var(--tone-alarm);
+}
+.start-mark {
   flex: none;
   display: grid;
   place-items: center;
-  width: 20px;
-  color: var(--q-muted);
-}
-.start__mark.tone-ask-text {
-  color: var(--tone-ask);
-}
-.start__mark.tone-alarm-text {
-  color: var(--tone-alarm);
+  color: var(--start-mark);
 }
 .start__words {
   flex: 1;
@@ -450,27 +452,27 @@
 }
 .start__title {
   font: 500 var(--q-label) / 1.3 var(--font-body);
-  color: var(--q-ink);
+  color: var(--start-ink);
 }
 .start__detail {
-  font: 400 var(--q-row-secondary) / 1.35 var(--font-body);
+  font: 400 var(--q-meta) / 1.35 var(--font-body);
   color: var(--q-muted);
 }
-.start__actions {
+.start > .btn {
   flex: none;
-  display: flex;
-  gap: var(--space-2xs);
+  min-height: 36px;
 }
-.start__actions:empty {
-  display: none;
+/* A row's line: quiet while starting, in its tone when it needs the owner or failed. */
+.start-line {
+  --start-ink: var(--q-faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--start-ink);
 }
-/* Narrow: the buttons go under the words, at the words' edge. */
-@container start (max-width: 420px) {
-  .start {
-    flex-wrap: wrap;
-  }
-  .start__actions {
-    flex-basis: 100%;
-    padding-left: 30px;
-  }
+.start-line__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
