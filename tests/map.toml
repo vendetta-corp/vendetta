@@ -198,13 +198,13 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule.py"
-paths = ["src/scheduling.rs", "src/schedule_dispatch.rs"]
+paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs"]
 before = ["release"]
 needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_schedule_control.py --binary target/release/vendetta"
-paths = ["src/scheduling.rs", "src/schedule_dispatch.rs", "src/agent_cli.rs"]
+paths = ["src/scheduling.rs", "src/scheduling/dispatch.rs", "src/agent_cli.rs"]
 before = ["release"]
 
 [[test]]
@@ -671,7 +671,7 @@ before = ["release"]
 
 [[test]]
 run = "python3 tests/tmux_hub.py"
-paths = ["plugins/personal-hub/**", "src/schedule_dispatch.rs"]
+paths = ["plugins/personal-hub/**", "src/scheduling/dispatch.rs"]
 before = ["release"]
 
 [[test]]

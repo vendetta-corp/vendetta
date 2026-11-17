@@ -664,7 +664,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     other.schedule.id = "other".into();
     paths.save("state.json", &state).unwrap();
     let outcome = execute_with(&paths, Some("daily"), 104 * 60, None, |_| {
-        Err(crate::schedule_dispatch::uncertain(
+        Err(crate::scheduling::dispatch::uncertain(
             anyhow::anyhow!("no input"),
             receipt("new", "third-conversation"),
         ))
@@ -981,7 +981,7 @@ fn webhook_bodies_stay_fenced_printable_and_within_the_prompt_limit() {
         "\n[It was cut to fit; it had {} bytes.]",
         long.len()
     )));
-    assert!(crate::schedule_dispatch::validate_prompt(&cut).is_ok());
+    assert!(crate::scheduling::dispatch::validate_prompt(&cut).is_ok());
     let whole = hooked_prompt("p", &hook(None), "small");
     assert!(!whole.contains("cut to fit"));
     let full = "p".repeat(MAX_PROMPT);
@@ -1111,7 +1111,7 @@ fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
     let (_root, paths, due) = one_off("1970-01-01T00:01:45Z");
     let receipt = serde_json::json!({"pane": "%42", "submitted": false});
     execute_with(&paths, None, due, None, |_| {
-        Err(crate::schedule_dispatch::uncertain(
+        Err(crate::scheduling::dispatch::uncertain(
             anyhow::anyhow!("uncertain delivery"),
             receipt.clone(),
         ))

@@ -866,7 +866,7 @@ impl Reconciler {
             session,
         )
         .map_err(|error| {
-            if error.is::<crate::schedule_dispatch::DispatchUncertain>() {
+            if error.is::<crate::scheduling::dispatch::DispatchUncertain>() {
                 Failed::Uncertain(error)
             } else {
                 Failed::Certain(error)

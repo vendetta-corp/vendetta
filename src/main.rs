@@ -57,7 +57,6 @@ mod prompts;
 mod providers;
 mod relay;
 mod remote;
-mod schedule_dispatch;
 mod scheduling;
 mod screen;
 mod services;
