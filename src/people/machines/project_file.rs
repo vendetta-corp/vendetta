@@ -78,6 +78,30 @@ fn text_of(answer: &Value) -> Result<Option<String>> {
     }
 }
 
+/// Names a declared agent of a machine as its file does, by its wrapped
+/// conversation key: the host's link may, where nothing else may.
+pub(crate) fn rename(key: &str, name: &str) -> Result<()> {
+    let (machine, inner) =
+        vendetta_protocol::machine_identity(key).context("Not a machine's conversation")?;
+    let link = super::link::links()
+        .and_then(|links| links.get(machine))
+        .context("No such machine")?;
+    link.call(
+        "rename_agent",
+        json!({"conversation_key": inner, "name": name}),
+        READ,
+    )?;
+    Ok(())
+}
+
+/// Tells a machine which of its agents and conversations a project file
+/// declares, by their own keys, so its worker keeps them from its agents
+/// as the host does. Its worker keeps them in memory: sent again often.
+pub(crate) fn tell_declared(link: &Link, keys: &[String]) -> Result<()> {
+    link.call("set_declared", json!({"keys": keys}), READ)?;
+    Ok(())
+}
+
 /// The linked machines as one reconciler pass sees them.
 #[derive(Default)]
 pub(crate) struct View {
@@ -137,6 +161,13 @@ impl View {
     /// A running machine member's managers, as its machine's teams list them.
     pub(crate) fn managers_of(&self, member: &str) -> &[String] {
         self.managers.get(member).map_or(&[], Vec::as_slice)
+    }
+
+    /// Each machine: its clone's folder, its name, and whether it runs.
+    pub(crate) fn machines(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.clones
+            .iter()
+            .map(|(folder, (name, up))| (folder.as_str(), name.as_str(), *up))
     }
 
     /// The machine whose clone `folder` is, and whether it runs.

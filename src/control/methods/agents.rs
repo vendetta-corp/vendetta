@@ -27,6 +27,7 @@ pub(super) const METHODS: &[Method] = &[
     ("start_declared", project_item),
     ("approve_project_item", project_item),
     ("read_project_file", read_project_file),
+    ("set_declared", set_declared),
     ("wait_for_agent", wait_for_agent),
     ("list_history", list_history),
 ];
@@ -236,8 +237,9 @@ fn rename_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !control.master_conversation(&conversation)?,
         "The Master is always called {MASTER}"
     );
+    // Inside a machine its host's link names it as the file does.
     ensure!(
-        crate::projects::file::declared(&conversation).is_none(),
+        control.machine_link || !crate::projects::file::is_declared(&conversation, ""),
         "named_in_file: its project's vendetta.toml names it; rename it there"
     );
     let name = crate::agents::names::set(&conversation, &args.name)?;
@@ -370,6 +372,20 @@ fn read_project_file(control: &mut Control, name: &str, arguments: Value) -> Res
     empty(&arguments)?;
     ensure!(control.machine_link, "{name} is only for this machine's host");
     Ok(json!({"text": crate::projects::file::read_in_machine()?}))
+}
+
+/// Inside a machine, which of its agents its host's project file declares,
+/// by this worker's own keys: its guards then keep them from its agents.
+fn set_declared(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    ensure!(control.machine_link, "{name} is only for this machine's host");
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        keys: Vec<String>,
+    }
+    let args: Args = serde_json::from_value(arguments)?;
+    crate::projects::file::set_machine_declared(args.keys)?;
+    Ok(json!({}))
 }
 
 fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

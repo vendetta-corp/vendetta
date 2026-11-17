@@ -1694,7 +1694,7 @@ impl Control {
                     "Another manager leads it too; release it from your team instead",
                 ));
             }
-            if crate::projects::file::declared(&conversation).is_some() {
+            if crate::projects::file::is_declared(&conversation, "") {
                 return Ok(rejected(
                     "Its project's vendetta.toml declares it; only the owner deletes it",
                 ));

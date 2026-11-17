@@ -125,6 +125,11 @@ and what it declares runs in the machine:
   machine's. `project` may be left out or name the machine; nothing else.
 - A stopped or unreachable machine's agents wait for it: nothing starts the machine,
   and nothing in it counts as exited until it runs again.
+- Its agents are kept from the machine's other agents as the host keeps them: the
+  host tells the machine which they are, and its worker refuses stopping, quitting,
+  renaming, or deleting one. Inside a machine this keeps them from accidents only:
+  anything there can act as its worker. A machine made before this needs `recreate`
+  for it.
 - An agent whose conversation is gone from the machine fails (`conversation_gone`);
   starting it again starts a fresh one with its brief.
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.
