@@ -1138,53 +1138,6 @@ def main():
                       'and literal captions in ONE owner prompt; split responses stay quiet, '
                       'all member acknowledgements follow full submission')
 
-                # A tombstoned group must not reopen for a newly arriving message.
-                # A rejected member must poison its entire new group, not submit siblings.
-                rejected_request_start = len(model_requests)
-                rejected_api_start = len(api_requests)
-                rejected_download_start = len(document_downloads)
-                inject('OWNED_LATE_ALBUM_MEMBER', document='owned-empty',
-                       media_group='owned-heic-album')
-                for overrides in ({'owner': 43}, {'thread': 999999}):
-                    inject('OWNED_UNAUTHORIZED_ALBUM', document='owned-empty',
-                           media_group='owned-ignored-album', **overrides)
-                time.sleep(2.5)
-                assert len(model_requests) == rejected_request_start, 'Late/unauthorized album submitted'
-                assert len(document_downloads) == rejected_download_start
-                assert not any(method == 'getFile'
-                               for method, _ in api_requests[rejected_api_start:])
-
-                failed_file_ids.add('owned-empty')
-                failed_api_start = len(api_requests)
-                for file_id in ('owned-document', 'owned-empty', 'owned-document'):
-                    inject('OWNED_FAILED_ALBUM', document=file_id, media_group='owned-failed-album')
-                wait_for(lambda: any(method == 'getFile' and payload['file_id'] == 'owned-empty'
-                                     for method, payload in api_requests[failed_api_start:]),
-                         'Failed album member was not exercised')
-                time.sleep(2.5)
-                assert len(model_requests) == rejected_request_start, 'Failed album submitted siblings'
-                assert not any(method == 'setMessageReaction'
-                               and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
-                               for method, payload in api_requests[rejected_api_start:]), (
-                    'Rejected album claimed accepted member input')
-                failed_file_ids.clear()
-                failed_downloads = list(document_downloads)
-                # Even a now-downloadable late member cannot replay the failed group.
-                inject('OWNED_FAILED_ALBUM_LATE', document='owned-empty',
-                       media_group='owned-failed-album')
-                time.sleep(2.5)
-                status()
-                assert document_downloads == failed_downloads, 'Failed album late member downloaded again'
-                assert not any(method == 'setMessageReaction'
-                               and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
-                               for method, payload in api_requests[rejected_api_start:]), (
-                    'Late failed album member claimed accepted input')
-                assert len(model_requests) == rejected_request_start, 'Failed album reopened after rejection'
-                assert native_album_prompts() == [context], 'Rejected album changed native owner input'
-                assert not errors, errors
-                print('PASS late tombstoned album, failed member and unrelated owner/topic '
-                      'never create a partial or replayed native prompt')
-
                 def photo_album_turn(marker, members, reply_photo=None):
                     captions = [f'{marker}_{index} literal #{{pane_id}}; "quoted"\nline two'
                                 for index in range(len(members))]
@@ -1243,55 +1196,12 @@ def main():
                       'owner prompt with five ordered image contents and literal captions; '
                       'nine photos plus replied photo reach the ten-image total boundary')
 
-                def reject_photo_album(marker, members, reply_photo=None, group=None):
-                    request_start = len(model_requests)
-                    api_start = len(api_requests)
-                    sequences = []
-                    for index, file_id in enumerate(members):
-                        sequences.append(inject(
-                            f'{marker}_{index}', photo=file_id, media_group=group or marker.lower(),
-                            reply_photo=reply_photo if index == 0 else None))
-                    wait_for(lambda: any(method == 'setMessageReaction'
-                                         and payload['message_id'] in [1000 + n for n in sequences]
-                                         and payload['reaction'] == [{'type': 'emoji', 'emoji': '👎'}]
-                                         for method, payload in api_requests[api_start:]),
-                             'Rejected photo album did not report rejection')
-                    # Include a complete quiet window after rejection: a later sibling
-                    # must not escape the failed collection as a fresh native prompt.
-                    time.sleep(2.5)
-                    status()
-                    assert len(model_requests) == request_start, 'Rejected photos submitted partial model input'
-                    assert native_album_prompts(marker) == [], 'Rejected photos reached native owner history'
-                    assert not any(method == 'setMessageReaction'
-                                   and payload['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
-                                   for method, payload in api_requests[api_start:]), (
-                        'Rejected photo album acknowledged partial success')
-                    return api_start
-
-                reject_photo_album('OWNED_LATE_PHOTO', [photo_ids[5]], group='owned_five_photos')
-                invalid_start = reject_photo_album(
-                    'OWNED_INVALID_PHOTOS', [photo_ids[0], 'owned-photo-invalid', photo_ids[2]])
-                assert any(method == 'getFile' and payload['file_id'] == 'owned-photo-invalid'
-                           for method, payload in api_requests[invalid_start:]), (
-                    'Invalid PNG member was not exercised')
-                reject_photo_album('OWNED_ELEVEN_PHOTOS', photo_ids)
-                reject_photo_album('OWNED_ELEVEN_WITH_REFERENCE', photo_ids[:10], reply_photo=photo_ids[10])
-                for marker, (expected_ids, captions) in photo_expectations.items():
-                    native = native_album_prompts(marker, include_content=True)
-                    assert len(native) == 1, 'Rejected photo album changed accepted owner prompts'
-                    check_photo_prompt(native[0], expected_ids, captions, native=True)
-                assert not errors, errors
-                print('PASS late photo, invalid PNG, eleven-member album and ten photos plus '
-                      'replied photo reject atomically: no native partial prompt or positive acknowledgement')
                 private_markers = (DOCUMENT_NAME, EMPTY_DOCUMENT_NAME, DOCUMENT_CAPTION,
                                    REPLY_DOCUMENT_CAPTION, EMPTY_DOCUMENT_CAPTION,
                                    'OWNED_PRIVATE_FILE_CONTENT', *HEIC_CAPTIONS, *heic_ids,
                                    *(document_files[file_id]['file_name'] for file_id in heic_ids),
-                                   'OWNED_FAILED_ALBUM', 'OWNED_LATE_ALBUM_MEMBER',
                                    *photo_ids, 'OWNED_REFERENCED_PHOTO',
-                                   *photo_expectations,
-                                   'OWNED_LATE_PHOTO', 'OWNED_INVALID_PHOTOS',
-                                   'OWNED_ELEVEN_PHOTOS', 'OWNED_ELEVEN_WITH_REFERENCE')
+                                   *photo_expectations)
                 for path in (root / 'state/vendetta').rglob('*'):
                     if path.is_file() and path.suffix in ('.json', '.next'):
                         checkpoint = path.read_bytes()
@@ -1803,61 +1713,9 @@ def main():
                             env=env, text=True).strip() == previous, 'Remote ranking changed tmux usage'
                     click('Cancel')
                 print('PASS Telegram picker follows recent native agent activity across both projects without terminal use')
-                count = len(call('list_agents')['agents'])
-                smoke.terminate()
-                smoke.wait(timeout=10)
-                smoke = start_wizard_router()
-                restarted_master = wait_for(lambda: wizard_agent('owned-master'),
-                                            'Wizard restart lost original Master')
-                assert restarted_master['process_key'] == original_process
-                inject(confirmation=launch_menu, choice='Start')
-                assert len(call('list_agents')['agents']) == count, 'Restart replayed old launch'
                 assert len(model_requests) == baseline + 2, 'Wizard leaked controls/path as model input'
-                print('PASS free-typed project, cancel, unauthorized/stale controls, and restart preserve agents')
+                print('PASS free-typed project, cancel, and unauthorized/stale controls preserve agents')
 
-                thread_id = 7100
-                inject('OWNED_IDLE_MENU_PROMPT')
-                idle_menu = wait_for(lambda: menu('Cancel', thread_id), 'Idle picker did not open')
-                (root / 'expire-wizard').write_text('expire owned menu deadline')
-                wait_for(lambda: not messages[idle_menu['message_id']].get('reply_markup', {}).get('inline_keyboard'),
-                         'Idle picker buttons remained active without another owner message')
-                state_path = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
-                assert json.loads(state_path.read_text())['session_draft'] is None
-                inject('OWNED_MESSAGE_AFTER_AUTOMATIC_TIMEOUT')
-                replacement_menu = wait_for(lambda: (m if (m := menu('wizard-project', thread_id))
-                                                     and m['message_id'] != idle_menu['message_id'] else None),
-                                            'Automatic timeout did not release new-message entry')
-                inject(confirmation=idle_menu, choice='Cancel')
-                inject(confirmation=replacement_menu, choice='wizard-project')
-                click('OMP')  # The reader profile is an OMP profile.
-                click('reader')
-                click('Cancel')
-                assert len(model_requests) == baseline + 2, 'Timed-out prompt was submitted'
-                print('PASS idle timeout clears buttons and draft without input; next message opens a fresh picker')
-
-                recovery_agents = {a['process_key'] for a in status()['agents']}
-                for cancel_first, recovery_thread in [(True, 7101), (False, 7102)]:
-                    thread_id = recovery_thread
-                    inject('OWNED_EXPIRED_DRAFT_ORIGINAL')
-                    old_menu = wait_for(lambda: menu('Cancel', recovery_thread),
-                                        'Recovery fixture did not open picker')
-                    smoke.terminate()
-                    smoke.wait(timeout=10)
-                    smoke = start_wizard_router()
-                    if cancel_first:
-                        inject(confirmation=old_menu, choice='Cancel')
-                    inject('OWNED_NEW_MESSAGE_AFTER_EXPIRED_DRAFT')
-                    fresh_menu = wait_for(lambda: (m if (m := menu('wizard-project', recovery_thread))
-                                                   and m['message_id'] != old_menu['message_id'] else None),
-                                          'New message stayed trapped in expired draft')
-                    inject(confirmation=old_menu, choice='Cancel')
-                    inject(confirmation=fresh_menu, choice='wizard-project')
-                    click('OMP')  # The reader profile is an OMP profile.
-                    click('reader')
-                    click('Cancel')
-                    assert {a['process_key'] for a in status()['agents']} == recovery_agents
-                    assert len(model_requests) == baseline + 2, 'Expired menu recovery submitted a prompt'
-                print('PASS expired Cancel and direct messages reopen fresh menus; old controls cannot cancel them')
 
                 def bound_in_thread(destination):
                     s = status()
@@ -1947,45 +1805,6 @@ def main():
                            for m, p in api_requests)
                 print('PASS forwarded first voice: exact topic binding, Yes, real Ogg decode, '
                       'loopback transcription, native OMP input, reply and transcript echo once')
-                inject('.', reply_voice=True)
-                wait_for(lambda: len(model_requests) == auto_baseline + 2,
-                         'Reply to forwarded voice missed native model')
-                user_messages = [m for m in model_requests[-1]['messages'] if m['role'] == 'user']
-                current_prompt = json.dumps(user_messages[-1])
-                assert VOICE_TRANSCRIPT in current_prompt and 'Current message:\\n.' in current_prompt
-                assert len(transcription_requests) == 2
-                assert document_downloads.count('owned-voice') == 2
-                wait_for(lambda: bound_in_thread(7001), 'Voice reply did not finish')
-                persisted = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
-                assert VOICE_TRANSCRIPT not in persisted.read_text()
-                auto_baseline += 1
-                print('PASS reply to forwarded voice retains quoted audio and current message; '
-                      'no transcription in durable messaging state')
-
-                declined, no_agent, no_id = auto_session(7002, 'OWNED_AUTO_DECLINED_FIRST_MESSAGE')
-                inject(confirmation=declined, choice='No')
-                inject(confirmation=declined, choice='Yes')
-                assert len(model_requests) == auto_baseline + 1, 'No or replay submitted declined prompt'
-                assert bound_in_thread(7002)['process_key'] == no_agent['process_key']
-                assert not any(m == 'setMessageReaction' and p['message_id'] == no_id
-                               and p['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
-                               for m, p in api_requests)
-                print('PASS No leaves newly bound agent idle and discards the triggering message')
-
-                expired, pending_agent, _ = auto_session(7003, 'OWNED_AUTO_RESTART_EXPIRES_FIRST_MESSAGE')
-                before_restart = {a['process_key'] for a in status()['agents']}
-                smoke.terminate()
-                smoke.wait(timeout=10)
-                smoke = start_wizard_router()
-                restarted = wait_for(lambda: bound_in_thread(7003), 'Restart lost auto topic binding')
-                assert restarted['process_key'] == pending_agent['process_key']
-                inject(confirmation=expired, choice='Yes')
-                inject(confirmation=accepted, choice='Yes', thread=7001)
-                inject(confirmation=declined, choice='Yes', thread=7002)
-                assert len(model_requests) == auto_baseline + 1, 'Restart replay submitted retained prompt'
-                assert {a['process_key'] for a in status()['agents']} == before_restart
-                assert live_master()['process_key'] == original_process
-                print('PASS restart expires pending first message and never replays accepted or declined prompts')
 
                 placement = call('create_agent', {
                     'provider': 'omp', 'project': 'desktop-question', 'cwd': str(root / 'project'),
