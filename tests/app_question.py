@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A question reaches the app at once among many chats, against a stand-in worker.
 
-After cargo build --release --locked -p vendetta-app:
+After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_question.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin, with more chats than its rotation syncs in several seconds. One Claude
@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_transport import ROOT, free_port, png, wait_for  # noqa: E402
@@ -80,7 +81,7 @@ class Many(StandIn):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-app-question-', dir='/tmp') as temporary:
         root = Path(temporary)

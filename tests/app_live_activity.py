@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live Activities from the real messaging plugin to a stand-in APNs.
 
-After cargo build --release --locked -p vendetta-app:
+After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_live_activity.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin (as tests/app_machine.py does), with APNs set up with a throwaway key
@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_machine import StandIn, connect  # noqa: E402
@@ -192,7 +193,7 @@ class Apns:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-live-', dir='/tmp') as temporary:
         root = Path(temporary)

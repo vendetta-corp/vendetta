@@ -2,7 +2,7 @@
 """Real owned OMP, router/control and loopback Telegram inactivity lifecycle.
 
 No credentials, schedules, user panes or live notification worker are used.
-Run after cargo test --locked and cargo build --release --locked.
+Run after cargo test --locked and cargo build --profile itest --locked.
 """
 import argparse
 import base64

@@ -25,12 +25,13 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 
 def run(command, check=True, **options):
@@ -82,7 +83,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     scratch = Path(tempfile.mkdtemp(prefix='vendetta-container-projects-',

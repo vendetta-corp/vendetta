@@ -30,7 +30,7 @@ def call(path, method, params=None):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-no-tmux-') as temporary:
         temp = Path(temporary)
         # Only the core: no tmux on the PATH and no host program beside it.

@@ -17,9 +17,10 @@ import termios
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 
 def wait_for(predicate, description, timeout=15):
@@ -190,7 +191,7 @@ def layout_key(tmux, env, temp, config):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-tmux-keys-') as temporary:
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}

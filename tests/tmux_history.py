@@ -18,11 +18,12 @@ import time
 
 from tmux_control import assert_native_launch
 import owned_worker
+from fixtures import build  # noqa: E402
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "target/release/vendetta"
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 SERVER = f"codex-tui-vendetta-history-{os.getpid()}"
 ENV = {**os.environ, "TERM": "xterm-256color"}

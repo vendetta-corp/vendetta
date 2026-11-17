@@ -7,8 +7,9 @@ import re
 import subprocess
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 SERVER = f'vendetta-tabs-{os.getpid()}'
 OUTER = SERVER + '-capture'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}

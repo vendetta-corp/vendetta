@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mute and reply references through the app endpoint, against real OMP.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_mute_references.py
 An owned worker supervises the real messaging plugin and the tmux host for an
 owned tmux server, where real OMP runs with an isolated configuration and an
@@ -26,6 +26,7 @@ import threading
 import time
 
 from app_transport import Client as BaseClient, free_port, wait_for
+from fixtures import build  # noqa: E402
 
 
 class Client(BaseClient):
@@ -63,7 +64,7 @@ def text_of(message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)

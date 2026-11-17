@@ -41,7 +41,7 @@ def main():
     parser.add_argument('--keep-image', action='store_true', help='keep the built image, for reruns')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'

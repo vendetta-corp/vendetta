@@ -24,11 +24,12 @@ import sys
 import tempfile
 import termios
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 for name in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE', 'NO_COLOR'):
@@ -76,7 +77,7 @@ def process_start(pid):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 160, 0, 0))
     client = None

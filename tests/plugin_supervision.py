@@ -2,7 +2,7 @@
 """Exercise worker supervision of the real app, Telegram, HUD, and tab plugins on owned
 state, and of the example plugin in docs/plugins.md, which holds its only copy.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/plugin_supervision.py
 No credentials, network, or tmux server are used: the app plugin has no device, the
 Telegram plugin no token (it reports itself unavailable and serves its checkpoints
@@ -18,7 +18,7 @@ import socket as sock
 import subprocess
 import sys
 import tempfile
-from fixtures import waiting  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = ('alert-log', 'host-tmux', 'hud-kitty', 'app')
@@ -51,7 +51,7 @@ def plugin_of(worker, name='app'):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     for name in ('app', 'telegram', 'hud-kitty', 'host-tmux'):
         assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'

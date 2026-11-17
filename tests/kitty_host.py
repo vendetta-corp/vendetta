@@ -16,6 +16,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 import owned_worker
 from hostless_control import BINARY, wait_for
@@ -23,7 +24,7 @@ from hostless_control import BINARY, wait_for
 TUI = BINARY.with_name('vendetta-tui')
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_PLUGIN = ROOT / 'target/release/vendetta-host-kitty'
+HOST_PLUGIN = build.BIN / 'vendetta-host-kitty'
 
 FIXTURE = r'''#!/usr/bin/env python3
 import ctypes, json, os, pathlib, sys, time
@@ -515,7 +516,7 @@ def fixture_agent(socket, env, tmux, pane):
 
 
 def main():
-    assert BINARY.is_file() and HOST_PLUGIN.is_file(), 'Build the release binaries first'
+    assert BINARY.is_file() and HOST_PLUGIN.is_file(), 'Build the test binaries first'
     if not shutil.which('kitty'):
         print('SKIP Kitty is not installed')
         return

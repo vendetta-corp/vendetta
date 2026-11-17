@@ -19,11 +19,12 @@ import sys
 import tempfile
 import threading
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
 IDLE = 'SYNTHETIC IDLE PROMPT for the owned fixture'
 SLOW = 'SYNTHETIC SLOW PROMPT for a long answer'

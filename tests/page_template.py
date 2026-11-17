@@ -2,7 +2,7 @@
 """Run the pages skill's starter template in headless Chrome against a stub of
 the app's page API, and check it with `vendetta page check`.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/page_template.py
 Uses isolated state and a throwaway browser profile; the page has no network.
 The template loads its saved state, saves each change, sends a summary from a
@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'integrations/skills/vendetta-pages/SKILL.md'
@@ -79,7 +80,7 @@ def run(chrome, page, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     parser.add_argument('--chrome', default=shutil.which('google-chrome-stable') or shutil.which('google-chrome')
                         or shutil.which('chromium'))
     args = parser.parse_args()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A message to a chat whose agent exited resumes it, through the app endpoint, against real OMP.
 
-After cargo build --release --locked:
+After cargo build --profile itest --locked:
     python3 tests/app_resume.py
 An owned worker supervises the real messaging plugin and the tmux host for an
 owned tmux server, where real OMP runs with an isolated configuration and an
@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 
 from app_transport import Client as BaseClient, free_port, wait_for
-from fixtures import openai_model  # noqa: E402
+from fixtures import build, openai_model  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = 'OWNED_RESUMED_PROMPT'
@@ -52,7 +52,7 @@ def text_of(message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--omp', default=shutil.which('omp'))
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     args = parser.parse_args()
     assert args.omp, 'Install OMP or pass --omp /path/to/omp'
     binary = args.binary.resolve(strict=True)

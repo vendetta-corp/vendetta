@@ -48,7 +48,7 @@ def main():
     real_omp = Path(args.omp).resolve()
     tmux_control.BINARY = args.binary.resolve()
     plugin = tmux_control.BINARY.parent / 'vendetta-webhooks'
-    assert tmux_control.BINARY.is_file() and plugin.is_file(), 'Build the release binaries first'
+    assert tmux_control.BINARY.is_file() and plugin.is_file(), 'Build the test binaries first'
     requests = []
     errors = []
     lock = threading.Lock()

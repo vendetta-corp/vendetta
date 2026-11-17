@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app transport shows an agent in a project machine, against a stand-in worker.
 
-After cargo build --release --locked -p vendetta-app:
+After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_machine.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin: the stand-in serves the control socket and lists one Claude agent of
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_transport import ROOT, Client, free_port, png, wait_for  # noqa: E402
@@ -169,7 +170,7 @@ class StandIn:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-app-machine-', dir='/tmp') as temporary:
         root = Path(temporary)

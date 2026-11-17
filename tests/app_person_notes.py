@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Notes between people in a shared chat, through the real messaging plugin.
 
-After cargo build --release --locked -p vendetta-app:
+After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_person_notes.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised plugin
 (tests/app_machine.py's), the worker this person's (Ana's), its one machine agent
@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_machine import StandIn, connect  # noqa: E402
@@ -86,7 +87,7 @@ class Worker(StandIn):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta-app')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta-app')
     plugin = parser.parse_args().binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix='vendetta-person-notes-', dir='/tmp') as temporary:
         root = Path(temporary)

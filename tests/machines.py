@@ -38,6 +38,7 @@ import sys
 import tempfile
 import threading
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
@@ -46,7 +47,7 @@ import owned_worker  # noqa: E402
 import people as people_fixture  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 MODEL = Path(__file__).resolve().parent / 'machine_model.py'
 TOKEN = 'sk-ant-oat01-SYNTHETIC-machines-' + 'x' * 60
 GIT_TOKEN = 'SYNTHETIC-machines-git-token-' + 'y' * 30
@@ -216,7 +217,7 @@ def main():
     parser.add_argument('--people', action='store_true', help='two people\'s machines (Podman)')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the release binaries first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     if options.people:
         assert runtime == 'podman', 'people\'s machines are rootless Podman\'s'

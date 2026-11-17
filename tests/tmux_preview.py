@@ -15,13 +15,14 @@ import termios
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--socket', help='Use an owned session on an existing server')
 parser.add_argument('--measure-only', action='store_true')
 parser.add_argument('--fps', type=int)
 args = parser.parse_args()
-binary = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+binary = build.BIN / 'vendetta'
 name = f'codex-tui-preview-{os.getpid()}'
 env = {**os.environ, 'TERM': 'xterm-256color'}
 env.pop('TMUX', None)

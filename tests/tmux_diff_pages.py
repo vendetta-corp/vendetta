@@ -9,7 +9,7 @@ note, sent with `M` and a message, reaches the agent as the apps' marks do;
 a new commit's revision is picked from the revision picker in the page's
 place; Esc goes back through the pages opened. Screens go to --shots when given.
 
-Usage, after cargo build --release --locked: tests/tmux_diff_pages.py [--shots DIR]
+Usage, after cargo build --profile itest --locked: tests/tmux_diff_pages.py [--shots DIR]
 """
 import argparse
 import contextlib
@@ -27,6 +27,7 @@ import termios
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 # The fixture agent: what it is sent goes to a file; a command the test
 # leaves runs as its child, as an agent's tool would.
@@ -53,7 +54,7 @@ while True:
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
 SERVER = f'vendetta-diff-pages-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
@@ -133,7 +134,7 @@ def stat_start(pid):
 
 
 for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-diff'):
-    assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --release --locked'
+    assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --profile itest --locked'
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
 client = None

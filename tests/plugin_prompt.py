@@ -6,7 +6,7 @@ plugin's, under the label it gave or, without one, its name; a label of
 several lines is refused; and a caller that is no supervised plugin cannot
 call it. Every agent is a harmless fixture that logs its input.
 
-Usage, after cargo build --release --locked: tests/plugin_prompt.py
+Usage, after cargo build --profile itest --locked: tests/plugin_prompt.py
 """
 import json
 import os
@@ -56,7 +56,7 @@ while True:
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-prompt-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')

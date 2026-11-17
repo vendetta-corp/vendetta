@@ -27,9 +27,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 SECRET = 'SYNTHETIC-provider-secret-' + 's' * 20
 
 PLUGIN = r'''
@@ -128,7 +129,7 @@ def _cmdline(entry):
 
 
 def main():
-    assert BINARY.exists(), 'Build first: cargo build --release --locked'
+    assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     root = Path(tempfile.mkdtemp(prefix='mxs-prov-'))
     tmux_socket = str(root / 'tmux.sock')
     outputs = []

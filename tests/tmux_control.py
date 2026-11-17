@@ -17,6 +17,7 @@ import tempfile
 import termios
 import threading
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -28,7 +29,7 @@ os.environ.pop('VENDETTA_SESSION_PROFILE', None)
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
 DEFAULT_ARGS = {
     'codex': ['--dangerously-bypass-approvals-and-sandbox'],
@@ -196,7 +197,7 @@ class Worker(owned_worker.Control):
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     env = {**os.environ, 'TERM': 'xterm-256color'}
     for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE'):
         env.pop(key, None)

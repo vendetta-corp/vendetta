@@ -34,10 +34,11 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
-PLUGIN = ROOT / 'target/release/vendetta-claude-proxy'
+BINARY = build.BIN / 'vendetta'
+PLUGIN = build.BIN / 'vendetta-claude-proxy'
 TOKENS = ['sk-ant-oat01-SYNTHETIC-first-' + 'a' * 40,
           'sk-ant-oat01-SYNTHETIC-refreshed-' + 'b' * 40,
           'sk-ant-oat01-SYNTHETIC-expired-' + 'c' * 40]
@@ -163,7 +164,7 @@ def main():
         print('SKIP claude is not installed')
         return
     for binary in (BINARY, PLUGIN):
-        assert binary.exists(), f'Build first: cargo build --release --locked ({binary.name})'
+        assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
     root = Path(tempfile.mkdtemp(prefix='mxs-proxy-'))
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()

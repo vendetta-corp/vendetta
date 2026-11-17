@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_transport  # noqa: E402
@@ -23,14 +24,14 @@ import owned_worker  # noqa: E402
 import teams  # noqa: E402
 
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)
-BINARY = Path(__file__).resolve().parents[1] / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 PLUGIN = BINARY.parent / 'vendetta-app'
 wait_for = teams.wait_for
 CAPTION = 'What is in this picture?'
 
 
 def main():
-    assert BINARY.is_file() and PLUGIN.is_file(), f'Build the release binaries first: {BINARY}, {PLUGIN}'
+    assert BINARY.is_file() and PLUGIN.is_file(), f'Build the test binaries first: {BINARY}, {PLUGIN}'
     with tempfile.TemporaryDirectory(prefix='vendetta-app-create-') as temporary:
         temp = Path(temporary)
         env = dict(os.environ)

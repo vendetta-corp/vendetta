@@ -116,7 +116,7 @@ class Events:
 
 
 def main():
-    assert BINARY.is_file(), f'Build the release binary first: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-teams-') as temporary:
         temp = Path(temporary)
         socket = str(temp / 'tmux.sock')

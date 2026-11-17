@@ -11,7 +11,7 @@ the user's, is told apart by address. The column's dragged place is checked
 through the file a drop saves, without moving the pointer. The HUD also saves
 a picture of each card, kept with --snapshots.
 
-Run: python3 tests/hyprland_panels.py [--binary target/release/vendetta] [--snapshots DIR]
+Run: python3 tests/hyprland_panels.py [--binary target/itest/vendetta] [--snapshots DIR]
 """
 import argparse
 import json
@@ -25,6 +25,7 @@ import tempfile
 import time
 
 import owned_worker
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HUD = 'vendetta-hud'
@@ -442,7 +443,7 @@ def smoke(owned, binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     parser.add_argument('--snapshots', type=Path, help='Keep the pictures of the HUD\'s cards here')
     args = parser.parse_args()
     binary = args.binary.resolve()

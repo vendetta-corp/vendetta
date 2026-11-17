@@ -17,7 +17,7 @@ sentence, then a resume and a new agent sent to the sharer; the
 sender label on a prompt in the overview's card; a stopped machine; and the sharer's
 Vendetta going away. Nothing of the user's is touched.
 
-Usage: tests/tmux_sharing.py [--binary target/release/vendetta] [--keep]
+Usage: tests/tmux_sharing.py [--binary target/itest/vendetta] [--keep]
 """
 import argparse
 import fcntl
@@ -40,6 +40,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import ADMIN, People, short_runtime  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -210,11 +211,11 @@ class Sharer:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/vendetta')
+    parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     binary = options.binary.resolve()
-    assert binary.is_file(), f'Build the release binaries first: {binary}'
+    assert binary.is_file(), f'Build the test binaries first: {binary}'
     scratch = Path(tempfile.mkdtemp(prefix='vendetta-tui-sharing-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short_runtime('mxs-')
     env = dict(os.environ, TERM='xterm-256color')

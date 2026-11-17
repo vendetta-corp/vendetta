@@ -11,7 +11,7 @@ as the owner's message with them, and a mark on a node the page lacks is
 refused; a fast-forward shows the change merged; a deleted branch keeps
 every revision; and the repo's hooks and fsmonitor never run.
 
-Usage, after cargo build --release --locked: tests/diff.py
+Usage, after cargo build --profile itest --locked: tests/diff.py
 """
 import hashlib
 import json
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -30,7 +31,7 @@ from app_transport import LAUNCHER, Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/release/vendetta'
+BINARY = build.BIN / 'vendetta'
 
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
@@ -45,7 +46,7 @@ def commit(repo, name, text, message):
 
 
 def main():
-    assert BINARY.exists(), 'Build first: cargo build --release --locked'
+    assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     for name in ('app', 'diff'):
         assert (BINARY.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
     with tempfile.TemporaryDirectory(prefix='vendetta-diff-', dir='/tmp') as temporary:
