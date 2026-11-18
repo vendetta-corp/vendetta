@@ -4061,8 +4061,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "percent-encoding",
  "serde",
  "serde_json",
+ "ureq",
  "vendetta-credentials",
  "vendetta-forge",
  "vendetta-protocol",

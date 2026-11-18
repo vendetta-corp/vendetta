@@ -279,9 +279,10 @@ create`, then `pass-cli pat access grant`) works too, without that log. Before i
 kind = "github"                # github.com, through the github plugin's connection
 
 [[plugins.forges.hosts]]
-kind = "forgejo"               # or "gitlab"
+kind = "forgejo"               # or "gitlab" (host defaults to gitlab.com)
 host = "git.example.dev"
 token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
+# token = { secret = "pass://Vault/Forgejo token" }      # read through the worker, once confirmed
 # repos = ["me/notes"]         # besides those your projects' folders name
 ```
 

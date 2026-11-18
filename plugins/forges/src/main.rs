@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::AtomicBool;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
@@ -14,7 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use vendetta_credentials::TokenSource;
+use vendetta_credentials::{SecretSource, TokenSource};
 use vendetta_forge::{
     Forge, ForgeError, ForgeKind, Item, ListQuery, Listing, RepoId, fake::Fake, parse_remote, poll,
     web_link,
@@ -22,6 +23,9 @@ use vendetta_forge::{
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
+mod forgejo;
+mod gitlab;
+mod http;
 mod page;
 mod projects;
 
@@ -71,10 +75,22 @@ struct HostSettings {
     /// The API's base, when not the kind's default for the host.
     api: Option<String>,
     /// Default for GitHub: the `github` plugin's connection.
-    token: Option<TokenSource>,
+    token: Option<HostToken>,
     /// Repos (`OWNER/REPO`) to list besides the projects' remotes.
     #[serde(default)]
     repos: Vec<String>,
+}
+
+/// A host's `token`: `{command}`, `{env}`, or `{secret}`, read through the
+/// worker's `secret_config` at its path in `[plugins.forges]`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HostToken {
+    Source(TokenSource),
+    Secret(
+        #[expect(dead_code, reason = "the worker reads the reference from the config itself")]
+        SecretSource,
+    ),
 }
 
 impl HostSettings {
@@ -82,8 +98,19 @@ impl HostSettings {
         match (&self.host, self.kind) {
             (Some(host), _) => Ok(host.to_ascii_lowercase()),
             (None, ForgeKind::Github) => Ok("github.com".into()),
+            (None, ForgeKind::Gitlab) => Ok("gitlab.com".into()),
             (None, kind) => anyhow::bail!("A {} host needs `host`", kind.as_str()),
         }
+    }
+
+    /// The API's base: `api`, else the kind's default for the host.
+    fn api(&self, host: &str) -> String {
+        self.api.clone().unwrap_or_else(|| match self.kind {
+            ForgeKind::Github if host == "github.com" => "https://api.github.com".into(),
+            ForgeKind::Github => format!("https://{host}/api/v3"),
+            ForgeKind::Gitlab => format!("https://{host}/api/v4"),
+            ForgeKind::Forgejo => format!("https://{host}/api/v1"),
+        })
     }
 }
 
@@ -179,18 +206,66 @@ fn sentence(error: &ForgeError) -> String {
     }
 }
 
-/// The forge for a configured host. Each provider's client is its own
-/// module (`github.rs`, `gitlab.rs`, `forgejo.rs`), added by its agent.
-fn make(settings: &HostSettings, host: &str) -> Result<Box<dyn Forge>> {
-    let _ = (&settings.api, &settings.token);
-    anyhow::bail!(
-        "{} on {host} is not supported yet",
-        match settings.kind {
-            ForgeKind::Github => "GitHub",
-            ForgeKind::Gitlab => "GitLab",
-            ForgeKind::Forgejo => "Forgejo",
+/// How long a `{secret}` token waits for the worker (it waits 30 s for the
+/// password manager).
+const SECRET_TIME: Duration = Duration::from_secs(40);
+
+/// What loads the `token` of `[[plugins.forges.hosts]]` number `index`.
+fn token_loader(token: &HostToken, index: usize, client: &Arc<Client>) -> http::LoadToken {
+    match token {
+        HostToken::Source(source) => {
+            let source = source.clone();
+            Box::new(move || source.load(&AtomicBool::new(false)))
         }
-    )
+        HostToken::Secret(_) => {
+            let client = client.clone();
+            Box::new(move || {
+                let answer = client.call_timeout(
+                    "secret_config",
+                    json!({"path": ["hosts", index.to_string(), "token"]}),
+                    SECRET_TIME,
+                );
+                // The worker's error names a code, never the value.
+                let answer = answer.map_err(|_| anyhow::anyhow!("The secret is not available"))?;
+                answer["value"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .context("The secret is empty")
+            })
+        }
+    }
+}
+
+/// The forge for configured host number `index`.
+fn make(
+    settings: &HostSettings,
+    host: &str,
+    index: usize,
+    client: &Arc<Client>,
+) -> Result<Box<dyn Forge>> {
+    let name = match settings.kind {
+        ForgeKind::Github => "GitHub",
+        ForgeKind::Gitlab => "GitLab",
+        ForgeKind::Forgejo => "Forgejo",
+    };
+    if settings.kind == ForgeKind::Github {
+        anyhow::bail!("{name} on {host} is not supported yet");
+    }
+    let token = settings
+        .token
+        .as_ref()
+        .with_context(|| format!("{name} on {host} needs `token`"))?;
+    if let HostToken::Source(source) = token {
+        source.validate()?;
+    }
+    let api = http::Api::new(&settings.api(host), token_loader(token, index, client))
+        .with_context(|| format!("{name} on {host}"))?;
+    Ok(match settings.kind {
+        ForgeKind::Gitlab => Box::new(gitlab::Gitlab::new(host.to_owned(), api)),
+        _ => Box::new(forgejo::Forgejo::new(host.to_owned(), api)),
+    })
 }
 
 /// Reads each forge's due repos, forever, one at a time.
@@ -356,14 +431,14 @@ fn run() -> Result<()> {
         ..State::default()
     }));
     let mut forges: Vec<Box<dyn Forge>> = Vec::new();
-    for host_settings in &settings.hosts {
+    for (index, host_settings) in settings.hosts.iter().enumerate() {
         let host = host_settings.host()?;
         for path in &host_settings.repos {
             let repo = parse_remote(&format!("https://{host}/{path}"))
                 .with_context(|| format!("{host}: {path} is not OWNER/REPO"))?;
             state.lock().unwrap().extra.push(repo);
         }
-        match make(host_settings, &host) {
+        match make(host_settings, &host, index, &client) {
             Ok(forge) => forges.push(forge),
             Err(error) => {
                 eprintln!("vendetta-forges: {error:#}");
