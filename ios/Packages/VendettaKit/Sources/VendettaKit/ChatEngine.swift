@@ -294,7 +294,7 @@ extension Message {
             history: history == true, transcript: transcript, interrupted: interrupted == true, responses: responses,
             thinking: thinking?.map(UInt32.init), progress: progress.flatMap(encoded),
             progressUpdate: progressUpdate.flatMap(encoded), progressItem: progressItem.flatMap(encoded), question: question.flatMap(encoded),
-            answered: answered.flatMap(encoded), approval: approval.flatMap(encoded), links: links, same: same, alert: alert?.rawValue, page: page,
+            answered: answered.flatMap(encoded), approval: approval.flatMap(encoded), secret: secret.flatMap(encoded), links: links, same: same, alert: alert?.rawValue, page: page,
             timer: timer.map { KitTimer(id: $0.id, endsMs: $0.endsMs, state: $0.state.rawValue) }, anchor: anchor,
             refs: refs.flatMap(encoded), origin: origin.flatMap(encoded),
             marks: marks.map { JSON.array($0.map(\.json)).serialized() }, marked: marked.map { $0.map(\.kit) },
@@ -486,6 +486,7 @@ struct Pack {
         message.question = decoded(ostr())
         message.answered = decoded(ostr())
         message.approval = decoded(ostr())
+        message.secret = decoded(ostr())
         message.links = opt { p in p.list { $0.str() } }
         message.same = opt { p in p.list { $0.str() } }
         message.alert = ostr().flatMap(AlertSound.init(rawValue:))

@@ -921,6 +921,14 @@ impl Chat {
                                 .decision
                                 .get_or_insert(wire::ApprovalDecision::Closed);
                         }
+                        // And a secret request's card: it ended.
+                        if let Some(secret) = m.secret.as_mut() {
+                            secret.decision.get_or_insert(wire::SecretDecision {
+                                state: wire::SecretState::Closed,
+                                scope: None,
+                                vault: None,
+                            });
+                        }
                     });
                 }
             }

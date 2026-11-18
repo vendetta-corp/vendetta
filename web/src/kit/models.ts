@@ -333,6 +333,8 @@ export interface Message {
   answered?: Answered;
   /** A permission dialog, on the message holding its buttons: the call it asks about, and how it ended. */
   approval?: Wire.Approval;
+  /** A request for a secret, on the message holding its buttons: who asks, for what, the choices, and how it ended. */
+  secret?: Wire.SecretCard;
   /** Resolved question menus shown as one, with the reply prompts and the owner's replies between them, in order. */
   questionRun?: Message[];
   /** How the question of a resolved menu ended, as the messages after it tell. */
@@ -458,6 +460,7 @@ export function fromWire(message: Wire.Message): Message {
     question: message.question,
     ...(answered ? { answered } : {}),
     ...(message.approval ? { approval: message.approval } : {}),
+    ...(message.secret ? { secret: message.secret } : {}),
     buttons: message.buttons ?? [],
     replyPrompt: message.reply_prompt ?? false,
     replyTo: message.reply_to,

@@ -267,6 +267,9 @@ pub struct Message {
     /// A permission dialog, on the message holding its buttons.
     #[serde(default)]
     pub approval: Option<wire::Approval>,
+    /// A request for a secret, on the message holding its buttons.
+    #[serde(default)]
+    pub secret: Option<wire::SecretCard>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
     /// One response of a running turn, as `displayed` shows it.
@@ -357,6 +360,7 @@ impl Message {
             question: message.question,
             answered: message.answered,
             approval: message.approval,
+            secret: message.secret,
             links: some_vec(message.links),
             same: some_vec(message.same),
             step: false,

@@ -3448,7 +3448,7 @@ public func FfiConverterTypeKitMention_lower(_ value: KitMention) -> RustBuffer 
 
 /**
  * A message as the app holds it; `plan`, `progress`, `progress_update`,
- * `progress_item`, `question`, `answered`, `approval`, `refs`,
+ * `progress_item`, `question`, `answered`, `approval`, `secret`, `refs`,
  * `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
  */
 public struct KitMessage {
@@ -3482,6 +3482,7 @@ public struct KitMessage {
     public var question: String?
     public var answered: String?
     public var approval: String?
+    public var secret: String?
     public var links: [String]?
     public var same: [String]?
     public var alert: String?
@@ -3500,7 +3501,7 @@ public struct KitMessage {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
+    public init(id: String, topic: String?, from: String, ts: Int64, kind: String, text: String, format: String, bold: [UInt32], buttons: [[KitChoice]], replyPrompt: Bool, replyTo: String?, blobs: [KitBlob], clientId: String?, edited: Int64?, delivery: String?, receipt: String?, error: String?, reason: String?, refusal: String?, history: Bool, transcript: String?, interrupted: Bool, responses: [String]?, thinking: [UInt32]?, progress: String?, progressUpdate: String?, progressItem: String?, question: String?, answered: String?, approval: String?, secret: String?, links: [String]?, same: [String]?, alert: String?, page: String?, timer: KitTimer?, anchor: String?, refs: String?, origin: String?, marks: String?, marked: [KitBlob]?, spoken: String?, pageMarks: String?, mentions: String?, note: String?, rev: UInt64) {
         self.id = id
         self.topic = topic
         self.from = from
@@ -3531,6 +3532,7 @@ public struct KitMessage {
         self.question = question
         self.answered = answered
         self.approval = approval
+        self.secret = secret
         self.links = links
         self.same = same
         self.alert = alert
@@ -3646,6 +3648,9 @@ extension KitMessage: Equatable, Hashable {
         if lhs.approval != rhs.approval {
             return false
         }
+        if lhs.secret != rhs.secret {
+            return false
+        }
         if lhs.links != rhs.links {
             return false
         }
@@ -3725,6 +3730,7 @@ extension KitMessage: Equatable, Hashable {
         hasher.combine(question)
         hasher.combine(answered)
         hasher.combine(approval)
+        hasher.combine(secret)
         hasher.combine(links)
         hasher.combine(same)
         hasher.combine(alert)
@@ -3782,6 +3788,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
                 question: FfiConverterOptionString.read(from: &buf), 
                 answered: FfiConverterOptionString.read(from: &buf), 
                 approval: FfiConverterOptionString.read(from: &buf), 
+                secret: FfiConverterOptionString.read(from: &buf), 
                 links: FfiConverterOptionSequenceString.read(from: &buf), 
                 same: FfiConverterOptionSequenceString.read(from: &buf), 
                 alert: FfiConverterOptionString.read(from: &buf), 
@@ -3831,6 +3838,7 @@ public struct FfiConverterTypeKitMessage: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.question, into: &buf)
         FfiConverterOptionString.write(value.answered, into: &buf)
         FfiConverterOptionString.write(value.approval, into: &buf)
+        FfiConverterOptionString.write(value.secret, into: &buf)
         FfiConverterOptionSequenceString.write(value.links, into: &buf)
         FfiConverterOptionSequenceString.write(value.same, into: &buf)
         FfiConverterOptionString.write(value.alert, into: &buf)
