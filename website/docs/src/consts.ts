@@ -10,8 +10,8 @@ export const SITE_REPO = "https://github.com/vendetta-sh/vendetta-site";
 export const SITE_URL = "https://vendetta.sh";
 export const DOCS_URL = "https://docs.vendetta.sh";
 export const INSTALL_URL = `${SITE_URL}/install`;
-/** Empty until there is a public TestFlight link. */
-export const TESTFLIGHT_URL = "";
+/** The public TestFlight link (external group "Public"). */
+export const TESTFLIGHT_URL = "https://testflight.apple.com/join/qA6KMEuF";
 
 const mediaBase = process.env.MEDIA_BASE ?? SITE_URL;
 /** The folder that holds `media/`, when MEDIA_BASE names one on this computer instead of an address. */
