@@ -239,6 +239,91 @@ fn origin_in(dir: &Path, server: &str, pid: u32, start: &str) -> Origin {
         .unwrap_or_default()
 }
 
+/// A running agent moved to `choice`'s model, effort, or both: the launch a
+/// restore repeats, of its pane root process and of its conversation, runs
+/// with them from now on. Whether a saved launch took them; none is kept
+/// for an agent Vendetta did not launch, and one under a session profile
+/// keeps the profile's.
+pub(crate) fn rechoose(
+    server: &str,
+    pane_pid: u32,
+    pane_start: &str,
+    provider: Provider,
+    session: &str,
+    choice: &crate::agents::harnesses::Choice,
+) -> Result<bool> {
+    let chosen = crate::agents::harnesses::arguments(provider, choice)?;
+    let mut paths = vec![process_launch_path(server, pane_pid, pane_start)?];
+    if safe_session_id(session) {
+        paths.push(conversation_launch_path(provider.as_str(), session)?);
+    }
+    let mut changed = false;
+    for path in paths {
+        let Some(mut saved) = read_private_json::<SavedLaunch>(&path)? else {
+            continue;
+        };
+        if saved.provider != provider.as_str()
+            || saved.session.as_deref().is_some_and(|id| id != session)
+        {
+            continue;
+        }
+        let Some(command) = rechosen(&saved.command, &chosen) else {
+            continue;
+        };
+        validate_launch(
+            &saved.cwd,
+            &command.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
+        saved.command = command;
+        save_launch_value(&path, &saved)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// `command` with `chosen`'s `--name=value` flags in place of the same
+/// flags, `=` or two-argument, where the first of those stood or right
+/// after the executable; `None` under a session profile.
+fn rechosen(command: &[String], chosen: &[String]) -> Option<Vec<String>> {
+    let marker = format!("{}=", crate::agents::session_profiles::MARKER);
+    if command.iter().any(|arg| arg.starts_with(&marker)) {
+        return None;
+    }
+    let names: Vec<&str> = chosen
+        .iter()
+        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name))
+        .collect();
+    let executable = if command.first().is_some_and(|value| value == "env") {
+        command
+            .iter()
+            .enumerate()
+            .skip(2)
+            .find(|(_, value)| !value.contains('='))?
+            .0
+    } else {
+        0
+    };
+    let mut kept = Vec::with_capacity(command.len() + chosen.len());
+    let mut at = None;
+    let mut arguments = command.iter().enumerate();
+    while let Some((index, argument)) = arguments.next() {
+        let name = argument
+            .split_once('=')
+            .map_or(argument.as_str(), |(name, _)| name);
+        if index > executable && names.contains(&name) {
+            at.get_or_insert(kept.len());
+            if !argument.contains('=') {
+                arguments.next();
+            }
+            continue;
+        }
+        kept.push(argument.clone());
+    }
+    let at = at.unwrap_or(executable + 1);
+    kept.splice(at..at, chosen.iter().cloned());
+    Some(kept)
+}
+
 /// Records what launched what `receipt` started.
 pub(crate) fn record_origin<H: Host + ?Sized>(
     host: &H,

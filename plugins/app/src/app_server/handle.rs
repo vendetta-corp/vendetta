@@ -633,6 +633,8 @@ pub(super) fn handle(
                     ("agent_info", info_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "commands" {
                     ("agent_commands", info_args(shared, &value["args"])?)
+                } else if kind == "agents" && action == "set_choice" {
+                    ("set_agent_choice", set_choice_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "team_choices" {
                     ("team", team_args(shared, &value["args"])?)
                 } else if kind == "agents" && action == "set_team_choice" {
@@ -804,6 +806,20 @@ pub(super) fn spawn_call(
             );
         } else if method == "agent_commands" {
             value = chat_commands(&value);
+        } else if method == "set_agent_choice" {
+            // A refusal says why in the owner's words; nothing changed.
+            if value["changed"] != true {
+                bail!(
+                    "{}",
+                    value["message"]
+                        .as_str()
+                        .unwrap_or("The agent's model and effort could not be changed.")
+                );
+            }
+            value = json!(
+                serde_json::from_value::<wire::AgentChoiceChange>(value)
+                    .context("Invalid model change")?
+            );
         } else if method == "team" || method == "set_team_choice" {
             value = json!(
                 serde_json::from_value::<wire::TeamChoices>(json!({"choices": value["choices"]}))

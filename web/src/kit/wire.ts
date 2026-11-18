@@ -1210,12 +1210,27 @@ export interface LaunchChoice {
  * What a new agent of one provider can run with: suggested models (any
  * other may be typed), its efforts lowest first (none for OpenCode), and
  * what the agents a manager creates run with unless it names its own.
+ * `live`: a running agent of it takes another model and effort
+ * (`agents set_choice`).
  */
 export interface LaunchProvider {
 	provider: string;
 	models: string[];
 	efforts: string[];
+	live?: boolean;
 	team: LaunchChoice;
+}
+
+/**
+ * `agents set_choice`: the model and effort a chat's running agent was
+ * moved to, the part not changed absent. `queued` when it waits for the
+ * running turn to end; `saved` when its restores run with them too.
+ */
+export interface AgentChoiceChange {
+	model?: string;
+	effort?: string;
+	queued: boolean;
+	saved: boolean;
 }
 
 /**

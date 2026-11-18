@@ -1891,13 +1891,31 @@ pub struct LaunchChoice {
 /// What a new agent of one provider can run with: suggested models (any
 /// other may be typed), its efforts lowest first (none for OpenCode), and
 /// what the agents a manager creates run with unless it names its own.
+/// `live`: a running agent of it takes another model and effort
+/// (`agents set_choice`).
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchProvider {
     pub provider: String,
     pub models: Vec<String>,
     pub efforts: Vec<String>,
+    #[serde(default)]
+    pub live: bool,
     pub team: LaunchChoice,
+}
+
+/// `agents set_choice`: the model and effort a chat's running agent was
+/// moved to, the part not changed absent. `queued` when it waits for the
+/// running turn to end; `saved` when its restores run with them too.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentChoiceChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    pub queued: bool,
+    pub saved: bool,
 }
 
 /// `agents team_choices` and `set_team_choice`: what the agents a manager

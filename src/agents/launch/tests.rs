@@ -377,3 +377,57 @@ fn master_absence_allows_empty_shell_dead_pane_and_ordinary_projects() {
         .is_ok()
     );
 }
+
+#[test]
+fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
+    let strings = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect::<Vec<_>>()
+    };
+    // Both forms of a flag go, the new ones taking the first one's place.
+    assert_eq!(
+        rechosen(
+            &strings(&[
+                "/bin/claude",
+                "--model=opus",
+                "--verbose",
+                "--effort",
+                "high"
+            ]),
+            &strings(&["--model=sonnet", "--effort=max"]),
+        ),
+        Some(strings(&[
+            "/bin/claude",
+            "--model=sonnet",
+            "--effort=max",
+            "--verbose"
+        ]))
+    );
+    // Only the part changed is replaced; a launch without it gets it after the executable.
+    assert_eq!(
+        rechosen(
+            &strings(&["env", "--", "A=1", "/bin/omp", "--model=x", "--yolo"]),
+            &strings(&["--thinking=low"]),
+        ),
+        Some(strings(&[
+            "env",
+            "--",
+            "A=1",
+            "/bin/omp",
+            "--thinking=low",
+            "--model=x",
+            "--yolo"
+        ]))
+    );
+    // A session profile keeps its own.
+    let marker = format!("{}=token", crate::agents::session_profiles::MARKER);
+    assert_eq!(
+        rechosen(
+            &strings(&["env", "--", &marker, "/bin/claude"]),
+            &strings(&["--model=sonnet"]),
+        ),
+        None
+    );
+}

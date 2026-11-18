@@ -488,6 +488,18 @@ pub(super) fn set_team_choice_args(shared: &Shared, args: &Value) -> Result<Valu
         "model": choice.model, "effort": choice.effort}))
 }
 
+/// The running agent behind a chat, moved to another model, effort, or both.
+pub(super) fn set_choice_args(shared: &Shared, args: &Value) -> Result<Value> {
+    let mut call = info_args(shared, args)?;
+    let choice: wire::LaunchChoice = serde_json::from_value(json!({
+        "model": args["model"], "effort": args["effort"],
+    }))
+    .context("Invalid model or effort")?;
+    call["model"] = json!(choice.model);
+    call["effort"] = json!(choice.effort);
+    Ok(call)
+}
+
 /// The conversation behind a chat, for `agent_info` and `agent_commands`.
 pub(super) fn info_args(shared: &Shared, args: &Value) -> Result<Value> {
     let topic = args["topic"].as_str().context("Missing chat")?;

@@ -160,6 +160,7 @@ pub(crate) mod tests {
             provider: name.into(),
             models: models.iter().map(|model| (*model).into()).collect(),
             efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
+            live: false,
             team: LaunchChoice {
                 model: None,
                 effort: None,

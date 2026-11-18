@@ -119,6 +119,26 @@ impl Request for SendMessage {
     type Reply = Value;
 }
 
+/// A running agent's new model, effort, or both, by its handle or
+/// conversation key: `set_agent_choice`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetAgentChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+impl Request for SetAgentChoice {
+    const METHOD: &'static str = "set_agent_choice";
+    type Reply = Value;
+}
+
 /// Who sent a prompt the scheduler submitted from its own process.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

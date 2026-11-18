@@ -1210,6 +1210,7 @@ mod tests {
             "set_managers",
             "team",
             "set_team_choice",
+            "set_agent_choice",
             "answer_agent_approval",
             "read_agent_approval",
             "create_schedule",
