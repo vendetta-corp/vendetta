@@ -5,8 +5,8 @@ import VendettaKit
 
 // MARK: A new agent's start, as fixtures/kit/fast_create.json scripts it
 
-/// What `agents create` and `agents retry` play in the mock. `MUX_START` (or
-/// `-UITestStart NAME`) picks the scenario; `MUX_START_SCALE` stretches or
+/// What `agents create` and `agents retry` play in the mock. `VENDETTA_START` (or
+/// `-UITestStart NAME`) picks the scenario; `VENDETTA_START_SCALE` stretches or
 /// shrinks its times (tests set `MockSocket.startScale`):
 ///   ready      launching, waiting, a trust dialog in its terminal, waiting, then ready (the default)
 ///   starting   launching until the owner gives up: after 20 s it says it is slow
@@ -43,11 +43,11 @@ extension MockSocket {
         if let startScenario { return startScenario }
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-UITestStart"), index + 1 < arguments.count { return arguments[index + 1] }
-        return ProcessInfo.processInfo.environment["MUX_START"] ?? "ready"
+        return ProcessInfo.processInfo.environment["VENDETTA_START"] ?? "ready"
     }
 
     static var scale: Double {
-        startScale ?? Double(ProcessInfo.processInfo.environment["MUX_START_SCALE"] ?? "") ?? 1
+        startScale ?? Double(ProcessInfo.processInfo.environment["VENDETTA_START_SCALE"] ?? "") ?? 1
     }
 
     /// The steps after `launching`, the last `ready` unless the start stops short.

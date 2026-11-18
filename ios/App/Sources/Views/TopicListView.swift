@@ -1896,7 +1896,7 @@ struct TopicRow: View {
                     SharesMark(shares: topic.shares)
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, under: under) }
-                DeletesIn(deletesMs: topic.deletesMs)
+                if !topic.starting { DeletesIn(deletesMs: topic.deletesMs) }
                 if topic.starting {
                     StartLine(topic: topic, lineLimit: 3)
                 } else if state.needsAttention {
@@ -1977,7 +1977,7 @@ struct TopicRow: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 4)
-                    DeletesIn(deletesMs: topic.deletesMs, font: Quiet.Fonts.time)
+                    if !topic.starting { DeletesIn(deletesMs: topic.deletesMs, font: Quiet.Fonts.time) }
                     if let latest { age(latest.date) }
                 }
                 if let body = asked?.body { questionInset(body).padding(.top, 4) }
