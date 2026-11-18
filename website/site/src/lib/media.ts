@@ -15,6 +15,8 @@ export interface Manifest {
   seconds?: number;
   alt: string;
   frame: "phone" | "browser" | "terminal" | "none";
+  /** The take made at phone size, shown under 760 px: a slug, several to stack, or its own slug when it already reads at that size. */
+  phone?: string | string[];
 }
 
 const root = process.cwd();
@@ -87,4 +89,15 @@ export function hasMedia(slug: string, pathname: string): boolean {
 /** Whether a slug has its manifest and files, without reporting it: for a capture a page prefers but can do without. */
 export function mediaReady(slug: string): boolean {
   return load(slug).manifest !== undefined;
+}
+
+/** The takes a capture shows under 760 px, from its manifest's `phone`. Empty when it names none or only itself. */
+export function phoneTakes(m: Manifest, pathname: string): Manifest[] {
+  const slugs = m.phone === undefined ? [] : [m.phone].flat();
+  return slugs.filter((slug) => slug !== m.slug).map((slug) => getMedia(slug, pathname)).filter((take) => take !== undefined);
+}
+
+/** Whether a capture was made for a wide screen and has more to show when enlarged on a phone. */
+export function isDesktopTake(m: Manifest): boolean {
+  return m.frame !== "phone" && m.phone !== m.slug;
 }

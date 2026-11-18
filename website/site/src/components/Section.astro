@@ -1,17 +1,13 @@
 ---
 // A section of any page: a heading sentence, a grey sentence under it, one bordered
 // visual at the column's width, and at most one link.
-import Shot, { type Focus } from "./Shot.astro";
+import Media from "./Media.astro";
 import Arrow from "./Arrow.astro";
 import { hasMedia } from "../lib/media";
 interface Props {
   title: string;
   id?: string;
   slug?: string;
-  /** The take shown on a phone instead. */
-  phone?: string;
-  /** On a phone, the part of the capture shown larger. */
-  focus?: Focus;
   /** The visual takes the page width. */
   wide?: boolean;
   link?: { href: string; label: string };
@@ -20,7 +16,7 @@ interface Props {
   /** The heading is for screen readers only. */
   quiet?: boolean;
 }
-const { title, id, slug, phone, focus, wide = false, link, crop, quiet = false } = Astro.props;
+const { title, id, slug, wide = false, link, crop, quiet = false } = Astro.props;
 const shot = slug ? hasMedia(slug, Astro.url.pathname) : false;
 const visual = shot || Astro.slots.has("visual");
 const sizes = wide ? "(max-width: 1264px) 100vw, 1200px" : "(max-width: 704px) 100vw, 640px";
@@ -33,7 +29,7 @@ const sizes = wide ? "(max-width: 1264px) 100vw, 1200px" : "(max-width: 704px) 1
   {visual && (
     <div class:list={["col", wide && "wide"]}>
       <div class:list={["sec-visual", crop && "cropped"]} style={crop ? `--crop:${crop}` : undefined}>
-        <slot name="visual">{shot && <Shot slug={slug!} phone={phone} focus={focus} sizes={sizes} />}</slot>
+        <slot name="visual">{shot && <Media slug={slug!} sizes={sizes} />}</slot>
       </div>
     </div>
   )}

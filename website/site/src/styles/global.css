@@ -279,7 +279,7 @@ main {
   font-size: var(--s-ui);
 }
 /* On a wide screen a tall window shows its upper part and fades out at the cut. */
-@media (min-width: 701px) {
+@media (min-width: 760px) {
   .sec-visual.cropped .media-box {
     aspect-ratio: var(--crop);
     -webkit-mask-image: linear-gradient(#000 78%, transparent);
@@ -292,43 +292,140 @@ main {
   }
 }
 /* A phone capture stands in a box the width of the column. */
-.sec-visual > .media-phone,
-.path-visual > .media-phone {
+.sec-visual .media-phone,
+.path-visual .media-phone {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-paper-2);
   padding: 24px 16px;
 }
-.sec-visual > .media-phone .phone,
-.path-visual > .media-phone .phone {
+.sec-visual .media-phone .phone,
+.path-visual .media-phone .phone {
   width: min(100%, 248px);
 }
-/* A capture with a take for a phone shows one or the other. */
-.on-phone {
+.sec-visual .tile .media-phone {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+/* Takes: from 760 px the capture the page names; under it, the one made at phone size,
+   and a control that opens the wide one enlarged. */
+.take-phone,
+.desk-view {
   display: none;
 }
-@media (max-width: 700px) {
-  /* A window too wide to read at this width shows one part of itself, larger. */
-  .focus .media-box {
-    aspect-ratio: var(--part);
-    -webkit-mask-image: none;
-    mask-image: none;
-    overflow: hidden;
-  }
-  .focus .media-el {
-    position: absolute;
-    inset: 0;
-    object-position: var(--pos);
-    transform: scale(var(--zoom));
-    transform-origin: var(--pos);
-  }
-  .on-wide {
-    display: none;
-  }
-  .on-phone {
-    display: block;
+.takes > .take-phone + .take-phone {
+  margin-top: 20px;
+}
+.desk-view {
+  margin-top: 4px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-2);
+  font: 400 var(--s-small) / 1 var(--font-body);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--color-rule-2);
+  cursor: pointer;
+}
+.tile .desk-view {
+  margin: 0 16px;
+  align-self: flex-start;
+}
+@media (min-width: 760px) {
+  .js .media[data-zoom] .media-box {
+    cursor: zoom-in;
   }
 }
+@media (max-width: 759px) {
+  .takes:has(.take-phone) > .take-wide {
+    display: none;
+  }
+  .take-phone {
+    display: block;
+  }
+  .js .desk-view {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* A phone's screen at the size it is read at, with no box around it. */
+  .sec-visual .media-phone,
+  .path-visual .media-phone {
+    border: 0;
+    background: none;
+    padding: 0;
+  }
+  .phone,
+  .sec-visual .media-phone .phone,
+  .path-visual .media-phone .phone {
+    width: min(100%, 340px);
+  }
+}
+
+/* The enlarged view: one capture fitted to the screen, zoomed and panned inside the dialog. */
+.zoom {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--s-film-screen);
+  color: #fff;
+  overflow: hidden;
+}
+.zoom::backdrop {
+  background: var(--s-film-screen);
+}
+.zoom-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  cursor: zoom-in;
+}
+.zoom[data-zoomed] .zoom-stage {
+  cursor: grab;
+}
+.zoom-stage > * {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.zoom-close {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: 12px;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--s-film-rule-2);
+  border-radius: var(--radius-control);
+  background: var(--s-film);
+  color: #fff;
+  font: 500 var(--s-ui) / 1 var(--font-body);
+  cursor: pointer;
+}
+.zoom-close:focus-visible {
+  outline-color: #fff;
+}
+html.zoom-open,
+html.zoom-open body {
+  overflow: hidden;
+}
+
 .more {
   display: inline-flex;
   align-items: center;
@@ -797,6 +894,9 @@ main {
   position: absolute;
   inset: 0;
 }
+.media-box picture {
+  display: contents;
+}
 .media-play {
   position: absolute;
   left: 12px;
@@ -1085,14 +1185,21 @@ table.pairs td:first-child {
   transform: scale(var(--zoom, 1));
   transform-origin: var(--pos, 0 0);
 }
+.tile .take-phone .media-el {
+  object-position: var(--pos-phone, 50% 10%);
+  transform: none;
+}
 @media (max-width: 1000px) {
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 700px) {
-  .tiles.texted {
+@media (max-width: 759px) {
+  .tiles {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .tile .media-box {
+    aspect-ratio: var(--crop, 1 / 1);
   }
 }
 

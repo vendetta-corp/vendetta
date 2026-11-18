@@ -98,6 +98,10 @@ const current = (href: string) => (path === href ? "page" : undefined);
         )}
       </div>
     </footer>
+    <dialog class="zoom" id="zoom" aria-label="Desktop view">
+      <div class="zoom-stage"></div>
+      <button class="zoom-close" type="button">Close</button>
+    </dialog>
     <script>
       const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -148,6 +152,161 @@ const current = (href: string) => (path === href ? "page" : undefined);
           if (reduced.matches) ask(video);
         }
         inView.observe(video);
+      }
+
+      // A film that keeps its controls takes its poster only at the widths that draw it.
+      const narrow = matchMedia("(max-width: 759px)");
+      const posters = () => {
+        for (const video of document.querySelectorAll<HTMLVideoElement>("video[data-poster]")) {
+          if (video.offsetParent !== null && !video.poster) video.poster = video.dataset.poster!;
+        }
+      };
+      posters();
+      narrow.addEventListener("change", posters);
+
+      // The enlarged view. It opens fitted to the screen; pinch, the wheel, or a double tap
+      // zooms, a drag pans, and Close, Esc, or Back closes it. All of it stays inside the dialog.
+      const dialog = document.querySelector<HTMLDialogElement>("#zoom")!;
+      const stage = dialog.querySelector<HTMLElement>(".zoom-stage")!;
+      let shown: HTMLElement | undefined;
+      let opener: HTMLElement | undefined;
+      let inHistory = false;
+      let scale = 1;
+      let dx = 0;
+      let dy = 0;
+      const place = (glide = false) => {
+        if (!shown) return;
+        const mx = Math.max(0, (shown.offsetWidth * scale - stage.clientWidth) / 2);
+        const my = Math.max(0, (shown.offsetHeight * scale - stage.clientHeight) / 2);
+        dx = Math.min(mx, Math.max(-mx, dx));
+        dy = Math.min(my, Math.max(-my, dy));
+        shown.style.transition = glide && !reduced.matches ? "transform 180ms ease-out" : "none";
+        shown.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+        dialog.toggleAttribute("data-zoomed", scale > 1);
+        dialog.dataset.scale = scale.toFixed(2);
+      };
+      // Zooms about a point of the stage, so what is under the finger stays under it.
+      const zoomAt = (next: number, x: number, y: number, glide = false) => {
+        next = Math.min(6, Math.max(1, next));
+        const box = stage.getBoundingClientRect();
+        const px = x - box.left - box.width / 2;
+        const py = y - box.top - box.height / 2;
+        dx = px - (px - dx) * (next / scale);
+        dy = py - (py - dy) * (next / scale);
+        scale = next;
+        if (scale === 1) dx = dy = 0;
+        place(glide);
+      };
+      const enlarge = (from: HTMLElement, by: HTMLElement) => {
+        const data = from.dataset;
+        if (!data.zoomSrc || dialog.open) return;
+        if (data.zoom === "still") {
+          const image = document.createElement("img");
+          image.src = (matchMedia("(prefers-color-scheme: light)").matches && data.zoomLight) || data.zoomSrc;
+          image.alt = data.zoomAlt ?? "";
+          shown = image;
+        } else {
+          const video = document.createElement("video");
+          video.src = data.zoomSrc;
+          video.muted = video.loop = video.controls = video.playsInline = true;
+          video.autoplay = !reduced.matches;
+          video.setAttribute("aria-label", data.zoomAlt ?? "");
+          shown = video;
+        }
+        shown.setAttribute("width", data.zoomW ?? "");
+        shown.setAttribute("height", data.zoomH ?? "");
+        shown.draggable = false;
+        stage.replaceChildren(shown);
+        opener = by;
+        scale = 1;
+        dx = dy = 0;
+        document.documentElement.classList.add("zoom-open");
+        dialog.showModal();
+        place();
+        history.pushState({ zoom: true }, "");
+        inHistory = true;
+      };
+      dialog.addEventListener("close", () => {
+        stage.replaceChildren();
+        shown = undefined;
+        document.documentElement.classList.remove("zoom-open");
+        if (inHistory) {
+          inHistory = false;
+          history.back();
+        }
+        opener?.focus();
+      });
+      addEventListener("popstate", () => {
+        if (!dialog.open) return;
+        inHistory = false;
+        dialog.close();
+      });
+      dialog.querySelector(".zoom-close")!.addEventListener("click", () => dialog.close());
+      addEventListener("resize", () => dialog.open && place());
+
+      const touches = new Map<number, { x: number; y: number }>();
+      let pinch = 0;
+      let moved = false;
+      let lastTap = { time: 0, x: 0, y: 0 };
+      const spread = () => {
+        const [a, b] = [...touches.values()];
+        return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      };
+      stage.addEventListener("pointerdown", (event) => {
+        touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        moved = false;
+        if (touches.size === 2) pinch = spread().d / scale;
+      });
+      dialog.addEventListener("pointermove", (event) => {
+        const was = touches.get(event.pointerId);
+        if (!was) return;
+        const now = { x: event.clientX, y: event.clientY };
+        touches.set(event.pointerId, now);
+        if (touches.size === 2) {
+          const { d, x, y } = spread();
+          moved = true;
+          zoomAt(d / pinch, x, y);
+        } else if (touches.size === 1 && scale > 1) {
+          if (Math.hypot(now.x - was.x, now.y - was.y) > 0) moved = true;
+          dx += now.x - was.x;
+          dy += now.y - was.y;
+          place();
+        }
+      });
+      const lift = (event: PointerEvent) => {
+        if (!touches.delete(event.pointerId)) return;
+        if (touches.size > 0 || moved || event.type === "pointercancel") return;
+        // A second tap in the same place zooms in there, or back out.
+        const near = event.timeStamp - lastTap.time < 320 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 32;
+        lastTap = near ? { time: 0, x: 0, y: 0 } : { time: event.timeStamp, x: event.clientX, y: event.clientY };
+        if (near) zoomAt(scale > 1 ? 1 : 2.5, event.clientX, event.clientY, true);
+      };
+      dialog.addEventListener("pointerup", lift);
+      dialog.addEventListener("pointercancel", lift);
+      stage.addEventListener("dblclick", (event) => event.preventDefault());
+      stage.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        zoomAt(scale * Math.exp(-event.deltaY / 300), event.clientX, event.clientY);
+      }, { passive: false });
+      dialog.addEventListener("keydown", (event) => {
+        const box = stage.getBoundingClientRect();
+        const centre = [box.left + box.width / 2, box.top + box.height / 2] as const;
+        if (event.key === "+" || event.key === "=") zoomAt(scale * 1.5, ...centre, true);
+        else if (event.key === "-") zoomAt(scale / 1.5, ...centre, true);
+        else if (event.key === "0") zoomAt(1, ...centre, true);
+      });
+
+      for (const button of document.querySelectorAll<HTMLElement>(".desk-view")) {
+        const wide = button.parentElement?.querySelector<HTMLElement>(".media[data-zoom]");
+        if (wide) button.addEventListener("click", () => enlarge(wide, button));
+      }
+      // On a wide screen a still or a looping clip opens enlarged when clicked.
+      for (const box of document.querySelectorAll<HTMLElement>(".media[data-zoom] .media-box")) {
+        box.addEventListener("click", (event) => {
+          const target = event.target as HTMLElement;
+          if (narrow.matches || target.closest(".media-play") || (target as HTMLVideoElement).controls) return;
+          enlarge(box.closest<HTMLElement>(".media")!, box);
+        });
       }
 
       // The waitlist form saves without leaving the page.
