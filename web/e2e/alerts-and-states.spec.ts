@@ -223,6 +223,33 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
   await expect(page.getByRole("main", { name: "Resumed audit" })).toBeVisible();
 });
 
+test("a reference's reply stays shown when the scroll that reveals it reaches the chat late, as on a busy machine", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  // The scroll event comes after the chat has drawn again: what showed at its end must not be held back in place.
+  await page.addInitScript(() => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, ...args: Parameters<Element["scrollIntoView"]>) {
+      const scroller = this.closest(".chat__scroll");
+      if (scroller) {
+        const late = (e: Event) => {
+          if (e.target !== scroller) return;
+          e.stopImmediatePropagation();
+          window.removeEventListener("scroll", late, true);
+          setTimeout(() => scroller.dispatchEvent(new Event("scroll")), 300);
+        };
+        window.addEventListener("scroll", late, true);
+      }
+      return original.apply(this, args);
+    };
+  });
+  await open(page, "#/topic/t2");
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("link", { name: "Web client parity planned the client" }).click();
+  const chat = page.getByRole("main", { name: "Web client parity" });
+  await expect(chat.locator(".message.is-referenced")).toHaveCount(1);
+  await page.waitForTimeout(600);
+  await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
+});
+
 test("a deep link opens the chat and reply it names, and a reply or chat it cannot find says so", async ({ page }) => {
   // The highlight and the toast each last a moment, which a slow navigation can spend.
   await recordShown(page, [".message.is-referenced", ".toast"]);
