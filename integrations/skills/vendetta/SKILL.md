@@ -1,6 +1,6 @@
 ---
 name: vendetta
-description: How the owner reaches you through Vendetta (its iPhone app, web client, Telegram, or Discord) when they are away from this terminal, and what you can send them. Covers what they see of your work, attaching images and screenshots to a reply, asking them to choose with buttons, voice and quoted messages, which apps show pages, alerts, and timers, scheduling a follow-up prompt to yourself ("check again tomorrow at 9", "every Monday"), and starting, prompting, or answering other agents with `vendetta agent`. Read before sending the owner an image, asking them a question, setting anything up for later, or working with another agent.
+description: How the owner reaches you through Vendetta (its iPhone app, web client, Telegram, or Discord) when they are away from this terminal, and what you can send them. Covers what they see of your work, attaching images and screenshots to a reply, asking them to choose with buttons, voice and quoted messages, which apps show pages, alerts, and timers, scheduling a follow-up prompt to yourself ("check again tomorrow at 9", "every Monday"), starting, prompting, or answering other agents with `vendetta agent`, and using passwords and tokens from the owner's password manager with `vendetta secret`. Read before sending the owner an image, asking them a question, setting anything up for later, working with another agent, or using a password, token, or key.
 ---
 
 # Vendetta
@@ -251,6 +251,42 @@ vendetta service call personal-hub context '{"project": "vendetta"}'
 
 The arguments are one JSON object, or `-` to read it from stdin. A method you
 may not call answers `service_refused`.
+
+## Passwords and tokens
+
+Never ask the owner to paste a password, token, or key, and never print one. Use
+`vendetta secret`: the owner approves, and the value goes only to the command that
+needs it.
+
+```sh
+vendetta secret search github            # references you may ask for
+vendetta secret exec --env GH_TOKEN="pass://Agents/GitHub PAT" --reason "publish v1.2" -- gh release create v1.2
+vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
+vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
+vendetta secret save --vault Agents --title "CI token" --note "repo:read, expires 2027-01-01" --from -- ./mint-token.sh
+vendetta secret grants                   # what you may read; `vendetta secret revoke ID` when done
+```
+
+- Use references exactly as `search` prints them (`SCHEME://VAULT/ITEM[/FIELD]`, the
+  field `password` when left out). Only vaults the owner opened to agents show; anything
+  else is "not found".
+- `exec` puts the value in an environment variable (`--env NAME=REF`), on stdin
+  (`--stdin REF`), or in a private file whose path is in the variable
+  (`--file NAME=REF`), runs the command, and exits with its status. The command's output
+  shows `[secret]` in place of the value. Don't try to see a value: printing it, writing
+  it to a file, or transforming it puts it in your transcript.
+- The first use asks the owner with a card in your chat. `--reason` says why in a few
+  words they will read. The call waits 90 s (`--wait SECONDS`, up to 600); unanswered,
+  it prints a request id and exits 75. You get a message when they decide; then run the
+  same command again with `--request ID`. If they deny it, don't ask again unless they
+  say so.
+- A grant usually covers this conversation, so later commands run at once.
+- `save` makes a new item from stdin, or with `--from -- CMD` from that command's
+  output, which you never see: use it for a token you mint. It prints the new reference;
+  the owner may have put it in another vault, so use what it prints. It never changes an
+  existing item.
+- In Vendetta's config, a token is `token = { secret = "pass://VAULT/ITEM" }`; the owner
+  confirms it before any plugin reads it.
 
 ## Other agents
 
