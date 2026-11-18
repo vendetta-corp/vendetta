@@ -58,29 +58,30 @@ export const SFX: Sfx[] = [
   s("open", "impact", F.riser, 0.34, "rise through the breath and the plunge"),
   s("open", "impact", F.impact, 0.4, "the plunge lands in the terminal"),
   // left: one swing per flight, the two takes alternating; a swish as the pan whips away.
-  s("left", "flight1", F.whooshA, 0.34, "flight to the Claude Code pane", "peak", 8),
-  s("left", "flight2", F.whooshB, 0.34, "flight to the omp pane", "peak", 8),
+  s("left", "flight1", F.whooshA, 0.6, "flight to the Claude Code pane", "peak", 8),
+  s("left", "flight2", F.whooshB, 0.6, "flight to the omp pane", "peak", 8),
   s("left", "whip", F.swish, 0.5, "whip-pan out", "peak", 3),
   // adds: the phone brakes in and buzzes with the question; the punch on beat 48; the tap.
   s("adds", "questionArrives", F.buzz, 0.55, "the question reaches the phone"),
   s("adds", "punchStart", F.whooshA, 0.36, "the crash zoom leaves"),
   s("adds", "punch", F.impact, 0.42, "the crash zoom lands on the options"),
   s("adds", "tap", F.tap, 0.6, "Redis is tapped"),
-  s("adds", "pullBack", F.whooshB, 0.36, "the pull back", "peak", 10),
+  s("adds", "pullBack", F.whooshB, 0.62, "the pull back", "peak", 10),
   // harness: each card leaves with a flick and lands as a dealt card; quieter as they come faster.
   ...deals.flatMap((k) => [
     ...(k % 2 === 0 ? [s("harness", `deal${k}`, F.cardFlick, ladder(k, 9, 1, 0.7), `card ${k} leaves the stack`)] : []),
-    s("harness", `land${k}`, F.cardDeal, ladder(k, 9, 0.95, 0.6), `card ${k} lands in its lane`),
+    s("harness", `land${k}`, F.cardDeal, ladder(k, 9, 1, 0.75), `card ${k} lands in its lane`),
+    s("harness", `land${k}`, F.softHit, ladder(k, 9, 0.34, 0.2), `card ${k}'s weight`),
   ]),
   s("harness", "settle", F.softHit, 0.3, "the board settles"),
   // apps: a swing per slide, the takes alternating and thinning; a soft hit as each slab lifts.
   ...stops.flatMap((k) => [
-    s("apps", `slide${k}`, k % 2 === 0 ? F.whooshA : F.whooshB, ladder(k, 7, 0.5, 0.36), `the rail moves to stop ${k}`, "peak", 5),
-    s("apps", `land${k}`, F.softHit, ladder(k, 7, 0.42, 0.3), `slab ${k} lifts`),
+    s("apps", `slide${k}`, k % 2 === 0 ? F.whooshA : F.whooshB, ladder(k, 7, 0.7, 0.55), `the rail moves to stop ${k}`, "peak", 5),
+    s("apps", `land${k}`, F.softHit, ladder(k, 7, 0.8, 0.6), `slab ${k} lifts`),
   ]),
   // outro: a rise through the gather whose own hit is the mark landing on beat 116; a shimmer under the wordmark.
   s("outro", "markLand", F.riserHit, 0.42, "rise through the gather, the mark lands"),
-  s("outro", "wordmarkIn", F.shimmer, 0.34, "the wordmark presses in", "start"),
+  s("outro", "wordmarkIn", F.shimmer, 0.5, "the wordmark presses in", "start"),
 ];
 
 /** Where each sound starts once its own lag and the output offset are taken off. */

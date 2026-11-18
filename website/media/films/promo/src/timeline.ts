@@ -40,6 +40,7 @@ export const TEXT = {
   terminal: { beats: [28, 39.5], text: "On your computer, in the terminal you started them in" },
   adds: { beats: [41, 47.6], text: "Vendetta adds to your workflow. Nothing is wrapped or replaced." },
   answer: { beats: [48.3, 59.5], text: "The question it asked is on your phone. Answer it there." },
+  oneHarness: { beats: [61, 69.5], text: "It doesn't depend on one harness" },
   harness: { beats: [70.8, 84], text: "Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side" },
   apps: { beats: [84.25, 112], text: "The apps go far beyond chatting and approving" },
   voice: { beats: [84.5, 87.3], text: "Voice notes" },

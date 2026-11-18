@@ -10,7 +10,7 @@ const OUT = join(import.meta.dir, "assets/textures");
 const W = 1440;
 const H = 810;
 const SCALE = 3;
-const HERO_SCALE = 6;
+const HERO_SCALE = 8;
 
 interface Box { x: number; y: number; w: number; h: number }
 const boxes = (page: any, selector: string, key: string): Promise<Record<string, Box>> =>
@@ -59,6 +59,11 @@ async function overview(browser: any, world: string, hero: string[]) {
     const close = await open(browser, { w: W, h: H, scale: HERO_SCALE, route: "#/p/dashboard/overview" });
     await close.waitForTimeout(800);
     for (const id of hero) await close.locator(`.dash-card[data-card="agent:${id}"]`).screenshot({ path: join(dir, `hero-${id}.png`) });
+    // The harness marks as the cards show them, for the caption that names them.
+    for (const provider of ["claude", "codex", "omp", "opencode", "gemini", "aider"]) {
+      const mark = close.locator(`.dash-card .provider-icon[data-provider="${provider}"] svg`).first();
+      if (await mark.count()) await mark.screenshot({ path: join(dir, `mark-${provider}.png`), omitBackground: true });
+    }
     await close.context().close();
   }
   writeFileSync(join(dir, "layout.json"), JSON.stringify(layout, null, 1) + "\n");

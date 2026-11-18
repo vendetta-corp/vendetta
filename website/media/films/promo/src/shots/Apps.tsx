@@ -29,9 +29,9 @@ const HERO_X = 1215;
 type Kind = "phone" | "page" | "window";
 interface Hero { label: TextName; kind: Kind; clip?: keyof typeof CAPTURES; still?: string; w: number; t0: number; fy: number }
 const HEROES: Hero[] = [
-  { label: "voice", kind: "phone", clip: "voice-note", w: 600, t0: 3.35, fy: 0.6 },
-  { label: "listen", kind: "phone", clip: "listen", w: 600, t0: 3.6, fy: 0.61 },
-  { label: "marks", kind: "phone", clip: "marks-video", w: 600, t0: 3.95, fy: 0.47 },
+  { label: "voice", kind: "phone", clip: "voice-note", w: 600, t0: 2.9, fy: 0.6 },
+  { label: "listen", kind: "phone", clip: "listen", w: 600, t0: 2.9, fy: 0.61 },
+  { label: "marks", kind: "phone", clip: "marks-video", w: 600, t0: 3.6, fy: 0.47 },
   { label: "diffs", kind: "window", clip: "change-diff", w: 1210, t0: 5.5, fy: 0.5 },
   { label: "pages", kind: "page", clip: "page-pinned-web", w: 600, t0: 2.7, fy: 0.385 },
   { label: "schedules", kind: "window", clip: "schedule-history", w: 1210, t0: 2.9, fy: 0.49 },
@@ -208,9 +208,9 @@ export const Apps: React.FC = () => {
           if (!onScreen(cx, hero.w * 1.1 + 80)) return null;
           const up = ramp(frame, LAND[k], LAND[k] + LIFT, EASE.out) * (k < N - 1 ? 1 - ramp(frame, SLIDE[k + 1], SLIDE[k + 1] + 8, EASE.inOut) : 1);
           const push = clamp01((frame - LAND[k]) / 50);
-          const w = hero.w * (1 + 0.04 * up + 0.014 * push);
+          const w = hero.w * (1 + 0.04 * up + (hero.still ? 0.07 : 0.045) * push);
           const h = slabH(hero, Math.round(w));
-          const top = 540 - hero.fy * h - 14 * up + 10 * push * (hero.fy > 0.5 ? -1 : 1);
+          const top = 540 - hero.fy * h - 14 * up + 22 * push * (hero.fy > 0.5 ? -1 : 1);
           const at = Math.max(0, hero.t0 + (frame - LAND[k]) / FPS);
           const blur = 3 * (1 - up);
           const shadow = `0 ${mix(18, 64, up).toFixed(1)}px ${mix(40, 150, up).toFixed(1)}px ${mix(-14, -30, up).toFixed(1)}px rgba(0,0,0,${mix(0.7, 0.88, up).toFixed(3)})`;
