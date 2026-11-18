@@ -1,6 +1,175 @@
-// Placeholder until the shot is built.
+// open: "REMOTE CONTROL" cut out of Day paper as a window onto the terminal chooser, which drifts
+// inside the letters; a breath on beat 12, then an exponential plunge through the T of CONTROL
+// that ends, on the shot's last frame, with the chooser covering the frame (left starts there).
+// Motion skeleton from the text-as-mask card: wipe-in with a 1.04 settle, the inner drift, the
+// breath to 0.965, the log-space t^1.8 rush pinned inside a solid stroke, the content landing on
+// an expo-out. The paper is drawn over the capture with the letters punched out of it (an inline
+// SVG mask, so the page's Plex Sans is used and the edge stays vector at any scale).
 import React from "react";
-import { AbsoluteFill } from "remotion";
-import { C, SANS } from "../lib/look";
+import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { C, EASE, Logo, SANS, mix, ramp } from "../lib/look";
+import { STILLS } from "../lib/Devices";
+import { H, TEXT, W, dur, localBeat } from "../timeline";
 
-export const Open: React.FC = () => <AbsoluteFill style={{ background: C.stage, color: C.muted, fontFamily: SANS, fontSize: 80, alignItems: "center", justifyContent: "center" }}>open</AbsoluteFill>;
+// ── The letters. Plex Sans 500 is the heaviest face loaded, so the weight comes from size and a
+// same-colour stroke; glyphs are placed one by one (advance widths of the face, in 1/1000 em) so
+// the plunge's origin can be computed instead of guessed.
+const FS = 320;
+const STROKE = 15; // each side
+const TRACK = 8;
+const ADV: Record<string, number> = { R: 655, E: 593, M: 815, O: 711, T: 577, C: 634, N: 714, L: 513 };
+const LINES = [
+  { word: "REMOTE", base: 478 },
+  { word: "CONTROL", base: 768 },
+];
+const CAP = 0.698 * FS;
+const layout = (word: string) => {
+  const xs: number[] = [];
+  let x = 0;
+  for (const ch of word) {
+    xs.push(x);
+    x += (ADV[ch] * FS) / 1000 + TRACK;
+  }
+  const width = x - TRACK;
+  return xs.map((v) => v + (W - width) / 2);
+};
+const XS = LINES.map((l) => layout(l.word));
+// The plunge goes through the stem of CONTROL's T (232..345 of its 577 advance, baseline to bar).
+const ORIGIN_X = XS[1][3] + (288.5 * FS) / 1000;
+const ORIGIN_Y = LINES[1].base - (0.598 * FS) / 2;
+const MAX_S = 80; // the stem is 66 px with its stroke: 29x covers the frame, the rest is speed
+
+// ── Beats (frames inside the shot).
+const LAST = dur("open") - 1; // 220: the plunge is complete here; the next frame is the cut on beat 16
+const IN_END = 18;
+const BREATH0 = localBeat("open", 12);
+const BREATH_LEN = 10;
+const RUSH0 = BREATH0 + 12;
+const HEAD = TEXT.headline.text.slice("Remote control ".length); // "for the agents on your computer"
+
+export const OPEN_CUES: Record<string, number> = { wipe: 2, breath: BREATH0, plunge: RUSH0, impact: LAST + 1 };
+
+const swift = Easing.bezier(0.4, 0, 0.2, 1);
+const driftEase = Easing.bezier(0.3, 0, 0.7, 1);
+const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+// ── The capture inside the letters. During the drift it is 1.16x its final size and placed so
+// the first line of letters looks onto the project and activity lists and the second onto the
+// tabs and the live preview; it lands on the cover pose (1920 wide, centred).
+const CH = STILLS.chooser;
+const COVER_H = (W * CH.h) / CH.w;
+const COVER_TOP = (H - COVER_H) / 2;
+const S0 = 1.16;
+const DRIFT_FROM = 96;
+const DRIFT_TO = -330;
+const DRIFT_TOP = 96;
+
+const Letters: React.FC<{ fill: string; stroke: string; wipe: number[] }> = ({ fill, stroke, wipe }) => (
+  <>
+    {LINES.map((l, i) => (
+      <g key={i} clipPath={wipe[i] < 1 ? `url(#open-wipe-${i})` : undefined}>
+        <text x={XS[i].map((v) => v.toFixed(2)).join(" ")} y={l.base} fontFamily={SANS} fontWeight={500} fontSize={FS} fill={fill} stroke={stroke} strokeWidth={STROKE * 2} strokeLinejoin="miter">
+          {l.word}
+        </text>
+      </g>
+    ))}
+  </>
+);
+
+export const Open: React.FC = () => {
+  const f = useCurrentFrame();
+
+  // In: each line wipes down from its cap line, the pair settles 1.04 -> 1.
+  const intro = ramp(f, 0, IN_END, EASE.out);
+  const wipe = [ramp(f, 1, 15, EASE.out), ramp(f, 4, 18, EASE.out)];
+  const introS = 1.04 - 0.04 * intro;
+
+  // Breath, then the rush: log-space t^1.8, so every frame multiplies the scale by more than the last.
+  const breath = ramp(f, BREATH0, BREATH0 + BREATH_LEN, swift);
+  const rush = Math.pow(interpolate(f, [RUSH0, LAST], [0, 1], CLAMP), 1.8);
+  const s0 = introS * (1 - 0.035 * breath);
+  const maskS = s0 * Math.pow(MAX_S / s0, rush);
+  const cdx = (W / 2 - ORIGIN_X) * rush;
+  const cdy = (H / 2 - ORIGIN_Y) * rush;
+  const maskT = `translate(${(cdx + ORIGIN_X).toFixed(3)} ${(cdy + ORIGIN_Y).toFixed(3)}) scale(${maskS.toFixed(5)}) translate(${-ORIGIN_X} ${-ORIGIN_Y})`;
+
+  // The capture: drift, then land on the cover pose (expo-out from the start of the rush, exact on the last frame).
+  const drift = ramp(f, 6, RUSH0 + 10, driftEase);
+  const land = ramp(f, RUSH0, LAST, EASE.out);
+  const scale = mix(S0, 1, land);
+  const left = mix(mix(DRIFT_FROM, DRIFT_TO, drift), 0, land);
+  const top = mix(DRIFT_TOP, COVER_TOP, land);
+
+  const rim = (1 - interpolate(rush, [0, 0.25], [0, 1], CLAMP)) * intro;
+  const eyebrow = ramp(f, 6, 26, EASE.out);
+  const sub = ramp(f, 12, 32, EASE.out);
+  const out = 1 - ramp(f, BREATH0, BREATH0 + 10, EASE.in);
+  const paper = f < LAST;
+
+  return (
+    <AbsoluteFill style={{ background: "#0f1014", overflow: "hidden" }}>
+      <Img src={staticFile(CH.file)} style={{ position: "absolute", left, top, width: W * scale, height: COVER_H * scale, display: "block", objectFit: "cover" }} />
+
+      {paper && (
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ position: "absolute", inset: 0 }}>
+          <defs>
+            {LINES.map((l, i) => (
+              <clipPath key={i} id={`open-wipe-${i}`}>
+                <rect x={0} y={l.base - CAP - STROKE - 4} width={W} height={(CAP + 2 * STROKE + 8) * wipe[i]} />
+              </clipPath>
+            ))}
+            <mask id="open-hole" maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
+              <rect width={W} height={H} fill="#fff" />
+              <g transform={maskT}>
+                <Letters fill="#000" stroke="#000" wipe={wipe} />
+              </g>
+            </mask>
+            <filter id="open-soft" x="-5%" y="-5%" width="110%" height="110%">
+              <feGaussianBlur stdDeviation={9} />
+            </filter>
+            <linearGradient id="open-paper" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#fdfdfe" />
+              <stop offset="0.52" stopColor={C.dayPaper} />
+              <stop offset="1" stopColor="#ececef" />
+            </linearGradient>
+            <radialGradient id="open-key" cx="0.42" cy="0.1" r="0.62">
+              <stop offset="0" stopColor="#fff" stopOpacity={0.95} />
+              <stop offset="1" stopColor="#fff" stopOpacity={0} />
+            </radialGradient>
+            <radialGradient id="open-vig" cx="0.5" cy="0.48" r="0.78">
+              <stop offset="0.5" stopColor="#1a1b20" stopOpacity={0} />
+              <stop offset="1" stopColor="#1a1b20" stopOpacity={0.2} />
+            </radialGradient>
+          </defs>
+          {/* The paper's shadow falling into the window: the letters read as cut through the sheet. */}
+          {rim > 0.01 && (
+            <g filter="url(#open-soft)" opacity={0.62 * rim} transform="translate(0 9)">
+              <rect width={W} height={H} fill="#000" mask="url(#open-hole)" />
+            </g>
+          )}
+          <g mask="url(#open-hole)">
+            <rect width={W} height={H} fill="url(#open-paper)" />
+            <rect width={W} height={H} fill="url(#open-key)" />
+            <rect width={W} height={H} fill="url(#open-vig)" />
+          </g>
+        </svg>
+      )}
+
+      {out > 0 && (
+        <>
+          <div style={{ position: "absolute", top: 118, width: "100%", display: "flex", justifyContent: "center", opacity: eyebrow * out, transform: `translateY(${((1 - eyebrow) * 10).toFixed(2)}px)` }}>
+            <Logo height={50} ink={C.dayInk} cursor={C.cursorDay} />
+          </div>
+          <div
+            style={{
+              position: "absolute", top: LINES[1].base + 62, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: 68, lineHeight: 1.1,
+              letterSpacing: "-0.015em", color: C.dayInk, opacity: sub * out, transform: `translateY(${((1 - sub) * 16).toFixed(2)}px)`,
+            }}
+          >
+            {HEAD}
+          </div>
+        </>
+      )}
+    </AbsoluteFill>
+  );
+};

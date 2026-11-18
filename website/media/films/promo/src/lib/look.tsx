@@ -87,3 +87,15 @@ export const Logo: React.FC<{ height: number; ink?: string; cursor?: string; sty
 export const Vignette: React.FC<{ strength?: number }> = ({ strength = 0.55 }) => (
   <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: `radial-gradient(ellipse 75% 70% at 50% 48%, transparent 40%, rgba(0,0,0,${strength}) 100%)` }} />
 );
+
+/**
+ * The film's night stage: graphite lit from above, lighter than the product's own paper so the
+ * dark interface stands out against it as an object. `cx`/`cy` place the pool of light (0 to 1).
+ */
+export const Stage: React.FC<{ cx?: number; cy?: number; level?: number; children?: React.ReactNode }> = ({ cx = 0.5, cy = 0.42, level = 1, children }) => (
+  <div style={{ position: "absolute", inset: 0, overflow: "hidden", background: C.stage }}>
+    <div style={{ position: "absolute", inset: 0, opacity: level, background: `radial-gradient(ellipse 78% 82% at ${cx * 100}% ${cy * 100}%, #3d3d43 0%, #2a2a2f 34%, #17171a 68%, #0b0b0d 100%)` }} />
+    <div style={{ position: "absolute", inset: 0, opacity: 0.5 * level, background: "linear-gradient(to bottom, rgba(255,255,255,0.05) 0%, transparent 30%, transparent 70%, rgba(0,0,0,0.35) 100%)" }} />
+    {children}
+  </div>
+);
