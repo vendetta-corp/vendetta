@@ -19,7 +19,9 @@ draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs
 `stack` row of buttons wrapping where it has no room. `{copy}` sets `UIPasteboard` and toasts
 "Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
 live agents searchable, and the chat picked opens with the draft after its own
-(`AppModel.forward`, `UiOn.forwarded`).
+(`AppModel.forward`, `UiOn.forwarded`). A row's `actions` (VendettaKit's `UiNodeAction`) are
+its context menu (long press) and, on a phone, its trailing swipe. The web draws them as a
+trailing ⋯ button on the row, also opened by right-click.
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
@@ -31,4 +33,6 @@ topic (asking the plugins that serve `bound_topics`) in its pane; `settings` and
 say where to go, since a terminal has neither. `copy` writes OSC 52 (plain, and wrapped
 for tmux's passthrough) and says "Copied"; `new_agent`'s `draft` is the launch dialog's
 First message, focused; `forward` lists the live agents to pick from (typing narrows),
-then opens the Message prompt with `draft`, sent with `send_message` on Enter. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+then opens the Message prompt with `draft`, sent with `send_message` on Enter. A focused
+row's `actions` are its actions menu (`a`, Menu, Shift+F10, right-click), titled by the row,
+the hint bar naming the key. It skips `usage`, `connections`, `new_project`, `people`, and animation.
