@@ -4,7 +4,7 @@
 // Motion skeleton from the shot card outro-group-photo-launch (flight curve, stagger, landing press,
 // recede, crane then push, sweep, stage light, dust, letterpress), in the product's night look.
 import React from "react";
-import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, EASE, Logo, MONO, SANS, Stage, mix, mulberry32, ramp } from "../lib/look";
 import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from "../lib/Devices";
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
@@ -180,8 +180,69 @@ const Body: React.FC<{ el: El }> = ({ el }) => {
   }
 };
 
+// The two frames. The wide one is the film as cut; the tall one (1080 x 1920) stacks the same lockup,
+// line and address in the middle and stands the cast above and below them.
+interface Layout {
+  h: number;
+  FS: number;
+  WORD_W: number;
+  LOGO_H: number;
+  LOGO_LAND_H: number;
+  GAP: number;
+  BASE: number;
+  CX: number;
+  LINE_FS: number;
+  /** The line's rows: a baseline and the words (from, to) it holds. */
+  rows: { base: number; from: number; to: number }[];
+  URL_FS: number;
+  URL_BASE: number;
+  FOCUS: { x: number; y: number };
+  els: El[];
+  stageCy: number;
+  beam: string;
+  bloom: string;
+  origin: string;
+  /** The landing's two hairlines: their distance from the centre and their length. */
+  ext: { off: number; len: number };
+  /** Where dust stays faint: half the width around the centre, top and bottom. */
+  quiet: { half: number; top: number; bottom: number };
+  sweep: [number, number];
+  dust: typeof DUST;
+  bokeh: typeof BOKEH;
+}
+const WIDE: Layout = {
+  h: 1080, FS, WORD_W, LOGO_H, LOGO_LAND_H, GAP, BASE, CX, LINE_FS, rows: [{ base: LINE_BASE, from: 0, to: 8 }], URL_FS, URL_BASE, FOCUS, els: ELS,
+  stageCy: 0.44, beam: "ellipse 46% 78% at 50% -6%", bloom: "820px 400px", origin: "50% 48%", ext: { off: 310, len: 520 }, quiet: { half: 670, top: 320, bottom: 790 }, sweep: [-700, 2320], dust: DUST, bokeh: BOKEH,
+};
+
+const T_FS = 148;
+const T_PHONE = 264;
+// Windows across the top with the back row off the frame's edge; phones and cards below the address.
+const T_SLOTS: Omit<El, "cue">[] = [
+  { key: "omp", kind: "omp", w: 500, h: winH(500, CAPTURES["agent-question"]), cx: 250, cy: 300, rot: -3, dx: -700, dy: -200, z: 1 },
+  { key: "claude", kind: "claude", w: 540, h: winH(540, STILLS["agent-terminal"]), cx: 815, cy: 290, rot: 2.5, dx: 700, dy: -260, z: 0.8 },
+  { key: "phoneQ", kind: "phoneQ", w: T_PHONE, h: phoneH(T_PHONE), cx: 150, cy: 1600, rot: 3.5, dx: -560, dy: 420, z: 1 },
+  { key: "hero", kind: "hero", ...card("hero-k-t2.png", 500), h: 500 * CARD_H["hero-k-t2.png"], cx: 545, cy: 1405, rot: -2, dx: -120, dy: 760, z: 0.95 },
+  { key: "t1", kind: "card", ...card("card-k-t1.png", 400), h: 400 * CARD_H["card-k-t1.png"], cx: 700, cy: 1640, rot: 2, dx: 640, dy: 300, z: 0.5 },
+  { key: "diff", kind: "diff", w: 500, h: winH(500, CAPTURES["change-diff"]), cx: 560, cy: 40, rot: -1.5, dx: -60, dy: -620, z: 0.6 },
+  { key: "marks", kind: "phoneMarks", w: T_PHONE, h: phoneH(T_PHONE), cx: 440, cy: 1770, rot: 3, dx: -200, dy: 700, z: 0.85 },
+  { key: "t3", kind: "card", ...card("card-k-t3.png", 400), h: 400 * CARD_H["card-k-t3.png"], cx: 720, cy: 1850, rot: -2, dx: 420, dy: 560, z: 0.45 },
+  { key: "timer", kind: "phoneTimer", w: T_PHONE, h: phoneH(T_PHONE), cx: 940, cy: 1590, rot: -3.5, dx: 620, dy: 240, z: 0.9 },
+  { key: "t4", kind: "card", ...card("card-k-t4.png", 380), h: 380 * CARD_H["card-k-t4.png"], cx: 690, cy: 505, rot: 1.5, dx: 620, dy: -120, z: 0.9 },
+];
+const TALL: Layout = {
+  h: 1920, FS: T_FS, WORD_W: T_FS * (4.188 + TRACK * 8), LOGO_H: Math.round(T_FS * 0.698 * (64 / 36)), LOGO_LAND_H: 300, GAP: 40, BASE: 880, CX: 540, LINE_FS: 58,
+  rows: [{ base: 1008, from: 0, to: 4 }, { base: 1080, from: 4, to: 8 }], URL_FS: 62, URL_BASE: 1202, FOCUS: { x: 540, y: 960 },
+  els: T_SLOTS.map((s, i) => ({ ...s, cue: ELS[i].cue })),
+  stageCy: 0.47, beam: "ellipse 78% 58% at 50% -4%", bloom: "700px 440px", origin: "50% 50%", ext: { off: 250, len: 290 }, quiet: { half: 520, top: 600, bottom: 1260 }, sweep: [-700, 1500],
+  dust: DUST.map((d) => ({ ...d, x: (d.x * 1080) / 1920, y0: (d.y0 * 1920) / 1080 })),
+  bokeh: BOKEH.map((b) => ({ ...b, x: (b.x * 1080) / 1920, y0: (b.y0 * 1920) / 1080 })),
+};
+
 export const Outro: React.FC = () => {
   const frame = useCurrentFrame();
+  const { width, height } = useVideoConfig();
+  const L = height > width ? TALL : WIDE;
   const t = frame - ML; // frames since the landing
 
   // Camera: a crane down while the cast gathers, then a slow push that starts from rest and ends at rest.
@@ -195,7 +256,7 @@ export const Outro: React.FC = () => {
   const shock = t >= 0 ? 1.7 * Math.exp(-t / 6) * Math.sin(t * 0.55) : 0;
   const recede = ramp(frame, ML - 8, ML + 2, EASE.inOut);
 
-  const sweepX = interpolate(frame, [2, 18], [-700, 2320], { ...CLAMP, easing: Easing.bezier(0.4, 0, 0.6, 1) });
+  const sweepX = interpolate(frame, [2, 18], L.sweep, { ...CLAMP, easing: Easing.bezier(0.4, 0, 0.6, 1) });
   const sweepOpacity = interpolate(frame, [2, 6, 14, 18], [0, 1, 1, 0], CLAMP);
   const bloom = interpolate(frame, [ML - 6, ML - 1, ML, ML + 5, ML + 24, END], [0, 0.05, 0.6, 0.28, 0.12, 0.09], CLAMP);
   const flash = interpolate(frame, [ML - 1, ML, ML + 2, ML + 9], [0, 0.13, 0.06, 0], CLAMP);
@@ -207,14 +268,14 @@ export const Outro: React.FC = () => {
   const fall = interpolate(frame, [ML - 12, ML], [0, 1], { ...CLAMP, easing: Easing.bezier(0.55, 0, 0.9, 0.5) });
   const press = interpolate(frame, [ML, ML + 2, ML + 8], [0, 1, 0], { ...CLAMP, easing: EASE.inOut });
   const form = ramp(frame, WORD - 3, WORD + 17, EASE.inOut);
-  const logoH = mix(LOGO_LAND_H, LOGO_H, form) * (mix(2.5, 1, fall) - 0.035 * press);
+  const logoH = mix(L.LOGO_LAND_H, L.LOGO_H, form) * (mix(2.5, 1, fall) - 0.035 * press);
   const logoW = (logoH * 98) / 64;
-  const settledW = (mix(LOGO_LAND_H, LOGO_H, form) * 98) / 64;
-  const lockW = settledW + form * (GAP + WORD_W);
-  const left = CX - lockW / 2;
+  const settledW = (mix(L.LOGO_LAND_H, L.LOGO_H, form) * 98) / 64;
+  const lockW = settledW + form * (L.GAP + L.WORD_W);
+  const left = L.CX - lockW / 2;
   const logoLeft = left + settledW / 2 - logoW / 2;
   // Falling, the monogram is centred on its letters; landed, its letters stand on the baseline.
-  const logoTop = BASE - (logoH * 50) / 64 + (logoH - mix(LOGO_LAND_H, LOGO_H, form)) * (32 / 64 - 14 / 64);
+  const logoTop = L.BASE - (logoH * 50) / 64 + (logoH - mix(L.LOGO_LAND_H, L.LOGO_H, form)) * (32 / 64 - 14 / 64);
   const cursorIn = ramp(frame, ML + 4, ML + 11, EASE.out);
   const spacing = TRACK + interpolate(frame, [WORD + 20, WORD + 26], [-0.008, 0], { ...CLAMP, easing: CRANE_EASE });
   const textPush = 1 + 0.02 * ramp(frame, ML + 8, END, EASE.inOut);
@@ -225,20 +286,20 @@ export const Outro: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ background: C.stage, overflow: "hidden" }}>
-      <Stage cy={0.44} level={0.82 + 0.18 * ramp(frame, 0, 20, EASE.inOut)} />
+      <Stage cy={L.stageCy} level={0.82 + 0.18 * ramp(frame, 0, 20, EASE.inOut)} />
       {/* stage light: a neutral beam from above, a pool behind the mark */}
-      <AbsoluteFill style={{ opacity: beam, background: "radial-gradient(ellipse 46% 78% at 50% -6%, rgba(255,255,255,0.13), rgba(255,255,255,0.045) 50%, rgba(255,255,255,0) 78%)" }} />
-      <AbsoluteFill style={{ opacity: bloom, background: `radial-gradient(820px 400px at ${CX}px ${BASE - 46}px, rgba(255,255,255,0.5), rgba(255,255,255,0.16) 42%, rgba(255,255,255,0) 74%)` }} />
+      <AbsoluteFill style={{ opacity: beam, background: `radial-gradient(${L.beam}, rgba(255,255,255,0.13), rgba(255,255,255,0.045) 50%, rgba(255,255,255,0) 78%)` }} />
+      <AbsoluteFill style={{ opacity: bloom, background: `radial-gradient(${L.bloom} at ${L.CX}px ${L.BASE - 46}px, rgba(255,255,255,0.5), rgba(255,255,255,0.16) 42%, rgba(255,255,255,0) 74%)` }} />
 
       {/* the group photo under the crane */}
-      <AbsoluteFill style={{ transform: `perspective(1400px) translateY(${camY}px) rotateX(${camTilt}deg) scale(${camScale})`, transformOrigin: "50% 48%" }}>
-        {ELS.map((el, i) => {
+      <AbsoluteFill style={{ transform: `perspective(1400px) translateY(${camY}px) rotateX(${camTilt}deg) scale(${camScale})`, transformOrigin: L.origin }}>
+        {L.els.map((el, i) => {
           if (frame < el.cue) return null;
           const flyAt = (fr: number) => interpolate(fr, [el.cue, el.cue + FLY], [0, 1], { ...CLAMP, easing: FLY_EASE });
           const f = flyAt(frame);
           const opacity = interpolate(frame, [el.cue, el.cue + 3], [0, 1], CLAMP);
-          const ox = el.cx - FOCUS.x;
-          const oy = el.cy - FOCUS.y;
+          const ox = el.cx - L.FOCUS.x;
+          const oy = el.cy - L.FOCUS.y;
           const len = Math.hypot(ox, oy) || 1;
           // Parallax of the push (near elements spread faster), the landing's shock, a slow float.
           const par = 0.05 * el.z * (pushT - 1);
@@ -275,24 +336,24 @@ export const Outro: React.FC = () => {
 
       {/* pale dust rising in front of the photo; the landing pushes it outward */}
       <AbsoluteFill style={{ opacity: ramp(frame, 0, 24, EASE.inOut) }}>
-        {DUST.map((d, i) => {
+        {L.dust.map((d, i) => {
           const k = t >= 0 ? 60 * d.kick * (1 - Math.exp(-t / 10)) : 0;
           const bx = d.x + Math.sin(frame * d.swayFreq + d.phase) * d.swayAmp;
-          const by = (((d.y0 - frame * d.rise) % 1080) + 1080) % 1080;
-          const l = Math.hypot(bx - CX, by - BASE) || 1;
-          const px = bx + ((bx - CX) / l) * k;
-          const py = by + ((by - BASE) / l) * k * 0.6;
+          const by = (((d.y0 - frame * d.rise) % L.h) + L.h) % L.h;
+          const l = Math.hypot(bx - L.CX, by - L.BASE) || 1;
+          const px = bx + ((bx - L.CX) / l) * k;
+          const py = by + ((by - L.BASE) / l) * k * 0.6;
           // Dust stays faint over the words once they are there.
-          const inside = Math.min(1, Math.max(0, Math.min(670 - Math.abs(px - CX), py - 320, 790 - py) / 70));
+          const inside = Math.min(1, Math.max(0, Math.min(L.quiet.half - Math.abs(px - L.CX), py - L.quiet.top, L.quiet.bottom - py) / 70));
           const overText = 1 - 0.8 * inside * ramp(frame, ML - 6, ML + 6, EASE.inOut);
           const twinkle = (0.7 + 0.3 * Math.sin(frame * 0.21 + d.phase * 3)) * overText;
           return <div key={i} style={{ position: "absolute", left: px, top: py, width: d.size, height: d.size, borderRadius: "50%", background: "#ececef", opacity: d.opacity * twinkle, boxShadow: `0 0 ${d.size * 2.5}px ${d.size * 0.6}px rgba(255,255,255,0.28)` }} />;
         })}
-        {BOKEH.map((b, i) => {
+        {L.bokeh.map((b, i) => {
           const k = t >= 0 ? 60 * b.kick * (1 - Math.exp(-t / 10)) : 0;
-          const by = ((((b.y0 - frame * b.rise) % 1180) + 1180) % 1180) - 50;
-          const l = Math.hypot(b.x - CX, by - BASE) || 1;
-          return <div key={`b${i}`} style={{ position: "absolute", left: b.x + ((b.x - CX) / l) * k, top: by + ((by - BASE) / l) * k * 0.6, width: b.size, height: b.size, borderRadius: "50%", background: "radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.35) 55%, rgba(255,255,255,0) 72%)", opacity: b.opacity, filter: "blur(2px)" }} />;
+          const by = ((((b.y0 - frame * b.rise) % (L.h + 100)) + (L.h + 100)) % (L.h + 100)) - 50;
+          const l = Math.hypot(b.x - L.CX, by - L.BASE) || 1;
+          return <div key={`b${i}`} style={{ position: "absolute", left: b.x + ((b.x - L.CX) / l) * k, top: by + ((by - L.BASE) / l) * k * 0.6, width: b.size, height: b.size, borderRadius: "50%", background: "radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.35) 55%, rgba(255,255,255,0) 72%)", opacity: b.opacity, filter: "blur(2px)" }} />;
         })}
       </AbsoluteFill>
 
@@ -300,9 +361,9 @@ export const Outro: React.FC = () => {
       {sweepOpacity > 0 ? <div style={{ position: "absolute", top: -100, bottom: -100, left: sweepX - 300, width: 600, transform: "skewX(-14deg)", background: "linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,0.11) 50%, rgba(255,255,255,0))", opacity: sweepOpacity }} /> : null}
 
       {/* the mark, the line, the address */}
-      <AbsoluteFill style={{ transform: `scale(${textPush + pump * 0.6})`, transformOrigin: `${FOCUS.x}px ${FOCUS.y}px` }}>
+      <AbsoluteFill style={{ transform: `scale(${textPush + pump * 0.6})`, transformOrigin: `${L.FOCUS.x}px ${L.FOCUS.y}px` }}>
         {ext > 0 && extFade > 0
-          ? [-1, 1].map((s) => <div key={s} style={{ position: "absolute", top: BASE - (LOGO_LAND_H * 18) / 64, height: 1.5, width: 520 * ext, left: s < 0 ? CX - 310 - 520 * ext : CX + 310, background: `linear-gradient(${s < 0 ? 270 : 90}deg, ${C.ink}, rgba(238,238,239,0))`, opacity: extFade * 0.8 }} />)
+          ? [-1, 1].map((s) => <div key={s} style={{ position: "absolute", top: L.BASE - (L.LOGO_LAND_H * 18) / 64, height: 1.5, width: L.ext.len * ext, left: s < 0 ? L.CX - L.ext.off - L.ext.len * ext : L.CX + L.ext.off, background: `linear-gradient(${s < 0 ? 270 : 90}deg, ${C.ink}, rgba(238,238,239,0))`, opacity: extFade * 0.8 }} />)
           : null}
         {frame >= ML - 12 ? (
           <div style={{ position: "absolute", left: logoLeft, top: logoTop, width: logoW, height: logoH, opacity: ramp(frame, ML - 12, ML - 5, EASE.inOut), filter: fall < 0.999 ? `blur(${((1 - fall) * 16).toFixed(2)}px)` : undefined }}>
@@ -310,7 +371,7 @@ export const Outro: React.FC = () => {
             <div style={{ position: "absolute", left: (logoH * 78) / 64, top: (logoH * 45) / 64, width: ((logoH * 18) / 64) * cursorIn, height: (logoH * 5) / 64, background: C.cursor }} />
           </div>
         ) : null}
-        <div style={{ position: "absolute", left: left + settledW + GAP, top: BASE - 0.875 * FS, height: FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
+        <div style={{ position: "absolute", left: left + settledW + L.GAP, top: L.BASE - 0.875 * L.FS, height: L.FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
           {TEXT.wordmark.text.split("").map((ch, i) => {
             const delay = Math.round(WORD + i * 1.8);
             const p = interpolate(frame, [delay, delay + 8], [0, 1], { ...CLAMP, easing: PRESS_EASE });
@@ -321,19 +382,22 @@ export const Outro: React.FC = () => {
             );
           })}
         </div>
-        <div style={{ position: "absolute", left: 0, right: 0, top: LINE_BASE - 0.875 * LINE_FS, textAlign: "center", whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: LINE_FS, lineHeight: 1, letterSpacing: "-0.015em", color: "#d6d6d8" }}>
-          {TEXT.open.text.split(" ").map((word, i) => {
-            const p = ramp(frame, LINE + i * 3, LINE + i * 3 + 14);
-            return (
-              <span key={i} style={{ display: "inline-block", marginRight: i < 7 ? "0.26em" : 0, opacity: p, transform: `translateY(${(1 - p) * 20}px)`, filter: p < 0.995 ? `blur(${((1 - p) * 6).toFixed(2)}px)` : undefined }}>
-                {word}
-              </span>
-            );
-          })}
-        </div>
-        <div style={{ position: "absolute", left: CX - (URL_FS * 0.6 * url.length) / 2, top: URL_BASE - 0.88 * URL_FS, whiteSpace: "pre", fontFamily: MONO, fontSize: URL_FS, lineHeight: 1, color: C.ink }}>
+        {L.rows.map((row) => (
+          <div key={row.base} style={{ position: "absolute", left: 0, right: 0, top: row.base - 0.875 * L.LINE_FS, textAlign: "center", whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.LINE_FS, lineHeight: 1, letterSpacing: "-0.015em", color: "#d6d6d8" }}>
+            {TEXT.open.text.split(" ").slice(row.from, row.to).map((word, n) => {
+              const i = row.from + n;
+              const p = ramp(frame, LINE + i * 3, LINE + i * 3 + 14);
+              return (
+                <span key={i} style={{ display: "inline-block", marginRight: i < row.to - 1 ? "0.26em" : 0, opacity: p, transform: `translateY(${(1 - p) * 20}px)`, filter: p < 0.995 ? `blur(${((1 - p) * 6).toFixed(2)}px)` : undefined }}>
+                  {word}
+                </span>
+              );
+            })}
+          </div>
+        ))}
+        <div style={{ position: "absolute", left: L.CX - (L.URL_FS * 0.6 * url.length) / 2, top: L.URL_BASE - 0.88 * L.URL_FS, whiteSpace: "pre", fontFamily: MONO, fontSize: L.URL_FS, lineHeight: 1, color: C.ink }}>
           {frame >= URL ? url.slice(0, typed) : ""}
-          {caretOn ? <span style={{ display: "inline-block", width: URL_FS * 0.5, height: URL_FS * 0.09, marginLeft: URL_FS * 0.06, background: C.ink, opacity: 1 - ramp(frame, URL + 56, URL + 70, EASE.inOut) }} /> : null}
+          {caretOn ? <span style={{ display: "inline-block", width: L.URL_FS * 0.5, height: L.URL_FS * 0.09, marginLeft: L.URL_FS * 0.06, background: C.ink, opacity: 1 - ramp(frame, URL + 56, URL + 70, EASE.inOut) }} /> : null}
         </div>
       </AbsoluteFill>
 

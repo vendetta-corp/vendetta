@@ -3,7 +3,7 @@
 // Motion skeleton from the multiplane card: one drive times a factor per layer, the drive's
 // asymmetric in-out curve, the hero's lift after the rail lands, speed blur on the near layers.
 import React from "react";
-import { AbsoluteFill, Easing, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, EASE, SANS, Stage, Vignette, clamp01, mix, ramp } from "../lib/look";
 import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from "../lib/Devices";
 import { FPS, TEXT, localBeat, textSpan, type TextName } from "../timeline";
@@ -153,7 +153,7 @@ const Label: React.FC<{ name: TextName; frame: number; last: boolean; wide: bool
   );
 };
 
-export const Apps: React.FC = () => {
+const AppsWide: React.FC = () => {
   const frame = useCurrentFrame();
   const drive = driveAt(frame);
   const v = driveAt(frame + 0.5) - driveAt(frame - 0.5);
@@ -240,6 +240,171 @@ export const Apps: React.FC = () => {
       ))}
     </AbsoluteFill>
   );
+};
+
+// The tall frame (1080 x 1920): the same rail on the same frames, the hero centred and large, the
+// headline in a band above it and the stop's label in a band below.
+const T_W = 1080;
+const T_X = 540;
+/** Each hero's width on the rail before its lift, and the height its centre stands at. */
+const T_HERO = [
+  { w: 641, cy: 985 },
+  { w: 641, cy: 985 },
+  { w: 641, cy: 985 },
+  { w: 940, cy: 960 },
+  { w: 652, cy: 985 },
+  { w: 940, cy: 960 },
+  { w: 627, cy: 985 },
+];
+const T_STEP = Array.from({ length: N - 1 }, (_, k) => Math.max(T_X + T_HERO[k].w / 2 + 50, T_W - T_X + T_HERO[k + 1].w / 2 + 50));
+const T_RAIL: number[] = [0];
+for (let k = 1; k < N; k++) T_RAIL.push(T_RAIL[k - 1] + T_STEP[k - 1] + CREEP * (LAND[k] - LAND[k - 1]));
+const tallDriveAt = (f: number) => {
+  let d = T_RAIL[0] - CREEP * (LAND[0] + HOLD_MID) - FIRST_RUN * (1 - ramp(f, 0, 15, FIRST_EASE)) + CREEP * f;
+  for (let k = 1; k < N; k++) d += T_STEP[k - 1] * ramp(f, SLIDE[k], SLIDE[k] + TRAVEL, DRIVE_EASE);
+  return d;
+};
+// Mid layer: a slab enters at the right edge on each stop, stands behind the hero on the next and leaves at the
+// left; behind the two windows the slabs show above and below them.
+const T_MID = [
+  { hero: 6, s: 40, top: 520, at: 0, k: 0 },
+  { hero: 1, s: 500, top: 330, at: 6, k: 0 },
+  { hero: 2, s: 965, top: 420, at: 4.6, k: 0 },
+  { hero: 4, s: 960, top: 860, at: 4.2, k: 1 },
+  { hero: 0, s: 965, top: 270, at: 6, k: 2 },
+  { hero: 1, s: 960, top: 300, at: 6, k: 3 },
+  { hero: 6, s: 690, top: 900, at: 0, k: 3 },
+  { hero: 2, s: 965, top: 270, at: 4.6, k: 4 },
+  { hero: 0, s: 960, top: 880, at: 6, k: 5 },
+  { hero: 4, s: 330, top: 900, at: 4.2, k: 5 },
+  { hero: 1, s: 960, top: 480, at: 7, k: 6 },
+].map((m) => ({ ...m, x: m.s + MID * T_RAIL[m.k] }));
+// Far layer: three staggered rows between the two bands of type.
+const T_FAR_ROWS = [
+  [3, 1, 5, 0, 4, 2, 6, 3, 0],
+  [0, 5, 2, 4, 6, 1, 3, 2, 5],
+  [4, 2, 6, 3, 1, 0, 5, 4, 1],
+];
+const T_FAR = T_FAR_ROWS.flatMap((row, r) => {
+  let x = -300 + r * 150;
+  return row.map((hero, i) => {
+    const w = Math.round(T_HERO[hero].w * FAR_SCALE);
+    const h = slabH(HEROES[hero], w);
+    const item = { hero, w, at: FAR_AT[(i + r * 5) % FAR_AT.length], x: x + w / 2, top: 250 + r * 495 + (490 - h) / 2 + ((i % 3) - 1) * 18 };
+    x += w + (HEROES[hero].kind === "window" ? 50 : 130);
+    return item;
+  });
+});
+const tallOnScreen = (cx: number, w: number) => cx + w / 2 > -60 && cx - w / 2 < T_W + 60;
+
+const TallLabel: React.FC<{ name: TextName; frame: number; last: boolean }> = ({ name, frame, last }) => {
+  const at = textSpan("apps", name);
+  if (frame < at.from - 1 || (!last && frame > at.to + 9)) return null;
+  const tin = ramp(frame, at.from, at.from + 11, EASE.out);
+  const tout = last ? 0 : ramp(frame, at.to, at.to + 8, EASE.in);
+  const x = (1 - tin) * 190 - tout * 230;
+  const soft = (1 - tin) * 10 + tout * 10;
+  return (
+    <div
+      style={{
+        position: "absolute", left: 64, bottom: 62, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: TEXT[name].text.length > 14 ? 86 : 104, lineHeight: 1.02, letterSpacing: "-0.03em", color: C.ink,
+        opacity: Math.min(ramp(frame, at.from, at.from + 6, EASE.out), 1 - tout), transform: `translateX(${x.toFixed(2)}px)`, filter: soft > 0.2 ? `blur(${soft.toFixed(1)}px)` : undefined,
+        textShadow: "0 2px 24px rgba(11,11,13,0.9)",
+      }}
+    >
+      {TEXT[name].text}
+    </div>
+  );
+};
+
+const AppsTall: React.FC = () => {
+  const frame = useCurrentFrame();
+  const drive = tallDriveAt(frame);
+  const v = tallDriveAt(frame + 0.5) - tallDriveAt(frame - 0.5);
+  const head = textSpan("apps", "apps");
+  const words = TEXT.apps.text.split(" ");
+
+  return (
+    <AbsoluteFill style={{ background: C.stage, overflow: "hidden" }}>
+      <Stage cx={0.5} cy={0.5} />
+      <div style={{ position: "absolute", left: 0, right: 0, top: 1500, height: 420, background: "linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0.028) 45%, rgba(255,255,255,0.008))" }} />
+
+      {/* Far, 0.25x. */}
+      <AbsoluteFill>
+        {T_FAR.map((it, i) => {
+          const cx = it.x - drive * FAR;
+          if (!tallOnScreen(cx, it.w + 40)) return null;
+          return (
+            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - it.w / 2).toFixed(2)}px)`, filter: "blur(5px) brightness(0.92) saturate(0.8)" }}>
+              <Slab hero={HEROES[it.hero]} w={it.w} at={it.at} shadow="0 20px 40px -12px rgba(0,0,0,0.6)" />
+            </div>
+          );
+        })}
+      </AbsoluteFill>
+      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(11,11,13,0.3), rgba(11,11,13,0.12) 55%, rgba(11,11,13,0.24))" }} />
+
+      {/* Mid, 0.5x. */}
+      <SpeedBlur vx={v * MID} amount={0.1} max={8}>
+        {T_MID.map((it, i) => {
+          const hero = HEROES[it.hero];
+          const w = Math.round(T_HERO[it.hero].w * MID_SCALE);
+          const cx = it.x - drive * MID;
+          if (!tallOnScreen(cx, w + 40)) return null;
+          return (
+            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - w / 2).toFixed(2)}px)`, filter: "blur(2.4px) brightness(0.94) saturate(0.9)" }}>
+              <Slab hero={hero} w={w} at={it.at} shadow="0 30px 70px -18px rgba(0,0,0,0.75)" />
+            </div>
+          );
+        })}
+      </SpeedBlur>
+
+      {/* Scrims for the two bands of type, under the near layer. */}
+      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(11,11,13,0.66) 0%, rgba(11,11,13,0.5) 9%, rgba(11,11,13,0) 16%, rgba(11,11,13,0) 85%, rgba(11,11,13,0.5) 91%, rgba(11,11,13,0.66) 100%)" }} />
+
+      {/* Near, 1x: the heroes, centred. */}
+      <SpeedBlur vx={v} amount={0.11} max={20}>
+        {HEROES.map((hero, k) => {
+          const place = T_HERO[k];
+          const cx = T_X + T_RAIL[k] - drive;
+          if (!tallOnScreen(cx, place.w * 1.12 + 80)) return null;
+          const up = ramp(frame, LAND[k], LAND[k] + LIFT, EASE.out) * (k < N - 1 ? 1 - ramp(frame, SLIDE[k + 1], SLIDE[k + 1] + 8, EASE.inOut) : 1);
+          const push = clamp01((frame - LAND[k]) / 50);
+          const w = place.w * (1 + 0.04 * up + (hero.still ? 0.07 : 0.045) * push);
+          const h = slabH(hero, Math.round(w));
+          const top = place.cy - h / 2 - 14 * up;
+          const at = Math.max(0, hero.t0 + (frame - LAND[k]) / FPS);
+          const blur = 3 * (1 - up);
+          const shadow = `0 ${mix(18, 64, up).toFixed(1)}px ${mix(40, 150, up).toFixed(1)}px ${mix(-14, -30, up).toFixed(1)}px rgba(0,0,0,${mix(0.7, 0.88, up).toFixed(3)})`;
+          return (
+            <div key={k} style={{ position: "absolute", left: 0, top: 0, transform: `translate(${(cx - w / 2).toFixed(2)}px, ${top.toFixed(2)}px)`, filter: up < 0.995 ? `blur(${blur.toFixed(2)}px) brightness(${mix(0.8, 1, up).toFixed(3)})` : undefined }}>
+              <Slab hero={hero} w={Math.round(w)} at={at} shadow={shadow} ring={up} />
+            </div>
+          );
+        })}
+      </SpeedBlur>
+
+      <Vignette strength={0.24} />
+
+      <div style={{ position: "absolute", left: 64, top: 66, width: 760, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
+        {words.map((word, i) => {
+          const t = ramp(frame, head.from + i * 3, head.from + i * 3 + 14);
+          return (
+            <span key={i} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${((1 - t) * 0.38).toFixed(3)}em)`, filter: t < 1 ? `blur(${((1 - t) * 12).toFixed(1)}px)` : undefined }}>
+              {word + (i < words.length - 1 ? " " : "")}
+            </span>
+          );
+        })}
+      </div>
+      {HEROES.map((hero, k) => (
+        <TallLabel key={hero.label} name={hero.label} frame={frame} last={k === N - 1} />
+      ))}
+    </AbsoluteFill>
+  );
+};
+
+export const Apps: React.FC = () => {
+  const { width, height } = useVideoConfig();
+  return height > width ? <AppsTall /> : <AppsWide />;
 };
 
 const cues: Record<string, number> = {};

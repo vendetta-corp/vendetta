@@ -1,7 +1,7 @@
 //! The harness shot: the dev world's nine agent cards as a stack on a dark table, an orbit,
 //! the light crossing to the empty overview, the deal into the real lanes, the rise to the full board.
 import React from "react";
-import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, EASE, SANS, ramp } from "../lib/look";
 import { PageCam, type CamState } from "../lib/PageCam";
 import { Caption } from "../lib/Caption";
@@ -84,6 +84,18 @@ const ANCHORS: (Cam & { frame: number })[] = [
   { frame: FRONT, cx: 720, cy: 436, zoom: 1.186, rotX: 13, rotY: -1.5, rotZ: 1.5, persp: 3300 },
   { frame: END, cx: 720, cy: 434, zoom: 1.2, rotX: 12.4, rotY: -1.9, rotZ: 1.5, persp: 3300 },
 ];
+// The tall frame: the orbit closer on the stack, then the camera follows the first card down to its
+// lane and travels the lanes with the deal, close enough to read a card, and rises as the last cards
+// land to the lanes that hold cards across the width. The board sits above the caption's band throughout.
+const ANCHORS_TALL: (Cam & { frame: number })[] = [
+  { frame: 0, cx: 1735, cy: 425, zoom: 2.6, rotX: 48, rotY: -30, rotZ: 9, persp: 1100 },
+  { frame: ORBIT_END, cx: 1760, cy: 418, zoom: 2.5, rotX: 42, rotY: 24, rotZ: -6, persp: 1100 },
+  { frame: DEAL_START + 14, cx: 560, cy: 600, zoom: 1.5, rotX: 32, rotY: 8, rotZ: -14, persp: 1700 },
+  { frame: DEAL_START + 77, cx: 700, cy: 640, zoom: 1.3, rotX: 33, rotY: 2, rotZ: -10, persp: 2200 },
+  { frame: LAST_LAND - 22, cx: 850, cy: 660, zoom: 1, rotX: 31, rotY: -3, rotZ: -6, persp: 2900 },
+  { frame: FRONT, cx: 860, cy: 590, zoom: 0.92, rotX: 13, rotY: -1.5, rotZ: 1.5, persp: 3300 },
+  { frame: END, cx: 860, cy: 588, zoom: 0.93, rotX: 12.4, rotY: -1.9, rotZ: 1.5, persp: 3300 },
+];
 const PARAMS = ["cx", "cy", "zoom", "rotX", "rotY", "rotZ", "persp"] as const;
 const hermite = (xs: number[], ys: number[]) => {
   const n = xs.length;
@@ -105,8 +117,10 @@ const hermite = (xs: number[], ys: number[]) => {
     return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
   };
 };
-const CURVES = Object.fromEntries(PARAMS.map((p) => [p, hermite(ANCHORS.map((k) => k.frame), ANCHORS.map((k) => k[p]))])) as Record<(typeof PARAMS)[number], (x: number) => number>;
-const camAt = (f: number) => Object.fromEntries(PARAMS.map((p) => [p, CURVES[p](f)])) as unknown as Cam;
+const curves = (anchors: (Cam & { frame: number })[]) => Object.fromEntries(PARAMS.map((p) => [p, hermite(anchors.map((k) => k.frame), anchors.map((k) => k[p]))])) as Record<(typeof PARAMS)[number], (x: number) => number>;
+const CURVES = curves(ANCHORS);
+const CURVES_TALL = curves(ANCHORS_TALL);
+const camAt = (f: number, tall = false) => Object.fromEntries(PARAMS.map((p) => [p, (tall ? CURVES_TALL : CURVES)[p](f)])) as unknown as Cam;
 
 // Brushed graphite: seeded turbulence, very low frequency along x, high along y.
 const BRUSH_TILE = (() => {
@@ -122,33 +136,36 @@ const BRUSH_TILE = (() => {
 const T = 2600;
 
 // The caption's phrases arrive with the landings.
-const PHRASES: { text: string; card: number; line: 0 | 1; mark?: string }[] = [
-  { text: "Claude Code,", card: 0, line: 0, mark: "claude" },
-  { text: "Codex,", card: 1, line: 0, mark: "codex" },
-  { text: "omp,", card: 2, line: 0, mark: "omp" },
-  { text: "OpenCode,", card: 3, line: 0, mark: "opencode" },
-  { text: "Gemini CLI", card: 4, line: 1, mark: "gemini" },
-  { text: "and Aider,", card: 5, line: 1, mark: "aider" },
-  { text: "side by side", card: 7, line: 1 },
+// `tall` is the phrase's line in the tall frame, where the caption wraps to four.
+const PHRASES: { text: string; card: number; line: 0 | 1; tall: number; mark?: string }[] = [
+  { text: "Claude Code,", card: 0, line: 0, tall: 0, mark: "claude" },
+  { text: "Codex,", card: 1, line: 0, tall: 0, mark: "codex" },
+  { text: "omp,", card: 2, line: 0, tall: 1, mark: "omp" },
+  { text: "OpenCode,", card: 3, line: 0, tall: 1, mark: "opencode" },
+  { text: "Gemini CLI", card: 4, line: 1, tall: 2, mark: "gemini" },
+  { text: "and Aider,", card: 5, line: 1, tall: 2, mark: "aider" },
+  { text: "side by side", card: 7, line: 1, tall: 3 },
 ];
 if (PHRASES.map((p) => p.text).join(" ") !== TEXT.harness.text) throw new Error("harness caption differs from TEXT.harness");
 
 const Names: React.FC = () => {
   const frame = useCurrentFrame();
+  const { width, height } = useVideoConfig();
+  const tall = height > width;
   const at = textSpan("harness", "harness");
   if (frame < at.from - 1) return null;
   const band = ramp(frame, at.from, at.from + 8);
   return (
-    <div style={{ position: "absolute", left: 0, right: 0, bottom: 26, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+    <div style={{ position: "absolute", left: 0, right: 0, bottom: tall ? 300 : 26, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
       <div
         style={{
-          fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.16, letterSpacing: "-0.015em", color: C.ink, padding: "13px 34px 17px", borderRadius: 8,
+          fontFamily: SANS, fontWeight: 500, fontSize: tall ? 68 : 60, lineHeight: 1.16, letterSpacing: "-0.015em", color: C.ink, padding: tall ? "16px 40px 22px" : "13px 34px 17px", borderRadius: 8, textAlign: tall ? "center" : undefined,
           background: `rgba(11,11,13,${0.86 * band})`, boxShadow: `0 0 0 1px rgba(255,255,255,${0.08 * band})`,
         }}
       >
-        {[0, 1].map((line) => (
+        {(tall ? [0, 1, 2, 3] : [0, 1]).map((line) => (
           <div key={line} style={{ whiteSpace: "nowrap" }}>
-            {PHRASES.filter((p) => p.line === line).map((p, i) => {
+            {PHRASES.filter((p) => (tall ? p.tall : p.line) === line).map((p, i) => {
               const from = Math.max(at.from, deck[p.card].land);
               const t = ramp(frame, from, from + 14);
               return (
@@ -170,7 +187,9 @@ const Names: React.FC = () => {
 
 export const Harness: React.FC = () => {
   const frame = useCurrentFrame();
-  const cam = camAt(frame);
+  const { width, height } = useVideoConfig();
+  const tall = height > width;
+  const cam = camAt(frame, tall);
 
   // The light opens from the stack across the board as a soft-edged circle.
   const lightUp = interpolate(frame, [LIGHT.from, LIGHT.to], [0, 1], { ...CLAMP, easing: Easing.bezier(0.5, 0, 0.6, 1) });
@@ -300,7 +319,7 @@ export const Harness: React.FC = () => {
         </PageCam>
 
       <AbsoluteFill style={{ pointerEvents: "none", background: `radial-gradient(ellipse 75% 75% at 56% 46%, transparent 45%, rgba(4,4,5,${(0.55 - 0.45 * front).toFixed(3)}) 100%)` }} />
-      <Caption text={TEXT.oneHarness.text} at={textSpan("harness", "oneHarness")} bottom={64} />
+      <Caption text={TEXT.oneHarness.text} at={textSpan("harness", "oneHarness")} bottom={tall ? 360 : 64} size={tall ? 66 : 60} maxWidth={tall ? 960 : 1500} />
       <Names />
     </AbsoluteFill>
   );
