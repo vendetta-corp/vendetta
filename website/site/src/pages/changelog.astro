@@ -5,16 +5,16 @@ import { releases } from "../data/changelog";
 ---
 <Text
   title="Changelog: Vendetta"
-  description="Vendetta's releases, newest first."
+  description="What changed in Vendetta, newest first."
   h1="Changes"
-  lead="Releases, newest first."
+  lead="What changed, newest first. There are no version numbers yet, so each entry is a day."
 >
   {releases.length === 0 && (
-    <p class="none">There is no public release yet. The first one will be listed here, and until then every change is in <a class="link" href={`${GITHUB_URL}/commits/main`}>the commit history</a>.</p>
+    <p class="none">Nothing is listed yet. Every change is in <a class="link" href={`${GITHUB_URL}/commits/main`}>the commit history</a>.</p>
   )}
   {releases.map((release) => (
     <section>
-      <h2>{release.version} <span class="mono muted">{release.date}</span></h2>
+      <h2>{release.title} <span class="mono muted">{release.date}</span></h2>
       <ul>{release.changes.map((change) => <li set:html={change} />)}</ul>
     </section>
   ))}
