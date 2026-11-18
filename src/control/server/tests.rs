@@ -530,10 +530,10 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
     let later = agent
         .call(
             "alert",
-            json!({"text": "Back to work", "sound": "bell", "at_ms": now + 600}),
+            json!({"text": "Back to work", "sound": "bell", "at_ms": now + 3000}),
         )
         .unwrap();
-    assert_eq!(later["at_ms"], now + 600);
+    assert_eq!(later["at_ms"], now + 3000);
     assert_eq!(event(), Some(Event::Alerts));
     assert_eq!(listed(), [("Back to work".into(), "pending".into())]);
     let timer = agent
