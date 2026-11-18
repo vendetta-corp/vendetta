@@ -5,7 +5,7 @@ use crate::{
     Error, Secret,
     dir::PrivateDir,
     redact::{Patterns, Redactor, trim_line_breaks},
-    signals::Forwarding,
+    signals::{Forwarding, protect},
     valid_name,
 };
 use std::{
@@ -98,7 +98,20 @@ impl Exec {
     /// status; [`crate::exit_with`] passes it on. Nothing runs when a name or value is
     /// refused. A signal that comes before the command starts stops it from starting and
     /// is returned as its status.
+    ///
+    /// First this process is made safe to hold values: no core dump and, on Linux, not
+    /// dumpable; it stays so (the command gets its own core limit back).
+    ///
+    /// Call it from a thread that lives until it returns, such as the CLI's main thread: on
+    /// Linux the command gets SIGTERM when the thread that started it exits
+    /// (`PR_SET_PDEATHSIG` follows the thread, not the process). `run` itself waits on that
+    /// thread, so only this process dying ends the command early.
+    ///
+    /// Output that ends in what could be the start of a value or its base64 is held until
+    /// more output or the end, so an interactive prompt that ends that way shows late; a
+    /// partial match is never let out early.
     pub fn run(self) -> Result<ExitStatus, Error> {
+        let core = protect();
         self.check()?;
         let values = self.env.iter().chain(&self.files).map(|(_, value)| value);
         let patterns = Patterns::new(values.chain(&self.stdin).map(Secret::expose));
@@ -108,7 +121,7 @@ impl Exec {
             (_, Some(root)) => Some(PrivateDir::create_in(root)?),
             (_, None) => Some(PrivateDir::create()?),
         };
-        let mut command = command(&self.program, &self.args);
+        let mut command = command(&self.program, &self.args, core);
         for (name, value) in &self.env {
             command.env(name, OsStr::from_bytes(value.expose()));
         }
@@ -215,10 +228,12 @@ impl Capture {
 
     /// The value, once the command exits successfully: [`Error::Exited`] otherwise,
     /// [`Error::TooLarge`] past [`MAX_VALUE`] (its stdout is then closed early), and
-    /// [`Error::Empty`] for no output.
+    /// [`Error::Empty`] for no output. As [`Exec::run`], it first makes this process safe
+    /// to hold values, and must be called from a thread that lives until it returns.
     pub fn run(self) -> Result<Secret, Error> {
+        let core = protect();
         let mut forwarding = Forwarding::install().map_err(Error::Io)?;
-        let mut command = command(&self.program, &self.args);
+        let mut command = command(&self.program, &self.args, core);
         command
             .stdin(Stdio::inherit())
             .stdout(Stdio::piped())
@@ -268,27 +283,38 @@ impl Capture {
     }
 }
 
-fn command(program: &OsStr, args: &[OsString]) -> Command {
+/// The command, given back the core limit this process had before [`protect`], and on
+/// Linux ended with this process.
+fn command(program: &OsStr, args: &[OsString], core: Option<libc::rlimit>) -> Command {
+    use std::os::unix::process::CommandExt;
     let mut command = Command::new(program);
     command.args(args);
     #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as libc::pid_t;
-        // SAFETY: prctl and getppid are async-signal-safe and the error allocates nothing.
-        unsafe {
-            command.pre_exec(move || {
-                // The command ends with this process even when it is SIGKILLed.
+    let parent = std::process::id() as libc::pid_t;
+    // SAFETY: setrlimit, prctl, and getppid are async-signal-safe and the errors allocate
+    // nothing.
+    unsafe {
+        command.pre_exec(move || {
+            if let Some(core) = core
+                && libc::setrlimit(libc::RLIMIT_CORE, &core) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // The command ends with this process even when it is SIGKILLed. Linux sends
+            // it when the thread that started the command exits; `run` waits for the
+            // command on that thread, so only this process's death comes first.
+            #[cfg(target_os = "linux")]
+            {
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong) != 0 {
                     return Err(io::Error::last_os_error());
                 }
                 if libc::getppid() != parent {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
-                Ok(())
-            })
-        };
-    }
+            }
+            Ok(())
+        })
+    };
     command
 }
 

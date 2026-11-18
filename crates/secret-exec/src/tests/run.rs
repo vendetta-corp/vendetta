@@ -339,3 +339,54 @@ fn capture_keeps_the_start_of_a_long_stderr() {
     assert!(err.starts_with(&[b'e'; 64 * 1024]) && err.ends_with(b"\n[more output cut]\n"));
     assert_eq!(err.len(), 64 * 1024 + b"\n[more output cut]\n".len());
 }
+
+#[test]
+fn run_protects_this_process_and_gives_the_command_its_core_limit() {
+    if env::var(MODE).as_deref() == Ok("protect") {
+        // Reported by the exit code alone.
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: plain system calls on this process with initialized arguments.
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_CORE, &mut limit);
+            limit.rlim_cur = limit.rlim_max;
+            libc::setrlimit(libc::RLIMIT_CORE, &limit);
+        }
+        let plain = Command::new("sh")
+            .args(["-c", "ulimit -c"])
+            .output()
+            .unwrap();
+        let out = Shared::default();
+        let status = sh("ulimit -c")
+            .output(out.clone(), io::sink())
+            .run()
+            .unwrap();
+        let mut after = limit;
+        // SAFETY: as above.
+        unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut after) };
+        #[cfg(target_os = "linux")]
+        // SAFETY: reads this process's flag.
+        let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };
+        #[cfg(not(target_os = "linux"))]
+        let dumpable = 0;
+        let held = status.success()
+            && out.take() == plain.stdout
+            && after.rlim_cur == 0
+            && after.rlim_max == limit.rlim_max
+            && dumpable == 0;
+        std::process::exit(if held { 0 } else { 1 });
+    }
+    // A process of its own: protection lasts, and the other tests share this one.
+    let test = "tests::run::run_protects_this_process_and_gives_the_command_its_core_limit";
+    let status = rerun(test, "protect")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "not dumpable, no core dumps, and the command kept its own limit"
+    );
+}
