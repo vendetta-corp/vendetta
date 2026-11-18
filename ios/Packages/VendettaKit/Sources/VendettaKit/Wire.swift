@@ -332,16 +332,9 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	}
 }
 
-public enum WireSecretRequesterKind: String, Codable, Equatable, Sendable {
-	case agent
-	/// A plugin reading a `{ secret }` reference in its own config table.
-	case plugin
-}
-
-/// Who asks.
+/// The agent that asks.
 public struct WireSecretRequester: Codable, Equatable, Sendable {
-	public let kind: WireSecretRequesterKind
-	/// The agent's title, or the plugin's name.
+	/// The agent's title.
 	public let name: String
 	public let provider: String?
 	public let project: String?
@@ -349,17 +342,13 @@ public struct WireSecretRequester: Codable, Equatable, Sendable {
 	public let machine: String?
 	/// The person whose agent it is, for a vault the admin shares.
 	public let person: String?
-	/// A plugin's config path, such as `["token"]`.
-	public let path: [String]?
 
-	public init(kind: WireSecretRequesterKind, name: String, provider: String?, project: String?, machine: String?, person: String?, path: [String]?) {
-		self.kind = kind
+	public init(name: String, provider: String?, project: String?, machine: String?, person: String?) {
 		self.name = name
 		self.provider = provider
 		self.project = project
 		self.machine = machine
 		self.person = person
-		self.path = path
 	}
 }
 
@@ -385,17 +374,14 @@ public struct WireSecretItem: Codable, Equatable, Sendable {
 	}
 }
 
-/// A vault the owner may save into instead of the agent's.
+/// A vault a save may go to.
 public struct WireSecretVault: Codable, Equatable, Sendable {
 	public let id: String
 	public let name: String
-	/// The button that picks it.
-	public let data: String
 
-	public init(id: String, name: String, data: String) {
+	public init(id: String, name: String) {
 		self.id = id
 		self.name = name
-		self.data = data
 	}
 }
 
@@ -406,7 +392,7 @@ public struct WireSecretSave: Codable, Equatable, Sendable {
 	public let title: String
 	/// The fields it writes, by name, such as `password`.
 	public let fields: [String]
-	/// The vault it goes to now, by id: the agent's, or the owner's pick.
+	/// The vault the agent named, by ID: the picker's first choice.
 	public let vault: String
 	/// The vaults the owner may pick, the agent's first.
 	public let vaults: [WireSecretVault]
@@ -426,7 +412,7 @@ public enum WireSecretScope: String, Codable, Equatable, Sendable {
 	case session
 	/// The one call.
 	case once
-	/// Every agent of its project, for 8 hours.
+	/// Every agent of its project, for the time its choice's label names.
 	case project
 	/// Every agent of its project, until the owner removes it in Settings.
 	case always
@@ -435,7 +421,7 @@ public enum WireSecretScope: String, Codable, Equatable, Sendable {
 /// One way to allow, as a button.
 public struct WireSecretChoice: Codable, Equatable, Sendable {
 	public let scope: WireSecretScope
-	/// "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin.
+	/// As the server words it: "This session", "Once", "Project, 8 h", "Always".
 	public let label: String
 	public let data: String
 
@@ -477,8 +463,8 @@ public enum WireSecretAccess: String, Codable, Equatable, Sendable {
 	case save
 }
 
-/// An agent's or plugin's request for a password manager's secret, on the
-/// message holding its buttons. Never a value.
+/// An agent's request for a password manager's secret, on the message
+/// holding its buttons. Never a value.
 public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// The worker's request ID.
 	public let request: String
@@ -491,6 +477,7 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// The agent's words, untrusted: shown as plain text, marked as its own.
 	public let reason: String?
 	/// The command it will run, cut to 200 characters; the agent's words too.
+	/// Only while open: the settling edit drops it.
 	public let command: String?
 	/// When it expires undecided.
 	public let expires_ms: Int64
