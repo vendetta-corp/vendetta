@@ -4,20 +4,51 @@ import SwiftUI
 /// What a secret request card says in the app's words: who asks for what,
 /// how long a yes lasts, how the request ended, and how long it stays open.
 enum SecretWords {
+    /// Text from an agent or a password manager without its format
+    /// characters (bidi overrides and isolates, zero-width spaces and
+    /// joiners, tags), set in its own direction: it can neither hide
+    /// characters nor reorder the words around it.
+    static func isolated(_ text: String) -> String {
+        "\u{2068}" + plain(text) + "\u{2069}"
+    }
+
+    /// The same text without its format characters, for a block of its own
+    /// (a reason, a command) whose direction is its own anyway.
+    static func plain(_ text: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.filter { $0.properties.generalCategory != .format })
+        return String(scalars)
+    }
+
+    /// Asked before Always: an allow entry outlives the request.
+    static func always(_ card: WireSecretCard) -> (title: String, message: String) {
+        let project = card.requester.project.flatMap { $0.isEmpty ? nil : isolated($0) } ?? "its project"
+        return (
+            "Always allow \(what(card))?",
+            "Every agent of \(project) reads it without asking until you remove it in Settings → Secrets."
+        )
+    }
+
     static func scope(_ scope: WireSecretScope) -> String {
         switch scope {
         case .session: "this session"
         case .once: "once"
-        case .project: "project, 8 h"
+        case .project: "project"
         case .always: "always"
         }
     }
 
+    /// The agent as the card names it: its title, quoted as its own words,
+    /// so a title such as "You" can't read as the owner.
+    static func agent(_ requester: WireSecretRequester) -> String {
+        "“" + isolated(requester.name) + "”"
+    }
+
     /// What the card names: a save's new item, a read's one item, or how many.
     static func what(_ card: WireSecretCard) -> String {
-        if let save = card.save { return save.title }
+        if let save = card.save { return isolated(save.title) }
         let titles = (card.items ?? []).map(\.title)
-        if let first = titles.first, Set(titles).count == 1 { return first }
+        if let first = titles.first, Set(titles).count == 1 { return isolated(first) }
         return titles.isEmpty ? "a secret" : "\(titles.count) secrets"
     }
 
@@ -27,34 +58,35 @@ enum SecretWords {
 
     /// The password manager the card is about.
     static func provider(_ card: WireSecretCard) -> String {
-        card.save?.provider ?? card.items?.first?.provider ?? "Secret"
+        (card.save?.provider ?? card.items?.first?.provider).map(isolated) ?? "Secret"
     }
 
     /// Who asks, beyond the agent's name: its provider, project, machine, and person.
     static func requester(_ requester: WireSecretRequester) -> String {
         var parts: [String] = []
-        if let provider = requester.provider, !provider.isEmpty { parts.append(ProviderIcon.name(provider)) }
-        if let project = requester.project, !project.isEmpty { parts.append(project) }
-        if let machine = requester.machine, !machine.isEmpty { parts.append("in \(machine)") }
-        if let person = requester.person, !person.isEmpty { parts.append("\(person)'s agent") }
+        if let provider = requester.provider, !provider.isEmpty { parts.append(isolated(ProviderIcon.name(provider))) }
+        if let project = requester.project, !project.isEmpty { parts.append(isolated(project)) }
+        if let machine = requester.machine, !machine.isEmpty { parts.append("in \(isolated(machine))") }
+        if let person = requester.person, !person.isEmpty { parts.append("\(isolated(person))'s agent") }
         return parts.joined(separator: " · ")
     }
 
     /// An item's field, vault, and password manager.
     static func item(_ item: WireSecretItem) -> String {
-        [item.field, item.vault, item.provider].filter { !$0.isEmpty }.joined(separator: " · ")
+        [item.field, item.vault, item.provider].filter { !$0.isEmpty }.map(isolated).joined(separator: " · ")
     }
 
     /// A save's fields and password manager.
     static func save(_ save: WireSecretSave) -> String {
-        [save.fields.joined(separator: ", "), save.provider].filter { !$0.isEmpty }.joined(separator: " · ")
+        let fields = save.fields.map(isolated).joined(separator: ", ")
+        return [fields, save.provider.isEmpty ? "" : isolated(save.provider)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// How it ended, as the folded line says.
     static func outcome(_ decision: WireSecretDecision) -> String {
         switch decision.state {
         case .allowed:
-            return (["Allowed", decision.scope.map(scope)] + [decision.vault.map { "to \($0)" }]).compactMap { $0 }.joined(separator: " · ")
+            return (["Allowed", decision.scope.map(scope)] + [decision.vault.map { "to \(isolated($0))" }]).compactMap { $0 }.joined(separator: " · ")
         case .denied: return "Denied"
         case .expired: return "Expired"
         case .closed: return "Closed"
@@ -84,6 +116,8 @@ struct SecretCardView: View {
     @State private var pressed: String?
     /// The vault a save goes to, picked here; the agent's until then.
     @State private var vault: String?
+    /// Always, pressed and waiting for the owner to confirm it.
+    @State private var always: Choice?
 
     private var open: Bool { card.decision == nil }
     /// A button the message still holds, by its data: only those can be pressed.
@@ -106,6 +140,18 @@ struct SecretCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(open ? "secret-card" : "secret-settled")-\(card.request)")
         .onAppear { if open && message.edited == nil { Haptics.attention() } }
+        .confirmationDialog(
+            SecretWords.always(card).title, isPresented: Binding(get: { always != nil }, set: { if !$0 { always = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let choice = always {
+                Button("Always Allow") { press(choice, confirmed: true) }
+                    .accessibilityIdentifier("secret-always-confirm")
+            }
+            Button("Cancel", role: .cancel) { always = nil }
+        } message: {
+            Text(SecretWords.always(card).message)
+        }
     }
 
     private var full: some View {
@@ -149,10 +195,10 @@ struct SecretCardView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// "Release asks for GitHub PAT", the names set apart.
+    /// "Agent “Release” asks for GitHub PAT": the agent's title quoted as its own.
     private var headline: some View {
-        (Text(card.requester.name).fontWeight(.semibold) + Text(" \(SecretWords.verb(card)) ")
-            + Text(SecretWords.what(card)).fontWeight(.semibold))
+        (Text("Agent ").foregroundColor(Quiet.muted) + Text(SecretWords.agent(card.requester)).fontWeight(.semibold)
+            + Text(" \(SecretWords.verb(card)) ") + Text(SecretWords.what(card)).fontWeight(.semibold))
             .font(.body)
             .foregroundStyle(Quiet.ink)
             .fixedSize(horizontal: false, vertical: true)
@@ -172,7 +218,7 @@ struct SecretCardView: View {
                 Text(SecretWords.item(item)).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
             } else {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    (Text(item.title).foregroundColor(Quiet.ink2) + Text("  " + SecretWords.item(item)).foregroundColor(Quiet.muted))
+                    (Text(SecretWords.isolated(item.title)).foregroundColor(Quiet.ink2) + Text("  " + SecretWords.item(item)).foregroundColor(Quiet.muted))
                         .font(Quiet.Fonts.meta)
                 }
             }
@@ -203,7 +249,7 @@ struct SecretCardView: View {
                                 Haptics.select()
                                 vault = option.id
                             } label: {
-                                Text(option.name)
+                                Text(SecretWords.isolated(option.name))
                                     .font(Quiet.Fonts.chip)
                                     .foregroundStyle(on ? Quiet.paper : Quiet.ink)
                                     .lineLimit(1)
@@ -222,7 +268,7 @@ struct SecretCardView: View {
                         }
                 }
             } else {
-                Text(card.decision?.vault ?? save.vaults.first { $0.id == current }?.name ?? current)
+                Text(SecretWords.isolated(card.decision?.vault ?? save.vaults.first { $0.id == current }?.name ?? current))
                     .font(Quiet.Fonts.chip).foregroundStyle(Quiet.ink2)
                     .accessibilityIdentifier("secret-vault-fixed")
             }
@@ -232,11 +278,10 @@ struct SecretCardView: View {
     /// The agent's reason and command: its words, not Vendetta's, shown as written.
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // The agent's title is its own text: verbatim, never Markdown.
-            Text(verbatim: "In \(card.requester.name)'s words")
+            Text("In the agent's words")
                 .font(Quiet.Fonts.kicker)
                 .foregroundStyle(Quiet.faint)
-            if let reason = card.reason {
+            if let reason = card.reason.map(SecretWords.plain) {
                 Text(reason)
                     .font(.footnote)
                     .foregroundStyle(Quiet.ink2)
@@ -246,7 +291,7 @@ struct SecretCardView: View {
                     .accessibilityLabel(Text(verbatim: "Its reason: \(reason)"))
                     .accessibilityIdentifier("secret-reason")
             }
-            if let command = card.command {
+            if let command = card.command.map(SecretWords.plain) {
                 ApprovalCode(code: command, folded: nil)
                     .accessibilityIdentifier("secret-command")
             }
@@ -326,7 +371,7 @@ struct SecretCardView: View {
                 .foregroundStyle(Quiet.muted)
                 .frame(width: ToolIcon.side, height: ToolIcon.side)
                 .accessibilityHidden(true)
-            Text(open ? SecretWords.provider(card) : "\(card.requester.name) · \(SecretWords.what(card))")
+            Text(open ? SecretWords.provider(card) : "\(SecretWords.agent(card.requester)) · \(SecretWords.what(card))")
                 .font(.footnote)
                 .foregroundStyle(Quiet.muted)
                 .lineLimit(1)
@@ -339,7 +384,7 @@ struct SecretCardView: View {
         .frame(minHeight: 24)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(outcome): \(card.requester.name), \(SecretWords.what(card))"))
+        .accessibilityLabel(Text(verbatim: "\(outcome): agent \(SecretWords.agent(card.requester)), \(SecretWords.what(card))"))
         .accessibilityHint(open ? "Folds the request" : "Shows the request")
     }
 
@@ -366,7 +411,14 @@ struct SecretCardView: View {
     }
 
     /// A choice or Deny; a save's choice carries the vault picked here.
-    private func press(_ button: Choice) {
+    /// Always asks first, as an allow entry outlives the request.
+    private func press(_ button: Choice, confirmed: Bool = false) {
+        if !confirmed, card.choices.contains(where: { $0.data == button.data && $0.scope == .always }) {
+            Haptics.select()
+            always = button
+            return
+        }
+        always = nil
         pressed = button.data
         let choice = card.choices.contains { $0.data == button.data }
         model.press(button, on: message, vault: choice ? card.save.map(picked) : nil)

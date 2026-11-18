@@ -295,6 +295,14 @@ struct SettingsSlotRow: View {
     private var label: some View {
         HStack(spacing: 8) {
             SettingsLabel(entry.label, symbol: UiSymbol.system(entry.symbol), color: .gray)
+            // Vendetta's own settings stand as its own; any other plugin's say whose.
+            if entry.plugin != "vendetta" {
+                Text(verbatim: "from \(SecretWords.isolated(entry.plugin))")
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.muted)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("settings-ui-from-\(entry.plugin)")
+            }
             Spacer(minLength: 0)
             if entry.badge > 0 {
                 // Something there waits for the owner: a count in the asking tone.
