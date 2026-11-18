@@ -1,9 +1,10 @@
 // Secret request cards in an agent's chat (docs/app-protocol.md, "Secret
-// requests"), against the mock's made-up requests (mock/secrets.ts): who asks
-// for which items, the agent's reason and command marked as its words, a button
-// per way to allow and Deny, a save's vault picked before allowing, a plugin's
-// config read with Allow alone, and the folded line once it ended here or
-// anywhere else, or its time ran out. SECRETS_SHOTS names a folder for pictures.
+// requests"), drawn as the iOS app draws them, against the mock's made-up
+// requests (mock/secrets.ts): who asks for what, the agent's reason and command
+// in its own words, the default way to allow beside Deny with the others under
+// them, a save's vault picked before allowing, a plugin's config read with Allow
+// alone, and the folded line once it ended here or anywhere else.
+// SECRETS_SHOTS names a folder for pictures.
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open } from "./helpers";
 
@@ -32,47 +33,50 @@ function presses(page: Page): string[] {
   return sent;
 }
 
-const open_ = (page: Page) => page.getByTestId("secret-card");
+const live = (page: Page) => page.getByTestId("secret-card");
 const settled = (page: Page) => page.getByTestId("secret-settled");
+const answers = (page: Page) => live(page).getByRole("group", { name: "Answer" }).getByRole("button");
 
 test.describe("secret request cards", () => {
-  test("a read: who asks, the item, the agent's words, and a button per way to allow; This session answers it", async ({ page }) => {
+  test("a read: who asks for what, its words, the default way beside Deny and the others under them; a press answers it", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
     const request = await card("read");
-    const c = open_(page);
-    await expect(c).toHaveAccessibleName("Secret request: Release notes asks for GitHub PAT");
-    await expect(c.locator(".secret-card__who")).toHaveText("Release notes (Claude, vendetta) asks for");
-    await expect(c.getByRole("heading", { name: "GitHub PAT" })).toBeVisible();
+    const c = live(page);
+    await expect(c).toHaveAccessibleName("Release notes asks for GitHub PAT");
+    await expect(c.getByText("Proton Pass", { exact: true })).toBeVisible();
+    await expect(c.getByText("Needs approval")).toBeVisible();
+    await expect(c.getByTestId("secret-left")).toHaveText(/^(10|9) min left$/);
+    await expect(c.getByTestId("secret-title")).toHaveText("Release notes asks for GitHub PAT");
+    await expect(c.getByText("Claude · vendetta")).toBeVisible();
     await expect(c.getByText("password · Agents · Proton Pass")).toBeVisible();
-    await expect(c.getByText("pass://Agents/GitHub PAT/password")).toBeVisible();
-    await expect(c.getByText("Agent's reason")).toBeVisible();
-    await expect(c.getByText("publish v1.2")).toBeVisible();
+    await expect(c.getByText("In Release notes’s words")).toBeVisible();
+    await expect(c.getByTestId("secret-reason")).toHaveText("publish v1.2");
     await expect(c.getByTestId("secret-command")).toHaveText("gh release create v1.2 --notes-file NOTES.md");
-    await expect(c.getByText(/^(9|10) min left$/)).toBeVisible();
-    await expect(c.getByRole("group", { name: "Answer" }).getByRole("button")).toHaveText(["This session", "Once", "Project, 8 h", "Always", "Deny"]);
+    await expect(answers(page)).toHaveText(["This session", "Deny", "Once", "Project, 8 h", "Always"]);
     // Its buttons are the card's: none drawn again under it.
     await expect(page.locator(".message").filter({ has: c }).locator(".choices")).toHaveCount(0);
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-read-open.png` });
-    await c.getByRole("button", { name: "This session" }).click();
-    expect(sent).toEqual([`s:${request}:scope:session`]);
-    await expect(settled(page)).toHaveAccessibleName("Allowed for this session: GitHub PAT");
-    await expect(settled(page).getByRole("button")).toHaveText(/Allowed for this session.*Release notes · GitHub PAT/);
-    await expect(page.locator(".toast")).toHaveText("Allowed: This session");
+    await c.getByRole("button", { name: "Project, 8 h" }).click();
+    expect(sent).toEqual([`s:${request}:scope:project`]);
+    await expect(settled(page)).toHaveAccessibleName("Allowed · project, 8 h: Release notes, GitHub PAT");
+    await expect(settled(page).getByRole("button")).toHaveText(/Allowed · project, 8 h.*Release notes · GitHub PAT/);
+    await expect(page.locator(".toast")).toHaveText("Allowed: Project, 8 h");
   });
 
   test("Deny answers it so; the folded line opens to what was asked, with no buttons", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
     const request = await card("read");
-    await open_(page).getByRole("button", { name: "Deny" }).click();
+    await live(page).getByRole("button", { name: "Deny" }).click();
     expect(sent).toEqual([`s:${request}:deny`]);
     const line = settled(page).getByRole("button", { name: /Denied/ });
     await expect(line).toHaveAttribute("aria-expanded", "false");
     await line.click();
     await expect(line).toHaveAttribute("aria-expanded", "true");
-    await expect(settled(page).getByRole("heading", { name: "GitHub PAT" })).toBeVisible();
-    await expect(settled(page).getByText("publish v1.2")).toBeVisible();
+    await expect(line).toContainText("Proton Pass");
+    await expect(settled(page).getByTestId("secret-title")).toHaveText("Release notes asks for GitHub PAT");
+    await expect(settled(page).getByTestId("secret-reason")).toHaveText("publish v1.2");
     await expect(settled(page).getByRole("group", { name: "Answer" })).toHaveCount(0);
     if (SHOTS) await settled(page).screenshot({ path: `${SHOTS}/card-denied-opened.png` });
   });
@@ -81,68 +85,81 @@ test.describe("secret request cards", () => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
     const request = await card("save");
-    const c = open_(page);
-    await expect(c.locator(".secret-card__who")).toHaveText("Deploy bot (Claude, vendetta) asks to save");
-    await expect(c.getByRole("heading", { name: "Cloudflare deploy" })).toBeVisible();
+    const c = live(page);
+    await expect(c.getByTestId("secret-title")).toHaveText("Deploy bot asks to save Cloudflare deploy");
     await expect(c.getByText("password · Proton Pass")).toBeVisible();
-    const vaults = c.getByRole("radiogroup", { name: "Save to" });
-    await expect(vaults.getByRole("radio", { name: "Agents" })).toHaveAttribute("aria-checked", "true");
-    await expect(c.getByRole("group", { name: "Answer" }).getByRole("button")).toHaveText(["Once", "This session", "Project, 8 h", "Deny"]);
+    const vault = c.getByTestId("secret-vault");
+    await expect(vault).toHaveValue("v-agents");
+    await expect(answers(page)).toHaveText(["Once", "Deny", "This session", "Project, 8 h"]);
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-save-open.png` });
-    await vaults.getByRole("radio", { name: "Vendetta" }).click();
-    await expect(vaults.getByRole("radio", { name: "Vendetta" })).toHaveAttribute("aria-checked", "true");
-    await expect(vaults.getByRole("radio", { name: "Agents" })).toHaveAttribute("aria-checked", "false");
+    await vault.selectOption("v-vendetta");
+    await expect(vault).toHaveAccessibleName("Save to Vendetta");
     await c.getByRole("button", { name: "Once" }).click();
     expect(sent).toEqual([`s:${request}:vault:v-vendetta`, `s:${request}:scope:once`]);
-    await expect(settled(page)).toHaveAccessibleName("Saved to Vendetta: Cloudflare deploy");
+    await expect(settled(page)).toHaveAccessibleName("Allowed · once · to Vendetta: Deploy bot, Cloudflare deploy");
+    await expect(page.locator(".toast")).toHaveText("Saved to Vendetta");
   });
 
   test("a plugin reading its config: Allow and Deny alone", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
     const request = await card("config");
-    const c = open_(page);
-    await expect(c.locator(".secret-card__who")).toHaveText("telegram plugin (token in its config) asks for");
-    await expect(c.getByRole("heading", { name: "Telegram bot" })).toBeVisible();
-    await expect(c.getByText(/reason|command/i)).toHaveCount(0);
-    await expect(c.getByRole("group", { name: "Answer" }).getByRole("button")).toHaveText(["Allow", "Deny"]);
+    const c = live(page);
+    await expect(c.getByTestId("secret-title")).toHaveText("telegram reads Telegram bot");
+    await expect(c.getByText("Plugin · config token")).toBeVisible();
+    await expect(c.getByText(/words/)).toHaveCount(0);
+    await expect(answers(page)).toHaveText(["Allow", "Deny"]);
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-config-open.png` });
     await c.getByRole("button", { name: "Allow" }).click();
     expect(sent).toEqual([`s:${request}:scope:always`]);
-    await expect(settled(page)).toHaveAccessibleName("Always allowed: Telegram bot");
+    await expect(settled(page)).toHaveAccessibleName("Allowed · always: telegram, Telegram bot");
   });
 
-  test("several items in one request, each with its line", async ({ page }) => {
+  test("several items in one request: how many, and each on its own line", async ({ page }) => {
     await open(page, "#/topic/t1");
     await card("many");
-    const c = open_(page);
-    await expect(c.locator(".secret-card__who")).toHaveText("Migrate (Codex, infra, infra-box) asks for");
-    await expect(c.getByRole("heading")).toHaveText(["Postgres admin", "Postgres replica"]);
+    const c = live(page);
+    await expect(c.getByTestId("secret-title")).toHaveText("Migrate asks for 2 secrets");
+    await expect(c.getByText("Codex · infra · in infra-box")).toBeVisible();
+    await expect(c.getByText("Postgres admin  password · Agents · Proton Pass")).toBeVisible();
+    await expect(c.getByText("Postgres replica  password · Agents · Proton Pass")).toBeVisible();
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-many-open.png` });
   });
 
   test("ended elsewhere or expired: the card settles, its buttons gone", async ({ page }) => {
     await open(page, "#/topic/t1");
     const first = await card("read");
-    await expect(open_(page)).toBeVisible();
-    await fetch(`${MOCK}/secret/settle?request=${first}&state=allowed&scope=project`);
-    await expect(settled(page)).toHaveAccessibleName("Allowed for the project: GitHub PAT");
+    await expect(live(page)).toBeVisible();
+    await fetch(`${MOCK}/secret/settle?request=${first}&state=allowed&scope=session`);
+    await expect(settled(page)).toHaveAccessibleName("Allowed · this session: Release notes, GitHub PAT");
     const second = await card("read");
     await fetch(`${MOCK}/secret/settle?request=${second}&state=closed`);
-    await expect(settled(page).nth(1)).toHaveAccessibleName("Closed: GitHub PAT");
+    await expect(settled(page).nth(1)).toHaveAccessibleName("Closed: Release notes, GitHub PAT");
     const third = await card("read");
     await fetch(`${MOCK}/secret/settle?request=${third}&state=expired`);
-    await expect(settled(page).nth(2)).toHaveAccessibleName("Expired: GitHub PAT");
-    await expect(open_(page)).toHaveCount(0);
-    if (SHOTS) await page.locator(".message").filter({ has: settled(page) }).first().locator("xpath=..").screenshot({ path: `${SHOTS}/card-settled.png` });
+    await expect(settled(page).nth(2)).toHaveAccessibleName("Expired: Release notes, GitHub PAT");
+    await expect(live(page)).toHaveCount(0);
   });
 
-  test("its time running out folds it here before the server says so", async ({ page }) => {
+  test("past its time it says it is expiring until the server ends it", async ({ page }) => {
     await page.clock.install();
     await open(page, "#/topic/t1");
     await card("read");
-    await expect(open_(page)).toBeVisible();
+    await expect(live(page)).toBeVisible();
     await page.clock.fastForward("10:30");
-    await expect(settled(page)).toHaveAccessibleName("Expired: GitHub PAT");
+    await expect(live(page).getByTestId("secret-left")).toHaveText("expiring");
+  });
+
+  test("a press the server answers with no change frees the card again", async ({ page }) => {
+    await page.clock.install();
+    await open(page, "#/topic/t1");
+    const request = await card("read");
+    // Settled behind the page's back: the press is refused with a toast, and nothing edits the card.
+    await fetch(`${MOCK}/secret/settle?request=${request}&state=closed&quiet`);
+    await live(page).getByRole("button", { name: "Once" }).click();
+    await expect(page.locator(".toast")).toHaveText("That choice is no longer available");
+    await expect(live(page).getByRole("button", { name: "Deny" })).toBeDisabled();
+    await page.clock.fastForward("00:09");
+    await expect(live(page).getByRole("button", { name: "Deny" })).toBeEnabled();
   });
 });
