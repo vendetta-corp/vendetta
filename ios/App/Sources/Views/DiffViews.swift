@@ -281,9 +281,16 @@ struct UiDocumentView: View {
         _doc = State(initialValue: DiffDocument(plugin: scope.plugin, pageID: scope.pageID, page: scope.page))
     }
 
-    /// The side margin: a diff's, narrower for its code; any other page (a
-    /// settings page) the app's own, as Settings and the page's header use.
-    private var gutter: CGFloat { scope.page.first("diff_file") == nil ? Quiet.Metrics.gutter : 16 }
+    /// The side margin: a settings page's (one a `settings` contribution
+    /// opens) the app's own, as Settings and the page's header use; any other
+    /// page's, such as a diff's or a forge's, narrower.
+    private var gutter: CGFloat {
+        let settings = model.uiContributions.contains { entry in
+            guard entry.slot == "settings", entry.plugin == scope.plugin, case .page(let page) = entry.on else { return false }
+            return page == scope.pageID
+        }
+        return settings ? Quiet.Metrics.gutter : 16
+    }
 
     var body: some View {
         let blocks = Self.blocks(scope, wide: scope.wide)
