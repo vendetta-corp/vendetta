@@ -610,7 +610,15 @@ fn people_ui() -> (Vec<Value>, Vec<(String, Value)>) {
 /// Builds the worker's own UI again and publishes what changed: whether
 /// anything did, for the `ui` event.
 pub(crate) fn republish() -> Result<bool> {
+    // One at a time: each publishes all of the worker's own UI, so a slower
+    // one never puts back what a newer one replaced.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
     let (mut contributions, mut pages) = given_ui();
+    if let Some((contribution, page)) = crate::secrets::page::published() {
+        contributions.push(contribution);
+        pages.push(page);
+    }
     let (people, people_pages) = people_ui();
     let on_demand = if people.is_empty() {
         Value::Null

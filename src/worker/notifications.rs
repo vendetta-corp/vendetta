@@ -539,6 +539,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             server.owner_alert(),
         )?;
         crate::secrets::start(server.owner_alert(), config.tmux_socket())?;
+        // The Secrets settings page; a machine's agents use their host's.
+        if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
+            let supervision = supervision.clone();
+            crate::secrets::page::start(move || supervision.chat_approvers(), server.publisher());
+        }
     }
     let directory = history::directory();
     let heartbeat =

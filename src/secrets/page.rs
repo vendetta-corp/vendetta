@@ -1,25 +1,30 @@
 //! The Secrets settings page (docs/dev/plugin-ui-secrets.md): what the worker
 //! publishes as plugin `vendetta` in the `settings` slot, built from the
-//! `secret_*` answers, and its actions, each run as the caller's own
-//! `secret_*` calls. Nothing here holds a value: the answers it reads carry
-//! names, states, and times only.
+//! secrets store and the providers' status as last read, and its actions,
+//! each run as the caller with the `secret_*` methods' own checks. Nothing
+//! here holds a value: the page shows names, states, and times only.
 
+use super::{Secrets, Who};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ops::Not};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use vendetta_protocol::secrets::{
-    Access, Actor, AllowEntry, AuditAction, AuditAnswer, AuditEntry, Grant, GrantItem, GrantedBy,
-    PendingConfig, Policy, PolicyView, ProviderState, ProviderSummary, SECRET_POLICY,
-    SECRET_POLICY_CONFIRM, SECRET_POLICY_SET, SECRET_REVOKE, SECRET_STATUS, Scope, StatusAnswer,
-    Subject, Vault, VaultSelector, valid_scheme,
+    Access, Actor, AllowEntry, AuditAction, AuditAnswer, AuditEntry, Changed, Grant, GrantItem,
+    GrantedBy, PendingConfig, Policy, PolicyView, ProviderState, ProviderSummary,
+    SECRET_POLICY_CONFIRM, SECRET_REVOKE, Scope, StatusAnswer, Subject, Vault, VaultSelector,
+    valid_scheme,
 };
 
 /// The page and the `settings` contribution opening it.
 pub(crate) const PAGE: &str = "secrets";
-/// The apps' policy field listing chat plugins whose approval cards are off;
-/// off there or in the plugin's config table (`secret_approvals = false`) wins.
-pub(crate) const APPROVALS_OFF: &str = "approvals_off";
 /// Activity rows at most; `vendetta secret audit` lists the rest.
 pub(crate) const ACTIVITY: usize = 100;
 /// A node key's readable part at most; a longer one is hashed.
@@ -28,22 +33,27 @@ const KEY_TEXT: usize = 120;
 const LINE: usize = 200;
 /// A name in an ask's title at most: the worker takes titles of 120.
 const ASK_NAME: usize = 100;
+/// How often the loop reads the providers' status: the page's only provider call.
+const STATUS_EVERY: Duration = Duration::from_secs(60);
+const TICK: Duration = Duration::from_secs(1);
+/// The loop's heartbeat limit: a provider's status call ends within its 60 s deadline.
+const HUNG: Duration = Duration::from_secs(150);
 
 /// A chat plugin that shows approval cards (Telegram, Discord), running.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChatApprovals {
     /// The plugin's name, such as `telegram`.
-    pub plugin: String,
+    pub platform: String,
     /// As the owner knows it, such as "Telegram".
     pub title: String,
-    /// Its config table's `secret_approvals` (on unless set false).
+    /// Config's part: `[secrets] approvals` and the plugin's `secret_approvals`.
     pub config: bool,
-    /// The apps' part: not in [`APPROVALS_OFF`].
+    /// The apps' part.
     pub app: bool,
 }
 
-/// What the page is built from: the worker's own `secret_*` answers, the
-/// chat plugins that approve, agents' titles for grants, and now.
+/// What the page is built from: the store's answers, the providers' status
+/// as last read, the chat plugins that approve, agents' titles, and now.
 pub(crate) struct Input<'a> {
     pub status: &'a StatusAnswer,
     pub policy: &'a PolicyView,
@@ -53,11 +63,6 @@ pub(crate) struct Input<'a> {
     /// Agents' titles by conversation key.
     pub titles: &'a BTreeMap<String, String>,
     pub now_ms: u64,
-}
-
-/// The worker's `settings` contribution and its page, for `publish_worker`.
-pub(crate) fn ui(input: &Input) -> (Value, (String, Value)) {
-    (contribution(input), (PAGE.to_owned(), page(input)))
 }
 
 /// `secrets` in `settings`: a badge while a config change waits for the owner.
@@ -142,7 +147,9 @@ fn header(input: &Input) -> Value {
     json!({"kind": "header", "title": "Secrets", "subtitle": subtitle})
 }
 
-/// What config loosened or names anew, each a row, and Confirm.
+/// What config's confirmation applies, each a row, and Confirm: everything
+/// that loosens what's confirmed, every new or changed reference, and every
+/// provider not confirmed yet.
 fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> String {
     let mut children = vec![page.add(
         "confirm:note",
@@ -156,26 +163,28 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
             "Agents get every secret they ask for in the vaults they see".into(),
         ));
     }
-    for vault in pending
-        .policy
-        .agent_vaults
-        .iter()
-        .filter(|vault| !confirmed.agent_vaults.contains(vault))
-    {
-        let detail = if vault.vault.is_none() {
+    let added = |pending: &[VaultSelector], confirmed: &[VaultSelector]| {
+        pending
+            .iter()
+            .filter(|vault| !confirmed.contains(vault))
+            .map(|vault| (vault.to_string(), vault.vault.is_none()))
+            .collect::<Vec<_>>()
+    };
+    for (vault, every) in added(&pending.policy.agent_vaults, &confirmed.agent_vaults) {
+        let detail = if every {
             "Agents see every vault"
         } else {
             "Agents see this vault"
         };
-        rows.push((vault.to_string(), detail.into()));
+        rows.push((vault, detail.into()));
     }
-    for vault in pending
-        .policy
-        .save_vaults
-        .iter()
-        .filter(|vault| !confirmed.save_vaults.contains(vault))
-    {
-        rows.push((vault.to_string(), "Agents save here without asking".into()));
+    for (vault, every) in added(&pending.policy.save_vaults, &confirmed.save_vaults) {
+        let detail = if every {
+            "Agents save in every vault without asking"
+        } else {
+            "Agents save here without asking"
+        };
+        rows.push((vault, detail.into()));
     }
     for entry in pending
         .policy
@@ -185,21 +194,36 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
     {
         rows.push((
             line(entry.item.item()),
-            format!(
-                "{} · read without asking · {}",
-                entry.item,
-                projects(&entry.projects)
-            ),
+            format!("{} · read without asking", allow_detail(entry)),
         ));
     }
     for reference in pending.references.iter().filter(|reference| reference.new) {
+        let mut detail = format!("Reads {}", reference.reference);
+        if !reference.command.is_empty() {
+            detail.push_str(&format!(" · runs {}", command(&reference.command)));
+        }
         rows.push((
             format!(
                 "{} · {}",
                 line(&reference.plugin),
                 line(&reference.path.join("."))
             ),
-            format!("Reads {}", reference.reference),
+            detail,
+        ));
+    }
+    for provider in &pending.providers {
+        let detail = if provider.command.is_empty() {
+            "Vendetta's own plugin".to_owned()
+        } else {
+            format!("Runs {}", command(&provider.command))
+        };
+        rows.push((
+            format!(
+                "{} serves {}://",
+                line(&provider.plugin),
+                line(&provider.scheme)
+            ),
+            detail,
         ));
     }
     for (index, (title, detail)) in rows.into_iter().enumerate() {
@@ -217,6 +241,11 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
                 "choices": [{"label": "Confirm", "style": "primary", "on": on}]}}),
     ));
     page.section("confirm", "Waiting for you", children)
+}
+
+/// A config table's command, as one line.
+fn command(argv: &[String]) -> String {
+    line(&argv.join(" "))
 }
 
 fn state_word(state: ProviderState) -> (&'static str, &'static str) {
@@ -342,6 +371,19 @@ fn projects(projects: &[String]) -> String {
     }
 }
 
+/// An allow entry's reference, field, and projects: what it lets agents read.
+fn allow_detail(entry: &AllowEntry) -> String {
+    format!(
+        "{} · {} · {}",
+        entry.item,
+        entry
+            .item
+            .field()
+            .map_or_else(|| "every field".to_owned(), line),
+        projects(&entry.projects)
+    )
+}
+
 /// YOLO, then each allow entry: config's marked, the apps' with Remove.
 fn free(page: &mut Builder, policy: &PolicyView) -> String {
     let value = policy.effective.yolo;
@@ -362,16 +404,17 @@ fn free(page: &mut Builder, policy: &PolicyView) -> String {
     let mut children = vec![page.add("yolo", yolo)];
     for (origin, entries) in [("config", &policy.config.allow), ("app", &policy.app.allow)] {
         for entry in entries {
-            let mut row = json!({"kind": "toggle_row", "title": line(entry.item.item()),
-                "detail": format!("{} · {}", entry.item, projects(&entry.projects))});
+            let name = line(entry.item.item());
+            let mut row = json!({"kind": "toggle_row", "title": name,
+                "detail": allow_detail(entry)});
             if origin == "config" {
                 row["status"] = json!("in config");
             } else {
                 let on = json!({"action": "allow_remove",
                     "args": {"item": entry.item, "projects": entry.projects}});
                 row["actions"] = json!([{"label": "Remove", "on": on,
-                    "aria": format!("Remove {}", line(entry.item.item())),
-                    "ask": {"title": format!("Remove {}?", cut(&line(entry.item.item()), ASK_NAME)),
+                    "aria": format!("Remove {name}"),
+                    "ask": {"title": format!("Remove {}?", cut(&name, ASK_NAME)),
                         "text": "Agents ask you again before reading it.",
                         "choices": [{"label": "Remove", "style": "destructive", "on": on}]}}]);
             }
@@ -440,19 +483,15 @@ fn grant_who(grant: &Grant, titles: &BTreeMap<String, String>) -> String {
     }
 }
 
-/// How long a grant has left, in whole minutes, hours, or days.
-fn left(grant: &Grant, now_ms: u64) -> String {
-    if grant.scope == Scope::Once {
-        return "this call".into();
-    }
-    let Some(expires) = grant.expires_ms else {
-        return "until revoked".into();
-    };
-    let minutes = expires.saturating_sub(now_ms).div_ceil(60_000);
-    match minutes {
-        0..60 => format!("{minutes} min left"),
-        60..2880 => format!("{} h left", minutes / 60),
-        _ => format!("{} d left", minutes / 1440),
+/// When a grant ends: a time the app words and keeps current, so the page
+/// stays the same as time passes.
+fn ends(row: &mut Value, grant: &Grant) {
+    match (grant.scope, grant.expires_ms) {
+        (Scope::Once, _) => row["status"] = json!("this call"),
+        (_, None) => row["status"] = json!("until revoked"),
+        (_, Some(expires)) => {
+            row["spans"] = json!([{"text": "until"}, {"time": expires, "style": "run"}]);
+        }
     }
 }
 
@@ -464,15 +503,13 @@ fn grants(page: &mut Builder, input: &Input) -> Option<String> {
         let what = grant_items(grant);
         let who = grant_who(grant, input.titles);
         let on = json!({"action": "revoke", "args": {"grant": grant.id}});
-        children.push(page.add(
-            &key("grant", &[&grant.id]),
-            json!({"kind": "toggle_row", "title": what, "detail": who,
-                "status": left(grant, input.now_ms),
-                "actions": [{"label": "Revoke", "on": on, "aria": format!("Revoke {what}"),
-                    "ask": {"title": format!("Revoke {}?", cut(&what, ASK_NAME)),
-                        "text": "It asks you again before using it.",
-                        "choices": [{"label": "Revoke", "style": "destructive", "on": on}]}}]}),
-        ));
+        let mut row = json!({"kind": "toggle_row", "title": what, "detail": who,
+            "actions": [{"label": "Revoke", "on": on, "aria": format!("Revoke {what}"),
+                "ask": {"title": format!("Revoke {}?", cut(&what, ASK_NAME)),
+                    "text": "It asks you again before using it.",
+                    "choices": [{"label": "Revoke", "style": "destructive", "on": on}]}}]});
+        ends(&mut row, grant);
+        children.push(page.add(&key("grant", &[&grant.id]), row));
     }
     (!children.is_empty()).then(|| page.section("grants", "Grants", children))
 }
@@ -483,12 +520,12 @@ fn approvals(page: &mut Builder, chats: &[ChatApprovals]) -> Option<String> {
         let value = chat.config && chat.app;
         let mut row = json!({"kind": "toggle_row", "title": line(&chat.title),
             "detail": "Approval cards in its chats", "value": value,
-            "on": {"action": "approvals", "args": {"plugin": chat.plugin, "on": !value}}});
+            "on": {"action": "approvals", "args": {"platform": chat.platform, "on": !value}}});
         if !chat.config {
             row["locked"] = json!(true);
             row["status"] = json!("in config");
         }
-        children.push(page.add(&key("approval", &[&chat.plugin]), row));
+        children.push(page.add(&key("approval", &[&chat.platform]), row));
     }
     (!children.is_empty()).then(|| page.section("approvals", "Approve from", children))
 }
@@ -501,27 +538,36 @@ fn capitalized(word: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Who acted, as a row's title starts, and the plugin a decision came through.
-fn actor(actor: &Actor) -> (String, Option<String>) {
+/// Who acted, as an entry's first span: an agent's title in quotes (its own
+/// words, never the row's title), you, you through a chat, or a plugin
+/// reading its config.
+fn actor_span(actor: &Actor) -> Value {
     match actor {
-        Actor::Agent(agent) => (
-            agent
+        Actor::Agent(agent) => {
+            let title = agent
                 .title
                 .as_deref()
                 .map(line)
-                .unwrap_or_else(|| "An agent".into()),
-            None,
-        ),
-        // A config read: the plugin itself.
-        Actor::Plugin { name, path } if !path.is_empty() => (line(name), None),
+                .filter(|title| !title.is_empty());
+            match title {
+                Some(title) => json!({"text": format!("“{title}”")}),
+                None => json!({"text": "An agent"}),
+            }
+        }
+        // A config read: the plugin itself, and where.
+        Actor::Plugin { name, path } if !path.is_empty() => {
+            json!({"text": format!("{} · {}", line(name), line(&path.join("."))), "mono": true})
+        }
         // An approving plugin acts for the owner.
-        Actor::Plugin { name, .. } => ("You".into(), Some(capitalized(&line(name)))),
-        Actor::Owner => ("You".into(), None),
+        Actor::Plugin { name, .. } => {
+            json!({"text": format!("You · {}", capitalized(&line(name)))})
+        }
+        Actor::Owner => json!({"text": "You"}),
     }
 }
 
+/// What happened, in the page's words alone.
 fn audit_title(entry: &AuditEntry) -> String {
-    let (who, _) = actor(&entry.actor);
     let items = list(entry.items.iter().map(|item| line(&item.title)).collect());
     let items = if items.is_empty() {
         "a secret".to_owned()
@@ -529,14 +575,14 @@ fn audit_title(entry: &AuditEntry) -> String {
         items
     };
     match entry.action {
-        AuditAction::Reveal => format!("{who} read {items}"),
-        AuditAction::Save => format!("{who} saved {items}"),
-        AuditAction::Request => format!("{who} asked for {items}"),
-        AuditAction::Allow => format!("{who} allowed {items}"),
-        AuditAction::Deny => format!("{who} denied {items}"),
-        AuditAction::Expire => format!("{who}'s request for {items} expired"),
-        AuditAction::Revoke => format!("{who} revoked {items}"),
-        AuditAction::Policy => format!("{who} changed what agents may use"),
+        AuditAction::Reveal => format!("Read {items}"),
+        AuditAction::Save => format!("Saved {items}"),
+        AuditAction::Request => format!("Asked for {items}"),
+        AuditAction::Allow => format!("Allowed {items}"),
+        AuditAction::Deny => format!("Denied {items}"),
+        AuditAction::Expire => format!("Request for {items} expired"),
+        AuditAction::Revoke => format!("Revoked {items}"),
+        AuditAction::Policy => "Changed what agents may use".to_owned(),
     }
 }
 
@@ -546,6 +592,7 @@ fn granted_word(granted: &GrantedBy, scope: Option<Scope>) -> &'static str {
         GrantedBy::Allow => "allowed",
         GrantedBy::Yolo => "YOLO",
         GrantedBy::Owner => "you",
+        GrantedBy::AnyVault => "any vault",
         GrantedBy::Config => "config",
     }
 }
@@ -570,16 +617,7 @@ fn outcome_word(outcome: &str) -> String {
 }
 
 fn activity_row(entry: &AuditEntry) -> Value {
-    let mut spans = Vec::new();
-    let (_, through) = actor(&entry.actor);
-    if let Some(plugin) = through {
-        spans.push(json!({"text": plugin}));
-    }
-    if let Actor::Plugin { path, .. } = &entry.actor
-        && !path.is_empty()
-    {
-        spans.push(json!({"text": line(&path.join(".")), "mono": true}));
-    }
+    let mut spans = vec![actor_span(&entry.actor)];
     match (&entry.granted, entry.scope) {
         (Some(granted), scope) => spans.push(json!({"text": granted_word(granted, scope)})),
         (None, Some(scope)) => spans.push(json!({"text": scope_word(scope)})),
@@ -675,107 +713,277 @@ fn key(prefix: &str, parts: &[&str]) -> String {
     }
 }
 
+// ---- Built from the store ----
+
+/// Agents' titles by conversation key, from the requests and audit entries
+/// that name them, newest first.
+fn titles(secrets: &Secrets, audit: &[AuditEntry]) -> BTreeMap<String, String> {
+    let mut titles = BTreeMap::new();
+    let actors = secrets
+        .requests()
+        .into_iter()
+        .map(|request| request.requester)
+        .chain(audit.iter().map(|entry| entry.actor.clone()));
+    for actor in actors {
+        if let Actor::Agent(agent) = actor
+            && let Some(title) = agent.title
+        {
+            titles.entry(agent.conversation_key).or_insert(title);
+        }
+    }
+    titles
+}
+
+/// The contribution and page from the store, the config, and `status` as
+/// last read: no provider call.
+pub(crate) fn build(
+    secrets: &Secrets,
+    status: &StatusAnswer,
+    chats: &[String],
+    now_ms: u64,
+) -> Result<(Value, Value)> {
+    let policy = secrets.policy_view()?;
+    let grants = secrets.grants(&Who::Owner)?;
+    let (entries, more) = secrets.audit_page(None, Some(ACTIVITY))?;
+    let audit = AuditAnswer { entries, more };
+    let off = (secrets.config)()
+        .map(|config| config.approvals_off)
+        .unwrap_or_default();
+    let approvals: Vec<ChatApprovals> = chats
+        .iter()
+        .map(|platform| ChatApprovals {
+            platform: platform.clone(),
+            title: capitalized(platform),
+            config: !off.contains(platform)
+                && super::policy::approvals_on(&policy.config, platform),
+            app: super::policy::approvals_on(&policy.app, platform),
+        })
+        .collect();
+    let titles = titles(secrets, &audit.entries);
+    let input = Input {
+        status,
+        policy: &policy,
+        grants: &grants,
+        audit: &audit,
+        approvals: &approvals,
+        titles: &titles,
+        now_ms,
+    };
+    Ok((contribution(&input), page(&input)))
+}
+
+/// What the loop last read and built.
+#[derive(Default)]
+struct Cache {
+    status: Option<StatusAnswer>,
+    chats: Vec<String>,
+    built: Option<(Value, Value)>,
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static CACHE: Mutex<Cache> = Mutex::new(Cache {
+        status: None,
+        chats: Vec::new(),
+        built: None,
+    });
+    &CACHE
+}
+
+/// Something the page shows changed; providers' status is read again too
+/// when they did.
+static STALE: AtomicBool = AtomicBool::new(false);
+static PROVIDERS: AtomicBool = AtomicBool::new(false);
+
+/// The secrets store changed: the loop builds the page again.
+pub(crate) fn touch(changed: &[Changed]) {
+    if changed.contains(&Changed::Providers) {
+        PROVIDERS.store(true, Ordering::Release);
+    }
+    STALE.store(true, Ordering::Release);
+}
+
+/// The providers' status as last read, for an action's `SCHEME://*`.
+pub(crate) fn cached_status() -> Option<StatusAnswer> {
+    cache().lock().unwrap().status.clone()
+}
+
+/// What the worker's own UI publishes: none before the first build.
+pub(crate) fn published() -> Option<(Value, (String, Value))> {
+    let cache = cache().lock().unwrap();
+    let (contribution, page) = cache.built.clone()?;
+    Some((contribution, (PAGE.to_owned(), page)))
+}
+
+/// Builds the page again from the store and the cached status; whether it
+/// changed. No provider call, so `ui_call` runs it inline.
+pub(crate) fn refresh(secrets: &Secrets) -> bool {
+    let (status, chats) = {
+        let cache = cache().lock().unwrap();
+        (cache.status.clone(), cache.chats.clone())
+    };
+    let Some(status) = status else {
+        return false;
+    };
+    match build(secrets, &status, &chats, super::now_ms()) {
+        Ok(built) => {
+            let mut cache = cache().lock().unwrap();
+            let changed = cache.built.as_ref() != Some(&built);
+            cache.built = Some(built);
+            changed
+        }
+        Err(error) => {
+            eprintln!("The Secrets page: {error:#}");
+            false
+        }
+    }
+}
+
+/// Keeps the page current in a watched loop: the providers' status read
+/// each minute (and when they change), the page built again when the store
+/// or the chat plugins change, and published through the worker's own UI.
+pub(crate) fn start(
+    chats: impl Fn() -> Vec<String> + Send + 'static,
+    publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("secrets-page".into())
+        .spawn(move || {
+            let heartbeat = vendetta_protocol::Heartbeat::new("Secrets page", HUNG);
+            let stop = AtomicBool::new(false);
+            let mut read: Option<Instant> = None;
+            loop {
+                heartbeat.beat();
+                let secrets = super::worker();
+                let due = read.is_none_or(|at| at.elapsed() >= STATUS_EVERY)
+                    || PROVIDERS.swap(false, Ordering::AcqRel);
+                if due {
+                    match secrets.status(&Who::Owner, &stop) {
+                        Ok(status) => cache().lock().unwrap().status = Some(status),
+                        Err(error) => eprintln!("The Secrets page's providers: {error:#}"),
+                    }
+                    read = Some(Instant::now());
+                }
+                let now = chats();
+                let chats_changed = {
+                    let mut cache = cache().lock().unwrap();
+                    let changed = cache.chats != now;
+                    cache.chats = now;
+                    changed
+                };
+                let stale = STALE.swap(false, Ordering::AcqRel);
+                if (due || stale || chats_changed) && refresh(secrets) {
+                    match crate::people::connections::republish() {
+                        Ok(true) => publish(&vendetta_protocol::Event::Ui {
+                            plugin: crate::plugins::ui::WORKER.to_owned(),
+                        }),
+                        Ok(false) => {}
+                        Err(error) => eprintln!("The worker's own UI: {error:#}"),
+                    }
+                }
+                std::thread::sleep(TICK);
+            }
+        });
+}
+
 // ---- Actions ----
 
-/// A `ui_call` on the page: refuses agents, then runs the action as the
-/// caller's own `secret_*` calls through `call` (method, params), so each
-/// method's own check applies. Switches answer `{}`: the page's next build
-/// shows the change.
+/// Who may read the page: `secret_audit`'s check, the owner's terminal or
+/// an `approves_secrets` plugin. `ui_page` asks it.
+pub(crate) fn may_read(who: &Who) -> Result<()> {
+    crate::control::methods::secrets::check(vendetta_protocol::secrets::SECRET_AUDIT, who)
+}
+
+/// A `ui_call` on the page, run as `who` with the methods' own checks: the
+/// page's read check first, then the one of the method each action is. A
+/// policy switch is one edit under the store's lock. `status` is the
+/// providers' as last read, for `SCHEME://*`; no action calls a provider.
+/// Switches answer `{}`: the page's next build shows the change.
 pub(crate) fn act(
+    secrets: &Secrets,
+    who: &Who,
     action: &str,
     args: &Value,
-    caller: &Value,
-    call: &mut dyn FnMut(&str, Value) -> Result<Value>,
+    status: Option<&StatusAnswer>,
 ) -> Result<Value> {
-    ensure!(
-        caller["owner"] == true && caller["conversation_key"].is_null(),
-        "owner_only: only you change Secrets settings, from the apps or a terminal"
-    );
+    may_read(who)?;
     match action {
         "confirm" => {
             let hash = text(args, "hash")?;
-            call(SECRET_POLICY_CONFIRM, json!({"hash": hash}))?;
+            crate::control::methods::secrets::check(SECRET_POLICY_CONFIRM, who)?;
+            secrets.confirm(who, &hash)?;
             Ok(json!({"notice": "Config confirmed"}))
         }
         "revoke" => {
             let grant = text(args, "grant")?;
-            call(SECRET_REVOKE, json!({"grant": grant}))?;
+            crate::control::methods::secrets::check(SECRET_REVOKE, who)?;
+            secrets.revoke(who, &grant)?;
             Ok(json!({}))
         }
         "agents_see" | "save_vault" => {
             let target = VaultTarget::from_args(args)?;
             let on = flag(args)?;
-            edit_app_policy(call, |app, call| {
-                let field = if action == "agents_see" {
-                    "agent_vaults"
+            let agents = action == "agents_see";
+            secrets.edit_app_policy(who, |policy| {
+                let selectors = if agents {
+                    &mut policy.agent_vaults
                 } else {
-                    "save_vaults"
+                    &mut policy.save_vaults
                 };
                 if on {
-                    target.add(app, field)?;
+                    target.add(selectors);
                 } else {
-                    target.remove(app, field, call)?;
+                    target.remove(selectors, status)?;
                     // A vault agents don't see takes no saves.
-                    if action == "agents_see" {
-                        target.remove_named(app, "save_vaults")?;
+                    if agents {
+                        target.remove_named(&mut policy.save_vaults);
                     }
                 }
                 Ok(())
-            })
+            })?;
+            Ok(json!({}))
         }
         "yolo" => {
             let on = flag(args)?;
-            edit_app_policy(call, |app, _| {
-                app.insert("yolo".into(), json!(on));
+            secrets.edit_app_policy(who, |policy| {
+                policy.yolo = on;
                 Ok(())
-            })
+            })?;
+            Ok(json!({}))
         }
         "allow_remove" => {
             let entry: AllowEntry = serde_json::from_value(json!({
                 "item": args["item"], "projects": args["projects"]}))
             .context("allow_remove names an item and its projects")?;
-            edit_app_policy(call, |app, _| {
-                let allow = app
-                    .get_mut("allow")
-                    .and_then(Value::as_array_mut)
-                    .context("That entry is not one the apps added")?;
-                let before = allow.len();
-                allow.retain(|kept| {
-                    serde_json::from_value::<AllowEntry>(kept.clone())
-                        .is_ok_and(|kept| same_entry(&kept, &entry))
-                        .not()
-                });
-                ensure!(allow.len() < before, "That entry is not one the apps added");
+            secrets.edit_app_policy(who, |policy| {
+                let before = policy.allow.len();
+                policy.allow.retain(|kept| !same_entry(kept, &entry));
+                ensure!(
+                    policy.allow.len() < before,
+                    "That entry is not one the apps added"
+                );
                 Ok(())
-            })
+            })?;
+            Ok(json!({}))
         }
         "approvals" => {
-            let plugin = text(args, "plugin")?;
+            let platform = text(args, "platform")?;
             ensure!(
-                plugin
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-                    && !plugin.is_empty()
-                    && plugin.len() <= 64,
-                "approvals names a plugin"
+                platform.len() <= 64
+                    && platform
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+                "approvals names a platform"
             );
             let on = flag(args)?;
-            edit_app_policy(call, |app, _| {
-                let mut off: Vec<String> = app
-                    .get(APPROVALS_OFF)
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|name| name.as_str().map(str::to_owned))
-                    .filter(|name| *name != plugin)
-                    .collect();
-                if !on {
-                    off.push(plugin.clone());
-                    off.sort();
+            secrets.edit_app_policy(who, |policy| {
+                if on {
+                    policy.approvals.remove(&platform);
+                } else {
+                    policy.approvals.insert(platform.clone(), false);
                 }
-                app.insert(APPROVALS_OFF.into(), json!(off));
                 Ok(())
-            })
+            })?;
+            Ok(json!({}))
         }
         other => bail!("ui_unknown: no action {other}"),
     }
@@ -801,26 +1009,6 @@ fn same_entry(a: &AllowEntry, b: &AllowEntry) -> bool {
     a.item == b.item && left == right
 }
 
-/// Reads the apps' policy as the worker has it, changes it, and sets it
-/// whole, keeping every field this page doesn't know as it was.
-fn edit_app_policy(
-    call: &mut dyn FnMut(&str, Value) -> Result<Value>,
-    edit: impl FnOnce(
-        &mut Map<String, Value>,
-        &mut dyn FnMut(&str, Value) -> Result<Value>,
-    ) -> Result<()>,
-) -> Result<Value> {
-    let view = call(SECRET_POLICY, json!({}))?;
-    let mut app = match &view["app"] {
-        Value::Object(app) => app.clone(),
-        Value::Null => Map::new(),
-        _ => bail!("secret_policy answered without the apps' policy"),
-    };
-    edit(&mut app, call)?;
-    call(SECRET_POLICY_SET, json!({"policy": app}))?;
-    Ok(json!({}))
-}
-
 /// The vault a switch names: its provider's scheme, id, and name.
 struct VaultTarget {
     scheme: String,
@@ -831,91 +1019,64 @@ impl VaultTarget {
     fn from_args(args: &Value) -> Result<Self> {
         let scheme = text(args, "scheme")?;
         ensure!(valid_scheme(&scheme), "Invalid secret provider scheme");
-        Ok(Self {
+        let target = Self {
             scheme,
             vault: Vault {
                 id: text(args, "vault")?,
                 name: text(args, "name")?,
                 writable: false,
             },
-        })
+        };
+        // The selector it adds must read back as itself.
+        VaultSelector::parse(&target.selector(&target.vault.id).to_string())
+            .context("Invalid vault")?;
+        Ok(target)
     }
 
-    fn selectors(app: &Map<String, Value>, field: &str) -> Vec<Value> {
-        app.get(field)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn parsed(selector: &Value) -> Option<VaultSelector> {
-        selector
-            .as_str()
-            .and_then(|text| VaultSelector::parse(text).ok())
-    }
-
-    fn add(&self, app: &mut Map<String, Value>, field: &str) -> Result<()> {
-        let mut selectors = Self::selectors(app, field);
-        if !selectors.iter().any(|selector| {
-            Self::parsed(selector).is_some_and(|parsed| names(&parsed, &self.scheme, &self.vault))
-        }) {
-            let selector = VaultSelector {
-                scheme: self.scheme.clone(),
-                vault: Some(self.vault.id.clone()),
-            };
-            VaultSelector::parse(&selector.to_string()).context("Invalid vault")?;
-            selectors.push(json!(selector.to_string()));
+    fn selector(&self, id: &str) -> VaultSelector {
+        VaultSelector {
+            scheme: self.scheme.clone(),
+            vault: Some(id.to_owned()),
         }
-        app.insert(field.into(), Value::Array(selectors));
-        Ok(())
+    }
+
+    /// Adds the vault by id unless a selector names it already.
+    fn add(&self, selectors: &mut Vec<VaultSelector>) {
+        if !held(selectors, &self.scheme, &self.vault) {
+            selectors.push(self.selector(&self.vault.id));
+        }
     }
 
     /// Drops the selectors naming this vault by id or name.
-    fn remove_named(&self, app: &mut Map<String, Value>, field: &str) -> Result<()> {
-        let mut selectors = Self::selectors(app, field);
+    fn remove_named(&self, selectors: &mut Vec<VaultSelector>) {
         selectors.retain(|selector| {
-            Self::parsed(selector).is_none_or(|parsed| {
-                parsed.vault.is_none() || !names(&parsed, &self.scheme, &self.vault)
-            })
+            selector.vault.is_none() || !names(selector, &self.scheme, &self.vault)
         });
-        app.insert(field.into(), Value::Array(selectors));
-        Ok(())
     }
 
     /// Drops the selectors naming this vault; `SCHEME://*` becomes every
-    /// other vault the provider reaches now, by id.
+    /// other vault the provider reached when last read, by id.
     fn remove(
         &self,
-        app: &mut Map<String, Value>,
-        field: &str,
-        call: &mut dyn FnMut(&str, Value) -> Result<Value>,
+        selectors: &mut Vec<VaultSelector>,
+        status: Option<&StatusAnswer>,
     ) -> Result<()> {
-        self.remove_named(app, field)?;
-        let mut selectors = Self::selectors(app, field);
-        let every = |selector: &Value| {
-            Self::parsed(selector)
-                .is_some_and(|parsed| parsed.scheme == self.scheme && parsed.vault.is_none())
-        };
+        self.remove_named(selectors);
+        let every =
+            |selector: &VaultSelector| selector.scheme == self.scheme && selector.vault.is_none();
         if selectors.iter().any(every) {
-            let status: StatusAnswer = serde_json::from_value(call(SECRET_STATUS, json!({}))?)
-                .context("secret_status answered in another shape")?;
             let provider = status
-                .providers
-                .iter()
+                .into_iter()
+                .flat_map(|status| &status.providers)
                 .find(|provider| provider.scheme == self.scheme)
-                .context("secrets_unavailable: that provider isn't running")?;
+                .context("secrets_unavailable: that provider's vaults aren't known yet")?;
             selectors.retain(|selector| !every(selector));
             for vault in &provider.status.vaults {
                 if vault.id != self.vault.id && vault.name != self.vault.name {
-                    let selector = VaultSelector {
-                        scheme: self.scheme.clone(),
-                        vault: Some(vault.id.clone()),
-                    };
-                    selectors.push(json!(selector.to_string()));
+                    selectors.push(self.selector(&vault.id));
                 }
             }
         }
-        app.insert(field.into(), Value::Array(selectors));
         Ok(())
     }
 }
