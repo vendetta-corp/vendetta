@@ -67,7 +67,7 @@ export const friends: FilmDef = {
     // The project again: the share with Rui is confirmed as the screen settles. Then the mark.
     {
       kind: "end",
-      beats: [54, 72],
+      beats: [54, 68],
       enter: "whip",
       slab: { ...project, at: pin(SHARE_WEB.marks!.shared, "enter", { after: 26 }) },
       w: 410, tallW: 560,

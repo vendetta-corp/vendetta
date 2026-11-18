@@ -1,71 +1,71 @@
 1
-00:00:00,227 --> 00:00:05,881
+00:00:00,136 --> 00:00:03,044
 Remote control for the agents on your computer
 
 2
-00:00:08,074 --> 00:00:12,459
+00:00:04,152 --> 00:00:07,198
 Your agents are where you left them
 
 3
-00:00:12,920 --> 00:00:18,228
+00:00:07,383 --> 00:00:10,891
 On your computer, in the terminal you started them in
 
 4
-00:00:18,920 --> 00:00:21,967
+00:00:11,306 --> 00:00:12,829
 Vendetta adds to your workflow. Nothing is wrapped or replaced.
 
 5
-00:00:22,290 --> 00:00:27,459
+00:00:13,014 --> 00:00:16,429
 The question it asked is on your phone. Answer it there.
 
 6
-00:00:28,151 --> 00:00:32,075
+00:00:16,845 --> 00:00:18,829
 It doesn't depend on one harness
 
 7
-00:00:32,675 --> 00:00:38,767
+00:00:19,152 --> 00:00:25,845
 Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side
 
 8
-00:00:38,883 --> 00:00:51,691
-The apps go far beyond chatting and approving
-
-9
-00:00:38,998 --> 00:00:40,290
+00:00:25,845 --> 00:00:27,137
 Voice notes
 
+9
+00:00:25,960 --> 00:00:35,076
+The apps go far beyond chatting and approving
+
 10
-00:00:40,613 --> 00:00:42,136
+00:00:27,230 --> 00:00:28,522
 Listen
 
 11
-00:00:42,460 --> 00:00:43,983
+00:00:28,614 --> 00:00:29,907
 Marks on a video frame
 
 12
-00:00:44,306 --> 00:00:45,829
+00:00:29,999 --> 00:00:31,291
 Diffs
 
 13
-00:00:46,152 --> 00:00:47,675
+00:00:31,384 --> 00:00:32,676
 Pages
 
 14
-00:00:47,998 --> 00:00:49,521
+00:00:32,768 --> 00:00:34,061
 Schedules
 
 15
-00:00:49,844 --> 00:00:51,691
+00:00:34,153 --> 00:00:35,076
 Timers
 
 16
-00:00:53,998 --> 00:01:03,691
+00:00:37,384 --> 00:00:43,384
 Vendetta
 
 17
-00:00:55,845 --> 00:01:03,691
+00:00:38,307 --> 00:00:43,384
 Free and open source. Runs on your computer.
 
 18
-00:00:57,229 --> 00:01:03,691
+00:00:39,230 --> 00:00:43,384
 vendetta.sh

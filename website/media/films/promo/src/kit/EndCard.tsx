@@ -87,8 +87,8 @@ export const EndCard: React.FC<{ spec: EndSpec }> = ({ spec }) => {
   const drift = clamp01(frame / Math.max(1, cues.recede));
   const pushT = ramp(frame, ML - 9, END, EASE.inOut);
   const pump = t >= 0 ? 0.028 * Math.exp(-t / 5) * Math.cos(t * 0.42) : 0;
-  const scale = (mix(0.94, 1, settle) + 0.035 * drift) * mix(1, 0.8, recede) * (1 + 0.12 * pushT + pump);
-  const rotY = mix(whipIn ? 16 : 9, 3, EASE.inOut(drift)) * (1 - recede);
+  const scale = (mix(0.94, 1, settle) + 0.09 * drift) * mix(1, 0.8, recede) * (1 + 0.12 * pushT + pump);
+  const rotY = mix(whipIn ? 20 : 14, 1, EASE.inOut(drift)) * (1 - recede);
   const slabY = (tall ? 880 : 500) - (spec.caption ? (tall ? 40 : 30) : 0) + (tall ? 80 : 40) * recede;
 
   const bloom = interpolate(frame, [ML - 6, ML - 1, ML, ML + 5, ML + 24, END], [0, 0.05, 0.6, 0.28, 0.12, 0.09], CLAMP);
@@ -110,7 +110,7 @@ export const EndCard: React.FC<{ spec: EndSpec }> = ({ spec }) => {
   const cursorIn = ramp(frame, ML + 4, ML + 11, EASE.out);
   const spacing = TRACK + interpolate(frame, [WORD + 20, WORD + 26], [-0.008, 0], { ...CLAMP, easing: CRANE_EASE });
   // The lockup keeps coming closer to the last frame, so the rest is never a still.
-  const textPush = 1 + 0.05 * clamp01((frame - ML - 8) / Math.max(1, END - ML - 8));
+  const textPush = 1 + 0.09 * clamp01((frame - ML - 8) / Math.max(1, END - ML - 8));
   const typed = Math.min(URL.length, Math.max(0, Math.floor((frame - URL_AT) / 2) + 1));
   const caretOn = frame >= URL_AT - 1 && frame < URL_AT + 70 && (frame < URL_AT + URL.length * 2 + 2 || Math.floor((frame - URL_AT) / 9) % 2 === 0);
   const lineWords = spec.line.split(" ");

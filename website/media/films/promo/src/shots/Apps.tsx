@@ -1,5 +1,5 @@
 // apps: a rail of device slabs at three depths sliding sideways at three speeds, stopping seven
-// times on the bar lines. At each stop the near slab lifts and its capture plays.
+// times, every three beats. At each stop the near slab lifts and its capture plays.
 // Motion skeleton from the multiplane card: one drive times a factor per layer, the drive's
 // asymmetric in-out curve, the hero's lift after the rail lands, speed blur on the near layers.
 import React from "react";
@@ -13,13 +13,17 @@ const N = 7;
 const DRIVE_EASE = Easing.bezier(0.45, 0, 0.18, 1);
 /** The first travel is already moving on the cut. */
 const FIRST_EASE = Easing.bezier(0.2, 0.7, 0.2, 1);
-const TRAVEL = 16;
-const LIFT = 12;
-const LAND = Array.from({ length: N }, (_, k) => (k === 0 ? 7 : localBeat("apps", 84 + 4 * k)));
-const SLIDE = LAND.map((f, k) => (k === 0 ? 0 : f - 10));
+const TRAVEL = 10;
+const LIFT = 8;
+const LAND = Array.from({ length: N }, (_, k) => (k === 0 ? 7 : localBeat("apps", 56 + 3 * k)));
+const SLIDE = LAND.map((f, k) => (k === 0 ? 0 : f - 7));
 const FIRST_RUN = 760;
 /** The rail never rests: a creep through every hold, in near-layer px per frame. */
-const CREEP = 0.5;
+const CREEP = 1;
+/** The lifted slab keeps coming toward the camera through its hold: fast off the landing, never quite at rest. */
+const pushAt = (sinceLand: number) => 1 - Math.pow(1 - clamp01(sinceLand / 38), 1.6);
+const PUSH = 0.07;
+const PUSH_STILL = 0.09;
 /** Layer factors: far, mid, near. */
 const FAR = 0.25;
 const MID = 0.5;
@@ -29,11 +33,11 @@ const HERO_X = 1215;
 type Kind = "phone" | "page" | "window";
 interface Hero { label: TextName; kind: Kind; clip?: keyof typeof CAPTURES; still?: string; w: number; t0: number; fy: number }
 const HEROES: Hero[] = [
-  { label: "voice", kind: "phone", clip: "voice-note", w: 600, t0: 2.9, fy: 0.6 },
-  { label: "listen", kind: "phone", clip: "listen", w: 600, t0: 2.9, fy: 0.61 },
-  { label: "marks", kind: "phone", clip: "marks-video", w: 600, t0: 3.6, fy: 0.47 },
-  { label: "diffs", kind: "window", clip: "change-diff", w: 1210, t0: 5.5, fy: 0.5 },
-  { label: "pages", kind: "page", clip: "page-pinned-web", w: 600, t0: 2.7, fy: 0.385 },
+  { label: "voice", kind: "phone", clip: "voice-note", w: 600, t0: 3.25, fy: 0.6 },
+  { label: "listen", kind: "phone", clip: "listen", w: 600, t0: 3.2, fy: 0.61 },
+  { label: "marks", kind: "phone", clip: "marks-video", w: 600, t0: 3.9, fy: 0.47 },
+  { label: "diffs", kind: "window", clip: "change-diff", w: 1210, t0: 4.5, fy: 0.5 },
+  { label: "pages", kind: "page", clip: "page-pinned-web", w: 600, t0: 2.95, fy: 0.385 },
   { label: "schedules", kind: "window", clip: "schedule-history", w: 1210, t0: 2.9, fy: 0.49 },
   { label: "timers", kind: "phone", still: STILLS["alert-timer"].file, w: 600, t0: 0, fy: 0.61 },
 ];
@@ -46,7 +50,7 @@ const half = (k: number) => HEROES[k].w / 2;
 const STEP = Array.from({ length: N - 1 }, (_, k) => Math.max(HERO_X + half(k) + 50, 1920 - HERO_X + half(k + 1) + 50));
 const RAIL_X: number[] = [0];
 for (let k = 1; k < N; k++) RAIL_X.push(RAIL_X[k - 1] + STEP[k - 1] + CREEP * (LAND[k] - LAND[k - 1]));
-const HOLD_MID = 22;
+const HOLD_MID = 17;
 const driveAt = (f: number) => {
   let d = RAIL_X[0] - CREEP * (LAND[0] + HOLD_MID) - FIRST_RUN * (1 - ramp(f, 0, 15, FIRST_EASE)) + CREEP * f;
   for (let k = 1; k < N; k++) d += STEP[k - 1] * ramp(f, SLIDE[k], SLIDE[k] + TRAVEL, DRIVE_EASE);
@@ -207,8 +211,8 @@ const AppsWide: React.FC = () => {
           const cx = HERO_X + RAIL_X[k] - drive;
           if (!onScreen(cx, hero.w * 1.1 + 80)) return null;
           const up = ramp(frame, LAND[k], LAND[k] + LIFT, EASE.out) * (k < N - 1 ? 1 - ramp(frame, SLIDE[k + 1], SLIDE[k + 1] + 8, EASE.inOut) : 1);
-          const push = clamp01((frame - LAND[k]) / 50);
-          const w = hero.w * (1 + 0.04 * up + (hero.still ? 0.07 : 0.045) * push);
+          const push = pushAt(frame - LAND[k]);
+          const w = hero.w * (1 + 0.04 * up + (hero.still ? PUSH_STILL : PUSH) * push);
           const h = slabH(hero, Math.round(w));
           const top = 540 - hero.fy * h - 14 * up + 22 * push * (hero.fy > 0.5 ? -1 : 1);
           const at = Math.max(0, hero.t0 + (frame - LAND[k]) / FPS);
@@ -227,7 +231,7 @@ const AppsWide: React.FC = () => {
       {/* The frame's own layer: the type stays while the world moves. */}
       <div style={{ position: "absolute", left: 72, top: 84, width: 520, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
         {words.map((word, i) => {
-          const t = ramp(frame, head.from + i * 3, head.from + i * 3 + 14);
+          const t = ramp(frame, head.from + i * 2, head.from + i * 2 + 12);
           return (
             <span key={i} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${((1 - t) * 0.38).toFixed(3)}em)`, filter: t < 1 ? `blur(${((1 - t) * 12).toFixed(1)}px)` : undefined }}>
               {word + (i < words.length - 1 ? " " : "")}
@@ -248,13 +252,13 @@ const T_W = 1080;
 const T_X = 540;
 /** Each hero's width on the rail before its lift, and the height its centre stands at. */
 const T_HERO = [
-  { w: 641, cy: 985 },
-  { w: 641, cy: 985 },
-  { w: 641, cy: 985 },
-  { w: 940, cy: 960 },
-  { w: 652, cy: 985 },
-  { w: 940, cy: 960 },
   { w: 627, cy: 985 },
+  { w: 627, cy: 985 },
+  { w: 627, cy: 985 },
+  { w: 919, cy: 960 },
+  { w: 637, cy: 985 },
+  { w: 919, cy: 960 },
+  { w: 625, cy: 985 },
 ];
 const T_STEP = Array.from({ length: N - 1 }, (_, k) => Math.max(T_X + T_HERO[k].w / 2 + 50, T_W - T_X + T_HERO[k + 1].w / 2 + 50));
 const T_RAIL: number[] = [0];
@@ -368,8 +372,8 @@ const AppsTall: React.FC = () => {
           const cx = T_X + T_RAIL[k] - drive;
           if (!tallOnScreen(cx, place.w * 1.12 + 80)) return null;
           const up = ramp(frame, LAND[k], LAND[k] + LIFT, EASE.out) * (k < N - 1 ? 1 - ramp(frame, SLIDE[k + 1], SLIDE[k + 1] + 8, EASE.inOut) : 1);
-          const push = clamp01((frame - LAND[k]) / 50);
-          const w = place.w * (1 + 0.04 * up + (hero.still ? 0.07 : 0.045) * push);
+          const push = pushAt(frame - LAND[k]);
+          const w = place.w * (1 + 0.04 * up + (hero.still ? PUSH_STILL : PUSH) * push);
           const h = slabH(hero, Math.round(w));
           const top = place.cy - h / 2 - 14 * up;
           const at = Math.max(0, hero.t0 + (frame - LAND[k]) / FPS);
@@ -387,7 +391,7 @@ const AppsTall: React.FC = () => {
 
       <div style={{ position: "absolute", left: 64, top: 66, width: 760, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>
         {words.map((word, i) => {
-          const t = ramp(frame, head.from + i * 3, head.from + i * 3 + 14);
+          const t = ramp(frame, head.from + i * 2, head.from + i * 2 + 12);
           return (
             <span key={i} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${((1 - t) * 0.38).toFixed(3)}em)`, filter: t < 1 ? `blur(${((1 - t) * 12).toFixed(1)}px)` : undefined }}>
               {word + (i < words.length - 1 ? " " : "")}

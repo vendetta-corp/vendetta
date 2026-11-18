@@ -88,19 +88,18 @@ export const SFX: Sfx[] = [
 export const SFX_PLACED = SFX.map((x) => ({ ...x, from: Math.max(0, Math.round(x.at - lag(x.file, x.by) - OUTPUT_AUDIO_OFFSET_F)) }));
 /** Actions inside shots that are pinned to a beat, for the check after a render. */
 export const BEAT_ACTIONS = [
-  { what: "crash zoom lands", frame: cue("adds", "punch"), beat: 48 },
-  { what: "first card leaves", frame: cue("harness", "deal0"), beat: 70 },
-  { what: "last card lands", frame: cue("harness", "land8"), beat: 80 },
-  { what: "mark lands", frame: cue("outro", "markLand"), beat: 116 },
-  ...stops.slice(1).map((k) => ({ what: `apps stop ${k} lands`, frame: cue("apps", `land${k}`), beat: 84 + 4 * k })),
+  { what: "crash zoom lands", frame: cue("adds", "punch"), beat: 28 },
+  { what: "last card lands", frame: cue("harness", "land8"), beat: 50 },
+  { what: "mark lands", frame: cue("outro", "markLand"), beat: 80 },
+  ...stops.slice(1).map((k) => ({ what: `apps stop ${k} lands`, frame: cue("apps", `land${k}`), beat: 56 + 3 * k })),
 ];
 
 const BED_VOLUME = 0.44;
 
 export const Sound: React.FC<{ bgm: boolean; sfx: boolean }> = ({ bgm, sfx }) => {
   const frame = useCurrentFrame();
-  // The track is quiet before its full mix (beat 48): the pads play at twice the bed level, the first drums at one and a half.
-  const fade = interpolate(frame, [0, 8, beatF(14), beatF(16), beatF(44), beatF(48), TOTAL - 60, TOTAL - 2], [0, 2, 2, 1.5, 1.5, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // The track is quiet before its full mix (beat 24): the pads play at twice the bed level, the first drums at one and a half.
+  const fade = interpolate(frame, [0, 6, beatF(6), beatF(8), beatF(22), beatF(24), TOTAL - 50, TOTAL - 2], [0, 2, 2, 1.5, 1.5, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <>
       {bgm && <Audio src={staticFile("promo/audio/bgm.wav")} volume={BED_VOLUME * fade} />}

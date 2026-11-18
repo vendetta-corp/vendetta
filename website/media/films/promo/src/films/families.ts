@@ -75,7 +75,7 @@ export const families: FilmDef = {
     // The list again: eggs are ticked as the screen settles, four of eight left. Then the mark.
     {
       kind: "end",
-      beats: [58, 76],
+      beats: [58, 72],
       enter: "whip",
       slab: { ...list, at: pin(LIST.marks!.eggs, "enter", { after: 24, min: 5.2 }) },
       w: 700, tallW: 880,

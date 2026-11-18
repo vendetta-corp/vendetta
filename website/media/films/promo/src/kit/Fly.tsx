@@ -112,7 +112,7 @@ const camAt = (sc: Scene, spec: FlySpec, f: number) => {
     const r = restEase(clamp01((f - st.rest[0] + 12) / (st.rest[1] - st.rest[0] + 24)));
     const ax = (st.aim + st.pan * r) * sc.wins[i].w;
     const turn = (p.ry * Math.PI) / 180;
-    return { x: p.x + ax * Math.cos(turn), y: p.y + st.lift, z: p.z - ax * Math.sin(turn), ry: p.ry, view: st.view + (st.view > 0 ? -5 : 5) * (r - 0.5), pull: 110 * (1 - r) };
+    return { x: p.x + ax * Math.cos(turn), y: p.y + st.lift, z: p.z - ax * Math.sin(turn), ry: p.ry, view: st.view + (st.view > 0 ? -11 : 11) * (r - 0.5), pull: 300 * (1 - r) };
   };
   const i0 = Math.min(sc.stops.length - 1, Math.floor(s));
   const i1 = Math.min(sc.stops.length - 1, i0 + 1);

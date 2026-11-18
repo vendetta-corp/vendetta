@@ -81,7 +81,7 @@ export const developers: FilmDef = {
     // The chooser again: the agent that asked is working. Then the mark.
     {
       kind: "end",
-      beats: [58, 76],
+      beats: [58, 72],
       enter: "whip",
       slab: { ...chooser, at: pin(CHOOSER.marks!.answered, "enter", { after: 24 }) },
       w: 1150, tallW: 1000,

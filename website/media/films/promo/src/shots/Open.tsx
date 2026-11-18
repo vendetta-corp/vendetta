@@ -1,5 +1,5 @@
 // open: "REMOTE CONTROL" cut out of Day paper as a window onto the terminal chooser, which drifts
-// inside the letters; a breath on beat 12, then an exponential plunge through the T of CONTROL
+// inside the letters; a breath on beat 4, then an exponential plunge through the T of CONTROL
 // that ends, on the shot's last frame, with the chooser covering the frame (left starts there).
 // Motion skeleton from the text-as-mask card: wipe-in with a 1.04 settle, the inner drift, the
 // breath to 0.965, the log-space t^1.8 rush pinned inside a solid stroke, the content landing on
@@ -16,7 +16,7 @@ import { H as WIDE_H, TEXT, W as WIDE_W, dur, localBeat } from "../timeline";
 // the plunge's origin can be computed instead of guessed.
 const ADV: Record<string, number> = { R: 655, E: 593, M: 815, O: 711, T: 577, C: 634, N: 714, L: 513 };
 const CH = STILLS.chooser;
-const MAX_S = 240; // the stem is 66 px with its stroke: 29x covers the frame (reached by frame 211), the rest is speed
+const MAX_S = 240; // the stem is 66 px with its stroke: 29x covers the frame (reached ten frames before the cut), the rest is speed
 
 /** The chooser capture as it covers the tall frame on the join (open's last frame, left's first): scaled to the frame's height, its left columns in view. */
 export const TALL_JOIN = { w: 3310, left: -40, top: 0 } as const;
@@ -81,15 +81,15 @@ type Geo = ReturnType<typeof geometry>;
 const GEO = { wide: geometry(false), tall: geometry(true) };
 
 // ── Beats (frames inside the shot).
-const LAST = dur("open") - 1; // 220: the plunge is complete here; the next frame is the cut on beat 16
-const IN_END = 18;
-const BREATH0 = localBeat("open", 12);
+const LAST = dur("open") - 1; // 110: the plunge is complete here; the next frame is the cut on beat 8
+const IN_END = 12; // the headline is whole and readable here
+const BREATH0 = localBeat("open", 4);
 const BREATH_LEN = 10;
 const RUSH0 = BREATH0 + 12;
 const NAME = TEXT.wordmark.text;
 const HEAD = TEXT.headline.text.slice("Remote control ".length); // "for the agents on your computer"
 
-export const OPEN_CUES: Record<string, number> = { wipe: 2, breath: BREATH0, plunge: RUSH0, impact: LAST + 1 };
+export const OPEN_CUES: Record<string, number> = { wipe: 0, breath: BREATH0, plunge: RUSH0, impact: LAST + 1 };
 
 const swift = Easing.bezier(0.4, 0, 0.2, 1);
 const driftEase = Easing.bezier(0.3, 0, 0.7, 1);
@@ -120,7 +120,8 @@ export const Open: React.FC = () => {
 
   // In: each line wipes down from its cap line, the pair settles 1.04 -> 1.
   const intro = ramp(f, 0, IN_END, EASE.out);
-  const wipe = [ramp(f, 1, 15, EASE.out), ramp(f, 4, 18, EASE.out)];
+  // Frame 0 is never blank paper: the lockup and the first line are already arriving on it.
+  const wipe = [ramp(f, -4, 9, EASE.out), ramp(f, -2, 11, EASE.out)];
   const introS = 1.04 - 0.04 * intro;
 
   // Breath, then the rush: log-space t^1.8, so every frame multiplies the scale by more than the last.
@@ -128,7 +129,7 @@ export const Open: React.FC = () => {
   const rush = Math.pow(interpolate(f, [RUSH0, LAST], [0, 1], CLAMP), 1.8);
   // The hold is a slow dolly-in about the frame's centre: the letters grow 5.5%, the subline a
   // little more and the lockup above a little less, so the three slide against each other.
-  const dollyT = ramp(f, 10, RUSH0, dollyEase);
+  const dollyT = ramp(f, 0, RUSH0, dollyEase);
   const dolly = 1 + DOLLY * dollyT;
   const ox = about(ORIGIN_X, W / 2, dolly);
   const oy = about(ORIGIN_Y, H / 2, dolly);
@@ -139,15 +140,15 @@ export const Open: React.FC = () => {
   const maskT = `translate(${(cdx + ox).toFixed(3)} ${(cdy + oy).toFixed(3)}) scale(${maskS.toFixed(5)}) translate(${-ORIGIN_X} ${-ORIGIN_Y})`;
 
   // The capture: drift, then land on the cover pose (expo-out from the start of the rush, exact on the last frame).
-  const drift = ramp(f, 6, RUSH0 + 10, driftEase);
+  const drift = ramp(f, -6, RUSH0 + 10, driftEase);
   const land = ramp(f, RUSH0, LAST, EASE.out);
   const scale = mix(S0, 1, land);
   const left = mix(mix(DRIFT_FROM, DRIFT_TO, drift), COVER_LEFT, land);
   const top = mix(DRIFT_TOP, COVER_TOP, land);
 
   const rim = (1 - interpolate(rush, [0, 0.25], [0, 1], CLAMP)) * intro;
-  const eyebrow = ramp(f, 6, 26, EASE.out);
-  const sub = ramp(f, 12, 32, EASE.out);
+  const eyebrow = ramp(f, -8, 8, EASE.out);
+  const sub = ramp(f, 1, 13, EASE.out);
   const out = 1 - ramp(f, BREATH0, BREATH0 + 10, EASE.in);
   // The paper is gone for good once the stem's opening contains the frame (its box only grows).
   const sx = ox + cdx, sy = oy + cdy;

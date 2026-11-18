@@ -10,7 +10,7 @@ import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from ".
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
 
 const END = dur("outro");
-const ML = localBeat("outro", 116); // the mark lands
+const ML = localBeat("outro", 80); // the mark lands
 const WORD = textSpan("outro", "wordmark").from;
 const LINE = textSpan("outro", "open").from;
 const URL = textSpan("outro", "url").from;
@@ -247,12 +247,12 @@ export const Outro: React.FC = () => {
 
   // Camera: a crane down while the cast gathers, then a slow push that starts from rest and ends at rest.
   const craneT = interpolate(frame, [0, ML - 5], [0, 1], { ...CLAMP, easing: CRANE_EASE });
-  const pushT = ramp(frame, ML - 9, END, EASE.inOut);
+  const pushT = ramp(frame, ML - 9, END - 6, EASE.inOut);
   const pump = t >= 0 ? 0.028 * Math.exp(-t / 5) * Math.cos(t * 0.42) : 0;
-  const camScale = 1.1 - 0.17 * craneT + 0.07 * pushT + pump;
+  const camScale = 1.1 - 0.17 * craneT + 0.1 * pushT + pump;
   const camTilt = 7 * (1 - craneT);
   const camY = 46 * (1 - craneT);
-  const still = 1 - 0.85 * ramp(frame, END - 34, END, EASE.inOut);
+  const still = 1 - 0.85 * ramp(frame, END - 30, END - 6, EASE.inOut);
   const shock = t >= 0 ? 1.7 * Math.exp(-t / 6) * Math.sin(t * 0.55) : 0;
   const recede = ramp(frame, ML - 8, ML + 2, EASE.inOut);
 
@@ -267,7 +267,7 @@ export const Outro: React.FC = () => {
   // The monogram: falls in large and out of focus, accelerating, and hits on the beat; presses, then makes room.
   const fall = interpolate(frame, [ML - 12, ML], [0, 1], { ...CLAMP, easing: Easing.bezier(0.55, 0, 0.9, 0.5) });
   const press = interpolate(frame, [ML, ML + 2, ML + 8], [0, 1, 0], { ...CLAMP, easing: EASE.inOut });
-  const form = ramp(frame, WORD - 3, WORD + 17, EASE.inOut);
+  const form = ramp(frame, WORD - 3, WORD + 12, EASE.inOut);
   const logoH = mix(L.LOGO_LAND_H, L.LOGO_H, form) * (mix(2.5, 1, fall) - 0.035 * press);
   const logoW = (logoH * 98) / 64;
   const settledW = (mix(L.LOGO_LAND_H, L.LOGO_H, form) * 98) / 64;
@@ -277,12 +277,12 @@ export const Outro: React.FC = () => {
   // Falling, the monogram is centred on its letters; landed, its letters stand on the baseline.
   const logoTop = L.BASE - (logoH * 50) / 64 + (logoH - mix(L.LOGO_LAND_H, L.LOGO_H, form)) * (32 / 64 - 14 / 64);
   const cursorIn = ramp(frame, ML + 4, ML + 11, EASE.out);
-  const spacing = TRACK + interpolate(frame, [WORD + 20, WORD + 26], [-0.008, 0], { ...CLAMP, easing: CRANE_EASE });
-  const textPush = 1 + 0.02 * ramp(frame, ML + 8, END, EASE.inOut);
+  const spacing = TRACK + interpolate(frame, [WORD + 14, WORD + 20], [-0.008, 0], { ...CLAMP, easing: CRANE_EASE });
+  const textPush = 1 + 0.05 * ramp(frame, ML + 8, END - 6, EASE.inOut);
 
   const url = TEXT.url.text;
-  const typed = Math.min(url.length, Math.max(0, Math.floor((frame - URL) / 2) + 1));
-  const caretOn = frame >= URL - 1 && frame < URL + 70 && (frame < URL + url.length * 2 + 2 || Math.floor((frame - URL) / 9) % 2 === 0);
+  const typed = Math.min(url.length, Math.max(0, frame - URL + 1));
+  const caretOn = frame >= URL - 1 && frame < URL + 46 && (frame < URL + url.length + 2 || Math.floor((frame - URL) / 9) % 2 === 0);
 
   return (
     <AbsoluteFill style={{ background: C.stage, overflow: "hidden" }}>
@@ -303,8 +303,8 @@ export const Outro: React.FC = () => {
           const len = Math.hypot(ox, oy) || 1;
           // Parallax of the push (near elements spread faster), the landing's shock, a slow float.
           const par = 0.05 * el.z * (pushT - 1);
-          const bobY = Math.sin(frame * 0.031 + i * 1.7) * 3 * el.z * still;
-          const bobR = Math.sin(frame * 0.022 + i * 2.3) * 0.4 * still;
+          const bobY = Math.sin(frame * 0.031 + i * 1.7) * 5 * el.z * still;
+          const bobR = Math.sin(frame * 0.022 + i * 2.3) * 0.6 * still;
           const x = el.dx * (1 - f) + ox * par + (ox / len) * shock * 9 * el.z;
           const y = el.dy * (1 - f) + oy * par + (oy / len) * shock * 9 * el.z + bobY;
           const rot = el.rot * (2 - f) + bobR;
@@ -373,8 +373,8 @@ export const Outro: React.FC = () => {
         ) : null}
         <div style={{ position: "absolute", left: left + settledW + L.GAP, top: L.BASE - 0.875 * L.FS, height: L.FS, whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.FS, lineHeight: 1, letterSpacing: `${spacing}em`, color: C.ink }}>
           {TEXT.wordmark.text.split("").map((ch, i) => {
-            const delay = Math.round(WORD + i * 1.8);
-            const p = interpolate(frame, [delay, delay + 8], [0, 1], { ...CLAMP, easing: PRESS_EASE });
+            const delay = Math.round(WORD + i * 1.2);
+            const p = interpolate(frame, [delay, delay + 7], [0, 1], { ...CLAMP, easing: PRESS_EASE });
             return (
               <span key={i} style={{ display: "inline-block", opacity: p, transform: `translateY(${(1 - p) * 28}px) scale(${1.35 - 0.35 * p})`, filter: p < 0.995 ? `blur(${((1 - p) * 8).toFixed(2)}px)` : undefined }}>
                 {ch}
@@ -386,7 +386,7 @@ export const Outro: React.FC = () => {
           <div key={row.base} style={{ position: "absolute", left: 0, right: 0, top: row.base - 0.875 * L.LINE_FS, textAlign: "center", whiteSpace: "nowrap", fontFamily: SANS, fontWeight: 500, fontSize: L.LINE_FS, lineHeight: 1, letterSpacing: "-0.015em", color: "#d6d6d8" }}>
             {TEXT.open.text.split(" ").slice(row.from, row.to).map((word, n) => {
               const i = row.from + n;
-              const p = ramp(frame, LINE + i * 3, LINE + i * 3 + 14);
+              const p = ramp(frame, LINE + i * 2, LINE + i * 2 + 12);
               return (
                 <span key={i} style={{ display: "inline-block", marginRight: i < row.to - 1 ? "0.26em" : 0, opacity: p, transform: `translateY(${(1 - p) * 20}px)`, filter: p < 0.995 ? `blur(${((1 - p) * 6).toFixed(2)}px)` : undefined }}>
                   {word}
@@ -397,7 +397,7 @@ export const Outro: React.FC = () => {
         ))}
         <div style={{ position: "absolute", left: L.CX - (L.URL_FS * 0.6 * url.length) / 2, top: L.URL_BASE - 0.88 * L.URL_FS, whiteSpace: "pre", fontFamily: MONO, fontSize: L.URL_FS, lineHeight: 1, color: C.ink }}>
           {frame >= URL ? url.slice(0, typed) : ""}
-          {caretOn ? <span style={{ display: "inline-block", width: L.URL_FS * 0.5, height: L.URL_FS * 0.09, marginLeft: L.URL_FS * 0.06, background: C.ink, opacity: 1 - ramp(frame, URL + 56, URL + 70, EASE.inOut) }} /> : null}
+          {caretOn ? <span style={{ display: "inline-block", width: L.URL_FS * 0.5, height: L.URL_FS * 0.09, marginLeft: L.URL_FS * 0.06, background: C.ink, opacity: 1 - ramp(frame, URL + 34, URL + 46, EASE.inOut) }} /> : null}
         </div>
       </AbsoluteFill>
 

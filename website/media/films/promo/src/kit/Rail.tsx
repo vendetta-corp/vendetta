@@ -182,7 +182,7 @@ export const Rail: React.FC<{ spec: RailSpec }> = ({ spec }) => {
           const up = ramp(frame, land[k], land[k] + LIFT, EASE.out) * (k < N - 1 ? 1 - ramp(frame, slide[k + 1], slide[k + 1] + 8, EASE.inOut) : 1);
           const push = clamp01((frame - land[k]) / 50);
           const still = cap(hero.slab.cap).seconds === undefined;
-          const w = Math.round(sc.w[k] * (1 + 0.04 * up + (still ? 0.07 : 0.045) * push));
+          const w = Math.round(sc.w[k] * (1 + 0.04 * up + (still ? 0.12 : 0.09) * push));
           const h = slabH(hero.slab, w);
           const fy = hero.fy ?? 0.5;
           const top = tall ? (hero.slab.frame === "phone" || hero.slab.frame === "page" ? 985 : 960) - h / 2 - 14 * up : 540 - fy * h - 14 * up + 22 * push * (fy > 0.5 ? -1 : 1);
