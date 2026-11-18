@@ -130,6 +130,22 @@ impl Supervision {
             })
     }
 
+    /// The live plugins that show secrets' approval cards in chats
+    /// (Telegram, Discord): `approves_secrets`, the app plugin aside.
+    pub(crate) fn chat_approvers(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .trusted
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|(_, manifest)| manifest.approves_secrets && !manifest.serves_apps)
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub(crate) fn report(&self, plugin: &str, state: &str) -> Result<()> {
         ensure!(
             HEALTH_STATES.contains(&state),
@@ -780,9 +796,16 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_contributions" => Ok(crate::plugins::ui::contributions()),
-                "ui_page" => {
+                // A refusal answers the call; the connection keeps serving.
+                "ui_page" => (|| -> Result<Value> {
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
+                    // The Secrets page: whom `secret_audit` serves alone.
+                    if plugin == crate::plugins::ui::WORKER && page == crate::secrets::page::PAGE {
+                        let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
+                            .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
+                        crate::secrets::page::may_read(&who)?;
+                    }
                     // One the worker builds itself: built now.
                     if plugin == crate::plugins::ui::WORKER
                         && crate::plugins::ui::wanted(plugin, page)
@@ -823,7 +846,7 @@ fn serve(
                         }
                     }
                     crate::plugins::ui::read_page(plugin, page, params["since"].as_u64())
-                }
+                })(),
                 // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
@@ -831,9 +854,24 @@ fn serve(
                     // The worker's own nodes: it answers them itself.
                     if params["plugin"] == crate::plugins::ui::WORKER {
                         let (page, action, args) = crate::plugins::ui::worker_action(&params)?;
-                        let answer = crate::people::connections::worker_call(
-                            &page, &action, &args, &caller,
-                        )?;
+                        let answer = if page == crate::secrets::page::PAGE {
+                            // As the caller the secret_* methods find, never the worker.
+                            let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
+                                .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
+                            let secrets = crate::secrets::worker();
+                            let status = crate::secrets::page::cached_status();
+                            let answer = crate::secrets::page::act(
+                                secrets,
+                                &who,
+                                &action,
+                                &args,
+                                status.as_ref(),
+                            )?;
+                            crate::secrets::page::refresh(secrets);
+                            answer
+                        } else {
+                            crate::people::connections::worker_call(&page, &action, &args, &caller)?
+                        };
                         if crate::people::connections::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
                                 plugin: crate::plugins::ui::WORKER.to_owned(),

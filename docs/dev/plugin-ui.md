@@ -19,7 +19,8 @@ app doesn't know is skipped.
 | `nav` | Sidebar (web), tab bar or sidebar (iOS), where Overview sat | none |
 | `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
 | `connections`, `new_project`, `people` | Connections, New project, People: [Plugin UI: providers](plugin-ui-providers.md) | as there |
-| later: `project_page`, `chat_header`, `settings` | as named | the project, the chat, or nothing |
+| `settings` | [Settings](plugin-ui-settings.md) | none |
+| later: `project_page`, `chat_header` | as named | the project or the chat |
 
 A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
 
