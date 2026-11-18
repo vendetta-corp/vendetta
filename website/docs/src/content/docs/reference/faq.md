@@ -20,6 +20,8 @@ Nothing, until you turn something on.
 | Telegram or Discord | What those chats show. Bot chats are not end-to-end encrypted. |
 | A transcription provider | Your voice notes |
 | ntfy or push | Alert text |
+| A password manager plugin | Reads from your vaults, for the commands you allow ([Secrets](/using/secrets/)) |
+| The forges plugin | Your projects' issues and pull requests, read from the hosts you list |
 
 The web client and the iPhone app connect to your own machine. The app port listens on loopback until you publish it, and every connection needs a paired device. [Security](/running/security/#outbound-connections) lists every connection and what turns it on.
 
@@ -40,6 +42,16 @@ Other providers' dialogs, and a Claude :term[subagent]'s, you approve at the ter
 On your computer, yes: an agent Vendetta starts asks before it runs a command. In a container project it doesn't ask, and the container is the boundary.
 
 Agents you start by hand keep their own settings. To change what Vendetta's agents start with, see [Approvals](/running/security/#approvals).
+
+## Can an agent use a password or a token?
+
+Yes, once you turn it on and name the vaults agents may see. An agent asks with
+`vendetta secret exec`; a card in its chat, its Telegram topic or Discord channel, and
+the chooser names the item, its reason, and its command, and you choose This session,
+Once, Project, Always, or Deny. The value goes to that command and is replaced with
+`[secret]` in what it prints. Vendetta ships a plugin for Proton Pass.
+[Secrets](/using/secrets/) has the limits: a command that holds a value can still leak
+it if the agent wants it to.
 
 ## Is it a sandbox?
 

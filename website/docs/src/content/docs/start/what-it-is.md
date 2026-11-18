@@ -29,6 +29,12 @@ You can also restore ended conversations, run prompts on a
 and [add people](/running/people/), who each get a Vendetta of their own on your
 computer.
 
+Agents can use passwords and tokens from your password manager when you allow it: an
+agent asks, you answer on a card, and the value goes to the command that needs it and
+nowhere the agent can read ([Secrets](/using/secrets/)). The
+[forges plugin](/running/plugins/#forges) lists your projects' issues and pull requests
+from GitHub, GitLab, and Forgejo beside the overview, and starts an agent on one.
+
 ## Who it is for
 
 One person, the :term[admin], installs and runs it: someone comfortable with a shell, on
@@ -70,6 +76,9 @@ for each feature, platform, and provider.
   Agents in a container project don't ask; the container is the boundary. Only you
   answer an :term[approval]: at the terminal, or for Claude Code in the iPhone and web
   apps. [Security](/running/security/#approvals) says how to change this per provider.
+- **Your passwords.** Agents see no vault until you name it, and each read waits for
+  your answer unless you allowed it beforehand. [Secrets](/using/secrets/) has the
+  grants and the audit.
 - **The network.** The app port listens on loopback until you publish it, and every
   connection needs a paired device.
 - **Your conversations.** Vendetta's history keeps states and metadata, never prompts,

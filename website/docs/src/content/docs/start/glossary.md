@@ -45,6 +45,12 @@ terminal, or for Claude Code in the iPhone and web apps with **Allow once** or
 **Deny**. Agents Vendetta starts on your computer ask before they run commands;
 agents in a container project don't ask.
 
+**Secret.** A password, token, or key in your password manager, named by a reference such as `pass://Agents/GitHub PAT`. A reference holds no value. See [Secrets](/using/secrets/).
+
+**Grant.** Your answer to an agent's request for a secret: once, this session, the project for some hours, or always. You can revoke one.
+
+**Forge.** A host of git repositories with issues and pull requests: GitHub, GitLab, or Forgejo. The forges plugin lists yours.
+
 **Launch arguments.** The arguments and environment Vendetta starts a provider with, set per provider
 under `[harnesses.PROVIDER]` in the config. They decide whether a managed agent asks
 for approvals.

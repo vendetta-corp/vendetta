@@ -42,6 +42,7 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | [`vendetta share`](#vendetta-share) | Share container projects and chats with other people on this computer |
 | [`vendetta providers`](#vendetta-providers) | What you can connect or are given (GitHub and the like): list, connect, disconnect |
 | [`vendetta claude-proxy`](#vendetta-claude-proxy) | The Claude proxy: the admin's Claude login for machines and instances |
+| [`vendetta secret`](#vendetta-secret) | Secrets from your password manager: providers, search, requests, grants, the audit, and confirming the config's secrets |
 | [`vendetta config`](#vendetta-config) | Check config.toml, or have the worker apply it now |
 | [`vendetta notify`](#vendetta-notify) | Run the worker: alerts, the control socket, and supervised plugins |
 | [`vendetta alert`](#vendetta-alert) | Sound an alert on the owner's devices, in this agent's chat, now or up to a day ahead. Pending alerts live in the worker's memory only |
@@ -1681,6 +1682,208 @@ vendetta claude-proxy status [OPTIONS]
 
 ```text
 Options:
+      --json             
+```
+
+## `vendetta secret`
+
+Secrets from your password manager: providers, search, requests, grants, the audit, and confirming the config's secrets
+
+```text
+vendetta secret [OPTIONS] <COMMAND>
+```
+
+### `vendetta secret status`
+
+Providers, their vaults (\* marks those agents see), and YOLO
+
+```text
+vendetta secret status [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta secret search`
+
+Items whose title, username, or URLs match: their references, never a value
+
+```text
+vendetta secret search [OPTIONS] <QUERY>
+```
+
+```text
+Arguments:
+  <QUERY>  
+```
+
+```text
+Options:
+      --scheme <SCHEME>  One provider's scheme, such as pass
+      --limit <LIMIT>    
+      --json             
+```
+
+### `vendetta secret requests`
+
+Agents' requests waiting for your decision, oldest first
+
+```text
+vendetta secret requests [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta secret decide`
+
+Allow or deny a request
+
+```text
+vendetta secret decide [OPTIONS] <REQUEST>
+```
+
+```text
+Arguments:
+  <REQUEST>  The request's id, from `vendetta secret requests`
+```
+
+```text
+Options:
+      --allow              
+      --deny               
+      --scope <SCOPE>      session (the default), once, project, or always [possible values: session, once, project, always]
+      --minutes <MINUTES>  A project grant's minutes (480 by default, at most 7 days)
+```
+
+### `vendetta secret grants`
+
+Grants in force
+
+```text
+vendetta secret grants [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta secret revoke`
+
+End a grant
+
+```text
+vendetta secret revoke [OPTIONS] <GRANT>
+```
+
+```text
+Arguments:
+  <GRANT>  
+```
+
+### `vendetta secret audit`
+
+What was revealed, asked, decided, and changed, newest first
+
+```text
+vendetta secret audit [OPTIONS]
+```
+
+```text
+Options:
+      --limit <LIMIT>    [default: 50]
+      --before <BEFORE>  Entries older than this sequence number
+      --json             
+```
+
+### `vendetta secret exec`
+
+Run a command with values in its environment, on its stdin, or in private files, each redacted from its output; an agent's waits for the owner. Exits with the command's status, or 75 with the request while the owner has not decided
+
+```text
+vendetta secret exec [OPTIONS] -- <COMMAND>...
+```
+
+```text
+Arguments:
+  <COMMAND>...  The command and its arguments, after `--`
+```
+
+```text
+Options:
+      --env <NAME=REF>   NAME=REF: the variable NAME holds the value. Repeatable
+      --stdin <REF>      REF: the command reads the value on its stdin, then end of file
+      --file <NAME=REF>  NAME=REF: the value in a private 0600 file, removed when the command ends; NAME holds its path. Repeatable
+      --reason <REASON>  Why, shown to the owner (at most 200 characters)
+      --wait <SECONDS>   Seconds to wait for the owner's decision (90 by default, at most 600)
+      --request <ID>     Pick up the decision on a request an earlier run printed
+      --any-vault        Your own terminal only: read a vault agents do not see
+```
+
+### `vendetta secret request`
+
+Ask the owner for a grant ahead of exec: prints its state and request, never a value. Exits 75 with the request while the owner has not decided
+
+```text
+vendetta secret request [OPTIONS] <REF>...
+```
+
+```text
+Arguments:
+  <REF>...  The values to ask for, as `vendetta secret search` prints them
+```
+
+```text
+Options:
+      --reason <REASON>  Why, shown to the owner (at most 200 characters)
+      --wait <SECONDS>   Seconds to wait for the owner's decision (90 by default, at most 600)
+      --request <ID>     Pick up the decision on a request an earlier run printed
+      --json             
+```
+
+### `vendetta secret save`
+
+Save a new item from stdin, or from a command's output with --from, never shown; waits for the owner unless the vault is a save vault
+
+```text
+vendetta secret save [OPTIONS] --vault <VAULT> --title <TITLE> [-- <COMMAND>...]
+```
+
+```text
+Arguments:
+  [COMMAND]...  With --from: the command and its arguments, after `--`
+```
+
+```text
+Options:
+      --vault <VAULT>        The vault: its name or id, or SCHEME://VAULT when more than one manager runs
+      --title <TITLE>        
+      --field <FIELD>        The field the value goes in [default: password]
+      --username <USERNAME>  
+      --url <URLS>           Repeatable
+      --note <NOTE>          Kept with the item and not secret: what it is for, its scope, when it expires
+      --reason <REASON>      Why, shown to the owner (at most 200 characters)
+      --wait <SECONDS>       Seconds to wait for the owner's decision (90 by default, at most 600)
+      --request <ID>         Pick up the decision on a request an earlier run printed; reads no value and runs no command, as the worker holds the value
+      --from                 Take the value from COMMAND's output, never shown, in place of stdin
+```
+
+### `vendetta secret confirm`
+
+Review and confirm the config's [secrets], its { secret } references, and new providers
+
+```text
+vendetta secret confirm [OPTIONS]
+```
+
+```text
+Options:
+      --hash <HASH>      Confirm without asking, if what waits still has this hash
       --json             
 ```
 

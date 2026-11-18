@@ -35,6 +35,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | `connections` | Settings → Connections | `{secret}` from a secret flow |
 | `new_project` | New project, one source per contribution | `{query?, cursor?}` |
 | `people` | The admin's People screen | none |
+| `settings` | A row in the app's Settings, with a `badge` for what waits there; the chooser lists them on the overview's Settings tab | none |
 
 ## Contributions
 
@@ -64,10 +65,17 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | `on` | Effect |
 | --- | --- |
 | `{page: ID}` | Opens one of the plugin's pages. |
-| `{navigate: ROUTE}` | Opens an app page: `{chat: {topic}}`, `{terminal: {topic}}`, `{new_agent: {project?}}`, `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`, `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`. |
+| `{navigate: ROUTE}` | Opens an app page: `{chat: {topic}}`, `{terminal: {topic}}`, `{new_agent: {project?, draft?}}`, `{forward: {draft}}`, `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`, `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`. |
 | `{action: NAME, args?}` | Calls the plugin. The reply may carry a `notice` to show and an `on` to follow. |
 | `{filter: {FACET: [VALUES]}}` | Pages only: sets those facets of the page's filter, on the device. |
 | `{url: "https://…"}` | Opens an https page outside the app, at most 2,000 characters. |
+| `{copy: TEXT}` | Puts TEXT, up to 4 KiB, on the device's clipboard and says "Copied". The plugin is not called. |
+
+A `draft` fills the first message of New agent. `forward` lists the live agents to pick from, then opens the one picked with the draft in its composer. The app follows both itself.
+
+A `row` may carry `actions`, `[{label, icon?, on}]`: its own menu, a trailing ⋯ in the iPhone and web apps, a long press on iOS too, and <kbd>a</kbd> or a right-click in the chooser.
+
+A `settings` contribution opens a settings page: a `header` and `section`s of `toggle_row`s (a switch with `on`, or a plain row with `status`), `button`s, notes, and read-only `list`s. `locked: true` draws a switch disabled with its `status` saying why, and `ask` is asked before a switch flips or an action runs.
 
 An action reaches the plugin as a `ui_call` event. `ui_take` returns the `action` and `args` as the plugin published them, with the device's `context` and the `caller`. A device names a node; it can't forge an action or its arguments.
 

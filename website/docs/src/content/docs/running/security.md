@@ -51,7 +51,7 @@ Also true:
 - A project machine's network reaches the internet.
 - Telegram and Discord chats are not end-to-end encrypted.
 
-Tokens for all of these are named in the config as an environment variable or a command that prints the token, never written in it. Commands run as an argument list with no shell. Vendetta does not log or persist a token; the GitHub token is the exception, kept in your state folder with mode 0600.
+Tokens for all of these are named in the config as an environment variable, a command that prints the token, or a [reference to an item in your password manager](/using/secrets/#in-your-config), never written in it. A reference is read only after you confirm the config that names it. Commands run as an argument list with no shell. Vendetta does not log or persist a token; the GitHub token is the exception, kept in your state folder with mode 0600.
 
 ## Pairing and devices
 
@@ -99,6 +99,18 @@ Inside a :term[machine], agents run without approvals: Claude runs in bypass mod
 - The host treats everything a machine says as untrusted.
 - The clone belongs to the container. Do not `cd` into it on the host: a shell prompt that shows git status can run what the container put there.
 
+## Secrets
+
+Agents and plugins reach your password manager only through the worker, and only once a password manager plugin is on. [Secrets](/using/secrets/) is the full page.
+
+- Agents see no vault until you name it in `agent_vaults`. An agent asking for an item in another vault is told it doesn't exist.
+- Each read or save waits for your answer on a card, unless an allow entry or a grant covers it. A card nobody answers expires after 10 minutes.
+- A value goes to the command or plugin that uses it, in an environment variable, on stdin, or in a private file removed when the command ends. It is never written to an agent's transcript, a chat, a log, or Vendetta's state.
+- A change that lets agents do more (a vault, an allow entry, YOLO) waits for `vendetta secret confirm`. A change that lets them do less applies at once.
+- The audit records every read, save, request, decision, and revoke, with the program that got the value and never its arguments.
+- Approval is what protects a value. A command that has one can still print it in another form, so `[secret]` in its output catches accidents only.
+- The Proton Pass plugin's token sits in your keyring, where any program you run can read it and reach the vaults it was granted, outside Vendetta's approvals. Grant it only the vaults Vendetta needs.
+
 ## Input goes to one exact process
 
 - An agent is identified by boot, PID, and process start time, never by its pane. A reused PID does not inherit another agent's state.
@@ -117,6 +129,7 @@ Inside a :term[machine], agents run without approvals: Claude runs in bypass mod
 | Messaging checkpoints | IDs, cursors, receipts | Credentials, prompts, replies |
 | The worker's log | Each message's handling by ID and category | Content |
 | Paired devices | Token digests, names | Tokens |
+| The secrets audit | Who read, saved, asked, decided, and revoked what, and the program that got a value | Values, a command's arguments |
 | Media agents sent, and files you sent to agents | Copies, so marks and history keep working | |
 | Changes | Revisions and where each comment was | A comment's text, which stays in the agent's chat |
 | Kept dictations | Recordings not yet delivered, for a week at most | |

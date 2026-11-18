@@ -31,7 +31,7 @@ The choice belongs to the device: each browser and each phone keeps its own, and
 | Screens | The overview, History, Tasks, Calendar, Schedules, Changes |
 | Chat list | Teams and managers, the tree and projects layouts, pinned chats and projects, selecting several agents, exited agents, per-project state counts, provider icons |
 | New agent | Agent or Manager, the provider, the model, the effort |
-| In a chat | The queue, voice mode, Interrupt, View terminal, Usage & Context, Keep, Team model & effort, the chat's picture, the transcript settings |
+| In a chat | The queue, voice mode, Interrupt, View terminal, Usage & Context (where a running Claude or omp agent switches model or effort), Keep, Team model & effort, the chat's picture, the transcript settings |
 | Search | Message text across chats (Simple finds chats and projects by name) |
 | Settings | The Chats section, Claude Login |
 | Voice | Voice mode and Talk to Master (voice notes stay in Simple) |
