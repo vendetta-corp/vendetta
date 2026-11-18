@@ -533,6 +533,130 @@ pub(crate) mod tests {
                 "content":[{"type":"text","text":"never kept"}]}})
     }
 
+    fn claude_command_output(at: &str, text: &str) -> Value {
+        json!({"parentUuid":"p","isSidechain":false,"type":"user","uuid":format!("out-{at}"),
+            "timestamp":at,"sessionId":crate::agents::providers::sessions::tests::CLAUDE_ID,
+            "message":{"role":"user","content":format!("<local-command-stdout>{text}</local-command-stdout>")}})
+    }
+
+    #[test]
+    fn claude_shows_effort_and_model_changed_since_the_last_response() {
+        use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
+        let dir = crate::test_support::tempdir().unwrap();
+        let config = dir.path().join("config");
+        let project = config.join("projects/-encoded-project");
+        let catalogs = config.join("cache/model-catalog");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&catalogs).unwrap();
+        fs::write(
+            catalogs.join("cc.json"),
+            json!({"fetchedAt":1,"catalog":{"config":{"models":[
+            {"id":"claude-opus-5-5","name":"Opus 5.5","runtime":{"max_input_tokens":1000000}},
+            {"id":"claude-sonnet-5-5","name":"Sonnet 5.5","runtime":{"max_input_tokens":200000}}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        let path = project.join(format!("{CLAUDE_ID}.jsonl"));
+        let usage = json!({"input_tokens":1,"output_tokens":2});
+        let shown = |path: &Path| {
+            let model = read("claude", CLAUDE_ID, Some(path))
+                .unwrap()
+                .0
+                .model
+                .unwrap();
+            (model.id, model.name, model.effort)
+        };
+        fs::write(
+            &path,
+            lines(&[
+                claude_record(dir.path()),
+                claude_response("msg_a", "2026-10-30T01:00:01.000Z", usage.clone()),
+                claude_command_output(
+                    "2026-10-30T01:00:02.000Z",
+                    "Set effort level to max (this session only): Maximum capability",
+                ),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            shown(&path),
+            (
+                "claude-opus-5-5".into(),
+                "Opus 5.5".into(),
+                Some("max".into())
+            )
+        );
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:03.000Z",
+                "Effort level set to auto",
+            )],
+        );
+        assert_eq!(shown(&path).2, None);
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:04.000Z",
+                "Set effort level to low (saved as your default for new sessions): Quick",
+            )],
+        );
+        assert_eq!(shown(&path).2, Some("low".into()));
+        // A refused level changes nothing.
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:05.000Z",
+                "Unknown option: bogus. Options: low, medium, high, xhigh, max, auto",
+            )],
+        );
+        assert_eq!(shown(&path).2, Some("low".into()));
+        // A switched model shows by its catalog id; its effort is unknown until set or answered.
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:06.000Z",
+                "Set model to `Sonnet 5.5` and saved as your default for new sessions",
+            )],
+        );
+        assert_eq!(
+            shown(&path),
+            ("claude-sonnet-5-5".into(), "Sonnet 5.5".into(), None)
+        );
+        let (info, _) = read("claude", CLAUDE_ID, Some(&path)).unwrap();
+        assert_eq!(info.context.unwrap().window, Some(200_000));
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:07.000Z",
+                "Set effort level to xhigh (saved as your default for new sessions): Deeper",
+            )],
+        );
+        assert_eq!(shown(&path).2, Some("xhigh".into()));
+        // A model the catalog does not list shows by Claude's name for it.
+        append(
+            &path,
+            &[claude_command_output(
+                "2026-10-30T01:00:08.000Z",
+                "Set model to `Opus 6 (default)` and saved as your default for new sessions",
+            )],
+        );
+        assert_eq!(shown(&path), ("Opus 6".into(), "Opus 6".into(), None));
+        // The next response is the session's own word again.
+        append(
+            &path,
+            &[claude_response("msg_b", "2026-10-30T01:00:09.000Z", usage)],
+        );
+        assert_eq!(
+            shown(&path),
+            (
+                "claude-opus-5-5".into(),
+                "Opus 5.5".into(),
+                Some("high".into())
+            )
+        );
+    }
+
     #[test]
     fn claude_reads_model_context_deduplicated_totals_and_its_account() {
         use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};

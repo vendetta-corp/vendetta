@@ -523,13 +523,25 @@ pub(super) struct Usage {
     recent: std::collections::VecDeque<(String, Tokens)>,
     /// Claude Code's own cost for the session, until a response follows it.
     cost: Option<f64>,
+    /// The model `/model` switched to since the last response, by the name
+    /// Claude showed for it.
+    switched: Option<String>,
 }
+
+/// What Claude Code prints when `/effort` or `/model` changes the session,
+/// recorded as the command's output.
+const EFFORT_SET: &str = "<local-command-stdout>Set effort level to ";
+const EFFORT_AUTO: &str = "<local-command-stdout>Effort level set to auto";
+const MODEL_SET: &str = "<local-command-stdout>Set model to `";
 
 impl Records for Usage {
     const MARKERS: &'static [&'static str] = &[
         "\"type\":\"assistant\"",
         "\"type\":\"api-request\"",
         "\"type\":\"cost-state\"",
+        EFFORT_SET,
+        EFFORT_AUTO,
+        MODEL_SET,
     ];
 
     fn observe(&mut self, record: &Value, session_id: &str) {
@@ -538,6 +550,7 @@ impl Records for Usage {
         }
         match record["type"].as_str() {
             Some("assistant") if record["isSidechain"] == false => self.response(record),
+            Some("user") if record["isSidechain"] == false => self.command(record),
             Some("api-request")
                 if record["querySource"]
                     .as_str()
@@ -561,13 +574,31 @@ impl Records for Usage {
     fn info(&self, complete: bool, transcript: &Path) -> Info {
         let config = config_root(transcript);
         let catalog = config.as_deref().map(catalog).unwrap_or_default();
-        let listed = self
-            .model
-            .as_deref()
-            .and_then(|id| catalog.iter().find(|entry| entry.id == id));
-        let model = self.model.as_deref().map(|id| {
+        // A model `/model` switched to is named as Claude showed it; the
+        // catalog gives its id.
+        let switched = self.switched.as_deref().map(|name| {
+            catalog
+                .iter()
+                .find(|entry| entry.name.as_deref() == Some(name))
+                .map_or_else(
+                    || (name.to_owned(), None),
+                    |entry| (entry.id.clone(), Some(entry)),
+                )
+        });
+        let id = switched
+            .as_ref()
+            .map(|(id, _)| id.as_str())
+            .or(self.model.as_deref());
+        let listed = match &switched {
+            Some((_, listed)) => *listed,
+            None => id.and_then(|id| catalog.iter().find(|entry| entry.id == id)),
+        };
+        let model = id.map(|id| {
             let mut model = Model::new(id);
-            if let Some(name) = listed.and_then(|entry| entry.name.clone()) {
+            if let Some(name) = listed
+                .and_then(|entry| entry.name.clone())
+                .or_else(|| self.switched.clone())
+            {
                 model.name = name;
             }
             model.effort = self.effort.clone();
@@ -663,11 +694,49 @@ impl Usage {
             self.thinking = Some(display);
         }
         self.model = Some(model);
+        self.switched = None;
         self.requested = info::label(&record["requestedModel"]);
         self.effort = info::label(&record["effort"]);
         self.turn_effort = info::label(&record["perTurnEffort"]);
         self.fast = usage["speed"] == "fast";
         self.context = Some(context_tokens(usage));
+        self.at = info::timestamp_ms(record).or(self.at);
+    }
+
+    /// `/effort` and `/model` change what the next response runs with: the
+    /// session shows it from Claude's own report of the change, before that
+    /// response. A switched model's effort is unknown until it answers.
+    fn command(&mut self, record: &Value) {
+        let Some(text) = record["message"]["content"].as_str() else {
+            return;
+        };
+        if let Some(rest) = text.strip_prefix(EFFORT_SET) {
+            let level = rest.split([' ', '<', ':']).next().unwrap_or_default();
+            if !level.is_empty()
+                && level.len() <= 16
+                && level.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                self.effort = Some(level.to_owned());
+                self.turn_effort = None;
+            }
+        } else if text.starts_with(EFFORT_AUTO) {
+            self.effort = None;
+            self.turn_effort = None;
+        } else if let Some(rest) = text.strip_prefix(MODEL_SET) {
+            let Some((name, _)) = rest.split_once('`') else {
+                return;
+            };
+            let name = name.strip_suffix(" (default)").unwrap_or(name).trim();
+            if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+                return;
+            }
+            self.switched = Some(name.to_owned());
+            self.effort = None;
+            self.turn_effort = None;
+            self.thinking = None;
+        } else {
+            return;
+        }
         self.at = info::timestamp_ms(record).or(self.at);
     }
 }
