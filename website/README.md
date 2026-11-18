@@ -48,8 +48,8 @@ Built from these plans; see [CONTRACT.md](CONTRACT.md) for the layout.
 
 | Part | Where | State |
 | --- | --- | --- |
-| Marketing site, 19 pages | `site/` | Builds; copy and design reviewed; not deployed |
-| Docs, 64 pages | `docs/` | Builds; no broken links; not deployed |
+| Marketing site, 19 pages | `site/` | Deployed to Cloudflare Pages |
+| Docs, 64 pages | `docs/` | Deployed to Cloudflare Pages |
 | Captures: web, terminal, iPhone (isim) | `media/capture/`, `site/public/media/` | Re-run commands in `media/README.md` |
 | Films, ten | `media/films/` | `bun run render` |
 | What the product really does, against the plan | [plan/gaps.md](plan/gaps.md) | Open |
@@ -57,3 +57,27 @@ Built from these plans; see [CONTRACT.md](CONTRACT.md) for the layout.
 Missing media: dictation, a custom HUD section, lock screen, Live Activity, share
 sheet, Telegram. Product branches made for capture, unmerged: `site-media` (web mock
 worlds), `site-ios` (app mock world).
+
+## Deploying
+
+Both sites are Cloudflare Pages projects with direct upload: build here, upload `dist/`.
+Production branch `main`.
+
+| Site | Project | Address |
+| --- | --- | --- |
+| `site/` | `vendetta-site` | https://vendetta.sh (www.vendetta.sh redirects), https://vendetta-site.pages.dev |
+| `docs/` | `vendetta-docs` | https://docs.vendetta.sh, https://vendetta-docs-93c.pages.dev |
+
+Log in once with `bunx wrangler login`; the account holding the zone is `263cc969cab9502c13d0b787b23829d2`.
+
+```sh
+export CLOUDFLARE_ACCOUNT_ID=263cc969cab9502c13d0b787b23829d2
+cd site && bun run build && bunx wrangler pages deploy dist --project-name vendetta-site --branch main
+cd ../docs && bun run build && ../site/node_modules/.bin/wrangler pages deploy dist --project-name vendetta-docs --branch main
+```
+
+The docs build syncs pages from `../vendetta`; commit the synced changes it makes.
+The waitlist KV namespace `WAITLIST` (`fbe9e2743f49456f9623827a1e06ff98`) is bound in
+`site/wrangler.toml`. DNS for vendetta.sh is on Cloudflare: `@` and `www` are CNAMEs to
+`vendetta-site.pages.dev`, `docs` to `vendetta-docs-93c.pages.dev`, and a redirect rule
+sends www to the apex.

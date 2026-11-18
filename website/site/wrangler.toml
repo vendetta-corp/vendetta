@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 pages_build_output_dir = "dist"
 
 # The waitlist function (functions/api/waitlist.ts) stores addresses here.
-# Create it once with `wrangler kv namespace create WAITLIST` and paste the id.
+# Created with `wrangler kv namespace create WAITLIST`.
 [[kv_namespaces]]
 binding = "WAITLIST"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "fbe9e2743f49456f9623827a1e06ff98"

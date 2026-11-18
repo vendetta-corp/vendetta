@@ -14,7 +14,6 @@ Markers are from `plan/copy.md`.
 | `[NEED: the exact steps, from the played run]` how a friend reaches the host | /friends, "What it needs" | Says what the product docs say: invite them to your tailnet, or share the machine |
 | FAQ: "Do the people I add need their own Claude or Codex account?" | Landing FAQ | Left out until the provider's terms are read. /friends says the shared project's agents run on the sharer's Claude account |
 | `[NEED: version]` first release | /changelog | Empty state, linking the commit history |
-| KV namespace id | `wrangler.toml` | Placeholder; create the namespace before the first deploy |
 
 ## Needs a check
 
