@@ -286,7 +286,7 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
     }
 }
 
-/// The projects as `list_tmux_sessions` names them, `(name, cwd)`.
+/// The projects as `list_tmux_sessions` names them, `(tmux_session_name, cwd)`.
 fn sessions(client: &Client) -> Result<Vec<(String, String)>> {
     let listed = client.call_timeout("list_tmux_sessions", json!({}), CALL_TIME)?;
     Ok(listed["sessions"]
@@ -295,7 +295,7 @@ fn sessions(client: &Client) -> Result<Vec<(String, String)>> {
         .flatten()
         .filter_map(|session| {
             Some((
-                session["name"].as_str()?.to_owned(),
+                session["tmux_session_name"].as_str()?.to_owned(),
                 session["cwd"].as_str()?.to_owned(),
             ))
         })
