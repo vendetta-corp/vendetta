@@ -464,7 +464,7 @@ struct ChatView: View {
                     } else {
                         Composer(
                             topic: topic, replyTo: $replyTo, replyItem: $replyItem, running: running,
-                            queues: info?.startView()?.queues == true, showsModes: !running,
+                            queues: info?.startView()?.queues == true, showsModes: !running && !starting,
                             ruled: !(running || resuming || starting || feed.progress != nil))
                     }
                 }
