@@ -17,6 +17,8 @@ struct Calls {
 
 struct Fixture {
     served: Mutex<Vec<(String, String)>>,
+    /// A slow provider: each reveal takes 300 ms.
+    slow: Arc<std::sync::atomic::AtomicBool>,
     state: Arc<Mutex<ProviderState>>,
     calls: Arc<Mutex<Calls>>,
 }
@@ -110,6 +112,9 @@ impl Providers for Fixture {
         })
     }
     fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
+        if self.slow.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
@@ -139,6 +144,7 @@ struct Setup {
     secrets: Secrets,
     calls: Arc<Mutex<Calls>>,
     state: Arc<Mutex<ProviderState>>,
+    slow: Arc<std::sync::atomic::AtomicBool>,
     config: Arc<Mutex<String>>,
     alerts: Arc<Mutex<Vec<String>>>,
     notices: Arc<Mutex<Vec<(String, String)>>>,
@@ -163,6 +169,7 @@ fn unconfirmed() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(Mutex::new(Calls::default()));
     let state = Arc::new(Mutex::new(ProviderState::Ready));
+    let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
     let alerts = Arc::new(Mutex::new(Vec::new()));
     let read = {
@@ -175,6 +182,7 @@ fn unconfirmed() -> Setup {
             served: Mutex::new(vec![("test".into(), "fake".into())]),
             calls: calls.clone(),
             state: state.clone(),
+            slow: slow.clone(),
         }),
         read,
     );
@@ -191,6 +199,7 @@ fn unconfirmed() -> Setup {
         secrets,
         calls,
         state,
+        slow,
         config,
         alerts,
         notices,
@@ -1195,4 +1204,97 @@ fn a_saves_reference_uses_the_id_where_its_title_repeats() {
         .save(&Who::Owner, save("Private", "Fresh"), &stop())
         .unwrap();
     assert_eq!(reference.to_string(), "test://Private/Fresh");
+}
+
+#[test]
+fn two_calls_at_once_read_a_once_grant_once() {
+    let setup = Arc::new(setup());
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    setup.slow.store(true, Ordering::Release);
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let (setup, id) = (setup.clone(), id.clone());
+            std::thread::spawn(move || {
+                let again = Ask {
+                    request: Some(id),
+                    ..ask("test://Agents/GitHub PAT")
+                };
+                setup
+                    .secrets
+                    .reveal(&Who::Agent(agent("c1")), &again, &stop())
+            })
+        })
+        .collect();
+    let read = calls
+        .into_iter()
+        .map(|call| call.join().unwrap())
+        .filter(Result::is_ok)
+        .count();
+    assert_eq!(read, 1);
+    assert_eq!(setup.calls.lock().unwrap().reveal, 1);
+}
+
+#[test]
+fn a_revoked_save_grant_saves_nothing() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    setup.secrets.revoke(&Who::Owner, &grant).unwrap();
+    let again = SaveAsk {
+        request: Some(id.clone()),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(setup.secrets.save(&me, again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert!(setup.calls.lock().unwrap().saved.is_empty());
+    assert!(setup.secrets.requests.get(&id).unwrap().held.is_none());
+}
+
+#[test]
+fn deciding_an_expired_request_writes_nothing() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let mut open = setup.secrets.requests.get(&id).unwrap();
+    open.request.expires_ms = 1;
+    setup.secrets.requests.add(open);
+    assert!(
+        setup
+            .secrets
+            .decide(
+                &Who::Owner,
+                &DecideArgs {
+                    request: id,
+                    allow: true,
+                    scope: Some(Scope::Always),
+                    minutes: None,
+                    vault: None,
+                },
+            )
+            .is_err()
+    );
+    assert!(setup.secrets.policy_view().unwrap().app.allow.is_empty());
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
 }

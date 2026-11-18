@@ -986,6 +986,29 @@ impl Secrets {
         Ok(asked)
     }
 
+    /// What covers a read now, a once grant used up in the same store edit,
+    /// before any provider call, so two calls at once never both read it.
+    fn claim(&self, agent: &AgentRef, items: &[Resolved]) -> Result<GrantedBy> {
+        let effective = self.effective()?;
+        let now = now_ms();
+        let claimed = self.with_store(|store| {
+            let Some(granted) = self.covered(store, &effective, agent, items, now) else {
+                return Ok(None);
+            };
+            if let GrantedBy::Grant { grant } = &granted
+                && store
+                    .grants
+                    .iter()
+                    .any(|found| found.id == *grant && found.scope == Scope::Once)
+            {
+                store.grants.retain(|found| found.id != *grant);
+                store.save_grants()?;
+            }
+            Ok(Some(granted))
+        })?;
+        claimed.ok_or_else(|| error(ErrorCode::Expired, ""))
+    }
+
     fn await_decision(&self, open: Open, until: Instant, stop: &AtomicBool) -> Asked {
         let decision = self.requests.wait(&open.request.id, until, stop);
         let (state, granted) = match decision {
@@ -1087,7 +1110,7 @@ impl Secrets {
                     RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
                     RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
                 }
-                let granted = asked.granted.unwrap_or(GrantedBy::Yolo);
+                let granted = self.claim(agent, &asked.items)?;
                 (Actor::Agent(agent.clone()), asked.items, granted)
             }
             Who::Plugin { .. } => bail!("owner_only: secret_reveal is not for plugins"),
@@ -1417,15 +1440,33 @@ impl Secrets {
             .requests
             .get(&id)
             .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        let granted = asked.granted.unwrap_or(GrantedBy::Owner);
+        // The save grant the decision gave must stand (not revoked or
+        // expired), and is used up here, before the provider is called.
+        if let GrantedBy::Grant { grant } = &granted {
+            let now = now_ms();
+            let stood = self.with_store(|store| {
+                let stands = store.grants.iter().any(|found| {
+                    found.id == *grant
+                        && found.access == Access::Save
+                        && found.expires_ms.is_none_or(|end| end > now)
+                });
+                if stands {
+                    store.grants.retain(|found| found.id != *grant);
+                    store.save_grants()?;
+                }
+                Ok(stands)
+            })?;
+            if !stood {
+                self.requests.take_held(&id);
+                return Err(error(ErrorCode::Expired, ""));
+            }
+        }
         let held = self
             .requests
             .take_held(&id)
             .ok_or_else(|| error(ErrorCode::Expired, "its values were saved already"))?;
-        Ok((
-            settled.vault,
-            held,
-            asked.granted.unwrap_or(GrantedBy::Owner),
-        ))
+        Ok((settled.vault, held, granted))
     }
 
     pub(crate) fn requests(&self) -> Vec<SecretRequest> {
@@ -1512,6 +1553,10 @@ impl Secrets {
                 field: Some(resolved.described.field.clone()),
             })
             .collect();
+        if open.request.expires_ms <= now {
+            return Err(error(ErrorCode::Expired, ""));
+        }
+        let mut added: Vec<AllowEntry> = Vec::new();
         let (grant, granted, changed) = self.with_store(|store| {
             let (grant, granted, changed) = if scope == Scope::Always {
                 for resolved in &open.items {
@@ -1526,7 +1571,8 @@ impl Secrets {
                         projects: vec![project.clone()],
                     };
                     if !store.app.allow.contains(&entry) {
-                        store.app.allow.push(entry);
+                        store.app.allow.push(entry.clone());
+                        added.push(entry);
                     }
                 }
                 store.save_app()?;
@@ -1583,13 +1629,18 @@ impl Secrets {
             .requests
             .settle(&args.request, Decision::Allowed(granted), now)
         else {
-            // It expired meanwhile: no grant stays behind.
-            if let Some(id) = &grant {
-                self.with_store(|store| {
+            // It expired meanwhile: no grant or allow entry stays behind.
+            self.with_store(|store| {
+                if let Some(id) = &grant {
                     store.grants.retain(|found| found.id != *id);
-                    store.save_grants()
-                })?;
-            }
+                    store.save_grants()?;
+                }
+                if !added.is_empty() {
+                    store.app.allow.retain(|entry| !added.contains(entry));
+                    store.save_app()?;
+                }
+                Ok(())
+            })?;
             return Err(error(ErrorCode::Expired, ""));
         };
         self.changed(&[Changed::Requests, Changed::Audit, changed]);
