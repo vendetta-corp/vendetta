@@ -796,7 +796,8 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_contributions" => Ok(crate::plugins::ui::contributions()),
-                "ui_page" => {
+                // A refusal answers the call; the connection keeps serving.
+                "ui_page" => (|| -> Result<Value> {
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
                     // The Secrets page: whom `secret_audit` serves alone.
@@ -845,7 +846,7 @@ fn serve(
                         }
                     }
                     crate::plugins::ui::read_page(plugin, page, params["since"].as_u64())
-                }
+                })(),
                 // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
