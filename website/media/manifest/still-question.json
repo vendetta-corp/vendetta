@@ -7,5 +7,6 @@
   "width": 2880,
   "height": 1800,
   "alt": "An agent's question shown as a card with three options, the first marked Recommended",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "question-buttons-still"
 }

@@ -77,9 +77,12 @@ async function render(id: string) {
   const seconds = filmSeconds(film.shots);
   const lines = captions(film.shots);
   if (lines.length) writeFileSync(join(MEDIA, `${id}.onscreen.srt`), lines.map((c, i) => `${i + 1}\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.text}\n`).join("\n"));
+  // `phone`, the take a phone shows instead, is set by hand in the manifest and kept.
+  const file = join(MANIFEST, `${id}.json`);
+  const phone = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).phone : undefined;
   writeFileSync(
-    join(MANIFEST, `${id}.json`),
-    JSON.stringify({ slug: id, kind: "film", surface: "film", src: `/media/${id}.mp4`, poster: `/media/${id}.jpg`, width: film.width, height: film.height, seconds: Math.round(seconds * 10) / 10, alt: film.alt, frame: "none", ...(lines.length ? { captions: `/media/${id}.onscreen.srt` } : {}) }, null, 2) + "\n",
+    file,
+    JSON.stringify({ slug: id, kind: "film", surface: "film", src: `/media/${id}.mp4`, poster: `/media/${id}.jpg`, width: film.width, height: film.height, seconds: Math.round(seconds * 10) / 10, alt: film.alt, frame: "none", ...(lines.length ? { captions: `/media/${id}.onscreen.srt` } : {}), ...(phone ? { phone } : {}) }, null, 2) + "\n",
   );
   console.log(`${id}: ${seconds.toFixed(1)}s, ${(statSync(mp4).size / 1e6).toFixed(2)} MB, ${Math.round(seconds * FPS)} frames`);
 }

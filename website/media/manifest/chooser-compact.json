@@ -8,5 +8,6 @@
   "height": 1032,
   "seconds": 8.2,
   "alt": "The chooser's compact layout in a 46-column terminal: the projects list with state counts above the activity history; the selection moves down, opens a project's agents, steps through them, and returns",
-  "frame": "terminal"
+  "frame": "terminal",
+  "phone": "chooser-compact"
 }

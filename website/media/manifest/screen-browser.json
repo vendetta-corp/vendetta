@@ -7,5 +7,6 @@
   "width": 1840,
   "height": 1240,
   "alt": "Vendetta's web client in a browser: the list of agents by project on the left, a running agent's conversation with its tool calls in the middle, and its plan, model, and context on the right",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "screen-browser-web"
 }

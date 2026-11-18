@@ -7,5 +7,6 @@
   "width": 2880,
   "height": 1800,
   "alt": "The overview: agents in four lanes, Needs you, Working, Ready, and Ended today, with a question and an approval that can be answered on their cards",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "still-overview-web"
 }
