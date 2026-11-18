@@ -56,10 +56,9 @@ vendetta secret confirm
 ```
 
 or with Confirm in Settings → Secrets. Restarts read a confirmed reference without
-asking. Pointing a plugin at another item, naming a new one, or changing the plugin's
-`command` waits for you again, so
-an agent that edits `config.toml` can't send a token anywhere on its own. A plugin reads
-only the references in its own table.
+asking. Pointing a plugin at another item, naming a new one, or changing the `command`
+of a table that names one waits for you again. A plugin reads only the references in its
+own table.
 
 ## What agents see
 
