@@ -178,6 +178,11 @@ fn settings_page(entries: &[Nav]) -> Page {
         // The label leads, as a document's row puts its first part; the
         // badge follows it.
         let mut spans = vec![json!({"text": entry.label})];
+        // Another plugin's entry says whose it is: only the worker's own
+        // pages change Vendetta's settings.
+        if entry.plugin != "vendetta" {
+            spans.push(json!({"text": format!("from {}", entry.plugin), "faint": true}));
+        }
         spans.extend(
             entry
                 .badge
@@ -212,7 +217,11 @@ struct Asking {
     node: String,
     item: Option<usize>,
     ask: plugin_page::Ask,
-    selected: usize,
+    /// None while the first choice is destructive, so Enter alone does it
+    /// nothing.
+    selected: Option<usize>,
+    /// The node as the owner was asked about it: a change closes the ask.
+    was: Value,
 }
 
 /// A `chat_menu` contribution: a plugin's item in an agent's actions, for
@@ -696,6 +705,17 @@ impl Screen {
                 }
             }
         }
+        // An ask whose node changed would do what the owner was not asked.
+        if let Some(asking) = &self.asking {
+            let now = self.view.as_ref().and_then(|view| view.node(&asking.node));
+            if now != Some(&asking.was) {
+                self.asking = None;
+                self.status = Some((
+                    "That changed while you were asked; look again.".into(),
+                    true,
+                ));
+            }
+        }
         // A card answered here comes back once the page stops asking, or in
         // a while.
         let asks = |key: &str| {
@@ -1133,7 +1153,8 @@ impl Screen {
             let items = save
                 .vaults
                 .iter()
-                .zip('1'..='9')
+                // Past nine, the arrows and Enter pick; no key is typed.
+                .zip(('1'..='9').chain(std::iter::repeat('\u{2007}')))
                 .map(|(vault, key)| {
                     dialog::Item::new(key, vault.name.clone(), vault.id.clone())
                         .checked(vault.id == current)
@@ -1547,13 +1568,24 @@ impl Screen {
                 Outcome::Stay
             }
             Act::Ask(node, item, ask) => {
+                let was = self
+                    .view
+                    .as_ref()
+                    .and_then(|view| view.node(&node))
+                    .cloned()
+                    .unwrap_or_default();
+                let selected = match ask.choices.first() {
+                    Some(choice) if !choice.destructive => Some(0),
+                    _ => None,
+                };
                 self.asking = Some(Asking {
                     page: self.shown.as_ref().map(|shown| shown.page.clone()),
                     plugin,
                     node,
                     item,
                     ask,
-                    selected: 0,
+                    selected,
+                    was,
                 });
                 Outcome::Stay
             }
@@ -1583,13 +1615,17 @@ impl Screen {
             {
                 Some(usize::from(digit as u8 - b'1'))
             }
-            (_, Some(Action::Confirm)) => Some(asking.selected),
+            (_, Some(Action::Confirm)) => asking.selected,
             (_, Some(Action::Down | Action::NextProject)) if count > 0 => {
-                asking.selected = (asking.selected + 1) % count;
+                asking.selected = Some(asking.selected.map_or(0, |at| (at + 1) % count));
                 None
             }
             (_, Some(Action::Up | Action::PreviousProject)) if count > 0 => {
-                asking.selected = (asking.selected + count - 1) % count;
+                asking.selected = Some(
+                    asking
+                        .selected
+                        .map_or(count - 1, |at| (at + count - 1) % count),
+                );
                 None
             }
             (_, Some(Action::Cancel | Action::Quit)) => {
@@ -3151,10 +3187,13 @@ fn watch(
         }
         if secrets {
             secrets = false;
-            // A worker without secrets, or one that refuses, keeps the last.
-            read.secrets = call("secret_requests", json!({}))
-                .and_then(|reply| crate::secrets_ui::parse(&reply))
-                .ok();
+            // A worker that refuses, or has no secrets, has no requests here:
+            // a card never answers one the chooser no longer reads.
+            read.secrets = Some(
+                call("secret_requests", json!({}))
+                    .and_then(|reply| crate::secrets_ui::parse(&reply))
+                    .unwrap_or_default(),
+            );
         }
         let sent = read.contributions.is_some()
             || read.page.is_some()
