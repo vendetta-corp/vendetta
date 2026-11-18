@@ -456,3 +456,49 @@ fn a_starting_chat_reads_its_terminal_and_refuses_input() {
     );
     next_of(&mut socket, "agents_result");
 }
+
+#[test]
+fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
+    let fixture = fixture_with(None);
+    let record = crate::app::StartRecord {
+        phase: crate::app_wire::StartPhase::Failed,
+        reason: Some("The agent exited before it took input".into()),
+        since_ms: 1,
+        retry: true,
+        manager: false,
+        choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
+    };
+    let topic = fixture
+        .hub
+        .lock()
+        .open_chat("p", "Claude", record, crate::app::LaunchRecord::default())
+        .unwrap();
+    // The router bound it, and auto-delete would remove its stopped conversation.
+    fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
+        topic: topic.clone(),
+        conversation_key: "conv-failed".into(),
+        deletes_ms: Some(5_000),
+        ..Default::default()
+    }]);
+    let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
+    let shown = fixture.hub.lock().wire_topic(&meta);
+    assert_eq!(shown.deletes_ms, None, "no countdown on a start");
+    assert!(shown.start.is_some());
+    // Its conversation's deletion leaves the chat for Retry.
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let destination = crate::Destination {
+        channel: crate::app::CHANNEL.into(),
+        thread: Some(topic.clone()),
+        group: meta.group.clone(),
+    };
+    crate::Transport::delete_topic(&mut app, &destination).unwrap();
+    let state = fixture.hub.lock();
+    let kept = state.topic(&topic).unwrap();
+    assert!(!kept.deleted);
+    assert!(state.start_of(&topic).is_some_and(|start| start.retry));
+    // Once ready, a chat counts down as any other.
+    drop(state);
+    fixture.hub.lock().end_start(&topic).unwrap();
+    let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
+    assert_eq!(fixture.hub.lock().wire_topic(&meta).deletes_ms, Some(5_000));
+}

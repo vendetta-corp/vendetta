@@ -76,7 +76,10 @@ fn a_send_refused_while_starting_says_starting_so_the_app_queues_it() {
     // Without a reason, none.
     let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c2", "message": "No"}));
     assert!(
-        matches!(effects.as_slice(), [Effect::SendFailed { reason: None, .. }]),
+        matches!(
+            effects.as_slice(),
+            [Effect::SendFailed { reason: None, .. }]
+        ),
         "{effects:?}"
     );
 }
