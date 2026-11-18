@@ -4,6 +4,7 @@ import React from "react";
 import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
 import { C, EASE, SANS, ramp } from "../lib/look";
 import { PageCam, type CamState } from "../lib/PageCam";
+import { Caption } from "../lib/Caption";
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
 import layout from "../../assets/textures/promo/layout.json";
 
@@ -121,13 +122,13 @@ const BRUSH_TILE = (() => {
 const T = 2600;
 
 // The caption's phrases arrive with the landings.
-const PHRASES: { text: string; card: number; line: 0 | 1 }[] = [
-  { text: "Claude Code,", card: 0, line: 0 },
-  { text: "Codex,", card: 1, line: 0 },
-  { text: "omp,", card: 2, line: 0 },
-  { text: "OpenCode,", card: 3, line: 0 },
-  { text: "Gemini CLI", card: 4, line: 1 },
-  { text: "and Aider,", card: 5, line: 1 },
+const PHRASES: { text: string; card: number; line: 0 | 1; mark?: string }[] = [
+  { text: "Claude Code,", card: 0, line: 0, mark: "claude" },
+  { text: "Codex,", card: 1, line: 0, mark: "codex" },
+  { text: "omp,", card: 2, line: 0, mark: "omp" },
+  { text: "OpenCode,", card: 3, line: 0, mark: "opencode" },
+  { text: "Gemini CLI", card: 4, line: 1, mark: "gemini" },
+  { text: "and Aider,", card: 5, line: 1, mark: "aider" },
   { text: "side by side", card: 7, line: 1 },
 ];
 if (PHRASES.map((p) => p.text).join(" ") !== TEXT.harness.text) throw new Error("harness caption differs from TEXT.harness");
@@ -152,7 +153,11 @@ const Names: React.FC = () => {
               const t = ramp(frame, from, from + 14);
               return (
                 <span key={i} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${(1 - t) * 0.38}em)`, filter: t < 1 ? `blur(${(1 - t) * 14}px)` : undefined }}>
-                  {(i > 0 ? " " : "") + p.text}
+                  {i > 0 ? " " : ""}
+                  {p.text.startsWith("and ") ? "and " : ""}
+                  {/* The harness's mark, cut from the board's own cards. */}
+                  {p.mark && <Img src={staticFile(`${TEX}/mark-${p.mark}.png`)} style={{ height: "0.74em", width: "0.74em", objectFit: "contain", verticalAlign: "-0.06em", marginRight: "0.2em" }} />}
+                  {p.text.replace(/^and /, "")}
                 </span>
               );
             })}
@@ -295,6 +300,7 @@ export const Harness: React.FC = () => {
         </PageCam>
 
       <AbsoluteFill style={{ pointerEvents: "none", background: `radial-gradient(ellipse 75% 75% at 56% 46%, transparent 45%, rgba(4,4,5,${(0.55 - 0.45 * front).toFixed(3)}) 100%)` }} />
+      <Caption text={TEXT.oneHarness.text} at={textSpan("harness", "oneHarness")} bottom={64} />
       <Names />
     </AbsoluteFill>
   );

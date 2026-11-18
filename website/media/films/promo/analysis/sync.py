@@ -61,8 +61,9 @@ for c in plan["cuts"]:
 res["cuts"] = cuts
 errs = np.array([abs(c["error_frames_vs_grid"]) for c in cuts])
 res["summary"] = {"max_abs_cut_error_frames": float(errs.max()), "mean_abs_cut_error_frames": float(errs.mean())}
-peak = float(np.abs(y).max())
-res["level"] = {"sample_peak_dbfs": 20 * np.log10(peak + 1e-12), "rms_dbfs": float(20 * np.log10(np.sqrt((y ** 2).mean()) + 1e-12))}
+stereo = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", render, "-vn", "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout, dtype=np.float32)
+peak = float(np.abs(stereo).max())
+res["level"] = {"sample_peak_dbfs_per_channel": 20 * np.log10(peak + 1e-12), "mono_sum_peak_dbfs": float(20 * np.log10(np.abs(y).max() + 1e-12)), "rms_dbfs": float(20 * np.log10(np.sqrt((y ** 2).mean()) + 1e-12))}
 json.dump(res, open(out, "w"), indent=1)
 print(json.dumps({k: res[k] for k in ("bed", "grid", "summary", "level") if k in res}, indent=1))
 for p in res["probes"]:

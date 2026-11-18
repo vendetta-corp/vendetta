@@ -37,7 +37,10 @@ const XS = LINES.map((l) => layout(l.word));
 // The plunge goes through the stem of CONTROL's T (232..345 of its 577 advance, baseline to bar).
 const ORIGIN_X = XS[1][3] + (288.5 * FS) / 1000;
 const ORIGIN_Y = LINES[1].base - (0.598 * FS) / 2;
-const MAX_S = 80; // the stem is 66 px with its stroke: 29x covers the frame, the rest is speed
+const MAX_S = 240; // the stem is 66 px with its stroke: 29x covers the frame (reached by frame 211), the rest is speed
+const STEM_HALF = (56.5 * FS) / 1000 + STROKE;
+const STEM_UP = ORIGIN_Y - (LINES[1].base - CAP - STROKE); // to the top of the bar
+const STEM_DOWN = LINES[1].base + STROKE - ORIGIN_Y;
 
 // ── Beats (frames inside the shot).
 const LAST = dur("open") - 1; // 220: the plunge is complete here; the next frame is the cut on beat 16
@@ -116,7 +119,10 @@ export const Open: React.FC = () => {
   const eyebrow = ramp(f, 6, 26, EASE.out);
   const sub = ramp(f, 12, 32, EASE.out);
   const out = 1 - ramp(f, BREATH0, BREATH0 + 10, EASE.in);
-  const paper = f < LAST;
+  // The paper is gone for good once the stem's opening contains the frame (its box only grows).
+  const sx = ox + cdx, sy = oy + cdy;
+  const covered = sx - STEM_HALF * maskS <= 0 && sx + STEM_HALF * maskS >= W && sy - STEM_UP * maskS <= 0 && sy + STEM_DOWN * maskS >= H;
+  const paper = f < LAST && !covered;
   const markK = 1 + DOLLY * 0.55 * dollyT;
   const subK = 1 + DOLLY * 1.25 * dollyT;
 

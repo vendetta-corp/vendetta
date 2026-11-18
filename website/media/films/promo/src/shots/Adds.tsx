@@ -66,15 +66,15 @@ const camAt = (f: number) => {
   }
   const t = f - HIT;
   const drift = lin(f, HIT + 8, END);
-  const zc = (REST + (PEAK - REST) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + 0.05 * drift);
+  const zc = (REST + (PEAK - REST) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + 0.09 * drift);
   const q = ramp(f, PULL, PULL + 50, EASE.inOut);
   const zoom = Math.exp(mix(Math.log(zc), Math.log(Z_END), q));
   const w = q === 0 ? 0 : (zoom - zc) / (Z_END - zc);
   return {
     zoom,
-    sx: mix(CLOSE.x - 8 * drift, LAST.x, w),
+    sx: mix(CLOSE.x - 30 * drift, LAST.x, w),
     sy: mix(CLOSE.y, LAST.y + (TARGET.y - CENTRE.y) * Z_END, w),
-    rot: mix(mix(3.2, 0.6, drift), -6, q),
+    rot: mix(mix(5, -1.5, drift), -6, q),
     k: 1 - w,
   };
 };
