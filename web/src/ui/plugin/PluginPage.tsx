@@ -40,6 +40,9 @@ const openingAs = (plugin: string, on: UiOn | undefined, label: string) => {
   if (on && "page" in on && label) opening.set(`${plugin}/${on.page}`, label);
 };
 
+/** The page of the same plugin each page was opened from, for its way back: iOS has its navigation stack, the web draws one. */
+const cameFrom = new Map<string, string>();
+
 /** Opens a web link outside the app. */
 const openUrl = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");
 
@@ -332,6 +335,7 @@ function followOn(
   if ("copy" in on) return void copyToClipboard(on.copy);
   if ("filter" in on) return here.filter(on.filter);
   if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
+  if ("page" in on && on.page !== pageId && !inPlace) cameFrom.set(`${plugin}/${on.page}`, pageId);
   const target = targetOf(plugin, on);
   if (target?.kind === "route") store.show(target.route, inPlace);
   else if (target?.kind === "terminal") store.inspect(target.topic);
@@ -603,8 +607,17 @@ function HeaderNode({ node }: { node: UiNode }) {
   const picked = Object.values(c.filter.facets).some((v) => v.length > 0);
   // Narrow, a page of lanes has no room for it; any other page shows it whole under the title, as iOS does.
   const subtitle = text(node.subtitle) && (!c.narrow || !Object.values(c.page.nodes).some((n) => n.kind === "lanes"));
+  // Opened from another of the plugin's pages, without a way back of its own: one to that page (a phone has its own back).
+  const from = cameFrom.get(`${c.plugin}/${c.pageId}`);
+  const fromTitle = useApp((s) => (from ? s.uiPages.get(pageKey(c.plugin, from))?.data?.title : undefined));
+  const back = !c.narrow && from && fromTitle && !Object.values(c.page.nodes).some((n) => n.back === true);
   return (
     <header className="dash-top">
+      {back && (
+        <Button size="sm" variant="ghost" icon={<ArrowLeft size={15} aria-hidden />} label={`Back to ${fromTitle}`} onClick={() => store.show({ kind: "plugin", plugin: c.plugin, page: from })}>
+          {fromTitle}
+        </Button>
+      )}
       <h1>{text(node.title)}</h1>
       {subtitle && <p className="dash-verdict">{text(node.subtitle)}</p>}
       {node.search === true && <SearchField query={c.filter.query} onChange={(query) => c.setFilter({ ...c.filter, query })} field={c.search} label={text(node.search_label) || "Search"} />}
