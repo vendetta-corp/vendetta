@@ -92,10 +92,11 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
   .shots li::before {
     display: none;
   }
-  /* Thumbnails of files to download: whole, never panned. */
-  .shots :global(.media.pan .media-box),
-  .shots :global(.media.pan .frame-bar) {
-    width: auto;
+  /* Under 760 px each is its phone take at a size that reads, one to a row. */
+  @media (max-width: 759px) {
+    .shots {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .shots :global(.media) {
     margin-bottom: 8px;
