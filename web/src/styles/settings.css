@@ -390,3 +390,17 @@
   border-radius: 3px;
   background: var(--color-paper-3);
 }
+/* The plugins' settings rows (the `settings` slot): apart from the app's entries above, as a section is. */
+.settings > .panel--slot {
+  margin-top: var(--q-section-above);
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+/* A settings page's count, such as a change waiting for the owner: the asking tone, as on iOS. */
+.setting__count {
+  padding: 1px 6px;
+  border-radius: var(--radius-tag);
+  background: var(--q-paper-2);
+  color: var(--tone-ask);
+  font: 500 var(--q-count) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

@@ -117,8 +117,8 @@ function filterBarOf(page: UiPage): UiNode | undefined {
 
 // MARK: The screen
 
-/** A plugin page as a screen; `label` names it until it arrives (its contribution's). */
-export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: string; page: string; narrow: boolean; label: string }) {
+/** A plugin page as a screen; `label` names it until it arrives (its contribution's). A `settings` page reads in Settings' column. */
+export function PluginScreen({ plugin, page: pageId, narrow, label, settings = false }: { plugin: string; page: string; narrow: boolean; label: string; settings?: boolean }) {
   useEffect(() => {
     store.openUiPage(plugin, pageId);
     return () => store.closeUiPage(plugin, pageId);
@@ -302,7 +302,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
     );
   }
   return (
-    <main ref={root} className={cx("screen dash", narrow && "is-phone")} aria-label={page?.title || label}>
+    <main ref={root} className={cx("screen dash", narrow && "is-phone", settings && "is-settings")} aria-label={page?.title || label}>
       {body}
       <div ref={layer} className="dash-ghosts" aria-hidden />
       <div className="dash-ghosts is-under" aria-hidden />

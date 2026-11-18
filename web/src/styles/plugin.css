@@ -927,3 +927,15 @@ button.ui-line__nums:focus-visible {
   gap: 6px;
   min-width: 0;
 }
+/* A `settings` page (Secrets) reads in Settings' column: its sections centred at Settings' width,
+   a button its own width, and a row's detail wrapped, since it says what a switch does. */
+.dash.is-settings .ui-scroll > :not(.dash-top) {
+  width: min(100% - 2 * var(--q-gutter), 720px - 2 * var(--space-lg));
+  margin-inline: auto;
+}
+.dash.is-settings .ui-section > .btn {
+  align-self: flex-start;
+}
+.dash.is-settings .entry__text > .small {
+  white-space: normal;
+}
