@@ -16,7 +16,6 @@ pub(crate) use vendetta_provider::commands::{
 };
 
 mod claude;
-mod omp;
 
 const MAX_HINT_CHARS: usize = 120;
 
@@ -53,8 +52,6 @@ pub(crate) fn list(agent: Agent<'_>) -> Commands {
         Provider::Claude => claude::list(agent.reported, || {
             claude::discover(&claude::config_root(), agent.cwd)
         }),
-        Provider::Omp if agent.terminal => omp::list(agent.reported),
-        Provider::Omp => (false, Vec::new()),
         _ => super::registry::plugin(agent.provider).commands(
             agent.reported,
             agent.terminal,

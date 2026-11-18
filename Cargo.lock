@@ -3844,6 +3844,8 @@ dependencies = [
  "vendetta-protocol",
  "vendetta-provider",
  "vendetta-provider-codex",
+ "vendetta-provider-omp",
+ "vendetta-provider-opencode",
  "vendetta-schedule",
  "vendetta-tmux",
  "vendetta-ui-common",
@@ -4283,6 +4285,28 @@ dependencies = [
  "anyhow",
  "serde_json",
  "tempfile",
+ "vendetta-protocol",
+ "vendetta-provider",
+]
+
+[[package]]
+name = "vendetta-provider-omp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "libc",
+ "serde_json",
+ "sha2",
+ "vendetta-protocol",
+ "vendetta-provider",
+]
+
+[[package]]
+name = "vendetta-provider-opencode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "vendetta-protocol",
  "vendetta-provider",
 ]

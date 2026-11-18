@@ -1,12 +1,10 @@
 use super::*;
 use crate::agents::prompts::{Origin, OriginKind};
-use crate::agents::providers::{
-    claude::parse_final as parse_claude,
-    omp::{read_blob as read_omp_blob, read_image as read_omp_image},
-};
+use crate::agents::providers::claude::parse_final as parse_claude;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use std::io::Write;
+use vendetta_provider_omp::{read_blob as read_omp_blob, read_image as read_omp_image};
 
 const CLAUDE_SESSION: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 

@@ -95,7 +95,7 @@ pub(super) fn conversation(
     }
     crate::agents::providers::session_metadata_file(&mut file, provider, id)?;
     let title = match provider {
-        Provider::Omp => crate::agents::providers::omp::conversation_title(&mut file, id)?,
+        Provider::Omp => vendetta_provider_omp::conversation_title(&mut file, id)?,
         Provider::Codex => crate::agents::providers::codex::conversation_title(path, id, indexes)?,
         _ => return None,
     };

@@ -60,6 +60,8 @@ vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-provider = { path = "crates/provider" }
 vendetta-provider-codex = { path = "crates/provider-codex" }
+vendetta-provider-omp = { path = "crates/provider-omp" }
+vendetta-provider-opencode = { path = "crates/provider-opencode" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
