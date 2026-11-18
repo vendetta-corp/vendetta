@@ -10,7 +10,7 @@ pub(crate) mod requests;
 pub(crate) mod store;
 
 use anyhow::{Result, bail, ensure};
-use requests::{Decision, Open, Requests, Resolved};
+use requests::{Decision, Held, Open, Requests, Resolved};
 use std::{
     sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -24,8 +24,8 @@ use vendetta_protocol::{
         Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES,
         MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
         ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
-        RevealedValue, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
-        StatusAnswer, Subject,
+        RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs, SearchResult, SecretRef,
+        SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
     },
 };
 
@@ -69,6 +69,7 @@ pub(crate) trait Providers: Send + Sync {
         stop: &AtomicBool,
     ) -> Result<Described>;
     fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue>;
+    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item>;
 }
 
 struct Served;
@@ -94,10 +95,14 @@ impl Providers for Served {
     fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue> {
         Ok(providers::reveal(scheme, args, stop)?.value)
     }
+    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item> {
+        Ok(providers::save(scheme, args, stop)?.item)
+    }
 }
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 type Alert = Arc<dyn Fn(&str, &str) + Send + Sync>;
+type Notify = Box<dyn Fn(&str, &str) + Send + Sync>;
 type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
 
 pub(crate) struct Secrets {
@@ -110,6 +115,8 @@ pub(crate) struct Secrets {
     alert: Mutex<Option<Alert>>,
     /// The pending config hash the owner was last alerted of.
     alerted: Mutex<Option<String>>,
+    /// Sends an agent, by conversation key, a one-line notice.
+    notify: Mutex<Option<Notify>>,
 }
 
 /// The worker's.
@@ -132,8 +139,31 @@ pub(crate) fn install(publish: Publish) {
 /// Runs the worker's upkeep: each minute, ends requests and grants past
 /// their time; every few seconds, alerts the owner of config secrets
 /// waiting for confirmation.
-pub(crate) fn start(alert: Alert) -> Result<()> {
+pub(crate) fn start(alert: Alert, tmux_socket: std::path::PathBuf) -> Result<()> {
     *worker().alert.lock().unwrap() = Some(alert);
+    // Decision notices go out from a thread of their own, through
+    // `send_message`'s guards, never holding up a decision.
+    let (notices, queue) = std::sync::mpsc::sync_channel::<(String, String)>(64);
+    *worker().notify.lock().unwrap() = Some(Box::new(move |key: &str, text: &str| {
+        let _ = notices.try_send((key.to_owned(), text.to_owned()));
+    }));
+    std::thread::Builder::new()
+        .name("vendetta-secrets-notices".into())
+        .spawn(move || {
+            let mut control = None;
+            for (key, text) in queue {
+                if control.is_none() {
+                    control = crate::hosts::host::open(Some(tmux_socket.clone()))
+                        .ok()
+                        .map(|host| crate::control::methods::Control::new(host).without_peers());
+                }
+                if let Some(control) = control.as_mut()
+                    && let Err(error) = control.send_as_worker(&key, &text, "Vendetta secrets")
+                {
+                    eprintln!("Secrets: a decision notice was not sent: {error:#}");
+                }
+            }
+        })?;
     std::thread::Builder::new()
         .name("vendetta-secrets".into())
         .spawn(|| {
@@ -231,6 +261,18 @@ pub(crate) struct Ask {
     pub any_vault: bool,
 }
 
+/// What a save asks: `secret_save`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SaveAsk {
+    pub scheme: String,
+    pub vault: String,
+    pub title: String,
+    pub held: Held,
+    pub reason: Option<String>,
+    pub wait_ms: Option<u64>,
+    pub request: Option<String>,
+}
+
 /// What became of an [`Ask`].
 #[derive(Clone, Debug)]
 pub(crate) struct Asked {
@@ -255,6 +297,7 @@ impl Secrets {
             publish: Mutex::new(None),
             alert: Mutex::new(None),
             alerted: Mutex::new(None),
+            notify: Mutex::new(None),
         }
     }
 
@@ -597,6 +640,22 @@ impl Secrets {
                 },
                 stop,
             )?;
+            let status = self.providers.status(&served, stop).ok();
+            let vault_unique = |vault: &VaultName| {
+                status.as_ref().is_some_and(|status| {
+                    status
+                        .vaults
+                        .iter()
+                        .filter(|found| found.name == vault.name)
+                        .count()
+                        == 1
+                })
+            };
+            let titles: Vec<(String, String)> = result
+                .items
+                .iter()
+                .map(|item| (item.vault.id.clone(), item.title.clone()))
+                .collect();
             for item in result.items {
                 // A provider's answer outside the vaults asked for never reaches an agent.
                 if let Some(ids) = &vaults
@@ -609,8 +668,20 @@ impl Secrets {
                 let field = (!item.fields.iter().any(|field| field == DEFAULT_FIELD))
                     .then(|| item.fields.first().map(String::as_str))
                     .flatten();
-                if let Ok(reference) = SecretRef::new(&served, &item.vault.name, &item.title, field)
-                {
+                // Names when they are unique, else the provider's ids, so a
+                // reference search prints is never ambiguous.
+                let vault = if vault_unique(&item.vault) {
+                    &item.vault.name
+                } else {
+                    &item.vault.id
+                };
+                let title_unique = titles
+                    .iter()
+                    .filter(|(vault, title)| *vault == item.vault.id && *title == item.title)
+                    .count()
+                    == 1;
+                let name = if title_unique { &item.title } else { &item.id };
+                if let Ok(reference) = SecretRef::new(&served, vault, name, field) {
                     found.push(Found { reference, item });
                 }
             }
@@ -786,7 +857,24 @@ impl Secrets {
         scopes: Vec<Scope>,
         title: &str,
     ) -> Result<Open> {
+        self.open_request_for(requester, items, None, ask, scopes, title)
+    }
+
+    /// As [`Self::open_request`], for a save with its values held.
+    fn open_request_for(
+        &self,
+        requester: Actor,
+        items: Vec<Resolved>,
+        save: Option<(SaveTarget, Held)>,
+        ask: &Ask,
+        scopes: Vec<Scope>,
+        title: &str,
+    ) -> Result<Open> {
         let now = now_ms();
+        let (save, held) = match save {
+            Some((target, held)) => (Some(target), Some(held)),
+            None => (None, None),
+        };
         let reason = ask
             .reason
             .as_deref()
@@ -795,7 +883,11 @@ impl Secrets {
         let command = (!ask.command.is_empty()).then(|| cut(&ask.command.join(" "), MAX_COMMAND));
         let request = SecretRequest {
             id: new_id("r-"),
-            access: Access::Read,
+            access: if save.is_some() {
+                Access::Save
+            } else {
+                Access::Read
+            },
             at_ms: now,
             expires_ms: now + REQUEST_LIFETIME_MS,
             requester,
@@ -810,7 +902,7 @@ impl Secrets {
                     field: resolved.described.field.clone(),
                 })
                 .collect(),
-            save: None,
+            save,
             reason: reason.clone(),
             command,
             scopes,
@@ -818,6 +910,9 @@ impl Secrets {
         self.with_store(|store| {
             let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
             entry.items = audit_items(&items);
+            if let Some(save) = &request.save {
+                entry.items.push(save_item(save));
+            }
             entry.reason = reason;
             self.audit(store, entry);
             Ok(())
@@ -827,20 +922,26 @@ impl Secrets {
             items,
             decision: None,
             settled_ms: None,
+            held,
+            vault: None,
+            waiting: 0,
         };
         self.requests.add(open.clone());
         self.changed(&[Changed::Requests, Changed::Audit]);
-        let names: Vec<&str> = open
-            .items
-            .iter()
-            .map(|resolved| resolved.described.item.title.as_str())
-            .collect();
+        let what = match &open.request.save {
+            Some(save) => format!("asks to save {} to {}", save.title, save.vault.name),
+            None => {
+                let names: Vec<&str> = open
+                    .items
+                    .iter()
+                    .map(|resolved| resolved.described.item.title.as_str())
+                    .collect();
+                format!("asks for {}", names.join(", "))
+            }
+        };
         self.alert(
             title,
-            &format!(
-                "asks for {}: `vendetta secret requests`",
-                cut(&names.join(", "), 120)
-            ),
+            &format!("{}: `vendetta secret requests`", cut(&what, 160)),
         );
         Ok(open)
     }
@@ -1037,6 +1138,220 @@ impl Secrets {
         Ok((values, granted))
     }
 
+    /// `secret_save`: a new item, at once for the owner's terminal, in a
+    /// `save_vaults` vault, or with YOLO; else once the owner allows it, into
+    /// the vault the owner picks. The values wait in memory meanwhile.
+    pub(crate) fn save(
+        &self,
+        who: &Who,
+        ask: SaveAsk,
+        stop: &AtomicBool,
+    ) -> Result<(SecretRef, Item, GrantedBy)> {
+        let reason = ask
+            .reason
+            .as_deref()
+            .map(|reason| cut(reason, MAX_REASON))
+            .filter(|reason| !reason.is_empty());
+        let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
+        let until = Instant::now() + wait;
+        let agent = match who {
+            Who::Agent(agent) => Some(agent),
+            Who::Owner => None,
+            Who::Plugin { .. } => bail!("owner_only: secret_save is for agents and the owner"),
+        };
+        let (scheme, vault, title, held, granted) = match &ask.request {
+            Some(id) => {
+                // Asked again: the held values and the owner's pick.
+                let open = self.own_request(id, |requester| match agent {
+                    Some(agent) => requester_is(requester, agent),
+                    None => *requester == Actor::Owner,
+                })?;
+                let save = open
+                    .request
+                    .save
+                    .clone()
+                    .ok_or_else(|| error(ErrorCode::NotFound, "no such save request"))?;
+                let (vault, held, granted) = self.saved_after(open, until, stop)?;
+                (
+                    save.scheme,
+                    vault.unwrap_or(save.vault),
+                    save.title,
+                    held,
+                    granted,
+                )
+            }
+            None => {
+                check_save(&ask)?;
+                self.trusted(&ask.scheme)?;
+                let status = self.providers.status(&ask.scheme, stop)?;
+                match status.state {
+                    ProviderState::Ready => {}
+                    ProviderState::Locked => return Err(error(ErrorCode::Locked, "")),
+                    ProviderState::SignedOut => return Err(error(ErrorCode::SignedOut, "")),
+                    ProviderState::Error => return Err(error(ErrorCode::Failed, "")),
+                }
+                let effective = self.effective()?;
+                let name = |vault: &vendetta_protocol::secrets::Vault| VaultName {
+                    id: vault.id.clone(),
+                    name: vault.name.clone(),
+                };
+                let sees = |vault: &vendetta_protocol::secrets::Vault| {
+                    agent.is_none() || policy::agent_sees(&effective, &ask.scheme, &name(vault))
+                };
+                let matching: Vec<&vendetta_protocol::secrets::Vault> = status
+                    .vaults
+                    .iter()
+                    .filter(|vault| vault.id == ask.vault || vault.name == ask.vault)
+                    .filter(|vault| sees(vault))
+                    .collect();
+                let chosen = match matching.as_slice() {
+                    [] => return Err(error(ErrorCode::NotFound, "")),
+                    [vault] => *vault,
+                    _ => return Err(error(ErrorCode::Ambiguous, "")),
+                };
+                if !chosen.writable {
+                    return Err(error(ErrorCode::ReadOnly, ""));
+                }
+                let at_once = match agent {
+                    None => Some(GrantedBy::Owner),
+                    Some(_)
+                        if policy::selects(&effective.save_vaults, &ask.scheme, &name(chosen)) =>
+                    {
+                        Some(GrantedBy::Allow)
+                    }
+                    Some(_) if effective.yolo => Some(GrantedBy::Yolo),
+                    Some(_) => None,
+                };
+                match (at_once, agent) {
+                    (Some(granted), _) => (
+                        ask.scheme.clone(),
+                        name(chosen),
+                        ask.title.clone(),
+                        ask.held.clone(),
+                        granted,
+                    ),
+                    (None, None) => bail!("The owner's terminal saves at once"),
+                    (None, Some(agent)) => {
+                        // The owner may pick another vault agents see and the
+                        // provider's session writes; the agent's first.
+                        let mut vaults = vec![name(chosen)];
+                        vaults.extend(
+                            status
+                                .vaults
+                                .iter()
+                                .filter(|vault| {
+                                    vault.writable && vault.id != chosen.id && sees(vault)
+                                })
+                                .map(name),
+                        );
+                        let target = SaveTarget {
+                            provider: status.name.clone(),
+                            scheme: ask.scheme.clone(),
+                            vault: name(chosen),
+                            title: ask.title.clone(),
+                            fields: ask.held.fields.keys().cloned().collect(),
+                            vaults,
+                        };
+                        let open = self.open_request_for(
+                            Actor::Agent(agent.clone()),
+                            Vec::new(),
+                            Some((target, ask.held.clone())),
+                            &Ask {
+                                reason: ask.reason.clone(),
+                                ..Ask::default()
+                            },
+                            vec![Scope::Once],
+                            agent.title.as_deref().unwrap_or("An agent"),
+                        )?;
+                        let (vault, held, granted) = self.saved_after(open, until, stop)?;
+                        (
+                            ask.scheme.clone(),
+                            vault.unwrap_or_else(|| name(chosen)),
+                            ask.title.clone(),
+                            held,
+                            granted,
+                        )
+                    }
+                }
+            }
+        };
+        let outcome = self.providers.save(
+            &scheme,
+            &SaveArgs {
+                vault: vault.id.clone(),
+                title: title.clone(),
+                username: held.username.clone(),
+                urls: held.urls.clone(),
+                fields: held.fields,
+                note: held.note.clone(),
+                reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
+            },
+            stop,
+        );
+        let code = match &outcome {
+            Ok(_) => "ok".to_owned(),
+            Err(failed) => ErrorCode::of(&format!("{failed:#}"))
+                .unwrap_or(ErrorCode::Failed)
+                .as_str()
+                .to_owned(),
+        };
+        self.with_store(|store| {
+            // The once grant a decision gave is used up.
+            if let GrantedBy::Grant { grant } = &granted {
+                store.grants.retain(|found| found.id != *grant);
+                store.save_grants()?;
+            }
+            let mut entry = Self::entry(AuditAction::Save, actor_of(who), &code);
+            entry.items = vec![AuditItem {
+                scheme: scheme.clone(),
+                vault: vault.name.clone(),
+                title: title.clone(),
+                field: None,
+            }];
+            entry.granted = Some(granted.clone());
+            entry.reason = reason;
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        self.changed(&[Changed::Audit, Changed::Grants]);
+        let item = outcome?;
+        let reference = SecretRef::new(&scheme, &vault.name, &title, None)?;
+        Ok((reference, item, granted))
+    }
+
+    /// Waits for the owner on a save request: the vault picked, the held
+    /// values (taken, so they are saved once), and how it was granted.
+    fn saved_after(
+        &self,
+        open: Open,
+        until: Instant,
+        stop: &AtomicBool,
+    ) -> Result<(Option<VaultName>, Held, GrantedBy)> {
+        let id = open.request.id.clone();
+        let asked = self.await_decision(open, until, stop);
+        match asked.state {
+            RequestState::Granted => {}
+            RequestState::Pending => {
+                return Err(error(ErrorCode::Pending, &format!("request {id}")));
+            }
+            RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
+            RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
+        }
+        let settled = self
+            .requests
+            .get(&id)
+            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        let held = self
+            .requests
+            .take_held(&id)
+            .ok_or_else(|| error(ErrorCode::Expired, "its values were saved already"))?;
+        Ok((
+            settled.vault,
+            held,
+            asked.granted.unwrap_or(GrantedBy::Owner),
+        ))
+    }
+
     pub(crate) fn requests(&self) -> Vec<SecretRequest> {
         self.requests
             .undecided()
@@ -1073,11 +1388,20 @@ impl Secrets {
             self.with_store(|store| {
                 let mut entry = Self::entry(AuditAction::Deny, decider, "ok");
                 entry.items = audit_items(&open.items);
+                if let Some(save) = &open.request.save {
+                    entry.items.push(save_item(save));
+                }
                 self.audit(store, entry);
                 Ok(())
             })?;
             self.changed(&[Changed::Requests, Changed::Audit]);
+            self.notice(&args.request, false);
             return Ok(None);
+        }
+        if open.request.access == Access::Save {
+            let grant = self.decide_save(agent, &open, args, decider)?;
+            self.notice(&args.request, true);
+            return Ok(Some(grant));
         }
         let scope = args.scope.unwrap_or(open.request.scopes[0]);
         ensure!(
@@ -1179,7 +1503,120 @@ impl Secrets {
             .settle(&args.request, Decision::Allowed(granted), now)
             .ok_or_else(|| error(ErrorCode::Expired, ""))?;
         self.changed(&[Changed::Requests, Changed::Audit, changed]);
+        self.notice(&args.request, true);
         Ok(grant)
+    }
+
+    /// Allows a save into the vault the owner picked: a once grant for that
+    /// vault, which the save uses up.
+    fn decide_save(
+        &self,
+        agent: &AgentRef,
+        open: &Open,
+        args: &DecideArgs,
+        decider: Actor,
+    ) -> Result<String> {
+        let save = open
+            .request
+            .save
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("A save request names its save"))?;
+        ensure!(
+            args.scope.is_none_or(|scope| scope == Scope::Once) && args.minutes.is_none(),
+            "A save is allowed once"
+        );
+        let vault = match &args.vault {
+            None => save.vault.clone(),
+            Some(id) => save
+                .vaults
+                .iter()
+                .find(|vault| vault.id == *id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("vault is one of the request's save.vaults"))?,
+        };
+        let now = now_ms();
+        let grant = Grant {
+            id: new_id("g-"),
+            subject: Subject::Conversation {
+                key: agent.conversation_key.clone(),
+            },
+            access: Access::Save,
+            scope: Scope::Once,
+            items: vec![GrantItem {
+                scheme: save.scheme.clone(),
+                vault_id: vault.id.clone(),
+                vault: vault.name.clone(),
+                item_id: None,
+                title: Some(save.title.clone()),
+                field: None,
+            }],
+            created_ms: now,
+            expires_ms: Some(now + REQUEST_LIFETIME_MS),
+            request: open.request.id.clone(),
+        };
+        let id = grant.id.clone();
+        self.with_store(|store| {
+            store.grants.push(grant);
+            store.save_grants()?;
+            let mut entry = Self::entry(AuditAction::Allow, decider, "ok");
+            entry.items = vec![AuditItem {
+                scheme: save.scheme.clone(),
+                vault: vault.name.clone(),
+                title: save.title.clone(),
+                field: None,
+            }];
+            entry.scope = Some(Scope::Once);
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        self.requests
+            .settle_save(
+                &args.request,
+                Decision::Allowed(GrantedBy::Grant { grant: id.clone() }),
+                now,
+                Some(vault),
+            )
+            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        self.changed(&[Changed::Requests, Changed::Audit, Changed::Grants]);
+        Ok(id)
+    }
+
+    /// Tells an agent of the owner's decision on its request when no call of
+    /// its waits for it, through `send_message`'s guards, so it need not poll.
+    fn notice(&self, id: &str, allowed: bool) {
+        let Some(open) = self.requests.get(id) else {
+            return;
+        };
+        let Actor::Agent(agent) = &open.request.requester else {
+            return;
+        };
+        if open.waiting > 0 {
+            return;
+        }
+        let what = match &open.request.save {
+            Some(save) => format!("to save {}", save.title),
+            None => open
+                .items
+                .iter()
+                .map(|resolved| resolved.described.item.title.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        let text = if allowed {
+            format!(
+                "Vendetta: the owner allowed your secret request {id} ({}); run the command again with --request {id}.",
+                cut(&what, 120)
+            )
+        } else {
+            format!(
+                "Vendetta: the owner denied your secret request {id} ({}).",
+                cut(&what, 120)
+            )
+        };
+        let notify = self.notify.lock().unwrap();
+        if let Some(notify) = notify.as_ref() {
+            notify(&agent.conversation_key, &text);
+        }
     }
 
     /// The owner's own card: allowed for that one read, no grant kept.
@@ -1474,6 +1911,43 @@ fn audit_item(scheme: &str, described: &Described) -> AuditItem {
         vault: vault.name.clone(),
         title: title.clone(),
         field: Some(described.field.clone()),
+    }
+}
+
+/// A save's own bounds: a title, 1 to 8 fields of at most 16 KiB each.
+fn check_save(ask: &SaveAsk) -> Result<()> {
+    ensure!(
+        !ask.title.trim().is_empty()
+            && ask.title.len() <= 256
+            && !ask.title.chars().any(char::is_control),
+        "A save's title is 1 to 256 bytes, no control characters"
+    );
+    ensure!(
+        (1..=MAX_REFERENCES).contains(&ask.held.fields.len()),
+        "A save names 1 to {MAX_REFERENCES} fields"
+    );
+    for (name, value) in &ask.held.fields {
+        ensure!(
+            !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control),
+            "A field's name is 1 to 64 bytes"
+        );
+        if value.expose().len() > vendetta_protocol::secrets::MAX_VALUE {
+            return Err(error(ErrorCode::TooLarge, ""));
+        }
+    }
+    ensure!(
+        ask.held.note.as_ref().is_none_or(|note| note.len() <= 1024),
+        "A note is at most 1,024 bytes"
+    );
+    Ok(())
+}
+
+fn save_item(save: &SaveTarget) -> AuditItem {
+    AuditItem {
+        scheme: save.scheme.clone(),
+        vault: save.vault.name.clone(),
+        title: save.title.clone(),
+        field: None,
     }
 }
 

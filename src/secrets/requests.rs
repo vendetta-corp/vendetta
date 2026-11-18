@@ -3,6 +3,7 @@
 //! request stays a while, so a caller asking again with its id learns what
 //! became of it.
 
+use std::collections::BTreeMap as Fields;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -11,7 +12,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_protocol::secrets::{Described, GrantedBy, SecretRef, SecretRequest};
+use vendetta_protocol::secrets::{
+    Described, GrantedBy, SecretRef, SecretRequest, SecretValue, VaultName,
+};
 
 /// How long a decided or expired request is kept for its caller.
 const KEPT_MS: u64 = vendetta_protocol::secrets::REQUEST_LIFETIME_MS;
@@ -31,6 +34,16 @@ impl Resolved {
     }
 }
 
+/// A save's values, held while the owner decides: memory only, dropped
+/// when the request ends. `SecretValue`'s `Debug` shows only lengths.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Held {
+    pub fields: Fields<String, SecretValue>,
+    pub username: Option<String>,
+    pub urls: Vec<String>,
+    pub note: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Decision {
     Allowed(GrantedBy),
@@ -45,6 +58,12 @@ pub(crate) struct Open {
     pub decision: Option<Decision>,
     /// When it was decided or expired.
     pub settled_ms: Option<u64>,
+    /// A save's values until it is saved, denied, or expired.
+    pub held: Option<Held>,
+    /// A save's vault, as the owner picked it.
+    pub vault: Option<VaultName>,
+    /// Calls waiting on it now: a decision with none gets the agent a notice.
+    pub waiting: usize,
 }
 
 #[derive(Default)]
@@ -81,10 +100,26 @@ impl Requests {
 
     /// Settles an undecided request; `None` when there is none such.
     pub(crate) fn settle(&self, id: &str, decision: Decision, now_ms: u64) -> Option<Open> {
+        self.settle_save(id, decision, now_ms, None)
+    }
+
+    /// As [`Self::settle`], with a save's vault as the owner picked it. A
+    /// denied save's values go at once.
+    pub(crate) fn settle_save(
+        &self,
+        id: &str,
+        decision: Decision,
+        now_ms: u64,
+        vault: Option<VaultName>,
+    ) -> Option<Open> {
         let mut open = self.open.lock().unwrap();
         let found = open.get_mut(id).filter(|open| open.decision.is_none())?;
+        if !matches!(decision, Decision::Allowed(_)) {
+            found.held = None;
+        }
         found.decision = Some(decision);
         found.settled_ms = Some(now_ms);
+        found.vault = vault.or(found.vault.take());
         let settled = found.clone();
         drop(open);
         self.changed.notify_all();
@@ -100,10 +135,18 @@ impl Requests {
             if request.decision.is_none() && request.request.expires_ms <= now_ms {
                 request.decision = Some(Decision::Expired);
                 request.settled_ms = Some(now_ms);
+                request.held = None;
                 expired.push(request.clone());
             }
         }
         open.retain(|_, request| request.settled_ms.is_none_or(|at| at + KEPT_MS > now_ms));
+        // An allowed save nobody came back for keeps its values no longer
+        // than the request would have lived.
+        for request in open.values_mut() {
+            if request.request.expires_ms <= now_ms {
+                request.held = None;
+            }
+        }
         drop(open);
         if !expired.is_empty() {
             self.changed.notify_all();
@@ -112,20 +155,32 @@ impl Requests {
     }
 
     /// Waits until `id` is settled, `until`, or `stop`: its decision, if any.
+    /// A save's values, taken once to be saved.
+    pub(crate) fn take_held(&self, id: &str) -> Option<Held> {
+        self.open.lock().unwrap().get_mut(id)?.held.take()
+    }
+
     pub(crate) fn wait(&self, id: &str, until: Instant, stop: &AtomicBool) -> Option<Decision> {
         let mut open = self.open.lock().unwrap();
-        loop {
+        if let Some(found) = open.get_mut(id) {
+            found.waiting += 1;
+        }
+        let decision = loop {
             match open.get(id) {
-                None => return Some(Decision::Expired),
-                Some(found) if found.decision.is_some() => return found.decision.clone(),
+                None => break Some(Decision::Expired),
+                Some(found) if found.decision.is_some() => break found.decision.clone(),
                 Some(_) => {}
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.load(Ordering::Acquire) {
-                return None;
+                break None;
             }
             open = self.changed.wait_timeout(open, left.min(LOOK)).unwrap().0;
+        };
+        if let Some(found) = open.get_mut(id) {
+            found.waiting = found.waiting.saturating_sub(1);
         }
+        decision
     }
 }
 
@@ -151,6 +206,9 @@ mod tests {
             items: Vec::new(),
             decision: None,
             settled_ms: None,
+            held: None,
+            vault: None,
+            waiting: 0,
         }
     }
 

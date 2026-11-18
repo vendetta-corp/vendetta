@@ -139,6 +139,20 @@ pub(crate) fn describe(
     )
 }
 
+pub(crate) fn save(
+    scheme: &str,
+    args: &vendetta_protocol::secrets::SaveArgs,
+    stop: &AtomicBool,
+) -> Result<vendetta_protocol::secrets::Saved> {
+    call(
+        scheme,
+        vendetta_protocol::secrets::SAVE,
+        args,
+        Duration::ZERO,
+        stop,
+    )
+}
+
 pub(crate) fn reveal(scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<Revealed> {
     let revealed: Revealed = call(scheme, REVEAL, args, Duration::ZERO, stop)?;
     if revealed.value.expose().len() > vendetta_protocol::secrets::MAX_VALUE {
