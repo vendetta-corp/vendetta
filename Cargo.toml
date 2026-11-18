@@ -59,6 +59,7 @@ vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-provider = { path = "crates/provider" }
+vendetta-provider-codex = { path = "crates/provider-codex" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true

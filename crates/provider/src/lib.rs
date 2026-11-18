@@ -330,6 +330,19 @@ pub fn find_executable(name: &str, cwd: &Path) -> Result<PathBuf> {
     bail!("The {name} executable is not available in PATH")
 }
 
+/// A provider's folder: its variable as a launch sets it (`environment`, then
+/// this process's), else `default` under the home folder.
+pub fn config_folder(environment: &[String], variable: &str, default: &str) -> Option<PathBuf> {
+    environment
+        .iter()
+        .rev()
+        .find_map(|assignment| assignment.strip_prefix(variable)?.strip_prefix('='))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os(variable).map(PathBuf::from))
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(default)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +381,21 @@ mod tests {
             assert_eq!(capabilities.transcripts, provider.has_transcripts());
             assert_eq!(capabilities.has_mod, provider.has_mod());
         }
+    }
+
+    #[test]
+    fn a_launchs_folder_variable_wins() {
+        let launch = ["CLAUDE_CONFIG_DIR=/launch".to_owned()];
+        assert_eq!(
+            config_folder(&launch, "CLAUDE_CONFIG_DIR", ".claude"),
+            Some(PathBuf::from("/launch"))
+        );
+        assert_eq!(
+            config_folder(&[], "VENDETTA_UNSET_FOLDER", ".x")
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            ".x"
+        );
     }
 }

@@ -3,7 +3,7 @@
 //! in `plugin`. The adapters here delegate to this folder's modules until each
 //! provider moves into its own crate.
 
-use super::{claude, codex, commands, detect, models, omp, opencode, session_metadata};
+use super::{claude, commands, detect, models, omp, opencode, session_metadata};
 use crate::agents::harnesses;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use vendetta_provider::{
 /// The implementation of `provider`.
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
     match provider {
-        Provider::Codex => &Codex,
+        Provider::Codex => &vendetta_provider_codex::Codex,
         Provider::Omp => &Omp,
         Provider::Claude => &Claude,
         Provider::OpenCode => &OpenCode,
@@ -47,78 +47,6 @@ fn commands(
         cwd,
     });
     (list.live, list.commands)
-}
-
-struct Codex;
-
-impl ProviderPlugin for Codex {
-    fn id(&self) -> Provider {
-        Provider::Codex
-    }
-    fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
-        codex::session_roots(home)
-    }
-    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
-        Some(codex::session_layout(id))
-    }
-    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
-        codex::session_header(&mut reader, id)
-    }
-    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
-        Ok(codex::resume_arguments(target.session_id))
-    }
-    fn efforts(&self) -> &'static [&'static str] {
-        harnesses::efforts(Provider::Codex)
-    }
-    fn effort_argument(&self, effort: &str) -> Option<String> {
-        Some(format!("--config=model_reasoning_effort=\"{effort}\""))
-    }
-    fn models(&self, environment: &[String]) -> Vec<String> {
-        models::folder(environment, "CODEX_HOME", ".codex")
-            .map(|home| models::codex(&home))
-            .unwrap_or_default()
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
-    }
-    fn commands(
-        &self,
-        reported: Option<Vec<Reported>>,
-        terminal: bool,
-        cwd: &str,
-    ) -> (bool, Vec<Command>) {
-        commands(self.id(), reported, terminal, cwd)
-    }
-    fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
-        value["payload"]["id"]
-            .as_str()
-            .or_else(|| value["id"].as_str())
-    }
-    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
-        codex::reminder_content(value)
-    }
-    fn is_final_record(&self, value: &Value) -> bool {
-        codex::is_final(value)
-    }
-    fn turn_event(&self, value: &Value, _offset: u64) -> TurnEvent {
-        codex::turn_event(value)
-    }
-    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
-        codex::progress_blocks(value)
-    }
-    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
-        codex::calls(value)
-    }
-    fn answered<'v>(&self, value: &'v Value) -> Vec<&'v str> {
-        codex::answered(value)
-    }
-    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
-        Ok(codex::parse_final(
-            value,
-            context.line_start,
-            context.line_hash,
-        ))
-    }
 }
 
 struct Omp;

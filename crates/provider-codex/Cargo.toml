@@ -1,0 +1,15 @@
+[package]
+name = "vendetta-provider-codex"
+version = "0.1.0"
+edition = "2024"
+description = "Codex as a Vendetta agent provider"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+vendetta-protocol = { path = "../protocol" }
+vendetta-provider = { path = "../provider" }
+
+[dev-dependencies]
+tempfile.workspace = true
