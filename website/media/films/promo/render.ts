@@ -2,6 +2,12 @@
 //   --prepare   only stage fonts, captures, textures, and audio under public/ (for stills and the studio)
 //   --draft     half size into out/, nothing published
 //   --only promo-nomusic   render one of the two takes again
+// A use-case film (src/films/): bun promo/render.ts --film film-developers
+//   renders <slug>.mp4 (wide, with music), <slug>-nomusic.mp4 (wide, effects only) and <slug>-vertical.mp4
+//   (tall, with music), the two posters, <slug>.onscreen.srt and the two manifests.
+//   --draft     half-size wide with music into out/<slug>.draft.mp4, nothing published
+//   --only <slug>|<slug>-nomusic|<slug>-vertical   render one of the three again
+//   --plan      write out/<slug>.plan.json for analysis/sync.py
 // Two masters from one timeline: with the music bed, and without it but with the sounds.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -96,6 +102,83 @@ async function plan() {
   writeFileSync(join(OUT, "promo.plan.json"), JSON.stringify({ pipeline: { remotion, audio: "AAC, 48 kHz, stereo", container: "mp4, re-encoded by ffmpeg libx264 + aac for publishing", method: "normalised cross-correlation of the bed and of sharp effects against the published file" }, fps: FPS, beat: BEAT_INT, beat0: beatT(0), bed: "promo/audio/bgm.wav", cuts, probes }, null, 1));
 }
 
-prepare();
-if (process.argv.includes("--plan")) await plan();
-else if (!process.argv.includes("--prepare")) render();
+// ── The use-case films.
+async function film(slug: string) {
+  const FILMS = await (await import("./src/films/list")).listFilms();
+  const { filmBeatActions, filmCaptures, filmFrames, filmSfx, filmTexts } = await import("./src/kit/film");
+  const { CAPS } = await import("./src/kit/captures");
+  const grid = await import("./src/kit/grid");
+  const def = FILMS.find((f) => f.slug === slug);
+  if (!def) throw new Error(`no film ${slug}; films: ${FILMS.map((f) => f.slug).join(", ")}`);
+  const frames = filmFrames(def);
+  const seconds = Math.round((frames / grid.FPS) * 10) / 10;
+
+  // Stage only what this film needs: fonts, its captures, the effects, the short bed.
+  for (const dir of ["media", "fonts", "promo/audio/sfx"]) mkdirSync(join(PUBLIC, dir), { recursive: true });
+  mkdirSync(OUT, { recursive: true });
+  for (const font of readdirSync(join(SITE, "shared/fonts"))) stage(join(SITE, "shared/fonts", font), join(PUBLIC, "fonts", font));
+  for (const name of filmCaptures(def)) stage(join(MEDIA, CAPS[name].file.replace(/^media\//, "")), join(PUBLIC, CAPS[name].file));
+  for (const f of readdirSync(join(HERE, "audio/sfx"))) if (/\.(mp3|wav)$/.test(f)) stage(join(HERE, "audio/sfx", f), join(PUBLIC, "promo/audio/sfx", f));
+  if (!existsSync(join(PUBLIC, grid.BED.file))) execFileSync("sh", [join(HERE, "audio/build-bgm-short.sh"), join(PUBLIC, "promo/audio")], { stdio: "inherit" });
+  if (process.argv.includes("--prepare")) return;
+
+  if (process.argv.includes("--plan")) {
+    const sharp = ["fs-671375.mp3", "fs-476836.mp3", "fs-757581.mp3"];
+    const probes = filmSfx(def).filter((x) => sharp.includes(x.file)).map((x) => ({ what: x.what, file: `promo/audio/sfx/${x.file}`, from_frame: x.from }));
+    // The bed is compared over six seconds of its full mix (beats 20-33).
+    writeFileSync(join(OUT, `${slug}.plan.json`), JSON.stringify({ fps: grid.FPS, beat: grid.BEAT_INT, beat0: grid.beatT(0), bed: grid.BED.file, bed_start: grid.beatT(20), cuts: filmBeatActions(def), probes }, null, 1));
+    return;
+  }
+
+  const draft = process.argv.includes("--draft");
+  const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
+  const takes: { name: string; composition: string; props: object }[] = [
+    { name: slug, composition: slug, props: { bgm: true, sfx: true } },
+    { name: `${slug}-nomusic`, composition: slug, props: { bgm: false, sfx: true } },
+    { name: `${slug}-vertical`, composition: `${slug}-vertical`, props: { bgm: true, sfx: true } },
+  ];
+  for (const take of draft ? takes.slice(0, 1) : takes) {
+    if (only && only !== take.name) continue;
+    const propsFile = join(OUT, `${take.name}.props.json`);
+    writeFileSync(propsFile, JSON.stringify(take.props));
+    if (draft) {
+      remotion(["render", ENTRY, take.composition, join(OUT, `${take.name}.draft.mp4`), "--scale", "0.5", "--image-format", "jpeg", "--crf", "22", `--props=${propsFile}`]);
+      continue;
+    }
+    const master = join(OUT, `${take.name}.master.mp4`);
+    remotion(["render", ENTRY, take.composition, master, "--crf", "8", "--codec", "h264", "--pixel-format", "yuv420p", "--audio-codec", "aac", "--audio-bitrate", "320k", `--props=${propsFile}`]);
+    const mp4 = join(MEDIA, `${take.name}.mp4`);
+    for (const crf of [19, 21, 23, 25, 27, 29]) {
+      execFileSync("nice", ["-n", "15", "ffmpeg", "-y", "-v", "error", "-i", master, "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4]);
+      if (statSync(mp4).size <= MAX_BYTES) break;
+    }
+    if (statSync(mp4).size > MAX_BYTES) throw new Error(`${take.name}: ${statSync(mp4).size} bytes`);
+    console.log(`${take.name}: ${seconds} s, ${(statSync(mp4).size / 1e6).toFixed(2)} MB`);
+  }
+  if (draft) return;
+
+  const poster = String(grid.beatT(def.poster));
+  for (const name of [slug, `${slug}-vertical`]) {
+    if (!existsSync(join(OUT, `${name}.master.mp4`))) continue;
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", poster, "-i", join(OUT, `${name}.master.mp4`), "-frames:v", "1", "-q:v", "3", join(MEDIA, `${name}.jpg`)]);
+  }
+  const cues = filmTexts(def).map((t) => ({ from: grid.beatT(t.beats[0]), to: Math.min(frames / grid.FPS, grid.beatT(t.beats[1])), text: t.text }));
+  writeFileSync(join(MEDIA, `${slug}.onscreen.srt`), cues.map((c, i) => `${i + 1}\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.text}\n`).join("\n"));
+  // The manifests keep whatever fields they already have; a render sets the ones it knows.
+  const manifest = (name: string, set: object) => {
+    const file = join(SITE, "media/manifest", `${name}.json`);
+    const had = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    writeFileSync(file, JSON.stringify({ ...had, ...set }, null, 2) + "\n");
+  };
+  const common = { kind: "film", surface: "film", seconds, alt: def.alt, frame: "none" };
+  manifest(slug, { slug, ...common, src: `/media/${slug}.mp4`, poster: `/media/${slug}.jpg`, width: W, height: H, captions: `/media/${slug}.onscreen.srt`, noMusic: `/media/${slug}-nomusic.mp4`, phone: `${slug}-vertical` });
+  manifest(`${slug}-vertical`, { slug: `${slug}-vertical`, ...common, src: `/media/${slug}-vertical.mp4`, poster: `/media/${slug}-vertical.jpg`, width: H, height: W, captions: `/media/${slug}.onscreen.srt`, phone: `${slug}-vertical` });
+}
+
+const filmSlug = process.argv.includes("--film") ? process.argv[process.argv.indexOf("--film") + 1] : undefined;
+if (filmSlug) await film(filmSlug);
+else {
+  prepare();
+  if (process.argv.includes("--plan")) await plan();
+  else if (!process.argv.includes("--prepare")) render();
+}

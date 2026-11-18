@@ -1,0 +1,14 @@
+{
+  "slug": "film-developers-vertical",
+  "kind": "film",
+  "surface": "film",
+  "seconds": 35.1,
+  "alt": "A developer's day with several agents: the chooser in a terminal lists them, one stops to ask a question, the question is answered on a phone, an approval is allowed, a line of a diff is marked and a new agent started there, and back at the desk the answer is in the agent's terminal and the chooser shows it working again",
+  "frame": "none",
+  "src": "/media/film-developers-vertical.mp4",
+  "poster": "/media/film-developers-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "captions": "/media/film-developers.onscreen.srt",
+  "phone": "film-developers-vertical"
+}

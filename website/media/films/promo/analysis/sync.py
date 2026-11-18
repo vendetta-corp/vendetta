@@ -32,7 +32,7 @@ import datetime
 res = {"render": render.split("/")[-1], "measured_on": datetime.date.today().isoformat(), "pipeline": plan.get("pipeline"), "fps": FPS, "probes": []}
 if plan.get("bed"):
     bed = load(f"{public}/{plan['bed']}")
-    start = 30.0  # a stretch of full mix
+    start = plan.get("bed_start", 30.0)  # a stretch of full mix
     off, score = offset(bed[int(start * SR):int((start + 6) * SR)], start, 0.25)
     res["bed"] = {"offset_ms": off * 1000, "offset_frames": off * FPS, "score": score}
 for p in plan["probes"]:
