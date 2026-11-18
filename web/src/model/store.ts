@@ -1007,6 +1007,9 @@ export class AppStore {
           // A running turn's change that does not build on our copy: the server answers with the message.
           this.sendFrame({ type: "get_message", topic: effect.topic ?? null, id: effect.id });
           break;
+        case "older":
+          this.askOlder(effect.topic, effect.before);
+          break;
         case "paired":
           if (this.server) {
             credentials.save({ server: this.server, token: effect.token, device: effect.device });
@@ -1720,6 +1723,29 @@ export class AppStore {
   }
 
   // MARK: Reading, presence, and attention
+
+  /** Vendetta holds older messages of the chat than this browser does. */
+  hasOlder(topic?: string): boolean {
+    return chat.hasOlder(this.state, topic);
+  }
+
+  /** The chat's older messages are on their way. */
+  loadingOlder(topic?: string): boolean {
+    return chat.loadingOlder(this.state, topic);
+  }
+
+  /** Asks for the chat's messages before the oldest held, as the owner scrolls up to it; nothing while some are on their way. */
+  loadOlder(topic?: string) {
+    const [next, effects] = chat.loadOlder(this.state, topic);
+    this.state = next;
+    for (const effect of effects) if (effect.type === "older") this.askOlder(effect.topic, effect.before);
+    this.changed();
+  }
+
+  /** Its `older_result` answers on this connection; a new one asks again for a gap. */
+  private askOlder(topic: string | undefined, before: string) {
+    this.sendFrame({ type: "older", request: `older-${Math.random().toString(36).slice(2, 10)}`, topic: topic ?? null, before, limit: 50 });
+  }
 
   markRead(topic?: string) {
     const [next, upto] = chat.markAllRead(this.state, topic);

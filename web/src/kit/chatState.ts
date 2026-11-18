@@ -92,6 +92,7 @@ type KitEffect =
   | { kind: "sent"; clientId: string; id: string }
   | { kind: "send_failed"; clientId: string; message: string; reason?: string }
   | { kind: "incoming" | "alerted" | "get_message"; topic: string | null; id: string }
+  | { kind: "older"; topic: string | null; id: string }
   | { kind: "unshared"; topic: string; project: string; by: string };
 
 type ChatReport = { key: string; gone?: true; order?: string[]; changed: Message[]; updated?: number[]; appended?: number };
@@ -276,6 +277,8 @@ export type Effect =
   | { type: "resynced" }
   /** A `progress` event did not apply to the held copy: ask for the message (`get_message`). */
   | { type: "getMessage"; topic?: string; id: string }
+  /** Ask for a chat's messages before `before` (`older`): the owner scrolled up to the oldest held, or a snapshot left a gap the server fills. */
+  | { type: "older"; topic?: string; before: string }
   /** The Claude login's report changed: ask again. */
   | { type: "claudeLogin" }
   /** A project machine changed state: the container projects shown are read again. */
@@ -324,6 +327,9 @@ export function apply(state: ChatState, frame: unknown, text?: string): [ChatSta
       }
       case "get_message":
         effects.push({ type: "getMessage", ...(effect.topic ? { topic: effect.topic } : {}), id: effect.id });
+        break;
+      case "older":
+        effects.push(olderEffect(effect));
         break;
     }
   }
@@ -491,6 +497,27 @@ export function forgetDropped(state: ChatState, topic: string): ChatState {
 
 export function readMarker(state: ChatState, topic?: string): number {
   return topic ? (state.topics[topic]?.read ?? 0) : state.rootRead;
+}
+
+function olderEffect(effect: { topic: string | null; id: string }): Effect {
+  return { type: "older", ...(effect.topic ? { topic: effect.topic } : {}), before: effect.id };
+}
+
+/** Asks for the chat's messages before the oldest held, as the owner scrolls up to it: an `older` effect when the server holds older ones and none are on their way. */
+export function loadOlder(state: ChatState, topic: string | undefined): [ChatState, Effect[]] {
+  const [next, report] = call(state, (e) => e.loadOlder(topic));
+  const effects = report.effects.flatMap((effect) => (effect.kind === "older" ? [olderEffect(effect)] : []));
+  return [next, effects];
+}
+
+/** The server holds older messages of the chat than those held. */
+export function hasOlder(state: ChatState, topic: string | undefined): boolean {
+  return engines.get(state)?.hasOlder(topic) ?? false;
+}
+
+/** The chat's older messages are on their way. */
+export function loadingOlder(state: ChatState, topic: string | undefined): boolean {
+  return engines.get(state)?.loadingOlder(topic) ?? false;
 }
 
 export function markRead(state: ChatState, topic: string | undefined, upto: number): ChatState {

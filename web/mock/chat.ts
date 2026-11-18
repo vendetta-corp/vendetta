@@ -124,6 +124,24 @@ export function handleGetMessage(ws: any, frame: J) {
   return out(ws, JSON.stringify({ type: "message_copy", ...(frame.topic ? { topic: frame.topic } : {}), id: frame.id, ...(message ? { message } : {}) }));
 }
 
+/** As the server: up to `limit` of the chat's messages ordered before `before`, oldest first, to this connection alone. */
+export function handleOlder(ws: any, frame: J) {
+  olderRequests.push(frame);
+  const before = Number(frame.before);
+  const limit = Math.min(100, Math.max(1, Number(frame.limit ?? 50)));
+  const held = messages.filter((m) => (m.topic ?? null) === (frame.topic ?? null) && Number(m.id) < before);
+  held.sort((a, b) => Number(a.id) - Number(b.id));
+  const answer = () =>
+    out(ws, JSON.stringify({ type: "older_result", request: frame.request, ...(frame.topic ? { topic: frame.topic } : {}), before: frame.before, messages: held.slice(-limit), more: held.length > limit }));
+  // `/window?delay=MS` answers late, as a slow link does.
+  if (olderDelay.ms) setTimeout(answer, olderDelay.ms);
+  else answer();
+}
+
+/** The `older` requests the clients sent, for tests to read at `/older`. */
+export const olderRequests: J[] = [];
+export const olderDelay = { ms: 0 };
+
 export function handleSend(ws: any, frame: J) {
   const topic = frame.topic ?? null;
   if (topic && !topics[topic]) return out(ws, JSON.stringify({ type: "send_failed", client_id: frame.client_id, message: "Unknown topic" }));

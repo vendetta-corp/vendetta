@@ -313,6 +313,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
       }
     }
   }, []);
+  // Where holding last put the scroller: its scroll event is not the reader's,
+  // and arrives after rows laid out meanwhile, such as earlier ones sized only
+  // once on screen, may have moved the message again; the place stays as held.
+  const heldTo = useRef(-1);
   const hold = useCallback(() => {
     const el = scroller.current;
     const held = anchor.current;
@@ -320,9 +324,33 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     const row = el.querySelector<HTMLElement>(`[data-message="${CSS.escape(held.id)}"]`);
     if (!row) return mark();
     const moved = row.getBoundingClientRect().top - held.top;
-    // Its scroll event marks the same message again, where it was.
-    if (Math.abs(moved) >= 0.5) el.scrollTop += moved;
+    if (Math.abs(moved) >= 0.5) {
+      el.scrollTop += moved;
+      heldTo.current = el.scrollTop;
+    }
   }, [mark]);
+
+  // Vendetta holds older messages than this browser: once every row held shows,
+  // they load as the reader reaches the top, and laid out above, leave what shows in place.
+  const older = store.hasOlder(topic);
+  const loadingOlder = store.loadingOlder(topic);
+  const loadOlder = useCallback(() => {
+    if (!store.hasOlder(topic) || store.loadingOlder(topic)) return;
+    const total = chat.rowCount(store.state, topic, 0, counting.current);
+    if (total > shown) return;
+    setShown(total + PAGE);
+    store.loadOlder(topic);
+  }, [topic, shown]);
+  const nearTop = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return false;
+    // A chat that fits needs no scrolling to show more.
+    return el.scrollHeight <= el.clientHeight + 1 || (!bottom.current && el.scrollTop < el.clientHeight / 2);
+  }, []);
+  // A short page that leaves the reader at the top, or a chat that still fits, asks for the next.
+  useEffect(() => {
+    if (older && !loadingOlder && start === 0 && nearTop()) loadOlder();
+  }, [older, loadingOlder, start, nearTop, loadOlder]);
 
   // Open at the bottom, and follow new content while the reader is there or just sent something.
   const lastId = messages[messages.length - 1]?.id;
@@ -669,7 +697,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           bottom.current = near;
           if (near !== atBottom) setAtBottom(near);
-          mark();
+          if (Math.abs(el.scrollTop - heldTo.current) < 1) {
+            // Holding moved it: the anchor is where it was held, not where this finds it.
+            heldTo.current = -1;
+            hold();
+          } else mark();
+          if (start === 0 && nearTop()) loadOlder();
         }}
       >
         <div className={cx("chat__column", !refreshPull.pulling && "is-pulled")} ref={column} style={refreshPull.shift ? { translate: `0 ${-refreshPull.shift}px` } : undefined}>
@@ -677,6 +710,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
             <button type="button" className="btn btn--secondary btn--sm earlier" onClick={() => setShown((n) => n + PAGE)}>
               Show earlier messages
             </button>
+          )}
+          {start === 0 && older && (
+            <div className="older" data-testid="older-messages" aria-hidden={!loadingOlder}>
+              {loadingOlder && (
+                <>
+                  <Spinner size={14} label="Loading earlier messages" /> Loading earlier messages
+                </>
+              )}
+            </div>
           )}
           {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
           {!messages.length && !loading && !info?.start && (

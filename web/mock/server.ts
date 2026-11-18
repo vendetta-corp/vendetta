@@ -14,14 +14,14 @@ import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
-import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot } from "./engine";
+import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
 import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
-import { handleFetch, handleGetMessage, handleNarrate, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
+import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { progressRoute, resetProgress } from "./progress";
@@ -41,6 +41,9 @@ function emptyWorld() {
   for (const ws of sockets) ws.close();
 }
 function reset() {
+  windowing.size = 0;
+  olderDelay.ms = 0;
+  olderRequests.length = 0;
   setEmpty(false);
   resetProgress();
   marks.reset();
@@ -107,6 +110,8 @@ function handle(ws: any, frame: J) {
       return out(ws, JSON.stringify({ type: "pong" }));
     case "get_message":
       return handleGetMessage(ws, frame);
+    case "older":
+      return handleOlder(ws, frame);
     case "upload_start":
       return handleUploadStart(ws, frame);
     case "upload_chunk":
@@ -379,6 +384,24 @@ Bun.serve({
       todos[topic] = { done: Number(url.searchParams.get("done") ?? 0), total: Number(url.searchParams.get("total") ?? 0) };
       emit({ type: "topic", topic: topics[topic] });
       return new Response("changed");
+    }
+    if (url.pathname === "/window") {
+      // `n`: each chat's newest messages a snapshot carries, as the server's 20; `delay`: how late `older` answers.
+      windowing.size = Number(url.searchParams.get("n") ?? 20);
+      olderDelay.ms = Number(url.searchParams.get("delay") ?? 0);
+      return new Response("windowed");
+    }
+    if (url.pathname === "/older") return new Response(JSON.stringify(olderRequests));
+    if (url.pathname === "/restart") {
+      // The plugin restarts: a new epoch, and while no client is connected `add` messages reach `topic`.
+      // A `topic` the world lacks starts as a new agent's chat, "Long chat".
+      const topic = url.searchParams.get("topic");
+      const count = Number(url.searchParams.get("add") ?? 0);
+      if (topic && !topics[topic]) topics[topic] = { id: topic, title: "Long chat", state: "idle", group: "g-shop", master: false, read: "0", created_ms: Date.now() - 3_600_000 };
+      for (const ws of sockets) ws.close();
+      restartLog();
+      for (let i = 0; i < count; i++) add({ topic, from: i % 2 ? "agent" : "owner", ts: Date.now() - (count - i) * 1000, text: `While away ${i}.`, format: "plain" });
+      return new Response("restarted");
     }
     if (url.pathname === "/many") {
       // Many live agents across six projects and every state, for the dashboard's smoothness checks.
