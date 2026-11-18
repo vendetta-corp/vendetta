@@ -15,7 +15,7 @@ from secrets_world import wait  # noqa: E402
 
 
 def main():
-    world = secrets_world.World('secrets-page', pending_allowed='the Secrets settings page')
+    world = secrets_world.World('secrets-page')
     approver = secrets_world.PluginCaller(world, 'approver')
     plain = secrets_world.PluginCaller(world, 'plain')
     world.write_config(approver.table(extra='approves_secrets = true\n') + plain.table())

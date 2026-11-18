@@ -3,12 +3,14 @@
 with the stand-in password manager (tests/stand_in_secrets.py) and a Codex
 stand-in, `a1`, in project `alpha`.
 
-Checks: `--env`, `--stdin`, and `--file` hand the command its value and no
+Checks: `request` asks for a grant ahead without any value; `--env`, `--stdin`,
+and `--file` hand the command its value and no
 argv holds it; the command's output has each value, split across writes or
 in base64, replaced by `[secret]`, and its exit status comes back; `--file`'s
 folder and file are private and gone when the command ends, and the worker
 sweeps one a killed CLI left, never following a link; an undecided call exits 75 with the request id
-and `--request` picks the decision up; a denied one runs nothing; `save` puts
+and `--request` picks the decision up, only while its grant stands (a once grant
+used, or a revoked one, runs nothing); a denied one runs nothing; `save` puts
 a value from stdin or `--from` into a vault without it reaching the agent,
 minting once even when `--request` picks the decision up,
 asking the owner unless `save_vaults` names the vault, and the owner may pick
@@ -68,6 +70,11 @@ print("argv-hits", hits, "parent-env", int(parent), flush=True)
 sys.exit(7)
 '''
 
+SHOW_TWO = r'''
+import hashlib, os
+print("sha", hashlib.sha256(os.environ["A"].encode()).hexdigest(), hashlib.sha256(os.environ["B"].encode()).hexdigest())
+'''
+
 SHOW_STDIN = r'''
 import hashlib, sys
 print("sha", hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
@@ -99,14 +106,15 @@ pathlib.Path(sys.argv[1]).write_text("ran")
 
 
 def main():
-    world = secrets_world.World('secrets-exec', pending_allowed="phase 2's `vendetta secret exec` and `save`")
+    world = secrets_world.World('secrets-exec')
     code = 1
     try:
         world.start()
         a1 = world.agent('a1', 'alpha')
         scripts = world.root / 'bin'
         scripts.mkdir()
-        for name, text in (('show_env.py', SHOW_ENV), ('show_stdin.py', SHOW_STDIN), ('show_file.py', SHOW_FILE),
+        for name, text in (('show_env.py', SHOW_ENV), ('show_two.py', SHOW_TWO), ('show_stdin.py', SHOW_STDIN),
+                           ('show_file.py', SHOW_FILE),
                            ('mark.py', MARK), ('mint.py', MINT)):
             (scripts / name).write_text(text)
         python = sys.executable
@@ -214,6 +222,87 @@ def main():
         world.check('an undecided exec exits 75 with the request id; --request picks the decision up',
                     pending_then_request)
 
+        def request():
+            world.reset()
+            world.policy(**allowed)
+            result = a1.cli('request', GITHUB)
+            clean(result)
+            assert result['code'] == 0 and 'allow' in result['stdout'], world.redact(result)
+            world.policy(**visible)
+            result = a1.cli('request', CLOUDFLARE, '--wait', '1', '--reason', 'deploy soon')
+            clean(result)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [asked] = world.requests()
+            assert asked['id'] in result['stdout'] + result['stderr'], result
+            assert asked['reason'] == 'deploy soon' and not asked.get('command'), asked
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True})
+            result = a1.cli('request', CLOUDFLARE, '--request', asked['id'], '--json')
+            clean(result)
+            assert result['code'] == 0, world.redact(result)
+            answer = json.loads(result['stdout'])
+            assert answer['state'] == 'granted' and answer['granted']['by'] == 'grant', answer
+            # The session grant covers exec without asking again.
+            marker = world.root / 'marker-requested'
+            result = a1.cli('exec', '--wait', '1', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py',
+                            marker)
+            clean(result)
+            assert result['code'] == 0 and marker.exists() and world.requests() == [], world.redact(result)
+        world.check('request asks for a grant ahead, prints its state and request, never a value; '
+                    'exec then needs no card', request)
+
+        def request_reads_only_while_its_grant_stands():
+            world.reset()
+            world.policy(**visible)
+            marker = world.root / 'marker-once'
+            run = ['exec', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py', marker]
+            result = a1.cli(run[0], '--wait', '1', *run[1:])
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [once] = world.requests()
+            world.owner('secret_decide', {'request': once['id'], 'allow': True, 'scope': 'once'})
+            result = a1.cli(run[0], '--request', once['id'], *run[1:])
+            clean(result)
+            assert result['code'] == 0 and marker.exists(), world.redact(result)
+            marker.unlink()
+            for again in ([run[0], '--request', once['id'], *run[1:]], ['request', CLOUDFLARE, '--request', once['id']]):
+                result = a1.cli(*again)
+                clean(result)
+                assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), world.redact(result)
+                assert 'expired' in (result['stdout'] + result['stderr']).lower(), result
+            # Without --request it asks anew.
+            result = a1.cli(run[0], '--wait', '1', *run[1:])
+            assert result['code'] == PENDING_EXIT and not marker.exists(), world.redact(result)
+            [session] = world.requests()
+            world.owner('secret_decide', {'request': session['id'], 'allow': True})
+            [grant] = [grant for grant in world.owner('secret_grants')['grants'] if grant['request'] == session['id']]
+            world.owner('secret_revoke', {'grant': grant['id']})
+            result = a1.cli(run[0], '--request', session['id'], *run[1:])
+            assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), world.redact(result)
+        world.check('a request id reads only while its grant stands: a once grant used, or a revoked one, '
+                    'runs nothing through --request', request_reads_only_while_its_grant_stands)
+
+        def request_keeps_its_references():
+            world.reset()
+            world.policy(**visible)
+            result = a1.cli('exec', '--wait', '1', '--env', f'A={CLOUDFLARE}', '--env', f'B={NPM}', '--', python,
+                            scripts / 'show_two.py')
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [asked] = world.requests()
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True})
+            # Another reference in one's place: refused, nothing runs.
+            result = a1.cli('exec', '--request', asked['id'], '--env', f'A={GITHUB}', '--env', f'B={NPM}', '--',
+                            python, scripts / 'show_two.py')
+            clean(result)
+            assert result['code'] not in (0, PENDING_EXIT) and 'sha' not in result['stdout'], world.redact(result)
+            # The same ones in the other order: each variable gets its own value.
+            result = a1.cli('exec', '--request', asked['id'], '--env', f'B={NPM}', '--env', f'A={CLOUDFLARE}', '--',
+                            python, scripts / 'show_two.py')
+            clean(result)
+            assert result['code'] == 0, world.redact(result)
+            assert f'sha {sha(fake.value(CLOUDFLARE))} {sha(fake.value(NPM))}' in result['stdout'], \
+                'a value went to another reference\'s variable'
+        world.check('--request reads only the references it was for, each into its own variable, in any order',
+                    request_keeps_its_references)
+
         def denied():
             world.reset()
             world.policy(**visible)
@@ -246,7 +335,7 @@ def main():
         world.check('save puts stdin into a save vault without asking', save_into_save_vault)
 
         def save_with_approval():
-            world.require('save')
+            world.require('save', 'secret_save')
             world.reset()
             world.policy(agent_vaults=['test://Agents', 'test://Personal', 'test://Shared'])
             waiting = a1.start([BINARY, 'secret', 'save', '--vault', 'Agents', '--title', 'Picked token',
@@ -306,6 +395,11 @@ def main():
             clean(result)
             assert result['code'] == 0 and 'test://Personal/Minted once' in result['stdout'], result
             assert runs.read_text().count('ran') == 1, 'the minting command ran again for --request'
+            # The request is spent: no second item from it.
+            result = a1.cli(mint[0], '--request', request['id'], *mint[1:])
+            clean(result)
+            assert result['code'] not in (0, PENDING_EXIT), result
+            assert runs.read_text().count('ran') == 1, 'the minting command ran for a spent request'
             [saved] = [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Minted once']
             assert saved['args']['fields']['password']['sha256'] in (sha(MINTED_TWICE), sha(MINTED_TWICE + '\n'))
         world.check('save --from keeps a minted value from the agent, and --request never mints again',
