@@ -27,6 +27,8 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
+- `src/people/secrets/` and `src/people/machines/secrets.rs`: passwords for people and
+  machines; rules in docs/dev/plans/secrets.md ("Machines", "People").
 - `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
   the layout (`people/NAME`, their runtime and link sockets), the host refusals, and `vendetta
   person NAME …`, which the `vendetta-person-{schedule,notify}@NAME` units run.

@@ -1355,10 +1355,16 @@ Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, 
 
 ### Machines and people
 
-A machine's agent calls its machine's worker, which passes `secret_*` calls to the host
-as [`host_call`](#project-machines)s; the host decides for the machine's key, its project
-the container project, and answers values over the link into the machine, where `exec`
-puts them in the command's environment. The vault and its provider never run in a machine.
+Inside a machine, the worker hands each `secret_*` call of its agents' to the host as a
+[`host_call`](#project-machines) `{secret: METHOD, args, caller: {conversation_key}}`,
+and waits the call's `wait_ms` (90 s by default, at most 10 minutes) plus 40 s. Only
+agents' methods cross (`secret_status`, `secret_search`, `secret_request`,
+`secret_reveal`, `secret_save`, `secret_grants`, `secret_revoke`); the owner's methods and
+`secret_config` are `secrets_denied` there, as is a caller that is no agent. The host
+decides for the machine-wrapped key: its project is the container project, its grants are
+kept under that key, and its card names the machine (`requester.machine`). The answer,
+values and all, goes back over the link into the machine, where `exec` hands them to the
+command. The vault and its provider never run in a machine.
 
 A person's worker serves secrets from their own provider plugin, as the owner's does. For
 a scheme none of theirs serves, it uses what the admin shares with them over their link
@@ -1369,6 +1375,26 @@ the person's side by the person, and audited on both with the person's name
 (`requester.person`) and project. Saves go only into a shared vault, each after a card.
 An agent in one of the admin's machines, whoever started it, is decided by the admin,
 seeing the admin's `agent_vaults` and what the store resolves for `project:NAME`.
+
+The admin's worker answers these link methods only for a person it added, as the link's
+socket names them, at most 4 of theirs and 16 of everyone's at once. `project` is the
+person's container project the calling agent runs in, their word: the admin answers for
+`project:PERSON/NAME`, else for `person:PERSON` (and Everyone's in both). A `vault:` entry
+gives the whole vault, an `item:` entry that item alone.
+
+| Method | Result |
+|---|---|
+| `admin_secret_status {project?}` | `{providers: [{scheme, status}]}`, each scheme they get a vault or item of: the provider's status with only those vaults, `writable` only for a vault entry the admin's session writes, and no `account`. |
+| `admin_secret_search {scheme, query, vaults?, limit, project?}` | The provider's `search`, in what they get alone. |
+| `admin_secret_describe {scheme, reference, project?}` | The provider's `describe`, the reference matched among what they get first; anything else is `secrets_not_found`. |
+| `admin_secret_reveal {scheme, vault, item, field, reason, context?, project?}` | The provider's `reveal`, of what they get. |
+| `admin_secret_save {scheme, vault, title, fields, ..., reason, context?, project?}` | The provider's `save`, only in a vault entry; an item's vault is `secrets_read_only`. |
+
+`context` is `{actor?, granted?, program?}`: who asked on their side and how it was let
+through, their word, for the admin's audit. The admin's worker adds each reveal and save
+to its audit with `person`, their agent's key wrapped as theirs
+([`peer_key`](#keys-and-entries)), and passes the provider `Shared with NAME: REASON`.
+`secret_status` on the person's worker lists the admin's provider as plugin `admin`.
 
 ## Claude proxy
 
