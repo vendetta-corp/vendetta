@@ -411,7 +411,7 @@ with [marks](#marks).
 ### Uploads
 
 A video the owner sends, and a document too large to send inline, is uploaded in
-pieces first, then named by a `send` or [`agents create`](#a-new-agents-first-message)
+pieces first, then named by a `send` or [`agents create`](#a-new-agents-start)
 attachment `{kind, mime, upload, file_name?}` (`kind` `video` or `document`), which
 carries no `data`. Either is up to 256 MiB. A video must be what an agent's video may
 be: `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio or none; clients
