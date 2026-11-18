@@ -1,0 +1,871 @@
+//! Secrets (docs/protocol.md, "Secrets"; docs/dev/plans/secrets.md): a
+//! password manager plugin serves `secrets-SCHEME` to the worker alone; the
+//! worker holds the policy, grants, approvals, and audit, and serves agents,
+//! the owner, and plugins. No type here holds a value but [`SecretValue`],
+//! whose `Debug` never shows it.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+pub use vendetta_credentials::{DEFAULT_FIELD, SecretRef, SecretSource, service_for, valid_scheme};
+
+/// What a provider's service name starts with; the scheme follows.
+pub const SERVICE_PREFIX: &str = "secrets-";
+
+/// Methods a provider serves, declared with `callers: []` (the worker's alone).
+pub const STATUS: &str = "status";
+pub const SEARCH: &str = "search";
+pub const DESCRIBE: &str = "describe";
+pub const REVEAL: &str = "reveal";
+pub const SAVE: &str = "save";
+
+/// The worker's methods.
+pub const SECRET_STATUS: &str = "secret_status";
+pub const SECRET_SEARCH: &str = "secret_search";
+pub const SECRET_REQUEST: &str = "secret_request";
+pub const SECRET_REVEAL: &str = "secret_reveal";
+pub const SECRET_SAVE: &str = "secret_save";
+pub const SECRET_REQUESTS: &str = "secret_requests";
+pub const SECRET_DECIDE: &str = "secret_decide";
+pub const SECRET_GRANTS: &str = "secret_grants";
+pub const SECRET_REVOKE: &str = "secret_revoke";
+pub const SECRET_AUDIT: &str = "secret_audit";
+pub const SECRET_POLICY: &str = "secret_policy";
+pub const SECRET_POLICY_SET: &str = "secret_policy_set";
+pub const SECRET_POLICY_CONFIRM: &str = "secret_policy_confirm";
+pub const SECRET_CONFIG: &str = "secret_config";
+/// The event (topic `secrets`).
+pub const EVENT: &str = "secrets";
+
+/// The largest value, in bytes: an SSH key fits.
+pub const MAX_VALUE: usize = 16 * 1024;
+/// References in one request, reveal, or save's fields.
+pub const MAX_REFERENCES: usize = 8;
+/// A reason's characters, as kept in the audit.
+pub const MAX_REASON: usize = 200;
+/// How long a request waits for the owner before it expires.
+pub const REQUEST_LIFETIME_MS: u64 = 10 * 60 * 1000;
+/// How long a call waits for the owner's decision when it names no `wait_ms`,
+/// and the longest it may name.
+pub const DEFAULT_WAIT_MS: u64 = 90 * 1000;
+pub const MAX_WAIT_MS: u64 = REQUEST_LIFETIME_MS;
+/// A project grant's minutes when the decision names none, and at most.
+pub const DEFAULT_PROJECT_MINUTES: u32 = 8 * 60;
+pub const MAX_PROJECT_MINUTES: u32 = 7 * 24 * 60;
+/// Search results at most.
+pub const MAX_SEARCH: usize = 50;
+/// Audit entries kept, newest first.
+pub const AUDIT_KEPT: usize = 10_000;
+
+/// A secret's value. Serialized as its text; `Debug` shows only its length,
+/// so a value in a struct never reaches a log through `{:?}`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "SecretValue({} bytes)", self.0.len())
+    }
+}
+
+/// An error's code, the text a `service_reply` or a worker method's error
+/// starts with; the rest of the text, if any, never names a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ErrorCode {
+    /// No plugin serves `secrets-SCHEME`; the worker waited as long as it could.
+    #[serde(rename = "secrets_unavailable")]
+    Unavailable,
+    /// The provider's vault is locked (a keyring, a desktop session).
+    #[serde(rename = "secrets_locked")]
+    Locked,
+    /// The provider is not signed in; the owner signs in.
+    #[serde(rename = "secrets_signed_out")]
+    SignedOut,
+    #[serde(rename = "secrets_not_found")]
+    NotFound,
+    /// A name matched more than one vault or item; use the provider's id.
+    #[serde(rename = "secrets_ambiguous")]
+    Ambiguous,
+    /// The item has no such field.
+    #[serde(rename = "secrets_no_field")]
+    NoField,
+    /// The vault takes no new items from this provider's session.
+    #[serde(rename = "secrets_read_only")]
+    ReadOnly,
+    #[serde(rename = "secrets_too_large")]
+    TooLarge,
+    /// The owner said no, or the vault is not one agents see.
+    #[serde(rename = "secrets_denied")]
+    Denied,
+    /// The owner has not decided within the call's wait; the request stays open
+    /// until it expires, and a later call with its id picks the decision up.
+    #[serde(rename = "secrets_pending")]
+    Pending,
+    /// The request expired undecided, or its grant ended.
+    #[serde(rename = "secrets_expired")]
+    Expired,
+    /// Any other provider failure, worded without the provider's own output.
+    #[serde(rename = "secrets_failed")]
+    Failed,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unavailable => "secrets_unavailable",
+            Self::Locked => "secrets_locked",
+            Self::SignedOut => "secrets_signed_out",
+            Self::NotFound => "secrets_not_found",
+            Self::Ambiguous => "secrets_ambiguous",
+            Self::NoField => "secrets_no_field",
+            Self::ReadOnly => "secrets_read_only",
+            Self::TooLarge => "secrets_too_large",
+            Self::Denied => "secrets_denied",
+            Self::Pending => "secrets_pending",
+            Self::Expired => "secrets_expired",
+            Self::Failed => "secrets_failed",
+        }
+    }
+
+    /// The code an error's text starts with (`CODE` or `CODE: words`).
+    pub fn of(error: &str) -> Option<Self> {
+        let code = error.split(':').next()?.trim();
+        serde_json::from_value(serde_json::Value::String(code.to_owned())).ok()
+    }
+}
+
+// ---- The provider's service ----
+
+/// `status {}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderStatus {
+    /// The provider as the owner knows it, such as "Proton Pass".
+    pub name: String,
+    pub state: ProviderState,
+    /// The signed-in account's name, shown to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Every vault this provider's session reaches; the worker filters.
+    #[serde(default)]
+    pub vaults: Vec<Vault>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderState {
+    Ready,
+    Locked,
+    SignedOut,
+    /// Any other failure; the provider's own output stays in the plugin.
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vault {
+    /// The provider's stable id.
+    pub id: String,
+    pub name: String,
+    /// The session may create items in it.
+    pub writable: bool,
+}
+
+/// `search {query, vaults?, limit}`: items whose title, username, or URLs
+/// match `query` (the provider's matching), metadata only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchArgs {
+    pub query: String,
+    /// Vault ids to search; `None` searches every vault, which only the owner's
+    /// calls and an `agent_vaults` of `SCHEME://*` ask for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vaults: Option<Vec<String>>,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchResult {
+    pub items: Vec<Item>,
+}
+
+/// An item's metadata: never a value, never a note's text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    /// The provider's stable id, unique within its vault.
+    pub id: String,
+    pub vault: VaultName,
+    pub title: String,
+    /// `login`, `note`, `card`, `ssh_key`, `custom`, or the provider's own.
+    pub kind: String,
+    /// The fields it holds values in, by name, such as `password`.
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultName {
+    pub id: String,
+    pub name: String,
+}
+
+/// `describe {reference}`: the item a reference names and the field it reads,
+/// checked to exist. `secrets_ambiguous` rather than a first match.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DescribeArgs {
+    pub reference: SecretRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Described {
+    pub item: Item,
+    pub field: String,
+}
+
+/// `reveal {vault, item, field, reason}`, by ids as `describe` gave them.
+/// `reason` is the provider's audit context (Proton Pass's
+/// `PROTON_PASS_AGENT_REASON`), never a value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevealArgs {
+    pub vault: String,
+    pub item: String,
+    pub field: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Revealed {
+    pub value: SecretValue,
+}
+
+/// `save {vault, title, ...}`: a new item in vault `vault` (an id), values in
+/// `fields`. Never updates an existing item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveArgs {
+    pub vault: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
+    /// Field name to value; `password` for a token.
+    pub fields: BTreeMap<String, SecretValue>,
+    /// Non-secret provenance: what minted it, scopes, expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Saved {
+    pub item: Item,
+}
+
+// ---- The worker's methods ----
+
+/// `secret_status {}`: each provider and the vaults the caller may use
+/// (agents: those `agent_vaults` names; the owner and plugins: all).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusAnswer {
+    pub providers: Vec<ProviderSummary>,
+    pub yolo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderSummary {
+    pub scheme: String,
+    pub plugin: String,
+    pub status: ProviderStatus,
+    /// Of `status.vaults`, those agents see.
+    #[serde(default)]
+    pub agent_vaults: Vec<String>,
+}
+
+/// `secret_search {query, scheme?, limit?}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSearchArgs {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSearchAnswer {
+    pub items: Vec<Found>,
+}
+
+/// An item as the caller names it next: its reference (names, the default
+/// field) and what the provider says of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Found {
+    pub reference: SecretRef,
+    pub item: Item,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Read,
+    Save,
+}
+
+/// How long an owner's yes lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// One reveal or save.
+    Once,
+    /// The requesting conversation, across resumes, until it is deleted.
+    Session,
+    /// Every agent of the requester's project, for `minutes`.
+    Project,
+    /// An allow entry for the item and the requester's project: kept in the
+    /// app's policy until the owner removes it. Reads only.
+    Always,
+}
+
+/// `secret_request {references, reason?, command?, wait_ms?, request?}`: asks
+/// for a read grant without any value. A save asks in `secret_save` itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRequestArgs {
+    pub references: Vec<SecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The command `vendetta secret exec` runs, shown on the card, never kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    /// How long to wait for the owner, at most [`MAX_WAIT_MS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    /// A request this caller made before, to wait on again rather than ask anew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRequestAnswer {
+    pub state: RequestState,
+    /// The open request's id, while `pending`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// What covers the call: a grant's id, or how no grant was needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<GrantedBy>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    Granted,
+    Pending,
+    Denied,
+    Expired,
+}
+
+/// What let a call through: an owner's grant, an allow entry, the YOLO
+/// switch, the owner calling, or the owner's config.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GrantedBy {
+    Grant { grant: String },
+    Allow,
+    Yolo,
+    Owner,
+    Config,
+}
+
+/// `secret_reveal {references, ...}`: `secret_request`'s arguments; the
+/// values once granted. Only `vendetta secret exec` calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRevealArgs {
+    pub references: Vec<SecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRevealAnswer {
+    pub values: Vec<RevealedValue>,
+    pub granted: GrantedBy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevealedValue {
+    pub reference: SecretRef,
+    pub value: SecretValue,
+}
+
+/// `secret_save {scheme, vault, title, fields, ...}`: a new item. The values
+/// stay in the worker's memory while the owner decides, never on disk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSaveArgs {
+    pub scheme: String,
+    /// A vault name or id.
+    pub vault: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
+    pub fields: BTreeMap<String, SecretValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSaveAnswer {
+    pub reference: SecretRef,
+    pub item: Item,
+    pub granted: GrantedBy,
+}
+
+/// An open request, as approval cards show it (`secret_requests {}`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRequest {
+    pub id: String,
+    pub access: Access,
+    pub at_ms: u64,
+    pub expires_ms: u64,
+    pub requester: Actor,
+    /// What a read asks for, as the provider described it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<RequestedItem>,
+    /// Where a save goes and the names of the fields it writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save: Option<SaveTarget>,
+    /// The agent's words, untrusted, shown as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The command it will run, cut to 200 characters; memory only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The choices the card offers, the first the default.
+    pub scopes: Vec<Scope>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestedItem {
+    pub reference: SecretRef,
+    pub provider: String,
+    pub vault: String,
+    pub title: String,
+    pub kind: String,
+    pub field: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveTarget {
+    pub provider: String,
+    pub scheme: String,
+    pub vault: String,
+    pub title: String,
+    pub fields: Vec<String>,
+}
+
+/// Who asked or acted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Actor {
+    Agent(AgentRef),
+    /// A plugin reading a reference in its own config table at `path`.
+    Plugin {
+        name: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        path: Vec<String>,
+    },
+    Owner,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRef {
+    pub conversation_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The container machine it runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The person whose agent it is, on the admin's worker for a shared vault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+}
+
+/// `secret_decide {request, allow, scope?, minutes?}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecideArgs {
+    pub request: String,
+    pub allow: bool,
+    /// One of the request's `scopes`; its first when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
+    /// A `project` grant's minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecideAnswer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+}
+
+/// An owner's yes that outlives one call, kept in `secrets/grants.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub id: String,
+    pub subject: Subject,
+    pub access: Access,
+    pub scope: Scope,
+    pub items: Vec<GrantItem>,
+    pub created_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
+    /// The request it answered.
+    pub request: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Subject {
+    Conversation {
+        key: String,
+    },
+    Project {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<String>,
+    },
+    Plugin {
+        name: String,
+        path: Vec<String>,
+    },
+}
+
+/// A read grant names an item and field; a save grant only a vault.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantItem {
+    pub scheme: String,
+    pub vault_id: String,
+    pub vault: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrantsAnswer {
+    pub grants: Vec<Grant>,
+}
+
+/// `secret_revoke {grant}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevokeArgs {
+    pub grant: String,
+}
+
+/// One line of `secrets/audit.jsonl`: who, what, when, how, never a value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditEntry {
+    /// Rises by one per entry.
+    pub seq: u64,
+    pub at_ms: u64,
+    pub action: AuditAction,
+    pub actor: Actor,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<AuditItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<GrantedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
+    /// The program `exec` ran (its file name alone, never its arguments).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `ok`, or the error's code.
+    pub outcome: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditAction {
+    Reveal,
+    Save,
+    Request,
+    Allow,
+    Deny,
+    Expire,
+    Revoke,
+    Policy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditItem {
+    pub scheme: String,
+    pub vault: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+}
+
+/// `secret_audit {before?, limit?}`: newest first, entries with `seq` below
+/// `before`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditAnswer {
+    pub entries: Vec<AuditEntry>,
+    pub more: bool,
+}
+
+/// What agents may see and use without asking: config's `[secrets]`, and the
+/// same shape set from the apps (`secret_policy_set`). The two add up.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    /// Every request granted without asking; still audited, still never shown.
+    #[serde(default)]
+    pub yolo: bool,
+    /// Vaults agents see, search, and may ask for: `SCHEME://VAULT` or
+    /// `SCHEME://*`. None by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_vaults: Vec<VaultSelector>,
+    /// Of those, vaults agents save new items into without asking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub save_vaults: Vec<VaultSelector>,
+    /// Items agents read without asking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<AllowEntry>,
+}
+
+/// An item agents read without asking: every field, or the one its reference
+/// names; in every project, or those listed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllowEntry {
+    pub item: SecretRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<String>,
+}
+
+/// `SCHEME://VAULT`, or `SCHEME://*` for every vault of the provider.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct VaultSelector {
+    pub scheme: String,
+    /// `None` for every vault.
+    pub vault: Option<String>,
+}
+
+impl VaultSelector {
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        let (scheme, vault) = text
+            .split_once("://")
+            .ok_or_else(|| anyhow::anyhow!("A vault is SCHEME://VAULT or SCHEME://*"))?;
+        anyhow::ensure!(valid_scheme(scheme), "Invalid secret provider scheme");
+        if vault == "*" {
+            return Ok(Self {
+                scheme: scheme.to_owned(),
+                vault: None,
+            });
+        }
+        anyhow::ensure!(
+            !vault.contains('/'),
+            "A vault is SCHEME://VAULT or SCHEME://*"
+        );
+        // A vault name is checked as a reference's is: decoded, bounded.
+        let reference = SecretRef::parse(&format!("{scheme}://{vault}/-"))?;
+        Ok(Self {
+            scheme: scheme.to_owned(),
+            vault: Some(reference.vault().to_owned()),
+        })
+    }
+}
+
+impl fmt::Display for VaultSelector {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.vault {
+            None => write!(out, "{}://*", self.scheme),
+            Some(vault) => {
+                let reference = SecretRef::new(&self.scheme, vault, "-", None)
+                    .map_err(|_| fmt::Error)?
+                    .to_string();
+                out.write_str(reference.strip_suffix("/-").ok_or(fmt::Error)?)
+            }
+        }
+    }
+}
+
+impl TryFrom<String> for VaultSelector {
+    type Error = anyhow::Error;
+
+    fn try_from(text: String) -> anyhow::Result<Self> {
+        Self::parse(&text)
+    }
+}
+
+impl From<VaultSelector> for String {
+    fn from(selector: VaultSelector) -> Self {
+        selector.to_string()
+    }
+}
+
+/// `secret_policy {}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyView {
+    /// What applies now: the confirmed config's and the app's together.
+    pub effective: Policy,
+    /// Config's `[secrets]` as last confirmed by the owner.
+    pub config: Policy,
+    /// What the apps set (`secrets/policy.json`).
+    pub app: Policy,
+    /// Config's `[secrets]` as it reads now, when it differs from the
+    /// confirmed one and loosens it: waits for `secret_policy_confirm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_pending: Option<PendingConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingConfig {
+    pub hash: String,
+    pub policy: Policy,
+}
+
+/// `secret_policy_set {policy}`: replaces the app's part.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicySetArgs {
+    pub policy: Policy,
+}
+
+/// `secret_policy_confirm {hash}`: applies config's `[secrets]` as
+/// `config_pending` showed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyConfirmArgs {
+    pub hash: String,
+}
+
+/// `secret_config {path}`: the value of the `{ secret = REF }` at `path` in
+/// the calling plugin's own `[plugins.NAME]` table, such as `["token"]` or
+/// `["hooks", "deploy", "secret"]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigSecretArgs {
+    pub path: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigSecretAnswer {
+    pub value: SecretValue,
+}
+
+/// The `secrets` event: what to read again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsEvent {
+    pub changed: Vec<Changed>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Changed {
+    /// `secret_requests`.
+    Requests,
+    /// `secret_grants`.
+    Grants,
+    /// `secret_audit`.
+    Audit,
+    /// `secret_policy`.
+    Policy,
+    /// `secret_status`.
+    Providers,
+}
+
+#[cfg(test)]
+mod tests;
