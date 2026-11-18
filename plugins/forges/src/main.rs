@@ -24,6 +24,7 @@ use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 mod forgejo;
+mod github;
 mod gitlab;
 mod http;
 mod page;
@@ -253,8 +254,11 @@ fn make(
         ForgeKind::Gitlab => "GitLab",
         ForgeKind::Forgejo => "Forgejo",
     };
-    if settings.kind == ForgeKind::Github {
-        anyhow::bail!("{name} on {host} is not supported yet");
+    if settings.kind == ForgeKind::Github && settings.token.is_none() {
+        // The github plugin's connection: its token, on request.
+        let api = http::Api::new(&settings.api(host), github::plugin_token(host.to_owned()))
+            .with_context(|| format!("{name} on {host}"))?;
+        return Ok(Box::new(github::Github::new(host.to_owned(), api)));
     }
     let token = settings
         .token
@@ -266,8 +270,9 @@ fn make(
     let api = http::Api::new(&settings.api(host), token_loader(token, index, client))
         .with_context(|| format!("{name} on {host}"))?;
     Ok(match settings.kind {
+        ForgeKind::Github => Box::new(github::Github::new(host.to_owned(), api)),
         ForgeKind::Gitlab => Box::new(gitlab::Gitlab::new(host.to_owned(), api)),
-        _ => Box::new(forgejo::Forgejo::new(host.to_owned(), api)),
+        ForgeKind::Forgejo => Box::new(forgejo::Forgejo::new(host.to_owned(), api)),
     })
 }
 
