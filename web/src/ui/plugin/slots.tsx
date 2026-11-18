@@ -4,6 +4,7 @@ import { type UiContribution, homeOf, showsFor, slotted } from "../../kit/ui";
 import { targetOf } from "../../model/slices/ui";
 import { type Route, store, useApp } from "../../model/store";
 import { type MenuItem } from "../common";
+import { copyToClipboard } from "./Forward";
 import { UiIcon } from "./icons";
 
 /** A slot's contributions in this mode, while the server offers the layer. */
@@ -24,6 +25,7 @@ export function useHome(): (UiContribution & { on: { page: string } }) | undefin
 export function runContribution(c: UiContribution, context?: Record<string, unknown>) {
   if ("action" in c.on) return void store.uiAction(c.plugin, c.id, context ? { context } : {});
   if ("url" in c.on) return void window.open(c.on.url, "_blank", "noopener,noreferrer");
+  if ("copy" in c.on) return void copyToClipboard(c.on.copy);
   const target = targetOf(c.plugin, c.on);
   if (target?.kind === "route") store.show(target.route);
   else if (target?.kind === "terminal") store.inspect(target.topic);
