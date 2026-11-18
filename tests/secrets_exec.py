@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""`vendetta secret exec` and `save` as agents run them, on an owned worker
+with the stand-in password manager (tests/stand_in_secrets.py) and a Codex
+stand-in, `a1`, in project `alpha`.
+
+Checks: `--env`, `--stdin`, and `--file` hand the command its value and no
+argv holds it; the command's output has each value, split across writes or
+in base64, replaced by `[secret]`, and its exit status comes back; `--file`'s
+folder and file are private and gone when the command ends, and the worker
+sweeps one a killed CLI left; an undecided call exits 75 with the request id
+and `--request` picks the decision up; a denied one runs nothing; `save` puts
+a value from stdin or `--from` into a vault without it reaching the agent,
+asking the owner unless `save_vaults` names the vault, and the owner may pick
+another vault; a read-only vault refuses; the owner's own exec needs no card;
+a script's is refused; and no value is kept anywhere.
+
+Usage: tests/secrets_exec.py
+"""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import secrets_world  # noqa: E402
+from secrets_world import BINARY, pids, sha, wait  # noqa: E402
+import stand_in_secrets as fake  # noqa: E402
+
+GITHUB = 'test://Agents/GitHub PAT'
+SLASH = 'test://Agents/CI%2FCD'
+NPM = 'test://Agents/npm/token'
+KUBE = 'test://Agents/k8s/config'
+CLOUDFLARE = 'test://Agents/Cloudflare deploy'
+BANK = 'test://Personal/Bank'
+SAVED = 'vt-fixture-saved-Nb6Tx1Kw8Pz3Rd5Q'
+PICKED = 'vt-fixture-picked-Ue2Hm9Ls4Wc7Jy0V'
+MINTED = 'vt-fixture-minted-Vg5Cq0Xn3Bt8Ma6K'
+NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED}
+PENDING_EXIT = 75
+
+# Prints each value in the ways a command leaks one, then what it can see.
+SHOW_ENV = r'''
+import base64, hashlib, os, sys, time
+value, slash = os.environ["T"].encode(), os.environ["S"].encode()
+out = sys.stdout.buffer
+out.write(b"raw:" + value + b"\n"); out.flush()
+half = len(value) // 2
+out.write(b"split:" + value[:half]); out.flush(); time.sleep(.3); out.write(value[half:] + b"\n"); out.flush()
+out.write(b"b64:" + base64.b64encode(value) + b"\n")
+out.write(b"slash-std:" + base64.b64encode(slash) + b"\n")
+out.write(b"slash-url:" + base64.urlsafe_b64encode(slash) + b"\n"); out.flush()
+sys.stderr.buffer.write(b"err:" + value + b"\n"); sys.stderr.flush()
+hits = 0
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        hits += value in open(f"/proc/{pid}/cmdline", "rb").read()
+    except OSError:
+        pass
+try:
+    parent = value in open(f"/proc/{os.getppid()}/environ", "rb").read()
+except OSError:
+    parent = False
+print("sha", hashlib.sha256(value).hexdigest(), hashlib.sha256(slash).hexdigest(), flush=True)
+print("argv-hits", hits, "parent-env", int(parent), flush=True)
+sys.exit(7)
+'''
+
+SHOW_STDIN = r'''
+import hashlib, sys
+print("sha", hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
+'''
+
+SHOW_FILE = r'''
+import hashlib, json, os, sys, time
+path = os.environ["KUBECONFIG"]
+print(json.dumps({"path": path, "dir": oct(os.stat(os.path.dirname(path)).st_mode & 0o777),
+                  "file": oct(os.stat(path).st_mode & 0o777),
+                  "sha": hashlib.sha256(open(path, "rb").read()).hexdigest()}), flush=True)
+time.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 0)
+'''
+
+MARK = r'''
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text("ran")
+'''
+
+
+def start_time(pid):
+    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+
+
+def main():
+    world = secrets_world.World('secrets-exec')
+    code = 1
+    try:
+        world.start()
+        a1 = world.agent('a1', 'alpha')
+        scripts = world.root / 'bin'
+        scripts.mkdir()
+        for name, text in (('show_env.py', SHOW_ENV), ('show_stdin.py', SHOW_STDIN), ('show_file.py', SHOW_FILE),
+                           ('mark.py', MARK)):
+            (scripts / name).write_text(text)
+        python = sys.executable
+        secrets_dir = world.root / 'run' / 'vendetta' / 'secrets'
+        visible = {'agent_vaults': ['test://Agents']}
+        allowed = {**visible, 'allow': [{'item': GITHUB, 'projects': ['alpha']}, {'item': SLASH},
+                                        {'item': NPM}, {'item': KUBE}]}
+
+        def clean(result, *labels):
+            """No fixture or new value, or its base64, in a command's output."""
+            text = (result['stdout'] + result['stderr']).encode()
+            found = [label for label, secret in {**fake.values(), **NEW}.items()
+                     if any(form in text for form in fake.forms(secret))]
+            assert not found, f'{found} reached the agent'
+
+        def env_and_redaction():
+            world.reset()
+            world.policy(**allowed)
+            result = a1.cli('exec', '--env', f'T={GITHUB}', '--env', f'S={SLASH}', '--', python,
+                            scripts / 'show_env.py')
+            clean(result)
+            assert result['code'] == 7, world.redact(result)
+            out = result['stdout']
+            for line in ('raw:[secret]', 'split:[secret]', 'b64:[secret]', 'slash-std:[secret]',
+                         'slash-url:[secret]'):
+                assert line in out.splitlines(), (line, out)
+            assert 'err:[secret]' in result['stderr'].splitlines(), result['stderr']
+            assert f'sha {sha(fake.value(GITHUB))} {sha(fake.value(SLASH))}' in out, 'the command got another value'
+            assert 'argv-hits 0 parent-env 0' in out, out
+            entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok')
+            assert entry['program'] == Path(python).name and entry['granted'] == {'by': 'allow'}, entry
+            assert 'show_env' not in json.dumps(entry), 'the audit holds a command argument'
+        world.check('exec --env hands the command its values, never in argv, and redacts them, '
+                    'split or in base64; its exit status comes back', env_and_redaction)
+
+        def stdin():
+            world.reset()
+            world.policy(**allowed)
+            result = a1.cli('exec', '--stdin', NPM, '--', python, scripts / 'show_stdin.py')
+            clean(result)
+            assert result['code'] == 0 and f'sha {sha(fake.value(NPM))}' in result['stdout'], world.redact(result)
+        world.check('exec --stdin pipes the value into the command', stdin)
+
+        def file():
+            world.reset()
+            world.policy(**allowed)
+            result = a1.cli('exec', '--file', f'KUBECONFIG={KUBE}', '--', python, scripts / 'show_file.py')
+            clean(result)
+            assert result['code'] == 0, world.redact(result)
+            shown = json.loads(result['stdout'].splitlines()[0])
+            assert shown['sha'] == sha(fake.value(KUBE)), 'the file holds another value'
+            assert shown['dir'] == '0o700' and shown['file'] == '0o600', shown
+            path = Path(shown['path'])
+            assert path.parent.parent == secrets_dir and path.parent.name.startswith('exec-'), shown
+            assert not path.exists() and not path.parent.exists(), 'the file outlived its command'
+        world.check("exec --file writes a private file in a private folder, gone when the command ends", file)
+
+        def sweep():
+            world.require('exec')
+            world.reset()
+            world.policy(**allowed)
+            running = a1.start([BINARY, 'secret', 'exec', '--file', f'KUBECONFIG={KUBE}', '--', python,
+                                scripts / 'show_file.py', '300'], timeout=400)
+            folder = wait(lambda: next(iter(secrets_dir.glob('exec-*')), None), 'exec made no folder', timeout=30)
+            [cli] = pids(f'KUBECONFIG={KUBE}')
+            alive = secrets_dir / f'exec-{os.getpid()}-{start_time(os.getpid())}'
+            stale = [secrets_dir / 'exec-4194300-1', secrets_dir / f'exec-{os.getpid()}-1']
+            for path in (alive, *stale):
+                path.mkdir(mode=0o700)
+            os.kill(cli, signal.SIGKILL)
+            for pid in pids(str(scripts / 'show_file.py')):
+                os.kill(pid, signal.SIGKILL)
+            a1.finish(running, timeout=60)
+            assert folder.exists(), 'nothing was left to sweep'
+            wait(lambda: not folder.exists() and not any(path.exists() for path in stale),
+                 'the worker did not sweep a folder whose CLI is gone', timeout=90, every=1)
+            assert alive.exists(), 'the sweep removed a running CLI\'s folder'
+            alive.rmdir()
+        world.check("the worker sweeps the folder a killed CLI left, and no running one's", sweep)
+
+        def pending_then_request():
+            world.reset()
+            world.policy(**visible)
+            marker = world.root / 'marker-pending'
+            result = a1.cli('exec', '--wait', '1', '--reason', 'deploy', '--env', f'T={CLOUDFLARE}', '--',
+                            python, scripts / 'mark.py', marker)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [request] = world.requests()
+            assert request['id'] in result['stdout'] + result['stderr'], result
+            assert request['reason'] == 'deploy' and 'mark.py' in request['command'], request
+            assert not marker.exists(), 'the command ran undecided'
+            world.owner('secret_decide', {'request': request['id'], 'allow': True})
+            result = a1.cli('exec', '--request', request['id'], '--env', f'T={CLOUDFLARE}', '--', python,
+                            scripts / 'mark.py', marker)
+            clean(result)
+            assert result['code'] == 0 and marker.exists(), world.redact(result)
+        world.check('an undecided exec exits 75 with the request id; --request picks the decision up',
+                    pending_then_request)
+
+        def denied():
+            world.reset()
+            world.policy(**visible)
+            marker = world.root / 'marker-denied'
+            result = a1.cli('exec', '--wait', '1', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py',
+                            marker)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [request] = world.requests()
+            world.owner('secret_decide', {'request': request['id'], 'allow': False})
+            result = a1.cli('exec', '--request', request['id'], '--env', f'T={CLOUDFLARE}', '--', python,
+                            scripts / 'mark.py', marker)
+            assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), result
+            assert 'denied' in (result['stdout'] + result['stderr']).lower(), result
+        world.check('a denied exec runs nothing', denied)
+
+        def save_into_save_vault():
+            world.reset()
+            world.policy(agent_vaults=['test://Agents'], save_vaults=['test://Agents'])
+            result = a1.cli('save', '--vault', 'Agents', '--title', 'Deploy token', '--note', 'zone:read',
+                            stdin=SAVED)
+            clean(result)
+            assert result['code'] == 0 and 'test://Agents/Deploy token' in result['stdout'], result
+            assert world.requests() == []
+            [saved] = fake.calls(world.vault, 'save')
+            assert saved['args']['vault'] == 'v-agents' and saved['args']['title'] == 'Deploy token', saved
+            assert saved['args']['fields']['password']['sha256'] == sha(SAVED), 'the provider got another value'
+            assert saved['args'].get('note') == 'zone:read', saved
+            answer = world.owner('secret_reveal', {'references': ['test://Agents/Deploy token']})
+            assert sha(answer['values'][0]['value']) == sha(SAVED)
+        world.check('save puts stdin into a save vault without asking', save_into_save_vault)
+
+        def save_with_approval():
+            world.require('save')
+            world.reset()
+            world.policy(agent_vaults=['test://Agents', 'test://Personal', 'test://Shared'])
+            waiting = a1.start([BINARY, 'secret', 'save', '--vault', 'Agents', '--title', 'Picked token',
+                                '--reason', 'new deploy key'], stdin=PICKED)
+            request = world.request_of(a1)
+            assert request['access'] == 'save' and not request.get('items'), request
+            target = request['save']
+            assert target['vault']['name'] == 'Agents' and target['title'] == 'Picked token', target
+            assert target['fields'] == ['password'], target
+            assert [vault['name'] for vault in target['vaults']][0] == 'Agents', target
+            assert {vault['name'] for vault in target['vaults']} == {'Agents', 'Personal'}, \
+                'the vaults offered are not those agents see and the provider writes'
+            assert 'always' not in request['scopes'], request
+            world.owner('secret_decide', {'request': request['id'], 'allow': True, 'vault': 'v-personal'})
+            result = a1.finish(waiting)
+            clean(result)
+            assert result['code'] == 0 and 'test://Personal/Picked token' in result['stdout'], result
+            [saved] = [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Picked token']
+            assert saved['args']['vault'] == 'v-personal', saved
+            entry = next(entry for entry in world.audit() if entry['action'] == 'save')
+            assert entry['outcome'] == 'ok' and entry['items'][0]['vault'] == 'Personal', entry
+        world.check("a save outside save_vaults asks the owner, who may pick another vault", save_with_approval)
+
+        def save_read_only():
+            world.reset()
+            world.policy(yolo=True, agent_vaults=['test://Agents', 'test://Shared'])
+            result = a1.cli('save', '--vault', 'Shared', '--title', 'Nope', stdin='vt-fixture-unsaved-x1')
+            assert result['code'] != 0 and 'read' in (result['stdout'] + result['stderr']).lower(), result
+            assert not [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Nope']
+            result = a1.cli('save', '--vault', 'Personal', '--title', 'Hidden', stdin='vt-fixture-unsaved-x2')
+            assert result['code'] != 0, 'YOLO saved into a vault agents do not see'
+        world.check('a save into a read-only or unseen vault is refused, YOLO or not', save_read_only)
+
+        def save_from():
+            world.reset()
+            world.policy(agent_vaults=['test://Agents'], save_vaults=['test://Agents'])
+            result = a1.cli('save', '--vault', 'Agents', '--title', 'Minted', '--from', '--', python, '-c',
+                            f'print({MINTED!r})')
+            clean(result)
+            assert result['code'] == 0 and 'test://Agents/Minted' in result['stdout'], result
+            [saved] = [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Minted']
+            assert saved['args']['fields']['password']['sha256'] in (sha(MINTED), sha(MINTED + '\n')), \
+                'the provider got another value'
+        world.check('save --from keeps a minted value from the agent', save_from)
+
+        def owner_gate():
+            world.reset()
+            done = world.cli('exec', '--env', f'T={BANK}', '--env', f'S={SLASH}', '--', python,
+                             str(scripts / 'show_env.py'))
+            assert done.returncode == 7 and f'sha {sha(fake.value(BANK))}' in done.stdout, world.redact(
+                done.stdout + done.stderr)
+            assert world.requests() == []
+            entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok')
+            assert entry['actor'] == {'kind': 'owner'}, entry
+            marker = world.root / 'marker-script'
+            script = subprocess.run([str(BINARY), 'secret', 'exec', '--env', f'T={BANK}', '--', python,
+                                     str(scripts / 'mark.py'), str(marker)], env=world.env, capture_output=True,
+                                    text=True, timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
+            if any(text in script.stderr for text in secrets_world.MISSING_CLI):
+                raise secrets_world.Pending('vendetta secret exec')
+            assert script.returncode != 0 and not marker.exists(), 'a script with no terminal read a value'
+        world.check("the owner's own exec needs no card; a script's is refused", owner_gate)
+
+        def nothing_kept():
+            assert world.leaks(NEW) == [], world.leaks(NEW)
+            assert not list(secrets_dir.glob('exec-*')), 'an exec folder was left'
+        world.check('no value is kept in the state, the runtime folder, or logs', nothing_kept)
+        code = world.summary()
+    finally:
+        world.close()
+    sys.exit(code)
+
+
+if __name__ == '__main__':
+    main()
