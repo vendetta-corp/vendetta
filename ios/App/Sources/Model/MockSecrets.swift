@@ -439,7 +439,7 @@ extension MockSocket {
         var value: [String: JSON] = [
             "id": .string(String(UInt64(ts) * 1000 + UInt64(item.number))), "topic": "t-approval", "from": "agent", "ts": .number(ts),
             "kind": "text", "format": "plain", "secret": .object(card),
-            "text": .string("Deploy \(saving ? "asks to save" : "asks for") \(title)"),
+            "text": .string("Agent “Deploy” (omp, shop) \(saving ? "asks to save" : "asks for") a secret\n\(title)"),
         ]
         if decision == nil {
             value["buttons"] = [
