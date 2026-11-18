@@ -28,6 +28,7 @@
 		17C7004D483F8AEDE94035C6 /* RepeaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2656BCC8B915A18FA3382A21 /* RepeaterTests.swift */; };
 		1AA93E662730EE60A7BA3BAE /* Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2CA04BAF4C2CCE96C803FB1 /* Video.swift */; };
 		1D4E1DB2C236E9CD03AB792F /* MockApprovals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8065A118F1C95EE9371E93CB /* MockApprovals.swift */; };
+		2C152C993CA3832279FB214A /* MockSecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */; };
 		1F401E7A54BA318D6EDB8387 /* StyledText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636E75A7A687EC1208E328F5 /* StyledText.swift */; };
 		236CEE8341F583336C0ACF4A /* ProjectColorsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD315BD5944B51C6C12ABBB1 /* ProjectColorsModel.swift */; };
 		265E789F377AFA10B201426F /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5E51705F9DE86B6C1FFCC0E /* Composer.swift */; };
@@ -263,6 +264,7 @@
 		7E5E743493FE0D393176C193 /* VendettaUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VendettaUITests.swift; sourceTree = "<group>"; };
 		804387DE2E6BC41C101A4BE8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8065A118F1C95EE9371E93CB /* MockApprovals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockApprovals.swift; sourceTree = "<group>"; };
+		3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSecrets.swift; sourceTree = "<group>"; };
 		8194F20C8D23C36179D80A02 /* MockSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockSharing.swift; sourceTree = "<group>"; };
 		8496B48A8A24B1F5ACF591F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		8896837EDC557B6434599A82 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -580,6 +582,7 @@
 				711F5313FAAAE9AB776AF261 /* LiveActivities.swift */,
 				46AFF7C462168BABA2843C9E /* Media.swift */,
 				8065A118F1C95EE9371E93CB /* MockApprovals.swift */,
+				3E91B9C6BA1DCD972246FE44 /* MockSecrets.swift */,
 				F639C442DABD35DF838CFC09 /* MockDashboard.swift */,
 				97010294FB7E4D8EDACD8FF1 /* MockDiff.swift */,
 				D13440D8301955814429A5B7 /* MockForges.swift */,
@@ -850,6 +853,7 @@
 				E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */,
 				1650870CEE0B307310EE69DC /* MessageRow.swift in Sources */,
 				1D4E1DB2C236E9CD03AB792F /* MockApprovals.swift in Sources */,
+				2C152C993CA3832279FB214A /* MockSecrets.swift in Sources */,
 				9100BA1B314222DE1F77A75B /* MockDashboard.swift in Sources */,
 				895F0B3541B47C478CCB76B7 /* MockDiff.swift in Sources */,
 				0A6F3410AA44C5EC14683BDE /* MockForges.swift in Sources */,
