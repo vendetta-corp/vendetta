@@ -9,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod secret_ref;
+
+pub use secret_ref::{DEFAULT_FIELD, SecretRef, SecretSource, service_for, valid_scheme};
+
 const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_CREDENTIAL: usize = 256;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
