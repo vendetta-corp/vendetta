@@ -100,10 +100,10 @@ A file with an error changes nothing: the worker keeps the last good config, log
 
 | Message | Cause |
 | --- | --- |
-| "The pairing code expired" | A code lasts 10 minutes. Run `vendetta messaging app pair` again. |
+| "The pairing code expired" | A code lasts 10 minutes. Run `vendetta app pair` again. |
 | "Invalid pairing code" | A wrong code. Five wrong tries discard the pending code; make a new one. |
 | "No pairing is pending" | The code was already used, discarded, or never made on this computer. A code works once. |
-| "App device limit reached; revoke a device first" | 16 devices are paired. `vendetta messaging app devices`, then `vendetta messaging app revoke ID`. |
+| "App device limit reached; revoke a device first" | 16 devices are paired. `vendetta app devices`, then `vendetta app revoke ID`. |
 | "That isn't a Vendetta pairing code." | What you pasted is not a code or a pairing link |
 | Nothing connects | The device cannot reach `public_url`. Check that the port is served and that the device is on your tailnet or behind your proxy. See [Publish](/running/publish/). |
 
@@ -125,7 +125,7 @@ Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mod
 
 ### No push on the iPhone
 
-- `[plugins.messaging.app.apns]` is not set up, or its key belongs to another team than the one that signed the app, as with the TestFlight build. See [The iPhone app](/running/iphone-app/#push-notifications).
+- `[plugins.app.apns]` is not set up, or its key belongs to another team than the one that signed the app, as with the TestFlight build. See [The iPhone app](/running/iphone-app/#push-notifications).
 - `curl` on the computer has no HTTP/2.
 - Notifications are off for the app in iOS. Settings in the app shows **Enable Notifications** or **Enable in Settings**.
 - The chat is muted. A muted chat pushes only its agent's alerts, and agents a manager starts begin muted.
@@ -137,7 +137,7 @@ Live Activities need the same APNs setup. The app's Settings → Notifications s
 
 ### No push in a browser
 
-Turn on Push notifications in the web client's Settings, in that browser. Desktop notifications, a separate switch, show only while its tab is open in the background. `[plugins.messaging.app.web_push] enabled = false` turns pushes off for every browser.
+Turn on Push notifications in the web client's Settings, in that browser. Desktop notifications, a separate switch, show only while its tab is open in the background. `[plugins.app.web_push] enabled = false` turns pushes off for every browser.
 
 ### No ntfy alert
 

@@ -7,7 +7,7 @@ This guide connects a bot of your own, so each agent conversation gets a Telegra
 :term[topic] or a Discord channel and questions arrive as buttons. Only the owner you
 configure can send input.
 
-Both run inside the worker's messaging plugin; there is nothing else to start. Connect
+Each is a plugin the worker runs; there is nothing else to start. Connect
 either or both.
 
 ## Set it up
@@ -19,7 +19,7 @@ Create a bot with @BotFather and enable **Topics** for it there. Then add your n
 user ID and the token's source to the config:
 
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.messaging.telegram]
+[plugins.telegram]
 owner_id = 123456789
 token = { env = "VENDETTA_TELEGRAM_TOKEN" }
 # or a command that prints only the token:
@@ -41,7 +41,7 @@ Grant the bot Manage Channels, View Channel, Read Message History, Send Messages
 Attach Files, Embed Links, and Pin Messages.
 
 ```toml
-[plugins.messaging.discord]
+[plugins.discord]
 owner_id = "123456789012345678"   # IDs are quoted
 guild_id = "234567890123456789"
 category_id = "456789012345678901"

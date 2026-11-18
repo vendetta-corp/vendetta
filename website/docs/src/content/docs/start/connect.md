@@ -20,11 +20,11 @@ The :term[app endpoint] listens on `127.0.0.1:8743`. Tell Vendetta the address y
 devices will use for it:
 
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.messaging.app]
+[plugins.app]
 public_url = "wss://workstation.example.ts.net:8743/v1"
 ```
 
-Restart the worker so the messaging plugin starts with it:
+Restart the worker so the app plugin starts with it:
 
 ```sh
 vendetta notify stop && vendetta notify start
@@ -53,7 +53,7 @@ On the computer, ask for a pairing code. It prints a QR code (when `qrencode` is
 installed), the server, and a code:
 
 ```console
-$ vendetta messaging app pair
+$ vendetta app pair
 Server: wss://workstation.example.ts.net:8743/v1
 Pairing code: ABCDE-FGHJK-LMNPQ-RSTUV
 Scan this in the Vendetta app within 10 minutes. The code works once.
@@ -71,7 +71,7 @@ same prompt shows in the agent's terminal.
 Install the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install).
 
-A code works once, so run `vendetta messaging app pair` again. In the app, tap **Scan
+A code works once, so run `vendetta app pair` again. In the app, tap **Scan
 pairing code** and point the phone at the QR code in your terminal.
 
 Without a QR code, use **Or enter it**: type the code into **Pairing code or link**,
@@ -103,8 +103,8 @@ If the device can't reach the computer, a bar says **Reconnecting…** and then
 ### See and revoke devices
 
 ```sh
-vendetta messaging app devices   # every paired device
-vendetta messaging app revoke ID # disconnect one
+vendetta app devices   # every paired device
+vendetta app revoke ID # disconnect one
 ```
 
 Revoke a lost device at once. A paired device of yours can do what you can do in the

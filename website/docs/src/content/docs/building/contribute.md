@@ -126,7 +126,7 @@ When a wire type changes, regenerate the clients' types and fixtures:
 
 ```sh
 UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types
-UPDATE_WIRE=1 cargo test -p vendetta-messaging fixtures
+UPDATE_WIRE=1 cargo test -p vendetta-app fixtures
 ```
 
 ## Writing a test

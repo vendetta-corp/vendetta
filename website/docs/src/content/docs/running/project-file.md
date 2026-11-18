@@ -2,7 +2,7 @@
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run and schedules for that project."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/project-file.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -50,7 +50,13 @@ prompt = "Check for outdated dependencies."
 
 ```sh
 vendetta project status            # project files Vendetta found, and each agent's state
+vendetta project adopt FOLDER ID AGENT   # bind declared agent ID to one already running
 ```
+
+An agent already doing a declared agent's work can be adopted, before or after trusting,
+so trusting starts none beside it: AGENT is its conversation or process key from
+`vendetta agent list`, of the declared provider, in the folder (or its machine). Only you
+may, from a terminal you can see.
 
 Trust or untrust a folder, and start a paused or failed agent, from the chooser or the
 Vendetta app.
@@ -123,6 +129,33 @@ and you are told; it waits for you to start it again.
   names one manager; managers added from a client stay alongside it, and changing or
   removing `manager` takes it out of only the declared one's team.
 
+## Container projects
+
+A [container project](/running/machines/)'s file is the one in its machine's clone, which its
+agents work on and may change. It is trusted from the chooser or the app as any other,
+and what it declares runs in the machine:
+
+- Its agents start, resume, and restart in the machine, and its teams are the
+  machine's. A `project` naming anything else is ignored, which `status` notes: the
+  same file may serve a host checkout.
+- A stopped or unreachable machine's agents wait for it: nothing starts the machine,
+  and nothing in it counts as exited until it runs again.
+- Its agents are kept from the machine's other agents as the host keeps them: the
+  host tells the machine which they are, and its worker refuses stopping, quitting,
+  renaming, or deleting one. Inside a machine this keeps them from accidents only:
+  anything there can act as its worker. A machine made before this needs `recreate`
+  for it.
+- An agent whose conversation is gone from the machine fails (`conversation_gone`);
+  starting it again starts a fresh one with its brief.
+- `model` and `effort` apply when an agent starts fresh, not when it resumes.
+- The host reads the file through the machine, never from the clone itself, at least
+  every 30 seconds while the machine runs.
+- Shared with another person, every change to an agent or schedule waits for your
+  approval, as an added one does: it shows as awaiting approval and runs on as you last
+  approved it until you approve the change.
+- A person's container projects work the same for that person: their app or chooser
+  trusts and approves, as their owner; the admin is not asked. Nothing runs on the host.
+
 ## Schedules
 
 Each `[schedules.ID]` is a schedule like any other, kept in step with the file:
@@ -146,7 +179,7 @@ it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
 agent, with no cycles. A file in the Master's project is refused (the Master runs
-alone there), as is one in a project machine's clone.
+alone there).
 
 ## Wire and state
 
@@ -170,7 +203,8 @@ In the state directory, each 0600 with a `.lock`, written atomically, bounded:
 - `project-trust.json`: `{folders: {CANONICAL_PATH: {dev, ino, trusted_ms, approved}}}`,
   at most 256 live ones. A folder whose `(dev, ino)` differs is untrusted. `approved`
   holds `agent:ID` and `schedule:ID`: the file's ids when it was trusted, then each one
-  the owner approved; a valid file that drops an id drops its approval.
+  the owner approved; a valid file that drops an id drops its approval. `versions` holds
+  each one's content digest as approved, or as applied while the project is not shared.
 - `project-agents.json`: `{agents: [Declared]}`, at most 1024, one per
   `(folder, id)`:
   `{folder, id, provider, cwd, process_key?, conversation_key?, session_id?,
@@ -235,7 +269,9 @@ declares something.
   conversation turns `start_uncertain` instead of starting a fresh one beside it.
 - **Teams**: after each start it places members in their declared manager's team
   and mutes them on joining. It releases a pairing the file dropped, and never
-  touches team links of undeclared agents.
+  touches team links of undeclared agents. A container project's are placed in its
+  machine's teams through the worker's routing, as the worker's own calls, and read
+  from the machine's reported teams; names likewise.
 
 ### File schedules
 
@@ -256,9 +292,10 @@ otherwise); it never launches.
 | Method | Who | Notes |
 |---|---|---|
 | `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: what the file `hash` names runs, never a prompt or brief; while it does not check or is missing, what is in effect, and no `pending` |
-| `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The chooser and supervised plugins only; messaging offers it only to app devices. A caller with no agent among its ancestors is not enough: an agent escapes its ancestry with a detached tmux window or `setsid`. |
+| `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The owner and supervised plugins only; the app plugin offers it only to app devices. The owner's terminal must show to a person ([protocol](/building/protocol/#who-may-call)): a detached tmux window or `setsid`, which an agent can start outside its ancestry, is refused. |
 | `start_declared {folder, id}` | owner | Clears `paused` and `failed` and the backoff; the next pass starts or resumes it. |
-| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted; the next pass starts or schedules it. |
+| `adopt_declared {folder, id, agent, hash}` | owner | Binds declared `id` to a running agent (handle, conversation or process key): the declared provider, in the folder or its machine, its conversation named. Before trust too. |
+| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted, or in a shared container project changed since it was approved; the next pass starts, schedules, or applies it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
 agent's state changed; `agents` and `history` follow.

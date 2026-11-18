@@ -24,7 +24,7 @@ Then follow [Install](/start/install/).
 | The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time. `wasm-opt` from binaryen makes it smaller. Without Bun or `wasm-bindgen`, `install.sh` skips the web client and says so. |
 | Reaching the apps away from the computer | A private address for the app port: a tailnet or your own reverse proxy. See [Publish the apps privately](/running/publish/). |
 | A QR code when pairing | `qrencode`. Without it, pairing prints a link and a code. |
-| iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.messaging.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |
+| iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |
 | Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. On Linux, `ffmpeg` converts recordings that are not 16-bit mono WAV; elsewhere those are refused. See [Voice](/using/voice/). |
 | Replies read in a voice of your choice | `[plugins.speech.narration]`. Without it, the apps read with the device's own voice. |
 | The desktop HUD | Hyprland with GTK 4.20 or newer and gtk4-layer-shell, or macOS with the Vendetta app. |

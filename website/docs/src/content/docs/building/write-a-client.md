@@ -9,7 +9,7 @@ The web client and the iPhone app are clients of the same endpoint, so anything 
 
 ## The endpoint
 
-The messaging plugin serves one WebSocket, `/v1`, on a loopback address: `127.0.0.1:8743` unless `[plugins.messaging.app] listen` names another. Whoever runs Vendetta publishes it with TLS, so a device connects to an address such as:
+The app plugin serves one WebSocket, `/v1`, on a loopback address: `127.0.0.1:8743` unless `[plugins.app] listen` names another. Whoever runs Vendetta publishes it with TLS, so a device connects to an address such as:
 
 ```text
 wss://workstation.example.ts.net:8743/v1
@@ -96,7 +96,7 @@ function prompt() {
 Get a pairing code on the computer that runs Vendetta, then run the client with it:
 
 ```sh
-vendetta messaging app pair
+vendetta app pair
 node client.mjs wss://workstation.example.ts.net:8743/v1 CODE
 ```
 
@@ -119,7 +119,7 @@ The first frame must arrive within 10 seconds, and is one of two:
 
 A pairing code works once and lasts 10 minutes. The token is shown once; the server keeps only its SHA-256 digest. A failure replies `{"type":"error","code":"unauthorized"|"pairing"|"busy"}` and closes.
 
-`vendetta messaging app devices` lists paired devices, and `vendetta messaging app revoke` removes one.
+`vendetta app devices` lists paired devices, and `vendetta app revoke` removes one.
 
 ## Stay in step
 

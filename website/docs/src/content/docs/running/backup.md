@@ -29,7 +29,7 @@ The state folder holds a GitHub token if you connected GitHub, people's folders 
 | --- | --- | --- |
 | Config | `~/.config/vendetta` | `XDG_CONFIG_HOME`, or `--config PATH` for the file |
 | State | `~/.local/state/vendetta` | `XDG_STATE_HOME` |
-| Web client | `~/.local/share/vendetta/web` | `[plugins.messaging.app] web` |
+| Web client | `~/.local/share/vendetta/web` | `[plugins.app] web` |
 | Binaries | `~/.local/bin` | |
 
 ## The config folder
@@ -75,7 +75,7 @@ Not worth backing up:
 ## What is not in these folders
 
 - **Conversations.** Each provider keeps its own transcripts in its own folder. Vendetta reads them in place. Back those up with the provider's files.
-- **Messages in the apps.** The messaging plugin holds messages in memory; each device keeps its own history. Pins and chat pictures persist.
+- **Messages in the apps.** The app plugin holds messages in memory; each device keeps its own history. Pins and chat pictures persist.
 - **Pending alerts and timers, and plans.** They live in the worker's memory and go when it restarts.
 - **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install-claude` and its siblings put them back.
 - **Project machines' volumes.** Docker or Podman keeps each machine's Claude config, Vendetta state, and installed tools.
@@ -102,7 +102,7 @@ vendetta config check
 | What | Do |
 | --- | --- |
 | Absolute paths in `config.toml` (commands, `[master.start] cwd`, a vault) | Edit them, or keep the same user name and layout |
-| `[plugins.messaging.app] public_url` | Set it to the new computer's address and publish the port again ([Publish](/running/publish/)) |
+| `[plugins.app] public_url` | Set it to the new computer's address and publish the port again ([Publish](/running/publish/)) |
 | Schedules | Each names a folder (`--cwd`) and a project; put the projects at the same paths, or update them with `vendetta schedule update` |
 | Paired devices | Their tokens came across. A device connects to the address it paired at, so with a new address, pair it again. |
 | Conversations to restore | Copy the providers' own folders and the project folders to the same paths |

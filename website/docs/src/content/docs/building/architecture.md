@@ -101,12 +101,12 @@ Every client goes through the worker, so the terminal, the apps, and the bots fo
 | The chooser, `vendetta tui` | The control socket, and the hosts' sockets for panes |
 | `vendetta agent`, `vendetta schedule`, `vendetta service` | The control socket |
 | A Master or manager agent | The control socket, through `vendetta agent` |
-| Telegram and Discord | The messaging plugin, which calls those services' bot APIs |
-| The web client and the iPhone app | The messaging plugin's app transport |
+| Telegram and Discord | The `telegram` and `discord` plugins, which call those services' bot APIs |
+| The web client and the iPhone app | The `app` plugin |
 
 ## The app transport
 
-The messaging plugin serves one WebSocket endpoint, `/v1`, on a loopback address (`127.0.0.1:8743` unless `[plugins.messaging.app] listen` says otherwise). Plain HTTP requests on the same port serve the built web client, so the page and its socket share an origin.
+The app plugin serves one WebSocket endpoint, `/v1`, on a loopback address (`127.0.0.1:8743` unless `[plugins.app] listen` says otherwise). Plain HTTP requests on the same port serve the built web client, so the page and its socket share an origin.
 
 Nothing listens beyond loopback until you publish the port, with the Tailscale plugin or a reverse proxy of your own. Each device pairs once with a single-use code and then signs in with its token.
 

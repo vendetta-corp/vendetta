@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -57,7 +57,8 @@ together; clients stop recording there and send; `web_push_key`, while
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
 own row stands for it; absent without a Master), `groups`, `topics`, recent
-`messages`, `root_read`, and `queues`; `welcome` carries the same `epoch`,
+`messages`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
+absent when none has one); `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
@@ -80,7 +81,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?,start?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -138,14 +139,18 @@ Events (`type`):
   `shared` `{by,state}`, only for a chat of a project another person shares (see
   [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
   last state reported, and no input). A shared project is full access: the chat works as
-  one's own, but stopping and deleting it stay with the sharer. Clients show "Shared by
-  NAME" on its rows and header and offer no Stop or Delete. History entries and overview
+  one's own, but stopping and deleting it stay with the sharer, as does resuming one
+  the sharer's project file declares; its `declared` shows with `folder` empty. Clients
+  show "Shared by NAME" on its rows and header and offer no Stop or Delete. History entries and overview
   agents carry the same `shared`. `shares` `[{id,name}]`, on a chat
   of a project this person shares, lists who has it; clients show "Shared with …".
+  `start` `{phase,reason?,since_ms,retry?,manager?}`, only on a new agent's chat until the
+  agent is ready (see [A new agent's start](#a-new-agents-start)).
 - `topic_deleted` `{topic}`.
 - `message` `{message}` and `edit` `{message}`: a full message replaces the old one.
-- `progress` `{topic?, id, base, rev, from, responses, same, thinking?, plan_unchanged?,
-  plan?, footer?, links?, refs?, edited}`: a running turn's change at its end (see below).
+- `progress` `{topic?, id, base, rev, from, responses, same, thinking?, links?, refs?,
+  edited}`: a running turn's change at its end (see below).
+- `agent_progress` `{topic, progress?}`: a chat's [Progress](#progress) changed.
 - `messages` `{messages}`: a conversation's transcript history, added at once.
 - `buttons_cleared` `{topic,id}`, `outcome` `{topic,id,outcome,reason?}` (`accepted`/`rejected`;
   a refused message's `reason` follows in a second `outcome`),
@@ -153,7 +158,8 @@ Events (`type`):
 
 A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`),
 `ts` (ms), `kind` (`text`, `image`, `video`, `audio`, `speech`, `voice`, `document`, `album`),
-`text`, and `format` (`plain`, `markdown`, `question`, `progress`, `styled`).
+`text`, and `format` (`plain`, `markdown`, `question`, `progress`, `progress_card`,
+`progress_update`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
 where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
@@ -162,7 +168,8 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
-`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
+`progress_item` (see [Progress](#progress)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -209,22 +216,21 @@ Clients derive what agent text reads aloud when they read it, with the shared ki
 The server prepares what clients show:
 
 - A running turn (`progress`) carries each separate agent response in
-  `responses`, shown as its own message, then the agent's todo list as `plan`
-  `{title,done,total,phases:[{name,items:[{text,status}]}]}` or a `footer`
-  `{text,bold}`. `thinking` lists the indices of `responses` that are the
+  `responses`, shown as its own message, and nothing else: the agent's todo
+  list is its [Progress](#progress). `thinking` lists the indices of `responses` that are the
   agent's readable thinking, plain text that clients style apart or hide by a
   device setting. The app always receives thinking; Telegram and Discord follow
   their `progress.reasoning`. A turn whose progress outgrows a
   message's 8,000 UTF-16 units continues in a new `progress` message below; the
-  full one keeps every response it showed and gives its plan to the new one.
+  full one keeps every response it showed. A Progress card or update posted
+  during the turn ends its message the same way.
   Final replies are `markdown`; nothing else is.
 - `rev` is a message's revision: 0 (absent) when sent, greater with each change,
   and greater across server restarts. A change that keeps a running turn's
   responses up to some index comes as a `progress` event instead of an `edit`: on
   a held copy whose `rev` is `base`, keep `responses` and `same` up to `from`,
   append the event's (one key per response), take its `thinking` (all indices),
-  its `links` and `refs` (all, absent meaning none), and its `plan` and `footer`
-  (absent meaning none) unless `plan_unchanged`, then set `rev` and `edited`. An
+  its `links` and `refs` (all, absent meaning none), then set `rev` and `edited`. An
   event whose `rev` the held copy already has (not above it) changes nothing. A
   client holding the message at another revision, or not at all, changes nothing,
   sends `get_message {topic?, id}`, and holds later `progress` events for that
@@ -263,11 +269,83 @@ with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
 
+## Progress
+
+An agent's todo list, from its harness's todo tool or `vendetta agent plan`, is its
+Progress. The server compares each list the agent shows with the last one its chat
+showed for that conversation and process: items match by text (trimmed, inner
+whitespace collapsed, case folded), each new item taking the first unmatched old one,
+whatever its phase or place.
+
+| Comparison | When | Strip | Chat |
+|---|---|---|---|
+| Created | No list before (none yet, cleared, or a new conversation or process), one now | The new plan | The card |
+| Replaced | Fewer than half of the larger list's items match | The new plan, new `id` | The card |
+| Changed | An item added, removed, or of another status | Updated | An update |
+| Same | Reordered, regrouped, renamed phases, links changed | Updated | Nothing |
+| Cleared | A list before, none now | Gone | Nothing |
+
+A list already there when the plugin starts shows on the strip without a card.
+
+`Progress` `{id, rev, summary, phases:[{name, items}]}`: `id` is new when a plan is
+created or replaced; `rev` grows with each change the strip shows, across restarts.
+An item is `{id, text, status, link?, change?}`: `id` (`1`, `2`, … within its plan,
+never reused) stays while the item continues; `status` `pending`, `active`, `done`,
+`blocked`, or `abandoned`; `link` who does it, a reference as `refs` lists one
+(`{link, topic?, anchor?}`); `change` the change holding its work,
+`vendetta://page/diff/change-ID`. `summary` `{done, total, active, pending, blocked,
+abandoned, now?, next?, last_done?}`: `total` counts every item but abandoned ones,
+`now` is the first item in progress, `next` the first pending one after `now` (else the
+first pending one), `last_done` the last done one, in list order.
+
+- **The strip.** `snapshot.progress` and `agent_progress` carry `{topic, progress?}`,
+  `progress` absent when the plan was cleared or its conversation changed. A client
+  keeps the newest per chat: one whose `progress.id` is the held one's and whose
+  `rev` is not above it changes nothing. Clients show the strip above the composer
+  while the chat has a `progress`, whatever the agent's state: collapsed `done`/`total`,
+  `now` (else `next`, else `last_done`), and `blocked` when not 0; opened, every item
+  with its status, `link`, `change`, and a reply button. The strip shows no tool call.
+- **The card.** An agent message, `kind: "text"`, `format: "progress_card"`, with
+  `progress`: the plan as it was when created or replaced, never changed after. `text`
+  is the plain list: `Progress 0/7`, then one `mark text` line per item. Each item has
+  the strip's reply button, but for one no longer in the current plan (`progress.id`
+  changed, or its `id` gone).
+- **An update.** `format: "progress_update"` with `progress_update` `{plan, changes:
+  [{kind, item}], done, total}`: `kind` `added`, `removed`, `pending`, `started`,
+  `done`, `blocked`, or `abandoned`; `item` as it is now, as it was for `removed`; in
+  list order, status changes and additions, then removals. `text` is the plain line:
+  `Progress 3/7 · ✓ Fix login · ▶ Review · + Docs · − Old step`. While the update is
+  the chat's newest message, the next change edits it (`edit`, a new `rev`), its
+  `changes` counted from the list before it; once anything else posts, the next change
+  posts a new one.
+- Cards and updates notify no one and count as read. Marks: `○` pending, `▶` started,
+  `✓` done, `⚠` blocked, `⊘` abandoned, `+` added, `−` removed. Clients render them
+  and derive nothing.
+- **Replying to an item.** `send` takes `progress_item: {plan, item}`, the plan's `id`
+  and the item's; with `reply_to` the send fails. The server resolves it against the
+  chat's current plan, failing a stale one with `send_failed` "That Progress item is no
+  longer in the plan". The owner's message carries `progress_item` `{plan, item, text}`,
+  the item's text then, which clients show as the replied-to quote. The agent's prompt
+  quotes the item as a JSON string, with its status then and, when the plan has several
+  phases, its phase:
+
+  ```text
+  Replied-to item of your Progress, now done, under "Release" (quoted context):
+  "Fix login"
+
+  Current message:
+  Did you also cover the expired-token case?
+  ```
+
+The overview's `todo` `{done, total}` counts as `summary` does.
+`fixtures/app/progress-plan.json` holds the frames the server sends for one chat,
+with each step's strip and an item reply's prompt.
+
 ## Requests
 
 | Request | Reply |
 |---|---|
-| `send {client_id, topic, text?, reply_to?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
+| `send {client_id, topic, text?, reply_to?, progress_item?, mentions?, attachments?:[{kind,mime,data?,upload?,file_name?,duration?,marks?}], marks?, page?}` | `sent {client_id,id}` or `send_failed {client_id,message}` |
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
@@ -329,7 +407,7 @@ with [marks](#marks).
 ### Uploads
 
 A video the owner sends, and a document too large to send inline, is uploaded in
-pieces first, then named by a `send` or [`agents create`](#a-new-agents-first-message)
+pieces first, then named by a `send` or [`agents create`](#a-new-agents-start)
 attachment `{kind, mime, upload, file_name?}` (`kind` `video` or `document`), which
 carries no `data`. Either is up to 256 MiB. A video must be what an agent's video may
 be: `video/mp4` or `video/quicktime`, H.264 or HEVC with AAC audio or none; clients
@@ -727,7 +805,7 @@ the sentence to show. A prompt sent in a chat that the worker refuses this way i
 `rejected`, with a `reason` saying why.
 
 Sharing adds these `reason`s: `share_none`, `sharer_only` (only the sharer stops, deletes,
-or runs that command), `share_revoked`, `machine_busy`,
+resumes a declared agent, or runs that command), `share_revoked`, `machine_busy`,
 `peer_unreachable` (the sharer's Vendetta cannot be reached), `peer_unsupported`,
 `not_container`, `not_git` (offer "Make it a git repository", which sends the same
 request with `make_git: true`), and `admin_only`.
@@ -968,36 +1046,78 @@ as the chooser ranks them), `options` (`launch_options`, replied as
 what `create` may take), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (`create_agent`; an optional
+with an app chat carries it as `topic`), `create` (an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
-project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral, and
-the reply carries `ephemeral`; `prompt`, its first message, is sent
-once it takes input, through the usual guards, and the reply waits for that, up to
-about 30 s, with `prompted` and `prompt_error`; see [below](#a-new-agents-first-message)
-for photos and voice), `resume`
+project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
+`prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`
+(below), `resume`
 (`resume_agent` with a history `id` from this server's latest `history`), and
 `rename` (`rename_agent`): `{topic, name}` names the conversation behind a chat,
 `{conversation_key, name}` one `history` lists, and an empty `name` removes it.
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
-#### A new agent's first message
+#### A new agent's start
+
+`create` checks everything first: a refused create starts nothing and makes no chat. Then
+it makes the new agent's chat in the project's group and replies at once with
+`CreatedAgent` `{topic}`; clients open that chat. The agent starts after the reply, and
+the chat's `topic` carries `start` until it is ready:
+
+- `phase` `launching`: the worker is starting its process. `state` is `starting`.
+- `waiting`: its process runs and does not take input yet. `state` is `starting`.
+- `needs_you`: a provider dialog in its terminal waits for the owner, such as trusting
+  the folder or a setup question; `reason` is the sentence to show. `state` is `starting`.
+- `failed`: it did not start; `reason` says why, and `retry: true` offers Retry. `state`
+  is `exited`.
+
+`since_ms` is when the phase began. `manager: true` marks a manager's start, which goes
+from `launching` to ready, never `waiting` or `needs_you`. Once the agent takes input and
+its first message went, `start` is gone and the chat shows the agent's own state
+(`running` with a first message, `idle` without, until the agent's own reports arrive). Clients
+render `start` only as the kit's `start_view` words it, and show nothing else of the start.
+
+Its first message shows in the chat at once as the owner's (the caption, its photos and
+files, or the voice note with its `transcript`) with `receipt: waiting`; once the agent
+takes it, its `outcome` is `accepted` and its receipts follow as any send's. The
+transcript's copy shares its `same` key, so it shows once. If the agent starts and does
+not take it, the chat is ready and the message `dropped`, with Resend. Nothing is ever
+sent twice: a send whose outcome is unknown is `dropped` too.
+
+While `start` is present, a `send` to the chat is refused (`reason: "starting"`); clients
+put the composer in queue mode, and the [queue](#queue) goes on after the agent's first turn.
+Commands that only read are answered all the same, until the router binds the chat: `/read`
+shows the agent's terminal as its snapshot reply does elsewhere ("Terminal snapshot …") as
+soon as the start has a process, `waiting` and `needs_you` above all, and says it has no
+terminal yet while `launching`; `/status` says where the start is. Nothing reaches the
+agent's input.
+
+`retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
+`{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
+runs: a process of the start that still runs is waited on again, else the agent is
+started again with the same choices. The first message goes with it. Failures that offer
+Retry: the launch was refused, the process exited before it took input, it took no input
+within 90 s (`waiting`) or 30 min (`needs_you`), the plugin restarted during the start,
+and a launch whose outcome is unknown, whose `reason` says to check the terminal first.
+A plugin restart keeps the start's choices, never the first message: Retry then starts
+the agent without it.
+
+Leaving the chat changes nothing: the start goes on. `delete {topic}` on a starting
+chat deletes the chat at once and never sends its first message; a process of the start
+is deleted as the worker's `delete_agent` deletes, and one that refuses keeps running and
+gets a chat of its own. `stop` and `interrupt` are refused while `start` is present.
+Auto-delete never counts down a chat with a `start` (no `deletes_ms`, failed ones too) and
+never removes it: when an auto-delete pass or an ephemeral end deletes the conversation behind
+it, the chat stays with its Retry, which starts the agent anew.
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
 `send` takes them (photos, documents, and uploaded videos together, or one voice note; the
 same formats and limits; no `marks`), with `prompt` as their caption. They are checked,
-documents and videos saved and a
-voice note transcribed, before anything starts; a refused one starts nothing. The server
-starts the agent and, once it takes input, sends the first message through the worker's
-guards as a chat's send would reach it: photos natively where the provider takes images
-(OMP, OpenCode), else as private local files the prompt names (Codex, Claude); each
-document and video as a private local file the prompt names with its quoted metadata; a voice note as
-its transcript, its first `features.voice_max_seconds` heard. The reply (`CreatedAgent`)
-carries `prompted: true`, or `prompt_error` when the message was not sent (the agent runs
-either way), and `topic` when the new chat already exists: a transcript provider's chat
-comes once it names its conversation, for OMP after its first turn, so find it by
-`conversation_key`. When the chat appears, it shows the first message as the owner's, as
-a sent message looks (the caption, its photos and files, or the voice note with its
-`transcript`); the transcript's copy of the prompt shares its `same` key, so it shows once.
+documents and videos saved and a voice note transcribed, before anything starts; a refused
+one starts nothing. The first message reaches the agent through the worker's guards as a
+chat's send would: photos natively where the provider takes images (OMP, OpenCode), else
+as private local files the prompt names (Codex, Claude); each document and video as a
+private local file the prompt names with its quoted metadata; a voice note as its
+transcript, its first `features.voice_max_seconds` heard.
 Refused with `manager: true` (a manager's first message is its `task`), a terminal
 placement, and documents or videos for a [project machine](/running/machines/)'s agent, as `send` refuses
 them; nothing starts then.
@@ -1019,9 +1139,10 @@ conversation ephemeral stops keeping it, and keeping it ends ephemeral.
 
 Teams (see [the protocol](/building/protocol/#teams)): `create` with `manager: true`, an
 optional `task` (the owner's request), and `members` (chat IDs) starts a manager with
-that team and replies once it was briefed, up to about a minute later: the receipt's
-`briefed: false` with `brief_error` says why it was not, the manager and its team
-standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
+that team, and replies at once with its chat as any `create` does, its `start` marked
+`manager`. The start ends once the manager was briefed; when it started but was not
+briefed, the start ends all the same and a notice in its chat says why, the manager and
+its team standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
 which keep the managers they had; `release {topics, manager?}` takes them out of
 `manager`'s team, or, without it, out of every team, dismissing managers among them in
 none; `managers {topic, managers}` (`set_managers`) sets a chat's managers to exactly
@@ -1050,7 +1171,7 @@ what follows the `/`, `hint` the argument hint or `null`. The agent's own come
 first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
-from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/todo`,
+from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
 `/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
 fetch it again after reconnecting.

@@ -32,14 +32,14 @@ const steps = [
   {
     title: "Publish the app port privately",
     text: "The apps talk to one WebSocket on your machine. It listens on loopback until you publish it, for example on your tailnet. Set the address, restart the worker, and serve the port.",
-    code: `[plugins.messaging.app]\npublic_url = "wss://workstation.your-tailnet.ts.net:8743/v1"`,
+    code: `[plugins.app]\npublic_url = "wss://workstation.your-tailnet.ts.net:8743/v1"`,
     lang: "text" as const,
     file: "~/.config/vendetta/config.toml",
   },
   {
     title: "Serve it and pair your phone",
     text: "Scan the QR code in the iPhone app, or open the address in a browser and enter the server and code. A code works once, within 10 minutes.",
-    code: "vendetta notify stop && vendetta notify start\ntailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta messaging app pair",
+    code: "vendetta notify stop && vendetta notify start\ntailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta app pair",
   },
   {
     title: "Start an agent",
