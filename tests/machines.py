@@ -520,6 +520,11 @@ listen = "{relay_socket}"
             assert all(a.get('machine') for a in owner.call('list_agents')['agents']
                        if a['provider'] == 'claude'), 'a container process was listed as a host agent'
             print('PASS create_agent in a machine project starts the agent inside, listed with machine')
+            # The host asks for approval by default; a machine's agents still run without prompts.
+            argv = run([runtime, 'exec', container, 'cat', f'/proc/{agent["machine"]["pid"]}/cmdline']
+                       ).stdout.split('\0')
+            assert '--dangerously-skip-permissions' in argv, argv
+            print('PASS a machine launch passes Claude its YOLO flag, whatever the host default')
 
             # The overview shows it, in its project.
             overview = owner.call('overview')

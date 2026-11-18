@@ -30,27 +30,35 @@ still asks.
 
 ## Launch arguments
 
-Managed launches use **YOLO mode by default**: tools are auto-approved, and Codex
-also runs without its sandbox. Use this only in trusted projects. Configure each
-harness:
+Agents Vendetta starts ask for approval as their provider normally does, and Codex
+keeps its sandbox. Agents in a [machine](machines.md) run without approval prompts:
+the container is their boundary. Configure each harness:
 
 ```toml
 [harnesses]
 default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram
+[harnesses.claude]
+args = []
+# models = ["opus", "sonnet"]   # offered at creation; any other may be typed
+```
+
+To have a provider's host agents run without asking (YOLO), give it its flag. Tools
+are then auto-approved, and Codex runs without its sandbox: use it only in projects
+you trust.
+
+```toml
 [harnesses.codex]
 args = ["--dangerously-bypass-approvals-and-sandbox"]
 [harnesses.omp]
 args = ["--approval-mode=yolo"]
 [harnesses.claude]
 args = ["--dangerously-skip-permissions"]
-# models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 [harnesses.opencode]
-args = []
 env = { OPENCODE_PERMISSION = '"allow"' }
 ```
 
-These are the defaults. A model and effort chosen at creation are part of the launch:
-a restore starts the conversation on them again. Efforts are Claude's `low` to `max`,
+The worker applies a change to launches after it. A model and effort chosen at
+creation are part of the launch: a restore starts the conversation on them again. Efforts are Claude's `low` to `max`,
 Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
 
 - `models` replaces the models offered at creation. Unset, Claude offers what its
@@ -58,7 +66,7 @@ Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
   extra models), else `opus`, `sonnet`, `haiku`; Codex offers what its `/model`
   lists (`models_cache.json`); omp and OpenCode offer none. Any model may be typed.
 - `args` are passed literally, and `env` applies only to the launched process.
-- `args = []` or `env = {}` removes an injection; an omitted field keeps its default.
+- An omitted field keeps its default: no arguments or environment on the host.
 - Each launch saves its arguments and profile, and restoring that conversation
   reuses them.
 - Apart from the workspace trust above, provider safety checks and approval dialogs

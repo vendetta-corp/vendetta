@@ -210,7 +210,7 @@ def main():
                    XDG_CACHE_HOME=str(directory / 'cache'), XDG_CONFIG_HOME=str(directory / 'config'),
                    TERM='xterm-256color', PATH=str(directory / 'bin') + os.pathsep + env['PATH'])
         # Keep this scheduling fixture's explicit native write policy; the
-        # default YOLO permission behavior is exercised by the permission smoke.
+        # default approval behavior is exercised by the permission smoke.
         config = directory / 'vendetta.toml'
         config.write_text('[harnesses.omp]\nargs = []\n')
         # Native dispatch invokes `omp`; pin every owned launch to the same local

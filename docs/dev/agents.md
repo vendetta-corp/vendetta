@@ -72,6 +72,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   remain the owner's. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
+- Launch approvals (owner, 2026-11-18): agents Vendetta starts on the host get no
+  permission flags or environment by default (`src/agents/harnesses.rs`), so each
+  provider asks as it normally does and Codex keeps its sandbox; YOLO is the owner's
+  opt-in through `[harnesses.PROVIDER] args`/`env`. A machine's own worker
+  (`VENDETTA_MACHINE` set) defaults to YOLO, and the host's `[harnesses]` never reach
+  it: a machine launch forwards no host arguments, and people's machines are the same.
 - Auto-delete is off unless `[auto_delete] enabled`. A pass deletes a conversation
   stopped longer than `after` (its last recorded activity, under the history's seven
   days) in an included, unskipped project, through `Deletion::carry_out` as a confirmed

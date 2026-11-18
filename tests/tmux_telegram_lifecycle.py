@@ -1862,11 +1862,13 @@ def main():
                 ]
                 print('PASS private delivery diagnostics distinguish rejection from post-acceptance reaction failure')
 
-                # Exercise native tool approval behavior, not merely launch argv.
-                for enabled, marker in [(True, 'OWNED_YOLO_ENABLED'), (False, 'OWNED_YOLO_DISABLED')]:
-                    if not enabled:
+                # Exercise native tool approval behavior, not merely launch argv: the host
+                # default asks; YOLO is the owner's opt-in through [harnesses.omp] args.
+                for enabled, marker in [(False, 'OWNED_YOLO_DISABLED'), (True, 'OWNED_YOLO_ENABLED')]:
+                    if enabled:
                         config_path = root / 'config/vendetta/config.toml'
-                        config_path.write_text(config_path.read_text() + '\n[harnesses.omp]\nargs = []\n')
+                        config_path.write_text(config_path.read_text()
+                                               + '\n[harnesses.omp]\nargs = ["--approval-mode=yolo"]\n')
                         rpc.close()
                         rpc = tmux_control.Worker(socket, env)
                     placement = call('create_agent', {
@@ -1885,17 +1887,17 @@ def main():
                     assert submitted['submitted'], submitted
                     output = root / 'project' / f'{marker}.txt'
                     if enabled:
-                        wait_for(output.exists, 'Default YOLO did not execute the owned write tool')
+                        wait_for(output.exists, 'Opted-in YOLO did not execute the owned write tool')
                         assert output.read_text() == marker
                         wait_for(lambda: permission_agent()['state'] in ('idle', 'input'),
                                  'YOLO tool turn did not finish')
-                        print('PASS default OMP YOLO executes owned write without an approval dialog')
+                        print('PASS OMP with --approval-mode=yolo opted in executes owned write without a dialog')
                     else:
                         blocked = wait_for(lambda: (a if (a := permission_agent()) and a['state'] == 'approval' else None),
-                                           'Disabled YOLO did not preserve native write approval')
-                        assert not output.exists(), 'Disabled YOLO performed an unapproved write'
+                                           'The default launch did not keep native write approval')
+                        assert not output.exists(), 'The default launch performed an unapproved write'
                         assert call('read_agent', {'id': blocked['id'], 'check_input': True})['input_ready'] is False
-                        print('PASS OMP args=[] preserves native approval; no dialog was answered or file written')
+                        print('PASS default OMP launch keeps native approval; no dialog was answered or file written')
         finally:
             for gate in todo_gates:
                 gate.set()
