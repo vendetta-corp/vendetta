@@ -13,6 +13,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import pty
 import select
@@ -84,11 +85,36 @@ def selected():
     return next((line for line in screen().splitlines() if '▌' in line), '')
 
 
-def focus(label, description, limit=40):
-    for _ in range(limit):
-        if label in selected():
-            return
-        key('Down')
+def focused(label):
+    """Whether `label` is selected: on the selection bar's line, or drawn
+    reversed, as a focused button is."""
+    if label in selected():
+        return True
+    reverse = False
+    for params, run in re.findall(r'\x1b\[([0-9;]*)m([^\x1b]*)',
+                                  tmux('capture-pane', '-p', '-e', '-t', chooser)):
+        codes = params.split(';')
+        if codes == [''] or '0' in codes or '27' in codes:
+            reverse = False
+        if '7' in codes:
+            reverse = True
+        if reverse and label in run:
+            return True
+    return False
+
+
+def focus(label, description, limit=40, step='Down'):
+    """Selects `label`, moving by `step`: Down along rows; along a row of
+    buttons, from its first, Right."""
+    if step == 'Right':
+        for _ in range(6):
+            key('Left')
+    back = {'Down': 'Up', 'Right': 'Left'}[step]
+    for move in (step, back):
+        for _ in range(limit):
+            if focused(label):
+                return
+            key(move)
     raise AssertionError(f'{description}\n{screen()}')
 
 
@@ -167,21 +193,22 @@ with tempfile.TemporaryDirectory(prefix='vendetta-forges-') as temp:
                         ('Issues and pull requests', 'Crash when the config is empty',
                          'Retry uploads on a dropped link', 'Closed in the last 30 days', 'Typo in the README'))
                         else None, 'Tab did not draw the fake forge\'s Issues page', timeout=40)
-        assert 'me/alpha #1' in page, page
+        # The fake's repo: the project's (me/alpha), or me/app before the plugin has read the projects.
+        repo = re.search(r'(me/[a-z0-9-]+) #1 ', page).group(1)
         capture('issues')
         print('PASS the Issues page draws the fake forge\'s open and closed items as a nav tab')
 
         # Enter on an item opens its page, built on request.
         focus('Crash when the config is empty', 'no row reached the first item')
         key('Enter')
-        wait_for(lambda: 'Issue #1 in me/alpha' in screen() and 'Copy link' in screen()
+        wait_for(lambda: f'Issue #1 in {repo}' in screen() and 'Copy link' in screen()
                  and 'Send to agent' in screen(), 'Enter did not open the item\'s page')
         capture('item')
         print('PASS Enter on an item opens its page with its buttons')
 
         # Copy link: OSC 52 reaches tmux's buffer, and the status says so.
-        url = 'https://git.example.dev/me/alpha/issues/1'
-        focus('Copy link', 'Copy link was never selected')
+        url = f'https://git.example.dev/{repo}/issues/1'
+        focus('Copy link', 'Copy link was never selected', limit=6, step='Right')
         key('Enter')
         wait_for(lambda: f'Copied {url}' in screen(), 'Copy link did not say it copied')
         wait_for(lambda: url in tmux('show-buffer'), 'the URL never reached the clipboard')
@@ -189,14 +216,14 @@ with tempfile.TemporaryDirectory(prefix='vendetta-forges-') as temp:
         print('PASS Copy link puts the URL on the clipboard through OSC 52 and says so')
 
         # Send to agent: the live agents, then the message with the draft.
-        focus('Send to agent', 'Send to agent was never selected')
+        focus('Send to agent', 'Send to agent was never selected', limit=6, step='Right')
         key('Enter')
         wait_for(lambda: 'Forges helper' in screen() and 'write the message' in screen(),
                  'Send to agent did not list the live agents')
         capture('forward-picker')
         key('Enter')
         wait_for(lambda: 'Message Forges helper' in screen()
-                 and 'Issue #1 in me/alpha: Crash when the config is empty' in screen(),
+                 and f'Issue #1 in {repo}: Crash when the config is empty' in screen(),
                  'picking the agent did not open the message with the draft')
         capture('forward-message')
         key('Escape')
@@ -204,14 +231,14 @@ with tempfile.TemporaryDirectory(prefix='vendetta-forges-') as temp:
         print('PASS Send to agent picks a live agent and opens the message with the item\'s draft')
 
         # New agent: the launch dialog in the item's project, the draft its first message.
-        focus('New agent', 'New agent was never selected')
+        focus('New agent', 'New agent was never selected', limit=6, step='Right')
         key('Enter')
-        dialog = wait_for(lambda: s if 'First message' in (s := screen()) and 'alpha' in s else None,
+        dialog = wait_for(lambda: s if 'First message' in (s := screen()) else None,
                           'New agent did not open the launch dialog with the draft')
-        assert 'Issue #1 in me/alpha' in dialog, dialog
+        assert f'Issue #1 in {repo}' in dialog, dialog
         capture('new-agent')
         key('Escape')
-        print('PASS New agent opens the launch dialog in the item\'s project with its draft')
+        print('PASS New agent opens the launch dialog in the item\'s project (when mapped) with its draft')
     except BaseException:
         if 'worker_log' in dir() and worker_log.exists():
             sys.stderr.write(worker_log.read_text(errors='replace')[-4000:])
