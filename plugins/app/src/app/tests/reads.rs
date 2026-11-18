@@ -131,4 +131,19 @@ fn the_badge_counts_unread_as_the_apps_do_and_reads_and_answers_clear_notices() 
     .unwrap();
     assert!(receiver.try_recv().is_err());
     assert_eq!(hub.lock().unread(), 0);
+    // But for an approval, which only the owner answers.
+    app.set_alerting(true);
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"Approval needed.","format":"plain"})),
+    )
+    .unwrap();
+    app.set_alerting(false);
+    assert!(receiver.try_recv().is_ok(), "the approval did not push");
+    app.send_tracked(
+        &destination,
+        &rendered(json!({"text":"Quiet again.","format":"markdown"})),
+    )
+    .unwrap();
+    assert!(receiver.try_recv().is_err());
 }

@@ -1868,6 +1868,21 @@ impl Router {
             .any(|notice| &notice.destination == destination)
     }
 
+    /// `send` of `agent`'s approval, which only the owner answers: a team
+    /// member's sounds even in its muted chat (owner, 2026-11-18). An agent
+    /// the owner muted alone stays silent.
+    fn approval_send<T>(
+        &mut self,
+        agent: &Agent,
+        send: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let alerting = !agent.managers.is_empty();
+        self.transport.set_alerting(alerting);
+        let result = send(self);
+        self.transport.set_alerting(false);
+        result
+    }
+
     fn notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
         if let Some((refused, message_id)) = &self.refused
             && refused == destination

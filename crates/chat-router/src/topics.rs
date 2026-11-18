@@ -825,7 +825,11 @@ impl Router {
                         | AgentState::Unknown
                 )
             {
-                self.notice(&destination, status(shown))?;
+                if shown == AgentState::Approval {
+                    self.approval_send(agent, |router| router.notice(&destination, status(shown)))?;
+                } else {
+                    self.notice(&destination, status(shown))?;
+                }
             }
         }
         // An agent no longer running is shown as listed once its chat has

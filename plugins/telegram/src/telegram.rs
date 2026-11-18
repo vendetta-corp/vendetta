@@ -86,6 +86,8 @@ pub(crate) struct Telegram {
     muted: HashSet<String>,
     /// What is sent now belongs to a quiet turn.
     quiet: bool,
+    /// What is sent now is an approval: it sounds even in a muted chat.
+    alerting: bool,
     /// The newest message seen in each topic, sent or received: IDs grow
     /// across the owner's chat.
     newest: std::sync::Mutex<HashMap<Option<String>, i64>>,
@@ -128,6 +130,7 @@ impl Telegram {
             inflight: None,
             muted: HashSet::new(),
             quiet: false,
+            alerting: false,
             newest: Default::default(),
             #[cfg(test)]
             endpoint: None,
@@ -424,10 +427,11 @@ impl Telegram {
     /// Whether messages into this destination go without a sound now.
     fn silent(&self, destination: &Destination) -> bool {
         self.quiet
-            || destination
-                .thread
-                .as_ref()
-                .is_some_and(|thread| self.muted.contains(thread))
+            || !self.alerting
+                && destination
+                    .thread
+                    .as_ref()
+                    .is_some_and(|thread| self.muted.contains(thread))
     }
 
     /// A new message's destination fields, silent in a muted agent's topic.
@@ -590,6 +594,10 @@ impl Transport for Telegram {
 
     fn set_quiet(&mut self, quiet: bool) {
         self.quiet = quiet;
+    }
+
+    fn set_alerting(&mut self, alerting: bool) {
+        self.alerting = alerting;
     }
 
     fn set_chats(&mut self, chats: &[super::Chat]) {

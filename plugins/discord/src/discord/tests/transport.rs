@@ -70,6 +70,47 @@ fn messages_into_a_muted_agents_channel_suppress_notifications() {
 }
 
 #[test]
+fn an_approval_into_a_muted_agents_channel_sounds_unless_its_turn_is_quiet() {
+    let server = Server::new(ordinary_reply);
+    let mut client = server.connect();
+    let text = client
+        .render("Agent needs approval.", Format::Plain)
+        .unwrap()
+        .remove(0);
+    client.set_chats(&[crate::Chat {
+        destination: destination(),
+        conversation_key: "conversation-a".into(),
+        muted: true,
+        kept: false,
+        ephemeral: false,
+        deletes_ms: None,
+        machine: None,
+        declared: None,
+        shared: None,
+        shared_key: None,
+        shares: Vec::new(),
+        reload_pending: false,
+    }]);
+    client.set_alerting(true);
+    client.send(&destination(), &text).unwrap();
+    client.set_quiet(true);
+    client.send(&destination(), &text).unwrap();
+    client.set_quiet(false);
+    client.set_alerting(false);
+    client.send(&destination(), &text).unwrap();
+    let flags: Vec<u64> = server
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/channels/300/messages")
+        .map(|post| post.json()["flags"].as_u64().unwrap_or(0) & SUPPRESS_NOTIFICATIONS)
+        .collect();
+    assert_eq!(flags.len(), 3);
+    assert_eq!(flags[0], 0);
+    assert_ne!(flags[1], 0);
+    assert_ne!(flags[2], 0);
+}
+
+#[test]
 fn transport_routes_exact_mutations_and_never_copies_route_overrides() {
     let server = Server::new(ordinary_reply);
     let mut client = server.connect();

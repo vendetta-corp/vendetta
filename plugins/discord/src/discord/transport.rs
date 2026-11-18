@@ -264,6 +264,10 @@ impl Transport for Discord {
         self.quiet = quiet;
     }
 
+    fn set_alerting(&mut self, alerting: bool) {
+        self.alerting = alerting;
+    }
+
     fn set_chats(&mut self, chats: &[crate::Chat]) {
         self.muted = chats
             .iter()

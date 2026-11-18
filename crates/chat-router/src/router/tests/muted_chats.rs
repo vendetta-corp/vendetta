@@ -469,3 +469,82 @@ fn auto_delete_removes_a_telegram_topic_or_discord_channel_as_a_manual_delete_do
         assert_eq!(harness.lock().creates, 1, "{platform}");
     }
 }
+
+fn sent_with_alerting(harness: &Arc<Mutex<Harness>>) -> Vec<(String, bool)> {
+    let harness = harness.lock();
+    harness
+        .sent
+        .iter()
+        .zip(&harness.sent_alerting)
+        .map(|(message, alerting)| {
+            (
+                message["text"].as_str().unwrap_or_default().to_owned(),
+                *alerting,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_muted_members_approval_sounds_and_nothing_else_it_sends_does() {
+    // Telegram and Discord get a notice; the app gets the card with its buttons.
+    // An agent the owner muted alone stays silent.
+    for (buttons, member) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (_directory, harness, mut router) = fixture("idle");
+        {
+            let mut h = harness.lock();
+            h.approval_buttons = buttons;
+            h.agents[0]["muted"] = json!(true);
+            if member {
+                h.agents[0]["managers"] = json!(["conversation-lead"]);
+            }
+        }
+        router.tick().unwrap();
+        let before = harness.lock().sent.len();
+        {
+            let mut h = harness.lock();
+            h.agents[0]["state"] = json!("approval");
+            h.approval = Some(json!({"id": "a".repeat(32), "tool": "Bash",
+                "input": {"command": "rm -f build.log", "description": "Remove the log"},
+                "full": {"command": "rm -f build.log"}, "reason": "rm can delete files"}));
+        }
+        router.tick().unwrap();
+        let approval = sent_with_alerting(&harness)[before..].to_vec();
+        let wanted = if buttons {
+            "Approval needed"
+        } else {
+            "Agent needs approval"
+        };
+        assert!(
+            approval.iter().any(|(text, _)| text.contains(wanted)),
+            "{approval:?}"
+        );
+        assert!(
+            approval.iter().all(|(_, alerting)| *alerting == member),
+            "{approval:?}"
+        );
+        assert!(
+            !harness.lock().alerting,
+            "the switch stays on after the approval"
+        );
+
+        // Its reply once the approval is over goes as any muted chat's.
+        {
+            let mut h = harness.lock();
+            h.approval = None;
+            h.agents[0]["state"] = json!("idle");
+            h.batches.insert(
+                Some("baseline".into()),
+                batch("first", &[("reply-1", "Removed the log.")], false),
+            );
+        }
+        let before = harness.lock().sent.len();
+        router.tick().unwrap();
+        let after = sent_with_alerting(&harness)[before..].to_vec();
+        assert!(
+            after.iter().any(|(text, _)| text == "Removed the log."),
+            "{after:?}"
+        );
+        assert!(after.iter().all(|(_, alerting)| !*alerting), "{after:?}");
+    }
+}
