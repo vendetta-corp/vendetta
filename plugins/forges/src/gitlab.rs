@@ -77,11 +77,11 @@ impl Entry {
                 .map(|user| user.username)
                 .collect(),
             labels: self.labels.unwrap_or_default(),
-            url: self
-                .web_url
-                .starts_with("https://")
-                .then_some(self.web_url)
-                .unwrap_or_else(|| format!("{}/-/{page}/{}", repo.web_url(), self.iid)),
+            url: if self.web_url.starts_with("https://") {
+                self.web_url
+            } else {
+                format!("{}/-/{page}/{}", repo.web_url(), self.iid)
+            },
             updated_ms: http::parse_time(&self.updated_at)?,
         })
     }
@@ -124,7 +124,7 @@ pub(crate) fn listing(
     let (open_issues, closed_issues, open_pulls, changed_pulls) = (next(), next(), next(), next());
     let mut items = http::assemble(open_issues, closed_issues, query);
     items.extend(http::assemble(open_pulls, changed_pulls, query));
-    items.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated_ms));
     Listing::Items { items, etag }
 }
 
