@@ -186,8 +186,8 @@ pub struct Vault {
     pub writable: bool,
 }
 
-/// `search {query, vaults?, limit}`: items whose title, username, or URLs
-/// match `query` (the provider's matching), metadata only.
+/// `search {query, vaults?, limit}`: items whose title matches `query`; a
+/// provider may match usernames and URLs too. Metadata only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchArgs {
