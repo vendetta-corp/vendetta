@@ -32,10 +32,10 @@ const SIDES = [
   { z: 5.6, color: C.rule2 },
 ];
 
-// The cadence: the first deal on beat 70, each interval about four fifths of the one before,
-// the last card down on beat 80.
-const DEAL_START = localBeat("harness", 70);
-const LAST_LAND = localBeat("harness", 80);
+// The cadence: the first deal on beat 40, each interval about four fifths of the one before,
+// the last card down on beat 50.
+const DEAL_START = localBeat("harness", 40);
+const LAST_LAND = localBeat("harness", 50);
 const flight = (k: number) => 12 - 0.5 * k;
 const RATIO = 0.78;
 const FIRST_GAP = ((LAST_LAND - flight(N - 1) - DEAL_START) * (1 - RATIO)) / (1 - RATIO ** (N - 1));
@@ -56,7 +56,7 @@ const deck = ORDER.map((id, k) => {
 });
 
 const ANT = { from: DEAL_START - 14, to: DEAL_START, pileDown: 40, topPull: 26 };
-const LIGHT = { from: localBeat("harness", 66) - 3, to: localBeat("harness", 66) + 42 };
+const LIGHT = { from: DEAL_START - 14, to: DEAL_START + 14 };
 const DIVE_EASE = Easing.bezier(0.3, 0, 0.2, 1);
 const SETTLE_EASE = Easing.bezier(0.3, 0, 0.25, 1.15);
 const HOVER_H = 40;
@@ -72,7 +72,9 @@ export const HARNESS_CUES: Record<string, number> = {
 
 // The camera: one monotone cubic Hermite spline per parameter, so speed is continuous through every key.
 type Cam = CamState;
-const ORBIT_END = localBeat("harness", 66);
+const ORBIT_END = localBeat("harness", 39.5);
+/** A key past the cut, so the rest on the board is still drifting when the shot ends. */
+const AFTER = END + 30;
 const FRONT = LAST_LAND + 24;
 const ANCHORS: (Cam & { frame: number })[] = [
   { frame: 0, cx: PILE_CX - 30, cy: PILE_CY + 46, zoom: 2.3, rotX: 48, rotY: -30, rotZ: 9, persp: 1100 },
@@ -80,9 +82,9 @@ const ANCHORS: (Cam & { frame: number })[] = [
   { frame: DEAL_START + 38, cx: 810, cy: 470, zoom: 0.96, rotX: 22, rotY: 0, rotZ: 2, persp: 1700 },
   { frame: DEAL_START + 96, cx: 780, cy: 500, zoom: 1.04, rotX: 33, rotY: -3, rotZ: 8, persp: 2500 },
   { frame: LAST_LAND - 14, cx: 740, cy: 490, zoom: 1.06, rotX: 34, rotY: -4, rotZ: 8, persp: 2900 },
-  // After the last landing the camera keeps rising to a near-frontal view of the whole window.
-  { frame: FRONT, cx: 720, cy: 436, zoom: 1.186, rotX: 13, rotY: -1.5, rotZ: 1.5, persp: 3300 },
-  { frame: END, cx: 720, cy: 434, zoom: 1.2, rotX: 12.4, rotY: -1.9, rotZ: 1.5, persp: 3300 },
+  // After the last landing the camera keeps rising to a near-frontal view of the whole window, and drifts closer.
+  { frame: FRONT, cx: 722, cy: 440, zoom: 1.15, rotX: 14, rotY: -1, rotZ: 1.6, persp: 3300 },
+  { frame: AFTER, cx: 712, cy: 428, zoom: 1.215, rotX: 11, rotY: -4.5, rotZ: 1.1, persp: 3300 },
 ];
 // The tall frame: the orbit closer on the stack, then the camera follows the first card down to its
 // lane and travels the lanes with the deal, close enough to read a card, and rises as the last cards
@@ -90,11 +92,11 @@ const ANCHORS: (Cam & { frame: number })[] = [
 const ANCHORS_TALL: (Cam & { frame: number })[] = [
   { frame: 0, cx: 1735, cy: 425, zoom: 2.6, rotX: 48, rotY: -30, rotZ: 9, persp: 1100 },
   { frame: ORBIT_END, cx: 1760, cy: 418, zoom: 2.5, rotX: 42, rotY: 24, rotZ: -6, persp: 1100 },
-  { frame: DEAL_START + 14, cx: 560, cy: 600, zoom: 1.5, rotX: 32, rotY: 8, rotZ: -14, persp: 1700 },
+  { frame: DEAL_START + 12, cx: 560, cy: 600, zoom: 1.5, rotX: 32, rotY: 8, rotZ: -14, persp: 1700 },
   { frame: DEAL_START + 77, cx: 700, cy: 640, zoom: 1.3, rotX: 33, rotY: 2, rotZ: -10, persp: 2200 },
   { frame: LAST_LAND - 22, cx: 850, cy: 660, zoom: 1, rotX: 31, rotY: -3, rotZ: -6, persp: 2900 },
-  { frame: FRONT, cx: 860, cy: 590, zoom: 0.92, rotX: 13, rotY: -1.5, rotZ: 1.5, persp: 3300 },
-  { frame: END, cx: 860, cy: 588, zoom: 0.93, rotX: 12.4, rotY: -1.9, rotZ: 1.5, persp: 3300 },
+  { frame: FRONT, cx: 862, cy: 610, zoom: 0.88, rotX: 16, rotY: -0.5, rotZ: 1.8, persp: 3300 },
+  { frame: AFTER, cx: 858, cy: 560, zoom: 0.94, rotX: 10, rotY: -5, rotZ: 0.6, persp: 3300 },
 ];
 const PARAMS = ["cx", "cy", "zoom", "rotX", "rotY", "rotZ", "persp"] as const;
 const hermite = (xs: number[], ys: number[]) => {

@@ -1,5 +1,5 @@
 //! adds: the phone brakes in from the whip-pan with the agent's question arriving on it, holds wide
-//! beside the selling point, and on beat 48 a six-frame crash zoom lands on the answer options,
+//! beside the selling point, and on beat 28 a six-frame crash zoom lands on the answer options,
 //! where "Redis" is tapped. Motion from shot-transitions (whip-brake) and crash-zoom-punch (rebound).
 import React from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
@@ -8,12 +8,13 @@ import { C, EASE, SANS, Stage, clamp01, mix, ramp } from "../lib/look";
 import { FPS, TEXT, dur, localBeat, textSpan } from "../timeline";
 
 const END = dur("adds");
-const HIT = localBeat("adds", 48); // the punch lands on the beat
+const HIT = localBeat("adds", 28); // the punch lands on the beat
 const PUSH = HIT - 6;
 const WIND = PUSH - 10;
-const TAP = HIT + 46; // finger down; the capture answers two frames later
+const TAP = HIT + 28; // finger down; the capture answers two frames later
 const ANSWERED = TAP + 2;
-const ASKED = 38; // the question card arrives in the wide
+const REPLIED = ANSWERED + 20; // the agent's reply: the capture's wait before it is cut
+const ASKED = 14; // the question card arrives in the wide
 const PULL = END - 42;
 
 export const ADDS_CUES: Record<string, number> = {
@@ -40,11 +41,11 @@ const REST = 1000 / SW; // the screen 1000 px wide in the close-up: under the ca
 const Z_WIDE = 940 / PH;
 /** The camera's poses for a frame: the wide hold, the close-up, the last frame. */
 interface Pose { rest: number; peak: number; zWide: number; zEnd: number; wide: { x: number; y: number }; close: { x: number; y: number }; last: { x: number; y: number }; slide: number; driftX: number; driftZ: number }
-const POSE: Pose = { rest: REST, peak: REST * 1.05, zWide: Z_WIDE, zEnd: 1000 / PH, wide: { x: 622, y: 548 }, close: { x: 592, y: 540 }, last: { x: 930, y: 545 }, slide: 64, driftX: 30, driftZ: 0.09 };
+const POSE: Pose = { rest: REST, peak: REST * 1.05, zWide: Z_WIDE, zEnd: 1000 / PH, wide: { x: 622, y: 548 }, close: { x: 592, y: 540 }, last: { x: 930, y: 545 }, slide: 64, driftX: 60, driftZ: 0.14 };
 // The tall frame: the phone stands centred under the caption's band, and the close-up puts the
-// question card across the frame's width (the screen 1040 px wide, 1082 at the end of its drift).
-const REST_T = 1040 / SW;
-const POSE_T: Pose = { rest: REST_T, peak: REST_T * 1.05, zWide: 1380 / PH, zEnd: 1480 / PH, wide: { x: 556, y: 1150 }, close: { x: 540, y: 1320 }, last: { x: 540, y: 1150 }, slide: 20, driftX: 0, driftZ: 0.04 };
+// question card across the frame's width (the screen 960 px wide, 1075 at the end of its drift).
+const REST_T = 960 / SW;
+const POSE_T: Pose = { rest: REST_T, peak: REST_T * 1.05, zWide: 1380 / PH, zEnd: 1480 / PH, wide: { x: 556, y: 1150 }, close: { x: 540, y: 1320 }, last: { x: 540, y: 1150 }, slide: 20, driftX: 24, driftZ: 0.12 };
 
 // The brake: what is left of the pan decays exponentially, so speed never rises again.
 const BRAKE_D = 1500;
@@ -68,7 +69,8 @@ const camAt = (f: number, P: Pose = POSE) => {
     return { zoom: Math.exp(mix(Math.log(z0), Math.log(PEAK), p)), sx: mix(wx, CLOSE.x, p), sy: mix(wy, CLOSE.y, p), rot: mix(rot0, 3.2, p), k: p };
   }
   const t = f - HIT;
-  const drift = lin(f, HIT + 8, END);
+  // The close-up never rests: it keeps coming closer and sliding, fastest just after the punch.
+  const drift = 1 - Math.pow(1 - lin(f, HIT + 2, END), 1.6);
   const zc = (REST + (PEAK - REST) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + P.driftZ * drift);
   const q = ramp(f, PULL, PULL + 50, EASE.inOut);
   const zoom = Math.exp(mix(Math.log(zc), Math.log(Z_END), q));
@@ -83,14 +85,15 @@ const camAt = (f: number, P: Pose = POSE) => {
 };
 
 /**
- * The capture's frame for a frame of the shot, at real speed. The capture cross-dissolves between its
- * states (frames 69-75, 201-206, 249-254); each dissolve is jumped in one frame so no two states blend.
+ * The capture's frame for a frame of the shot, at real speed, with the waits between its states cut.
+ * The capture cross-dissolves between its states (frames 69-75, 201-206, 249-254); each dissolve is
+ * jumped in one frame so no two states blend.
  */
 const clipFrame = (f: number) => {
   if (f < PUSH - 12) return f < ASKED ? 68 - (ASKED - 1 - f) : Math.min(76 + (f - ASKED), 150);
   if (f < ANSWERED) return 200 - (ANSWERED - 1 - f);
-  const c = 207 + (f - ANSWERED);
-  return c >= 249 ? c + 7 : c;
+  if (f < REPLIED) return 207 + (f - ANSWERED);
+  return 256 + (f - REPLIED);
 };
 const clipAt = (f: number) => clipFrame(f) / FPS;
 
@@ -123,7 +126,7 @@ const World: React.FC<{ f: number; frame: number; pose: Pose }> = ({ f, frame, p
 };
 
 /** Lines of type that arrive word by word on the caption's curve. */
-const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number; size: number; color?: string; frame: number; centre?: boolean }> = ({ lines, from, to, step = 3, size, color = C.ink, frame, centre }) => {
+const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number; size: number; color?: string; frame: number; centre?: boolean }> = ({ lines, from, to, step = 2, size, color = C.ink, frame, centre }) => {
   let n = 0;
   const out = 1 - ramp(frame, to - 8, to, EASE.inOut);
   return (
@@ -131,7 +134,7 @@ const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number
       {lines.map((line, li) => (
         <div key={li}>
           {line.split(" ").map((word, wi) => {
-            const t = ramp(frame, from + n * step, from + n * step + 14);
+            const t = ramp(frame, from + n * step, from + n * step + 10);
             n++;
             return (
               <span key={wi} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${((1 - t) * 0.38).toFixed(3)}em)`, filter: t < 1 ? `blur(${((1 - t) * 14).toFixed(1)}px)` : undefined }}>
@@ -195,7 +198,7 @@ export const Adds: React.FC = () => {
           <div style={{ position: "absolute", left: 0, width, top: 76, transformOrigin: "50% 50%", transform: `translateX(${(-10 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.5).toFixed(3)}deg)` }}>
             <Lines centre frame={frame} lines={A.slice(0, 2)} from={adds.from} to={adds.to} size={78} />
             <div style={{ height: 20 }} />
-            <Lines centre frame={frame} lines={A.slice(2)} from={adds.from + 17} to={adds.to} size={56} color={C.ink2} />
+            <Lines centre frame={frame} lines={A.slice(2)} from={adds.from + 8} to={adds.to} size={56} color={C.ink2} />
           </div>
         </AbsoluteFill>
       )}
@@ -204,7 +207,7 @@ export const Adds: React.FC = () => {
           <div style={{ position: "absolute", left: 900, top: 356, transformOrigin: "0 50%", transform: `translateX(${(-14 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.5).toFixed(3)}deg)` }}>
             <Lines frame={frame} lines={A.slice(0, 2)} from={adds.from} to={adds.to} size={92} />
             <div style={{ height: 30 }} />
-            <Lines frame={frame} lines={A.slice(2)} from={adds.from + 17} to={adds.to} size={64} color={C.ink2} />
+            <Lines frame={frame} lines={A.slice(2)} from={adds.from + 8} to={adds.to} size={64} color={C.ink2} />
           </div>
         </AbsoluteFill>
       )}
@@ -239,7 +242,7 @@ export const Adds: React.FC = () => {
             <div style={{ position: "absolute", left: 0, width, top: 52, transformOrigin: "50% 50%", transform: `rotateY(${(-cam.rot * 2).toFixed(3)}deg)` }}>
               <Lines centre frame={frame} lines={Q.slice(0, 2)} from={HIT} to={answer.to + 9} step={2} size={72} />
               <div style={{ height: 16 }} />
-              <Lines centre frame={frame} lines={Q.slice(2)} from={HIT + 16} step={2} to={answer.to + 9} size={56} color={C.ink2} />
+              <Lines centre frame={frame} lines={Q.slice(2)} from={HIT + 10} step={2} to={answer.to + 9} size={56} color={C.ink2} />
             </div>
           </AbsoluteFill>
         </AbsoluteFill>
@@ -249,7 +252,7 @@ export const Adds: React.FC = () => {
           <div style={{ position: "absolute", left: 1196, top: 318, transformOrigin: "0 50%", transform: `translateX(${(70 * pull - 16 * lin(frame, answer.from, PULL)).toFixed(2)}px) rotateY(${(-cam.rot * 2).toFixed(3)}deg)` }}>
             <Lines frame={frame} lines={Q.slice(0, 3)} from={HIT} to={answer.to} step={2} size={86} />
             <div style={{ height: 28 }} />
-            <Lines frame={frame} lines={Q.slice(3)} from={HIT + 16} step={2} to={answer.to} size={64} color={C.ink2} />
+            <Lines frame={frame} lines={Q.slice(3)} from={HIT + 10} step={2} to={answer.to} size={64} color={C.ink2} />
           </div>
         </AbsoluteFill>
       )}

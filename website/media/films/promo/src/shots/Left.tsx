@@ -2,9 +2,9 @@
 // and a camera that visits them. Frame 0 is open's last frame: the chooser capture flat over the
 // whole frame; the camera pulls back until it is a window in the space, flies to the Claude Code
 // pane, then to the omp pane, which is working when the camera lands and asks its question near
-// beat 34. The last six frames start a whip-pan to the right.
+// beat 16. The last six frames start a whip-pan to the right.
 // Motion skeleton from the terminal-3d card: a table of window poses and the camera as their
-// inverse transform, a side view of 8-10 degrees at every stop, 30-frame flights on an asymmetric
+// inverse transform, a side view of 8-10 degrees at every stop, 22-frame flights on an asymmetric
 // in-out with a sine pull-out on the way, depth of field by distance from the stop, directional
 // blur by screen speed, a floor grid drawn with the same projection as the world.
 // Local helper: SpeedBlur (the card's fixture), since lib/ has none.
@@ -28,12 +28,13 @@ type Pose = { x: number; y: number; z: number; ry: number };
 
 // ── Beats (frames inside the shot).
 const LAST = dur("left") - 1;
-const PULLBACK = [0, 40] as const;
+const PULLBACK = [0, 20] as const;
+const FLIGHT = 22; // frames a flight takes
 const FLY = [
-  [localBeat("left", 22), localBeat("left", 22) + 30],
-  [localBeat("left", 32), localBeat("left", 32) + 30],
+  [localBeat("left", 11), localBeat("left", 11) + FLIGHT],
+  [localBeat("left", 15), localBeat("left", 15) + FLIGHT],
 ] as const;
-const ASKS = FLY[1][1] + 18; // the omp pane's question appears here
+const ASKS = FLY[1][1] + 12; // the omp pane's question appears here
 const WHIP0 = dur("left") - 6;
 
 
@@ -41,9 +42,9 @@ const WHIP0 = dur("left") - 6;
 // (y in its own pixels) stay covered with the pane's background until their frame.
 const CL_BG = "#101114";
 const CL_ROWS = [
-  { y: 984, h: 72, at: FLY[0][1] + 12 }, // "One clean run doesn't prove much..."
-  { y: 1090, h: 36, at: FLY[0][1] + 37 }, // Bash(for i in $(seq 50)...)
-  { y: 1126, h: 38, at: FLY[0][1] + 62 }, // Running... (38/50)
+  { y: 984, h: 72, at: FLY[0][1] }, // "One clean run doesn't prove much..."
+  { y: 1090, h: 36, at: FLY[0][1] + 8 }, // Bash(for i in $(seq 50)...)
+  { y: 1126, h: 38, at: FLY[0][1] + 16 }, // Running... (38/50)
 ];
 export const LEFT_CUES: Record<string, number> = { pullBack: 0, flight1: FLY[0][0], land1: FLY[0][1], print1: CL_ROWS[0].at, print2: CL_ROWS[1].at, print3: CL_ROWS[2].at, flight2: FLY[1][0], land2: FLY[1][1], question: ASKS, whip: WHIP0 };
 const restEase = Easing.bezier(0.35, 0.1, 0.65, 0.9);
@@ -89,14 +90,14 @@ const scene = (tall: boolean) => {
         // The join: TALL_JOIN, as open leaves it.
         { win: 0, view: 0, tilt: 0, ax: W / 2 - TALL_JOIN.left - WINS[0].w / 2, pan: 0, lift: H / 2 - TALL_JOIN.top - WINS[0].h / 2 + BAR0, pull: 0, push: 0, rest: [0, 0] },
         { win: 0, view: 9, tilt: TILT, ax: -860, pan: -150, lift: 208, pull: PERSP * (1 / 0.755 - 1), push: 275, rest: [PULLBACK[1], FLY[0][0]] },
-        { win: 1, view: -8, tilt: TILT, ax: -224, pan: 0, lift: 160, pull: 0, push: 110, rest: [FLY[0][1], FLY[1][0]] },
-        { win: 2, view: 10, tilt: TILT, ax: -85, pan: 0, lift: 160, pull: 0, push: 110, rest: [FLY[1][1], WHIP0] },
+        { win: 1, view: -8, tilt: TILT, ax: -224, pan: 0, lift: 160, pull: 0, push: 180, rest: [FLY[0][1], FLY[1][0]] },
+        { win: 2, view: 10, tilt: TILT, ax: -45, pan: -40, lift: 160, pull: 0, push: 360, rest: [FLY[1][1], WHIP0] },
       ]
     : [
         { win: 0, view: 0, tilt: 0, ax: 0, pan: 0, lift: BAR0 / 2 + (((WINS[0].w * CH.h) / CH.w - H) / 2 - Math.round(((WINS[0].w * CH.h) / CH.w - H) / 2)), pull: 0, push: 0, rest: [0, 0] },
-        { win: 0, view: 9, tilt: TILT, ax: 0, pan: -260, lift: 122, pull: PERSP * (WINS[0].w / CHOOSER_REST - 1), push: 272, rest: [PULLBACK[1], FLY[0][0]] },
-        { win: 1, view: -8, tilt: TILT, ax: 0, pan: 0, lift: 80, pull: 0, push: 110, rest: [FLY[0][1], FLY[1][0]] },
-        { win: 2, view: 10, tilt: TILT, ax: 0, pan: 0, lift: 80, pull: 0, push: 110, rest: [FLY[1][1], WHIP0] },
+        { win: 0, view: 9, tilt: TILT, ax: 0, pan: -180, lift: 122, pull: PERSP * (WINS[0].w / CHOOSER_REST - 1), push: 272, rest: [PULLBACK[1], FLY[0][0]] },
+        { win: 1, view: -8, tilt: TILT, ax: 0, pan: 0, lift: 80, pull: 0, push: 180, rest: [FLY[0][1], FLY[1][0]] },
+        { win: 2, view: 10, tilt: TILT, ax: 0, pan: -70, lift: 80, pull: 0, push: 360, rest: [FLY[1][1], WHIP0] },
       ];
   return { tall, W, H, FLOOR_Y, CL_CROP, OMP_TOP, WINS, POSES, STOPS };
 };
@@ -252,7 +253,7 @@ export const Left: React.FC = () => {
 
   const stage = (
     <>
-      <Stage cx={0.5} cy={0.4} level={ramp(f, 0, 20)} />
+      <Stage cx={0.5} cy={0.4} level={ramp(f, 0, 10)} />
       <Glow sc={sc} cam={cam} at={[cam.x, FLOOR_Y, cam.z - 3400]} w={9000} h={900} alpha={0.1} />
       <Floor sc={sc} cam={cam} />
       {POSES.map((p, i) => {

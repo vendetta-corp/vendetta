@@ -74,7 +74,7 @@ export const video: FilmDef = {
     // The chat it started on: the agent's answer arrives. Then the mark.
     {
       kind: "end",
-      beats: [58, 76],
+      beats: [58, 72],
       enter: "whip",
       slab: { ...chat, at: pin(VOICE.answered, "enter", { after: 26 }) },
       w: 420, tallW: 640,

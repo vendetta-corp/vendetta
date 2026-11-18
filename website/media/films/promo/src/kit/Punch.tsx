@@ -93,7 +93,7 @@ const camAt = (sc: Scene, p: ReturnType<typeof plan>, whipIn: boolean, f: number
   }
   const t = f - p.hit;
   const drift = lin(f, p.hit + 8, p.end);
-  const zc = (sc.rest + (sc.peak - sc.rest) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + 0.09 * drift);
+  const zc = (sc.rest + (sc.peak - sc.rest) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + 0.17 * drift);
   const q = ramp(f, p.pull, p.pull + 50, EASE.inOut);
   const zoom = Math.exp(mix(Math.log(zc), Math.log(sc.zEnd), q));
   const w = q === 0 ? 0 : (zoom - zc) / (sc.zEnd - zc);

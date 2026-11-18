@@ -72,7 +72,7 @@ export const founders: FilmDef = {
     // The overview again: the ticket has its own agent working, and the refund waits. Then the mark.
     {
       kind: "end",
-      beats: [58, 76],
+      beats: [58, 72],
       enter: "whip",
       slab: { ...hook, at: pin(HOOK.newAgent, "enter", { after: 30, min: HOOK.overview + 0.1 }) },
       w: 1150, tallW: 1000,

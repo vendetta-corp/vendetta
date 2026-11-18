@@ -23,7 +23,7 @@ const PUBLIC = join(FILMS, "public");
 const OUT = join(FILMS, "out");
 const ENTRY = "promo/src/index.ts";
 const MAX_BYTES = 24_000_000;
-const ALT = "Vendetta in a minute: agents keep running in the terminals they were started in, one asks a question and it is answered from a phone, cards of agents from different harnesses are dealt onto one overview, and the apps show a voice note, a reply read aloud, a box on a video frame, a diff, a page, a schedule, and a timer";
+const ALT = "Vendetta in three quarters of a minute: agents keep running in the terminals they were started in, one asks a question and it is answered from a phone, cards of agents from different harnesses are dealt onto one overview, and the apps show a voice note, a reply read aloud, a box on a video frame, a diff, a page, a schedule, and a timer";
 
 function stage(from: string, to: string) {
   if (existsSync(to) && statSync(to).mtimeMs >= statSync(from).mtimeMs && statSync(to).size === statSync(from).size) return;
@@ -76,7 +76,7 @@ function render() {
     console.log(`${name}: ${(TOTAL / FPS).toFixed(1)} s, ${(statSync(mp4).size / 1e6).toFixed(2)} MB`);
   }
   if (process.argv.includes("--draft")) return;
-  execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", String(beatT(128)), "-i", join(OUT, "promo.master.mp4"), "-frames:v", "1", "-q:v", "3", join(MEDIA, "promo.jpg")]);
+  execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", String(beatT(90)), "-i", join(OUT, "promo.master.mp4"), "-frames:v", "1", "-q:v", "3", join(MEDIA, "promo.jpg")]);
   const cues = Object.values(TEXT).map((t) => ({ from: beatT(t.beats[0]), to: Math.min(TOTAL / FPS, beatT(t.beats[1])), text: t.text })).sort((a, b) => a.from - b.from);
   writeFileSync(join(MEDIA, "promo.onscreen.srt"), cues.map((c, i) => `${i + 1}\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.text}\n`).join("\n"));
   // `phone` is set by hand (CONTRACT.md); a render keeps it.
