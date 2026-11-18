@@ -193,16 +193,19 @@ with tempfile.TemporaryDirectory(prefix='vendetta-forges-') as temp:
                         ('Issues and pull requests', 'Crash when the config is empty',
                          'Retry uploads on a dropped link', 'Closed in the last 30 days', 'Typo in the README'))
                         else None, 'Tab did not draw the fake forge\'s Issues page', timeout=40)
-        # The fake's repo: the project's (me/alpha), or me/app before the plugin has read the projects.
-        repo = re.search(r'(me/[a-z0-9-]+) #1 ', page).group(1)
+        # The fake makes a repo per project (me/alpha, me/chooser-home), or me/app before the
+        # plugin has read them: the item opened below names its own.
+        assert re.search(r'me/[a-z0-9-]+ #1 ', page), page
         capture('issues')
         print('PASS the Issues page draws the fake forge\'s open and closed items as a nav tab')
 
         # Enter on an item opens its page, built on request.
         focus('Crash when the config is empty', 'no row reached the first item')
         key('Enter')
-        wait_for(lambda: f'Issue #1 in {repo}' in screen() and 'Copy link' in screen()
-                 and 'Send to agent' in screen(), 'Enter did not open the item\'s page')
+        opened = wait_for(lambda: s if re.search(r'Issue #1 in me/[a-z0-9-]+ ', s := screen())
+                          and 'Copy link' in s and 'Send to agent' in s else None,
+                          'Enter did not open the item\'s page')
+        repo = re.search(r'Issue #1 in (me/[a-z0-9-]+) ', opened).group(1)
         capture('item')
         print('PASS Enter on an item opens its page with its buttons')
 
