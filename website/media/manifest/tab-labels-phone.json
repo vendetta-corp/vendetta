@@ -1,0 +1,13 @@
+{
+  "slug": "tab-labels-phone",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/tab-labels-phone.mp4",
+  "poster": "/media/tab-labels-phone.jpg",
+  "width": 1014,
+  "height": 816,
+  "seconds": 9.1,
+  "alt": "A tmux window with a Claude Code agent running and, in the status bar, a tab per agent labelled with its provider, state and title; the second tab's state changes from working to waiting for an answer, then back",
+  "frame": "terminal",
+  "phone": "tab-labels-phone"
+}

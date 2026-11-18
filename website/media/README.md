@@ -12,7 +12,6 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
 | Web stills at phone size, the phone takes of desktop captures | `bun media/capture/web/phone.ts [part of a slug]` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
-| Parts of terminal clips, for a phone | `sh media/capture/terminal/parts.sh` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
 | Promo | `cd media/films && bun install && bun promo/render.ts` |
 
@@ -48,8 +47,8 @@ A desktop capture's manifest names its phone take in `phone` (CONTRACT.md); the 
 written by hand and the capture scripts keep it. `phone.ts` holds a still of the web client
 at 390×844 @3x for each desktop capture with no clip or native capture at that size; add a
 take there, run it, then name it in the desktop manifest. `DRAFT=DIR` shoots at 1x into DIR
-to look first. `parts.sh` cuts the telling part of a terminal clip whose screen has no
-layout for a phone.
+to look first. `run.py` shoots the terminal's phone takes at a phone-sized grid, as
+`SLUG-phone`.
 
 ## Worlds
 

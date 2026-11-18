@@ -273,7 +273,7 @@ def screen_terminal(slug='screen-terminal', cols=116, rows=22):
         w.close()
 
 
-def still_agent_terminal(cols=104, rows=38):
+def still_agent_terminal(slug='still-agent-terminal', cols=104, rows=38):
     """An agent's own screen in its pane, as its terminal shows it."""
     w = W.World()
     try:
@@ -281,7 +281,7 @@ def still_agent_terminal(cols=104, rows=38):
         pane = w.panes['auth']
         w.wait_for(lambda: 'Looping the auth suite' in w.tmux('capture-pane', '-p', '-t', pane), 'the agent did not draw')
         text = w.settled_capture(pane, server=w.server)
-        still('still-agent-terminal', text, cols, rows,
+        still(slug, text, cols, rows,
               'A Claude Code agent in its own terminal pane, partway through a turn: the prompt, its tool calls and '
               'their results, a test loop in progress, and the prompt box')
     finally:
@@ -411,13 +411,60 @@ def chooser_preview(cols=CLIP_COLS, rows=34):
 TAB_FORMAT = '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'  # the product's integrations/tmux-tabs.conf
 
 
-def tab_labels(cols=CLIP_COLS, rows=16):
+def chooser_typing(slug='chooser-preview-phone', cols=48, rows=24):
+    """The compact layout has no preview: Shift+Enter types into the selected agent's terminal on the whole screen."""
+    agents = [dict(agent, interactive=agent['id'] == 'audit') for agent in W.AGENTS]
+    w = W.World(agents=agents, preview_fps=20)
+    try:
+        bring_up(w, (cols, rows - 2))
+        config = w.root / 'compact.toml'
+        config.write_text(w.config.read_text().replace('mode = "never"', 'mode = "auto"'))
+        w.open_chooser(cols, rows, config=config)
+        w.wait_for(lambda: 'infra' in w.screen() and 'History' in w.screen(), 'compact chooser did not render')
+        time.sleep(3)
+        for _ in range(8):
+            if selected(w, 'infra'):
+                break
+            w.key('Down', pause=.4)
+        assert selected(w, 'infra'), w.screen()
+        w.key('Enter', pause=0)
+        w.wait_for(lambda: '· agents' in w.screen() and 'Left' in w.screen(), 'the project did not open')
+        select_agent(w, 'Nightly dependency audit')
+        settle(w)
+        typing = lambda: 'Audit finished' in w.screen() and 'Opus 4.5' in w.screen()
+        with Recorder(w) as rec:
+            time.sleep(1.4)
+            w.key('S-Enter', pause=0)
+            w.wait_for(typing, 'terminal input did not start')
+            time.sleep(1.2)
+            for ch in PROMPT:
+                w.tmux('send-keys', '-l', '-t', w.chooser, ch, server=w.outer)
+                time.sleep(.07 if ch != ' ' else .11)
+            w.wait_for(lambda: PROMPT[:20] in w.screen(), 'the typed text did not reach the pane')
+            time.sleep(.9)
+            poster = time.monotonic() - rec.start - .3
+            w.key('Enter', pause=0)
+            w.wait_for(lambda: 'Working' in w.screen(), 'the agent did not take the prompt')
+            time.sleep(2.0)
+            w.key('M-q', pause=0)
+            w.wait_for(lambda: 'History' in w.screen(), 'terminal input did not end')
+            time.sleep(1.6)
+        clip(slug, rec, cols, rows,
+             'The chooser\'s compact layout with an idle agent selected; Shift+Enter shows its terminal on the whole '
+             'screen, a prompt is typed into its prompt box and sent, and the chooser returns with the agent working',
+             poster, pad=24)
+        w.close_chooser()
+    finally:
+        w.close()
+
+
+def tab_labels(slug='tab-labels', cols=CLIP_COLS, rows=16, names=('auth', 'rate', 'prs'), width=30, logs=True, pad=CLIP_PAD):
     by_id = {agent['id']: dict(agent) for agent in W.AGENTS}
-    agents = [by_id[name] for name in ('auth', 'rate', 'prs')]
+    agents = [by_id[name] for name in names]
     for agent in agents:
         agent.pop('by', None)
     agents[1].update(state='running', question=False, detail='', screen='rate-working', ago=64)
-    w = W.World(agents=agents, host_config='tab_labels = true\ntab_label_width = 30')
+    w = W.World(agents=agents, host_config=f'tab_labels = true\ntab_label_width = {width}')
     try:
         w.fake_claude_bin()
         w.start_server(status=True)
@@ -427,14 +474,15 @@ def tab_labels(cols=CLIP_COLS, rows=16):
                               ('window-status-current-style', 'bg=#313244,bold'), ('window-status-separator', '   ')):
             w.tmux('set-option', '-g', option, value)
         w.add_agents(size=(cols, rows - 1))
-        pane = w.tmux('new-window', '-d', '-t', 'atlas-api:', '-n', 'logs', '-P', '-F', '#{pane_id}', 'sleep', '3600')
-        w.tmux('resize-window', '-t', pane, '-x', str(cols), '-y', str(rows - 1))
+        if logs:
+            pane = w.tmux('new-window', '-d', '-t', 'atlas-api:', '-n', 'logs', '-P', '-F', '#{pane_id}', 'sleep', '3600')
+            w.tmux('resize-window', '-t', pane, '-x', str(cols), '-y', str(rows - 1))
         w.start_worker()
         w.tmux('select-window', '-t', w.panes['auth'])
         w.attach_view('atlas-api', cols, rows)
         bar = lambda: w.screen().rstrip('\n').split('\n')[-1]
-        w.wait_for(lambda: all(name in bar() for name in ('Fix flaky auth tests', 'Add rate limiting', 'Review open PRs', 'logs')),
-                   'labels did not render')
+        titles = [by_id[name]['title'] for name in names] + (['logs'] if logs else [])
+        w.wait_for(lambda: all(title in bar() for title in titles), 'labels did not render')
         time.sleep(3)
         settle(w, quiet=2)
         override = Path(str(w.root / 'specs/rate.json') + '.state')
@@ -450,10 +498,10 @@ def tab_labels(cols=CLIP_COLS, rows=16):
             override.write_text(json.dumps(dict(state='running', question=False, screen='rate-working', detail='')))
             w.wait_for(lambda: bar() != asking, 'the label did not change back')
             time.sleep(2.4)
-        clip('tab-labels', rec, cols, rows,
+        clip(slug, rec, cols, rows,
              'A tmux window with a Claude Code agent running and, in the status bar, a tab per agent labelled with its '
              'provider, state and title; the second tab\'s state changes from working to waiting for an answer, then back',
-             poster)
+             poster, pad=pad)
     finally:
         w.close()
 
@@ -565,6 +613,9 @@ ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_ch
           'screen-terminal-full': lambda: screen_terminal('screen-terminal-full', 140, 22),
           'still-agent-terminal': still_agent_terminal, 'chooser-jump': chooser_jump,
           'chooser-compact': chooser_compact, 'chooser-preview': chooser_preview, 'tab-labels': tab_labels,
+          'still-agent-terminal-phone': lambda: still_agent_terminal('still-agent-terminal-phone', 50, 30),
+          'tab-labels-phone': lambda: tab_labels('tab-labels-phone', 54, 20, ('auth', 'rate'), 24, False, 24),
+          'chooser-preview-phone': lambda: chooser_typing(),
           'restore': restore, 'chooser-question': chooser_question, 'agent-question': agent_question}
 
 
