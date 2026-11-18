@@ -79,7 +79,7 @@ rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimi
 
 ## Projects and repos
 
-Projects are `list_tmux_sessions`' `{name, cwd}`, the list New agent offers, so the item's
+Projects are `list_tmux_sessions`' `{tmux_session_name, cwd}`, the list New agent offers, so the item's
 project is a name `new_agent` takes. Each folder's remotes (`git config --get-regexp
 '^remote\..*\.url$'`, 5 s, `origin` first) go through `parse_remote` (https, `ssh://`,
 `git@HOST:PATH`, ports and credentials dropped, GitLab subgroups kept). A repo two
