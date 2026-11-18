@@ -412,7 +412,8 @@ jump_digits = '1234567890'
         key("Right")
         assert "editor" in screen()
         key("x")
-        assert "Enter close" in screen()  # A plain tab closes; no conversation is deleted.
+        # The dialog shows once the worker's deletion plan comes back: wait for it, not a fixed delay.
+        wait_for(lambda: "Enter close" in screen(), "x did not ask to close the tab")  # No conversation is deleted.
         key("Escape")
         assert tmux("has-session", "-t", "alpha") == ""
         key("q")
