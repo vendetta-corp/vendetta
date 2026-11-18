@@ -184,6 +184,16 @@ impl Item {
     }
 }
 
+/// Whether `url` is a link the apps open and copy: https, at most 2,000
+/// characters, no spaces or control characters. Providers' items with any
+/// other are dropped.
+pub fn web_link(url: &str) -> bool {
+    url.len() <= 2000
+        && url.len() > "https://".len()
+        && url.starts_with("https://")
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -308,6 +318,20 @@ mod tests {
             issue.draft(),
             "Issue #12 in team/app: Crash on start\nhttps://git.example.dev/team/app/issues/12\n\n"
         );
+    }
+
+    #[test]
+    fn only_https_links_pass() {
+        assert!(web_link("https://github.com/a/b/issues/1"));
+        for url in [
+            "http://github.com/a",
+            "https://",
+            "https://a b",
+            "javascript:x",
+            "https://a\n",
+        ] {
+            assert!(!web_link(url), "{url}");
+        }
     }
 
     #[test]

@@ -16,7 +16,8 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_forge::{
-    Forge, ForgeError, ForgeKind, Item, ListQuery, RepoId, fake::Fake, parse_remote, poll,
+    Forge, ForgeError, ForgeKind, Item, ListQuery, Listing, RepoId, fake::Fake, parse_remote, poll,
+    web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
@@ -30,6 +31,8 @@ const CALL_TIME: Duration = Duration::from_secs(30);
 const REMAP: Duration = Duration::from_secs(10 * 60);
 /// At most this many item pages are kept; the least recently wanted goes.
 const MAX_ITEM_PAGES: usize = 32;
+/// A host whose login failed is asked again this often.
+const ACCOUNT_RETRY_MS: u64 = 60 * 1000;
 
 #[derive(Parser)]
 #[command(
@@ -190,6 +193,7 @@ fn make(settings: &HostSettings, host: &str) -> Result<Box<dyn Forge>> {
 /// Reads each forge's due repos, forever, one at a time.
 fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
     let heartbeat = Heartbeat::new("forges fetch", Duration::from_secs(120));
+    let mut account_next: BTreeMap<String, u64> = BTreeMap::new();
     loop {
         heartbeat.beat();
         let now = now_ms();
@@ -214,18 +218,31 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
             let host = forge.host().to_owned();
             let known = state.lock().unwrap().accounts.contains_key(&host);
             if !known {
+                // Without a login nothing on the host reads: try it each
+                // minute, and read its repos at once when it comes.
+                if now < account_next.get(&host).copied().unwrap_or(0) {
+                    continue;
+                }
                 match forge.account() {
                     Ok(account) => {
                         let mut state = state.lock().unwrap();
                         state.accounts.insert(host.clone(), account);
                         state.host_problems.remove(&host);
+                        for (repo, cache) in &mut state.repos {
+                            if repo.host == host && cache.failures > 0 {
+                                cache.failures = 0;
+                                cache.next_ms = now;
+                            }
+                        }
                         state.changed = true;
                     }
                     Err(error) => {
                         eprintln!("vendetta-forges: {host}: {error}");
+                        account_next.insert(host.clone(), now + ACCOUNT_RETRY_MS);
                         let mut state = state.lock().unwrap();
                         state.host_problems.insert(host.clone(), sentence(&error));
                         state.changed = true;
+                        continue;
                     }
                 }
             }
@@ -238,7 +255,17 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                     }
                     cache.etag.clone()
                 };
-                let outcome = forge.list(repo, &query, etag.as_deref());
+                // A link the apps would refuse never reaches the page.
+                let outcome =
+                    forge
+                        .list(repo, &query, etag.as_deref())
+                        .map(|listing| match listing {
+                            Listing::Items { mut items, etag } => {
+                                items.retain(|item| web_link(&item.url));
+                                Listing::Items { items, etag }
+                            }
+                            other => other,
+                        });
                 if let Err(error) = &outcome {
                     eprintln!("vendetta-forges: {repo}: {error}");
                 }

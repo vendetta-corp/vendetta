@@ -68,6 +68,9 @@ rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimi
 
 - One fetch thread reads repos one at a time, each every 5 min, conditional on its last
   ETag, so an unchanged repo costs a `304` (free on GitHub's limit).
+- A host's login (`account`) is asked for first; while it fails, its repos wait and it is
+  asked again each minute; once it answers, its repos are read at once.
+- An item whose `url` is not an https link (`web_link`) is dropped.
 - A failure backs off from 1 min, doubling to 1 h; a rate limit waits for its reset.
   `Unauthorized` asks for the account (and GitHub's token) again. `NotFound` empties it.
 - Refresh (the page's button) reads every repo not read in the last 30 s and not backing
