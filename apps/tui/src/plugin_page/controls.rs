@@ -137,15 +137,11 @@ impl View {
         let used: usize = right.iter().map(Span::width).sum();
         let room = usize::from(width).saturating_sub(used + 3);
         let title = dialog::head(&dialog::one_line(text(&node["title"])), room);
-        let color = if switched(node) || node["tone"].is_null() {
-            FG
-        } else {
-            tone(&node["tone"]).unwrap_or(FG)
-        };
         let gap = usize::from(width).saturating_sub(1 + dialog::width(&title) + used + 1);
         let mut spans = vec![
             Span::raw(" "),
-            Span::styled(title, Style::default().fg(color)),
+            // The tone is its status's alone.
+            Span::styled(title, Style::default().fg(FG)),
             Span::raw(" ".repeat(gap.max(1))),
         ];
         spans.extend(right);
