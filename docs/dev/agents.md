@@ -23,6 +23,10 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
+## Providers
+
+Each provider implements `ProviderPlugin` from `crates/provider` (`vendetta-provider`): its capabilities, session roots and layout, transcript records, resume and launch arguments, efforts, models, detection, and slash commands. A method's default means unsupported, so an observed-only provider implements `id` alone. `src/agents/providers/registry.rs` maps each `Provider` to its implementation; core asks `registry::plugin(provider)` instead of matching on providers. Adding a provider is its crate and one line in `plugin`.
+
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.

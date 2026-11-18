@@ -11,14 +11,17 @@ pub(crate) mod omp;
 pub(crate) mod opencode;
 pub(crate) mod sessions;
 
+pub(crate) mod registry;
+
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
+pub(crate) use vendetta_provider::safe_session_id;
+pub(super) use vendetta_provider::{ParseContext, ProgressBlocks, SessionLayout, TurnEvent};
 
 use crate::agents::transcripts::Message;
 use crate::chooser::history::Recorded as _;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::{
-    ffi::OsStr,
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -28,62 +31,23 @@ use vendetta_protocol::Provider;
 /// Providers Vendetta starts itself; Gemini and Aider are only observed.
 pub(crate) use vendetta_protocol::LAUNCHABLE;
 
-pub(crate) fn safe_session_id(id: &str) -> bool {
-    id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
-}
-
 /// A transcript may be unsafe to name even when its text is a valid ID.
 pub(super) fn ensure_session_id(provider: Provider, id: &str) -> Result<()> {
     ensure!(safe_session_id(id), "Unsafe session ID");
     ensure!(
-        provider != Provider::Claude || claude::is_session_id(id),
-        "Invalid Claude session UUID"
+        registry::plugin(provider).valid_session_id(id),
+        "Invalid {provider} session ID"
     );
     Ok(())
 }
 
 pub(super) fn session_roots(provider: Provider) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    match provider {
-        Provider::Codex => codex::session_roots(home.as_deref()),
-        Provider::Omp => omp::session_roots(home.as_deref()),
-        Provider::Claude => claude::session_roots(home.as_deref()),
-        _ => Vec::new(),
-    }
-}
-
-/// How a provider names and nests the transcript of one exact conversation.
-pub(super) struct SessionLayout {
-    suffix: String,
-    exact_name: bool,
-    max_depth: usize,
-    skip_directory: Option<&'static str>,
-}
-
-impl SessionLayout {
-    pub(super) fn descends(&self, depth: usize, name: &OsStr) -> bool {
-        depth < self.max_depth && self.skip_directory.is_none_or(|skip| name != skip)
-    }
-
-    pub(super) fn matches_file(&self, name: &str) -> bool {
-        if self.exact_name {
-            name == self.suffix
-        } else {
-            name.ends_with(&self.suffix)
-        }
-    }
+    registry::plugin(provider).session_roots(home.as_deref())
 }
 
 pub(super) fn session_layout(provider: Provider, id: &str) -> Option<SessionLayout> {
-    match provider {
-        Provider::Codex => Some(codex::session_layout(id)),
-        Provider::Omp => Some(omp::session_layout(id)),
-        Provider::Claude => Some(claude::session_layout(id)),
-        _ => None,
-    }
+    registry::plugin(provider).session_layout(id)
 }
 
 pub(super) fn session_metadata(
@@ -91,7 +55,7 @@ pub(super) fn session_metadata(
     provider: Provider,
     id: &str,
 ) -> Option<(String, String)> {
-    if provider == Provider::Claude && !claude::accepts_session_path(path, id) {
+    if !registry::plugin(provider).accepts_session_path(path, id) {
         return None;
     }
     let mut file = File::open(path).ok()?;
@@ -105,12 +69,7 @@ pub(crate) fn session_metadata_file(
 ) -> Option<(String, String)> {
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
-    match provider {
-        Provider::Claude => claude::session_header(&mut reader, id),
-        Provider::Omp => omp::session_header(&mut reader, id),
-        Provider::Codex => codex::session_header(&mut reader, id),
-        _ => None,
-    }
+    registry::plugin(provider).session_header(&mut reader, id)
 }
 
 /// A complete (newline-terminated) first line, or nothing.
@@ -178,38 +137,7 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
 
 /// Resume from the saved transcript file: it must still be an absolute regular file.
 fn resume_session_file(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
-    ensure!(
-        Path::new(&entry.session_file).is_absolute()
-            && !entry.session_file.chars().any(char::is_control)
-            && Path::new(&entry.session_file).is_file(),
-        "The saved {} session file is missing or unavailable",
-        entry.provider
-    );
-    Ok(vec!["--resume", &entry.session_file])
-}
-
-/// Position of one transcript record within the conversation's turns.
-pub(super) enum TurnEvent {
-    None,
-    Opened(String),
-    Closed,
-}
-
-/// Where a record carries user-visible progress and how its blocks are typed.
-pub(super) struct ProgressBlocks<'a> {
-    pub(super) blocks: &'a [Value],
-    pub(super) text_type: &'static str,
-    pub(super) thinking_type: &'static str,
-    pub(super) thinking_field: &'static str,
-    pub(super) commentary: bool,
-}
-
-/// Position and size limits for parsing one record into a message.
-pub(super) struct ParseContext<'a> {
-    pub(super) line_start: u64,
-    pub(super) line_hash: u64,
-    pub(super) blob_root: Option<&'a Path>,
-    pub(super) text_end: usize,
+    vendetta_provider::resume_from_file(&entry.provider, &entry.session_file)
 }
 
 pub(super) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
