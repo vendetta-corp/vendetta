@@ -97,9 +97,79 @@ impl Api {
         if let Some(etag) = etag {
             request = request.header("If-None-Match", etag);
         }
-        let mut response = request
-            .call()
-            .map_err(|error| ForgeError::Other(transport(&error)))?;
+        let response = request.call();
+        self.answer(response)
+    }
+
+    /// A GraphQL query to `url` (`/api/graphql` beside the REST base, which
+    /// must share its origin): its `data`. An answer with `errors` and no
+    /// `data` fails.
+    pub fn graphql(
+        &mut self,
+        url: &str,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<serde_json::Value, ForgeError> {
+        if origin(url) != origin(&self.base) {
+            return Err(ForgeError::Other(
+                "the GraphQL address is on another host".into(),
+            ));
+        }
+        let token = self.token()?;
+        let response = self
+            .agent
+            .post(url)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .header("Authorization", format!("Bearer {token}"))
+            .send(serde_json::json!({"query": query, "variables": variables}).to_string());
+        let Got::Body { text, .. } = self.answer(response)? else {
+            return Err(ForgeError::Other("HTTP 304 to a query".into()));
+        };
+        let mut value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|_| ForgeError::Other("the answer is not JSON".into()))?;
+        let data = value["data"].take();
+        if data.is_null()
+            || data
+                .as_object()
+                .is_some_and(|data| data.values().all(|v| v.is_null()))
+        {
+            let limited = value["errors"].as_array().is_some_and(|errors| {
+                errors
+                    .iter()
+                    .any(|error| error["type"].as_str() == Some("RATE_LIMITED"))
+            });
+            return Err(if limited {
+                ForgeError::RateLimited { retry_at_ms: None }
+            } else {
+                ForgeError::Other("the query was refused".into())
+            });
+        }
+        Ok(data)
+    }
+
+    /// The base's sibling `/api/graphql` when the base ends in `/api/vN`
+    /// (GitLab, GitHub Enterprise), else `BASE/graphql` (api.github.com).
+    pub fn graphql_url(&self) -> String {
+        let base = &self.base;
+        match base.rsplit_once('/') {
+            Some((root, version))
+                if root.ends_with("/api")
+                    && version.starts_with('v')
+                    && version[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                format!("{root}/graphql")
+            }
+            _ => format!("{base}/graphql"),
+        }
+    }
+
+    fn answer(
+        &mut self,
+        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<Got, ForgeError> {
+        let mut response = response.map_err(|error| ForgeError::Other(transport(&error)))?;
         let status = response.status().as_u16();
         let header = |name: &str| {
             response
@@ -167,6 +237,13 @@ impl Api {
         }
         result
     }
+}
+
+/// `scheme://authority` of a URL.
+fn origin(url: &str) -> &str {
+    let after = url.find("://").map_or(0, |at| at + 3);
+    let end = url[after..].find('/').map_or(url.len(), |at| after + at);
+    &url[..end]
 }
 
 fn transport(error: &ureq::Error) -> String {
@@ -487,6 +564,29 @@ mod tests {
             limits(None, None, Some("12")).error(403, now),
             ForgeError::NotFound
         );
+    }
+
+    #[test]
+    fn graphql_sits_beside_the_rest_base_on_its_origin() {
+        let api = |base: &str| Api::new(base, Box::new(|| Ok(String::new()))).unwrap();
+        assert_eq!(
+            api("https://api.github.com").graphql_url(),
+            "https://api.github.com/graphql"
+        );
+        assert_eq!(
+            api("https://ghe.example.dev/api/v3").graphql_url(),
+            "https://ghe.example.dev/api/graphql"
+        );
+        assert_eq!(
+            api("http://127.0.0.1:8080/api/v4").graphql_url(),
+            "http://127.0.0.1:8080/api/graphql"
+        );
+        assert_eq!(origin("https://a.dev:8/x/y"), "https://a.dev:8");
+        let mut other = api("https://a.dev/api/v4");
+        assert!(matches!(
+            other.graphql("https://b.dev/api/graphql", "{}", serde_json::Value::Null),
+            Err(ForgeError::Other(_))
+        ));
     }
 
     #[test]

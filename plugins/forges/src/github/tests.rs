@@ -214,6 +214,7 @@ fn each_kind_gets_its_own_limit() {
         url: String::new(),
         updated_ms: 2_000_000_000_000 - number,
         draft: false,
+        status: None,
     };
     let open: Vec<Item> = (1..=5)
         .map(|n| item(n, ItemKind::Issue, ItemState::Open))
@@ -226,4 +227,39 @@ fn each_kind_gets_its_own_limit() {
     let items = split(open, closed, &query);
     let count = |kind| items.iter().filter(|item| item.kind == kind).count();
     assert_eq!((count(ItemKind::Issue), count(ItemKind::Pull)), (3, 1));
+}
+
+#[test]
+fn the_pulls_query_answers_ci_review_and_reviewers() {
+    let data = json!({"repository": {"pullRequests": {"nodes": [
+        {"number": 4, "reviewDecision": "CHANGES_REQUESTED",
+         "reviewRequests": {"nodes": [{"requestedReviewer": {"login": "me"}},
+                                      {"requestedReviewer": {}}]},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}},
+        {"number": 5, "reviewDecision": "APPROVED", "reviewRequests": {"nodes": []},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}},
+        {"number": 6, "reviewDecision": null, "reviewRequests": {"nodes": []},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}},
+        {"number": 7, "reviewDecision": "REVIEW_REQUIRED",
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "EXPECTED"}}}]}}
+    ]}}});
+    let statuses = statuses(&data);
+    let status = |n: u64| statuses[&n].clone();
+    assert_eq!(
+        status(4),
+        PullStatus {
+            checks: Some(Checks::Failed),
+            review: Some(Review::ChangesRequested),
+            reviewers: vec!["me".into()],
+        }
+    );
+    assert_eq!(
+        (status(5).checks, status(5).review),
+        (Some(Checks::Passed), Some(Review::Approved))
+    );
+    assert_eq!(status(6), PullStatus::default());
+    assert_eq!(
+        (status(7).checks, status(7).review),
+        (Some(Checks::Pending), Some(Review::Required))
+    );
 }

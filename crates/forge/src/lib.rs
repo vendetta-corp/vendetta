@@ -8,6 +8,7 @@ pub mod poll;
 pub mod remote;
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 pub use remote::parse_remote;
@@ -105,6 +106,38 @@ impl ItemState {
     }
 }
 
+/// A pull's CI: its head commit's checks and statuses together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checks {
+    Pending,
+    Passed,
+    Failed,
+}
+
+/// Where a pull's review stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Review {
+    Approved,
+    ChangesRequested,
+    /// Waiting for a review the forge requires.
+    Required,
+}
+
+/// An open pull's CI and review, read apart from the listing
+/// ([`Forge::pulls`]): neither moves a pull's `updated_at` reliably.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullStatus {
+    #[serde(default)]
+    pub checks: Option<Checks>,
+    #[serde(default)]
+    pub review: Option<Review>,
+    /// Logins asked to review, who have not yet.
+    #[serde(default)]
+    pub reviewers: Vec<String>,
+}
+
 /// An issue or a pull request, as every provider reports it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
@@ -126,6 +159,9 @@ pub struct Item {
     pub updated_ms: u64,
     #[serde(default)]
     pub draft: bool,
+    /// Open pulls only, once [`Forge::pulls`] has answered.
+    #[serde(default)]
+    pub status: Option<PullStatus>,
 }
 
 impl Item {
@@ -166,6 +202,13 @@ impl Item {
         }
         if same(&self.author) {
             mine.push("authored");
+        }
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|status| status.reviewers.iter().any(|login| same(login)))
+        {
+            mine.push("review");
         }
         mine
     }
@@ -261,6 +304,16 @@ pub trait Forge: Send {
         query: &ListQuery,
         etag: Option<&str>,
     ) -> Result<Listing, ForgeError>;
+    /// The CI and review of the repo's open pulls `numbers` (newest first),
+    /// by number; a pull it could not read is left out. Asked after each
+    /// listing, changed or not.
+    fn pulls(
+        &mut self,
+        _repo: &RepoId,
+        _numbers: &[u64],
+    ) -> Result<BTreeMap<u64, PullStatus>, ForgeError> {
+        Ok(BTreeMap::new())
+    }
 }
 
 #[cfg(test)]
@@ -284,6 +337,7 @@ mod tests {
             url: format!("https://git.example.dev/team/app/issues/{number}"),
             updated_ms: 1,
             draft: false,
+            status: None,
         }
     }
 
@@ -309,6 +363,12 @@ mod tests {
         assert_eq!(issue.mine(Some("BO")), ["assigned"]);
         assert!(issue.mine(Some("cy")).is_empty());
         assert!(issue.mine(None).is_empty());
+        let mut pr = item(ForgeKind::Github, ItemKind::Pull, 2);
+        pr.status = Some(PullStatus {
+            reviewers: vec!["Cy".into()],
+            ..PullStatus::default()
+        });
+        assert_eq!(pr.mine(Some("cy")), ["review"]);
     }
 
     #[test]

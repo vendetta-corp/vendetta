@@ -6,9 +6,11 @@ use crate::http::{self, Api, Chain};
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::time::Duration;
 use vendetta_forge::{
-    Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing, RepoId,
+    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
+    PullStatus, RepoId, Review, poll,
 };
 use vendetta_protocol::Client;
 
@@ -147,8 +149,64 @@ impl Issue {
                 format!("{}/{segment}/{}", repo.web_url(), self.number)
             },
             updated_ms: http::parse_time(&self.updated_at)?,
+            status: None,
         })
     }
+}
+
+/// The open pulls' CI (the head commit's check runs and statuses rolled
+/// up), review decision, and requested reviewers, newest first: one query.
+pub(crate) const PULLS_QUERY: &str = "query($owner: String!, $name: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        reviewDecision
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}";
+
+/// [`PULLS_QUERY`]'s answer, by number.
+pub(crate) fn statuses(data: &serde_json::Value) -> BTreeMap<u64, PullStatus> {
+    let nodes = data["repository"]["pullRequests"]["nodes"].as_array();
+    nodes
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let number = node["number"].as_u64()?;
+            let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"];
+            let checks = match rollup.as_str() {
+                Some("SUCCESS") => Some(Checks::Passed),
+                Some("FAILURE" | "ERROR") => Some(Checks::Failed),
+                Some("PENDING" | "EXPECTED") => Some(Checks::Pending),
+                _ => None,
+            };
+            let review = match node["reviewDecision"].as_str() {
+                Some("APPROVED") => Some(Review::Approved),
+                Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
+                Some("REVIEW_REQUIRED") => Some(Review::Required),
+                _ => None,
+            };
+            let reviewers = node["reviewRequests"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|request| request["requestedReviewer"]["login"].as_str())
+                .map(str::to_owned)
+                .collect();
+            Some((
+                number,
+                PullStatus {
+                    checks,
+                    review,
+                    reviewers,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The two listings: open issues and pulls, and those closed since the window.
@@ -221,6 +279,25 @@ impl Forge for Github {
             items: split(open, closed, query),
             etag,
         })
+    }
+
+    fn pulls(
+        &mut self,
+        repo: &RepoId,
+        numbers: &[u64],
+    ) -> Result<BTreeMap<u64, PullStatus>, ForgeError> {
+        let Some((owner, name)) = repo.path.split_once('/') else {
+            return Ok(BTreeMap::new());
+        };
+        let url = self.api.graphql_url();
+        let data = self.api.graphql(
+            &url,
+            PULLS_QUERY,
+            json!({"owner": owner, "name": name, "first": poll::MAX_PULL_STATUSES}),
+        )?;
+        let mut statuses = statuses(&data);
+        statuses.retain(|number, _| numbers.contains(number));
+        Ok(statuses)
     }
 }
 

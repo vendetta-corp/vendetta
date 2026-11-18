@@ -355,17 +355,38 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                 if let Err(error) = &outcome {
                     eprintln!("vendetta-forges: {repo}: {error}");
                 }
-                let mut state = state.lock().unwrap();
-                let unauthorized = outcome == Err(ForgeError::Unauthorized);
-                let cache = state.repos.get_mut(repo).expect("wanted");
-                let had_error = cache.error.is_some();
-                let changed = cache.record(now_ms(), outcome);
-                let has_error = cache.error.is_some();
-                if unauthorized {
-                    // Asked again with the next token.
-                    state.accounts.remove(&host);
+                let listed = outcome.is_ok();
+                let open = {
+                    let mut state = state.lock().unwrap();
+                    let unauthorized = outcome == Err(ForgeError::Unauthorized);
+                    let cache = state.repos.get_mut(repo).expect("wanted");
+                    let had_error = cache.error.is_some();
+                    let changed = cache.record(now_ms(), outcome);
+                    let has_error = cache.error.is_some();
+                    let open = cache.open_pulls();
+                    if unauthorized {
+                        // Asked again with the next token.
+                        state.accounts.remove(&host);
+                    }
+                    state.changed |= changed || had_error != has_error;
+                    open
+                };
+                if !listed {
+                    continue;
                 }
-                state.changed |= changed || had_error != has_error;
+                // CI and review move without the listing: read them each time.
+                let statuses = if open.is_empty() {
+                    Ok(BTreeMap::new())
+                } else {
+                    forge.pulls(repo, &open)
+                };
+                if let Err(error) = &statuses {
+                    eprintln!("vendetta-forges: {repo}: CI and reviews: {error}");
+                }
+                let mut state = state.lock().unwrap();
+                let cache = state.repos.get_mut(repo).expect("wanted");
+                let changed = cache.record_pulls(now_ms(), statuses);
+                state.changed |= changed;
             }
         }
         thread::sleep(Duration::from_secs(1));
