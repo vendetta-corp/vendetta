@@ -2,7 +2,7 @@
 # Secrets in isim, on the app's own mock (-UITestScenario paired, MUX_SECRETS): Settings
 # lists the worker's Secrets with its badge and opens its page; YOLO asks before turning
 # on; a grant's Revoke asks first. Deploy's chat shows an open read with its reason and
-# command, an open save whose vault chips pick Work, and the settled cards, one opened.
+# command, whose Always asks first, an open save whose vault chips pick Work, and the settled cards, one opened.
 # A press settling a card is VendettaTests' (testASecretRequestIsACardAnsweredInPlace):
 # on a loaded machine isim redraws a chat's edit too late to wait for, the permission
 # card's as well. isim names a row's first control for the row, so those controls are
@@ -58,12 +58,16 @@ yolo_on() { grep -q 'id=toggle-secrets-yolo text=on' "$out/yolo-on.txt"; }
 check yolo_on
 check says revoke-ask "Revoke GitHub PAT · password?"
 
-run read read "wait 8; openurl $chat; wait 10; dump views $out/read.txt; shot $out/read.png; quit"
+run read read "wait 8; openurl $chat; wait 10; dump views $out/read.txt; shot $out/read.png; tapid secret-choice-always; wait 4; dump views $out/always-ask.txt; shot $out/always-ask.png; quit"
 check says read "This session"
 check has read secret-choice-once
 check has read secret-deny
 check has read secret-command
 check says read "publish v2.4.0"
+check says read "Agent "
+# Always asks first: an allow entry outlives the request.
+check says always-ask "Always allow"
+check has always-ask secret-always-confirm
 
 run save save "wait 8; openurl $chat; wait 10; dump views $out/save.txt; shot $out/save.png; tapid secret-vault-v-work; wait 6; dump views $out/save-work.txt; shot $out/save-work.png; quit"
 check has save secret-vault-v-work

@@ -5,6 +5,9 @@ import XCTest
 
 /// A secret request card's words, from the wire shape messaging sends.
 final class SecretWordsTests: XCTestCase {
+    /// Text set in its own direction, as the card isolates what agents and managers write.
+    func iso(_ text: String) -> String { "\u{2068}" + text + "\u{2069}" }
+
     func card(_ json: String) throws -> WireSecretCard {
         try JSONDecoder().decode(WireSecretCard.self, from: Data(json.utf8))
     }
@@ -19,11 +22,15 @@ final class SecretWordsTests: XCTestCase {
              "reason": "publish v1.2", "command": "gh release create v1.2",
              "choices": [{"scope": "session", "label": "This session", "data": "k:r1:session"}], "deny": "k:r1:deny"}
             """)
-        XCTAssertEqual(SecretWords.what(read), "GitHub PAT")
+        XCTAssertEqual(SecretWords.what(read), iso("GitHub PAT"))
         XCTAssertEqual(SecretWords.verb(read), "asks for")
-        XCTAssertEqual(SecretWords.provider(read), "Proton Pass")
-        XCTAssertEqual(SecretWords.requester(read.requester), "OMP · vendetta · in build")
-        XCTAssertEqual(SecretWords.item(try XCTUnwrap(read.items?.first)), "password · Agents · Proton Pass")
+        XCTAssertEqual(SecretWords.agent(read.requester), "“\(iso("Release"))”")
+        XCTAssertEqual(SecretWords.provider(read), iso("Proton Pass"))
+        XCTAssertEqual(SecretWords.requester(read.requester), "\(iso("OMP")) · \(iso("vendetta")) · in \(iso("build"))")
+        XCTAssertEqual(SecretWords.item(try XCTUnwrap(read.items?.first)), "\(iso("password")) · \(iso("Agents")) · \(iso("Proton Pass"))")
+        let always = SecretWords.always(read)
+        XCTAssertEqual(always.title, "Always allow \(iso("GitHub PAT"))?")
+        XCTAssertEqual(always.message, "Every agent of \(iso("vendetta")) reads it without asking until you remove it in Settings → Secrets.")
     }
 
     func testSeveralItemsAreCountedAndOneItemsFieldsNamedOnce() throws {
@@ -36,7 +43,7 @@ final class SecretWordsTests: XCTestCase {
             )
         }
         XCTAssertEqual(SecretWords.what(try items(["npm", "GitHub PAT"])), "2 secrets")
-        XCTAssertEqual(SecretWords.what(try items(["npm", "npm"])), "npm")
+        XCTAssertEqual(SecretWords.what(try items(["npm", "npm"])), iso("npm"))
         XCTAssertEqual(SecretWords.what(try items([])), "a secret")
     }
 
@@ -48,15 +55,44 @@ final class SecretWordsTests: XCTestCase {
                       "vaults": [{"id": "v1", "name": "Agents"}]},
              "choices": [], "deny": "k:r2:deny"}
             """)
-        XCTAssertEqual(SecretWords.what(save), "Cloudflare deploy")
+        XCTAssertEqual(SecretWords.what(save), iso("Cloudflare deploy"))
         XCTAssertEqual(SecretWords.verb(save), "asks to save")
-        XCTAssertEqual(SecretWords.save(try XCTUnwrap(save.save)), "password, username · Proton Pass")
-        XCTAssertEqual(SecretWords.requester(save.requester), "Ana's agent")
+        XCTAssertEqual(SecretWords.save(try XCTUnwrap(save.save)), "\(iso("password")), \(iso("username")) · \(iso("Proton Pass"))")
+        XCTAssertEqual(SecretWords.requester(save.requester), "\(iso("Ana"))'s agent")
+        XCTAssertEqual(SecretWords.always(save).message.contains("its project"), true)
+    }
+
+    /// An agent's title, reason, or item can't hide characters or reorder the
+    /// card's words: format characters go, and inline text keeps its own direction.
+    func testAgentTextCannotHideOrReorderCharacters() throws {
+        let spoof = "\u{202E}You\u{202C}\u{200B}\u{2066}\u{200D}\u{FEFF}\u{E0041}"
+        XCTAssertEqual(SecretWords.plain(spoof), "You")
+        XCTAssertEqual(SecretWords.isolated(spoof), iso("You"))
+        XCTAssertEqual(SecretWords.plain("gh release create v1.2"), "gh release create v1.2")
+        XCTAssertEqual(SecretWords.plain("שלום world"), "שלום world")
+        let read = try card(
+            """
+            {"request": "r3", "access": "read", "expires_ms": 1, "requester": {"name": "\(spoof)"},
+             "items": [{"reference": "pass://A/x/y", "provider": "Proton Pass", "vault": "A\\u200b",
+                        "title": "Git\\u202eHub", "kind": "login", "field": "password"}],
+             "choices": [], "deny": "d"}
+            """)
+        // The agent's title reads as the agent's, quoted, never as "You" alone.
+        XCTAssertEqual(SecretWords.agent(read.requester), "“\(iso("You"))”")
+        XCTAssertEqual(SecretWords.what(read), iso("GitHub"))
+        XCTAssertEqual(SecretWords.item(try XCTUnwrap(read.items?.first)), "\(iso("password")) · \(iso("A")) · \(iso("Proton Pass"))")
+        // Nothing the card shows of it holds a format character but the isolates it adds.
+        let shown = [SecretWords.agent(read.requester), SecretWords.what(read), SecretWords.item(try XCTUnwrap(read.items?.first))]
+        for text in shown {
+            let formats = text.unicodeScalars.filter { $0.properties.generalCategory == .format }.map(\.value)
+            XCTAssertTrue(formats.allSatisfy { $0 == 0x2068 || $0 == 0x2069 }, text)
+        }
     }
 
     func testHowItEndedAndHowLongItWaits() {
         XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .session, vault: nil)), "Allowed · this session")
-        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .once, vault: "Work")), "Allowed · once · to Work")
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .once, vault: "Work")), "Allowed · once · to \(iso("Work"))")
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .project, vault: nil)), "Allowed · project")
         XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: nil, vault: nil)), "Allowed")
         XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .denied, scope: nil, vault: nil)), "Denied")
         XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .expired, scope: nil, vault: nil)), "Expired")
