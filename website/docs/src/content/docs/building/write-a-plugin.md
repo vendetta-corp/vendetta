@@ -60,7 +60,7 @@ def call(method, params=None):
         if frame["type"] == "event":
             events.append(frame["event"])
         elif "error" in frame:
-            sys.exit(f"{method}: {frame['error']}")
+            raise RuntimeError(f"{method}: {frame['error']}")
         else:
             return frame.get("result")
 
@@ -126,13 +126,16 @@ while True:
     if not events:
         events.append(read_frame()["event"])  # Blocks until the next event.
     event = events.pop(0)
-    if event["kind"] == "service_call" and event["service"] == NAME:
-        serve(event)
-    elif event["kind"] == "ui_call" and event["plugin"] == NAME:
-        act(event)
-    elif event["kind"] in ("agents", "resync"):
-        count_waiting()
-        publish()
+    try:
+        if event["kind"] == "service_call" and event["service"] == NAME:
+            serve(event)
+        elif event["kind"] == "ui_call" and event["plugin"] == NAME:
+            act(event)
+        elif event["kind"] in ("agents", "resync"):
+            count_waiting()
+            publish()
+    except RuntimeError as error:  # Such as a reply after the caller's deadline.
+        print(error, file=sys.stderr)
 ```
 
 ## Try it on a throwaway worker
@@ -156,6 +159,8 @@ vendetta service call notes add '{"text": "Ship it"}'
 vendetta service call notes list
 vendetta notify stop
 ```
+
+While you work on the file, the worker restarts the plugin when its process exits, a second later, so stop it to load an edit: `pkill -f notes.py`. The plugin's stderr, a Python traceback included, goes to the worker's log, `$XDG_STATE_HOME/vendetta/notifications/worker.log`. A plugin that exited or could not start shows as `notes=unavailable`; [Plugins](/running/plugins/#troubleshooting) lists the causes.
 
 `vendetta notify status` reports `plugins: notes=running`, `service list` shows `notes` with its two methods, and each call prints the plugin's answer:
 
@@ -200,7 +205,7 @@ The stdin thread matters. When the worker stops a plugin it closes stdin and sen
   {"name": "list", "callers": ["any"]}]}]}
 ```
 
-`callers` is a list of `plugin`, `owner`, `master`, and `any`; the worker checks it against the calling process, and may always call itself. `any` includes agents, so an agent can add a note with the same `vendetta service call`.
+`callers` is a list of `plugin`, `owner`, `master`, and `any`; the worker checks it against the calling process, and may always call itself. `owner` is you at a terminal you can see, never an agent; [Who may call](/building/protocol/#who-may-call) has the exact rule. `any` includes agents, so an agent can add a note with the same `vendetta service call`.
 
 A call arrives as a `service_call {call, service}` event on the `service_calls` topic. The plugin reads it once with `service_take`, which gives `{call, service, method, args, caller, deadline_ms}`, and answers with `service_reply`, carrying a `result` or an `error`. The default deadline is 10 seconds. A call is never resent.
 
@@ -232,6 +237,10 @@ What keeps this correct:
 - Events can arrive between a request and its response. `call` above queues them for the main loop.
 
 `list_agents` entries carry `state`: `running`, `input` (a question is open), `approval`, `idle`, or `unknown`.
+
+To act when an agent finishes, asks, needs approval, or fails, subscribe to `notifications` and call the `notifications` method on each event; it returns the alerts newest first. [Plugins](/running/plugins/) has a plugin that writes each one to a file.
+
+Every plugin sends `"protocol": 1` in `hello`. The worker refuses any other number, and the number changes only when the protocol breaks older plugins.
 
 ## Keeping it
 
@@ -348,4 +357,4 @@ What the crates add over the raw socket:
 | `plugin::Feed` | Connects, subscribes to agent changes, reports `running`, and rereads agents when they change |
 | `plugin::load_config` | Parses the config file the worker named |
 
-`plugins/host-tmux` is the smallest shipped plugin to read, and `plugins/dashboard` is a whole page built from the worker's `overview`.
+`plugins/ntfy` is a small shipped plugin to read, and `plugins/dashboard` is a whole page built from the worker's `overview`.

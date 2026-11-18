@@ -21,10 +21,10 @@ This page maps Vendetta's processes and the sockets between them. Read it before
     vendetta tui   agent, service  tmux, Kitty        hud, speech, webhooks,
        │           schedule, …        ▲               dashboard, diff, …
        │                              │
-       └──── host sockets ────────────┘               Messaging plugin
+       └──── host sockets ────────────┘               Chat plugins
              panes, screens, input                       │
-                                                         ├── Telegram, Discord
-                                                         └── app transport
+                                                         ├── telegram, discord
+                                                         └── app
                                                              WebSocket /v1, loopback
                                                                 │
                                                              web client, iPhone app
@@ -64,7 +64,7 @@ What a caller may do depends on who it is, which the worker reads from the kerne
 | --- | --- |
 | Any client | Any process of yours. It gets the agent tools: list, read, send, interrupt, create, resume, schedules. |
 | A supervised plugin | The exact process the worker started. |
-| The owner | A process of yours with no agent among it and its ancestors, such as the chooser or a shell. |
+| The owner | A process of yours that is not an agent and runs on a terminal you can see, such as the chooser or a shell. A cron job or a detached pane is not. |
 
 Events say what changed, never the new data. A subscriber rereads through the same methods, so every read passes the same checks. [Plugin protocol](/building/protocol/) lists every method and event.
 
@@ -82,7 +82,7 @@ The worker and the chooser both connect to host sockets. The worker launches and
 
 ## Plugins
 
-A :term[plugin] is a separate program on the control socket. Messaging, the HUD, dictation, speech, webhooks, the Overview board, Changes, and the Tailscale and GitHub integrations are all plugins. A plugin can:
+A :term[plugin] is a separate program on the control socket. Telegram, Discord, the apps, the HUD, dictation, speech, webhooks, the Overview board, Changes, and the Tailscale and GitHub integrations are all plugins. A plugin can:
 
 - read agents and react to events;
 - serve methods the worker, other plugins, the chooser, and agents call;
@@ -110,7 +110,7 @@ The app plugin serves one WebSocket endpoint, `/v1`, on a loopback address (`127
 
 Nothing listens beyond loopback until you publish the port, with the Tailscale plugin or a reverse proxy of your own. Each device pairs once with a single-use code and then signs in with its token.
 
-The apps hold no logic of their own about agents. Messaging turns the worker's state into chats, messages, and events, and both apps share one Rust library for what they do with them. [App protocol](/building/app-protocol/) is the contract; [Write a client](/building/write-a-client/) starts one.
+The apps hold no logic of their own about agents. The app plugin turns the worker's state into chats, messages, and events, and both apps share one Rust library for what they do with them. [App protocol](/building/app-protocol/) is the contract; [Write a client](/building/write-a-client/) starts one.
 
 ## People and machines
 

@@ -969,7 +969,7 @@ clone_url}}`.
 
 ### Plugin UI
 
-Buttons and pages plugins add ([Plugin UI](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui.md) has the slots, node
+Buttons and pages plugins add ([Plugin UI](/building/plugin-ui/) has the slots, node
 kinds, and how to draw them). Nothing here is replayed after a reconnect: open pages again.
 
 - `ui {version, contributions}` follows each `snapshot` or `welcome`, and comes again
