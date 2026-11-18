@@ -283,7 +283,7 @@ kind = "github"                # github.com, through the github plugin's connect
 kind = "forgejo"               # or "gitlab" (host defaults to gitlab.com)
 host = "git.example.dev"
 token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
-# token = { secret = "pass://Vault/Forgejo token" }      # read through the worker, once confirmed
+# token = { secret = "pass://Vault/Forgejo token" }      # once the worker reads secrets (not yet)
 # repos = ["me/notes"]         # besides those your projects' folders name
 ```
 

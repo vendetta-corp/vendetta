@@ -14,7 +14,8 @@ copied, sent to an agent, or made into a new agent's first message.
 
 Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
 `token` (`{command}` or `{env}`, a `vendetta_credentials::TokenSource`; or `{secret}`, read
-with `secret_config {path: ["hosts", "N", "token"]}`, N the host's index) and kept in its
+with `secret_config {path: ["hosts", "N", "token"]}`, N the host's index; the worker does not
+serve `secret_config` yet, so such a host shows "Couldn't read it" until it does) and kept in its
 memory: on first use, and again after a `401`. A host without `token` is not read, except
 GitHub: it asks the github plugin's `token` service, on a connection of its own, on first use
 and after a `401` (each minute while it fails, as any login), and never stores it. The
