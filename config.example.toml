@@ -247,6 +247,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # owner_id = 123456789
 # token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.
 # token = { secret = "pass://Vendetta/Telegram bot" } # From your password manager; `vendetta secret confirm`.
+# secret_approvals = true # Agents' secret approval cards here; false turns them off.
 # Or choose one credential command; explicitly select its item and field:
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # token = { command = ["op", "read", "op://Vault/Item/password"] } # 1Password alternative.
@@ -265,6 +266,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # channel_id = "345678901234567890" # Existing #control text channel in that category.
 # token = { env = "VENDETTA_DISCORD_TOKEN" }
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# secret_approvals = true # Agents' secret approval cards here; false turns them off.
 # One private category per exact tmux project; one owned text channel per conversation.
 # Recorded category IDs survive restart; uncertain creation is never replayed.
 # Channel names stay stable; pinned cards show state/title, Refresh, Stop, and latest-reply links.
@@ -652,7 +654,7 @@ previous_file = ["["] # the previous file of a diff
 # [secrets]
 # agent_vaults = ["pass://Agents"] # Vaults agents see; "pass://*" for all; none by default.
 # yolo = false
-# approvals = { telegram = true, discord = true }
+# approvals = { telegram = true, discord = true } # Off here or in a platform's secret_approvals wins.
 # [[secrets.allow]]
 # item = "pass://Agents/GitHub PAT"
 # projects = ["vendetta"]
