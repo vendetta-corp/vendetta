@@ -27,7 +27,12 @@ export interface UiHeld {
 export const pageKey = (plugin: string, page: string) => `${plugin}/${page}`;
 
 /** Where a click's `on` leads in this app, or nothing for what the page itself does (a filter, an action). */
-export type UiTarget = { kind: "route"; route: Route } | { kind: "terminal"; topic: string } | { kind: "new_agent"; project?: string };
+export type UiTarget =
+  | { kind: "route"; route: Route }
+  | { kind: "terminal"; topic: string }
+  | { kind: "new_agent"; project?: string; draft?: string }
+  /** The owner picks a live chat, which opens with `draft` in its composer. */
+  | { kind: "forward"; draft: string };
 
 /** An app page a `navigate` names, as this app opens it. */
 export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
@@ -41,7 +46,9 @@ export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
     case "terminal":
       return text("topic") ? { kind: "terminal", topic: text("topic")! } : undefined;
     case "new_agent":
-      return { kind: "new_agent", project: text("project") };
+      return { kind: "new_agent", project: text("project"), ...(text("draft") ? { draft: text("draft") } : {}) };
+    case "forward":
+      return text("draft") ? { kind: "forward", draft: text("draft")! } : undefined;
     case "schedules":
       return { kind: "route", route: { kind: "schedules" } };
     case "schedule":

@@ -8,7 +8,7 @@ import type * as Wire from "./wire";
 export type UiRoute = Record<string, Record<string, unknown>>;
 
 /** What a click does. */
-export type UiOn = { page: string } | { navigate: UiRoute } | { action: string } | { filter: Record<string, string[]> } | { url: string };
+export type UiOn = { page: string } | { navigate: UiRoute } | { action: string } | { filter: Record<string, string[]> } | { url: string } | { copy: string };
 
 export interface UiContribution {
   plugin: string;
@@ -92,7 +92,7 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The app pages a `navigate` names. */
-export const UI_ROUTES: ReadonlySet<string> = new Set(["chat", "terminal", "new_agent", "schedules", "schedule", "tasks", "task", "project", "settings", "home"]);
+export const UI_ROUTES: ReadonlySet<string> = new Set(["chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home"]);
 
 /** The icons a contribution or button names, besides the providers' symbols; any other is drawn as `box`. */
 export const UI_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box", "grid", "plus", "team", "list", "bell"] as const;
@@ -118,11 +118,20 @@ export function webUrl(value: unknown): value is string {
   }
 }
 
+/** The most a `copy` may put on the clipboard, in bytes. */
+export const COPY_MAX = 4096;
+
+/** Whether `copy` text may go on the clipboard: 1 byte to COPY_MAX. */
+export function copyText(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && new TextEncoder().encode(value).length <= COPY_MAX;
+}
+
 /** A click's `on` this client can follow; nothing for an unknown kind or route. */
 export function knownOn(value: unknown): UiOn | undefined {
   const on = obj(value);
   if (typeof on.page === "string") return { page: on.page };
   if ("url" in on) return webUrl(on.url) ? { url: on.url } : undefined;
+  if ("copy" in on) return copyText(on.copy) ? { copy: on.copy } : undefined;
   if (typeof on.action === "string") return { action: on.action };
   if (on.filter && typeof on.filter === "object") {
     const facets: Record<string, string[]> = {};

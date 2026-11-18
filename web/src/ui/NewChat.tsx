@@ -5,6 +5,7 @@ import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Papercli
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
 import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { withDraft } from "../kit/forward";
 import { LAUNCHABLE_PROVIDERS } from "../kit/support";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
@@ -20,7 +21,11 @@ import { finePointer } from "./viewport";
 
 const DRAFT = "newChatDraft";
 
-export function NewChat({ project: from, onClose }: { project?: string; onClose: () => void }) {
+/**
+ * `draft`, from a page's New agent, leads the first message, before what was
+ * left typed here; `project` is picked when it is one of the list's.
+ */
+export function NewChat({ project: from, draft, onClose }: { project?: string; draft?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const containers = useApp((s) => s.containers[""]);
   const received = useApp((s) => s.state.shares?.received);
@@ -38,7 +43,7 @@ export function NewChat({ project: from, onClose }: { project?: string; onClose:
   // owner with older, exited Master chats has several.
   const master = useApp((s) => s.masterTopic);
 
-  const [text, setText] = useState(() => readLocal(DRAFT, ""));
+  const [text, setText] = useState(() => withDraft(readLocal(DRAFT, ""), draft));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
   /** The attached photo open in the editor, by its place. */
   const [editing, setEditing] = useState<number>();

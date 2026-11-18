@@ -13,6 +13,7 @@ import {
   keptPageMarks,
   keptUiFilter,
   knownOn,
+  COPY_MAX,
   markOf,
   markRange,
   markWhere,
@@ -107,6 +108,17 @@ describe("plugin UI", () => {
     expect(needsUpdate(page(nodes))).toBe(false);
     expect(needsUpdate(page({ ...nodes, new: { kind: "hologram", required: true } }))).toBe(true);
     expect(needsUpdate(page({ ...nodes, new: { kind: "button", required: true, on: { navigate: { hologram: {} } } } }))).toBe(true);
+  });
+
+  it("copies text of 1 byte to 4 KiB, and knows forward", () => {
+    expect(knownOn({ copy: "https://git.example/me/app/issues/12" })).toEqual({ copy: "https://git.example/me/app/issues/12" });
+    expect(knownOn({ copy: "two\nlines" })).toEqual({ copy: "two\nlines" });
+    expect(knownOn({ copy: "" })).toBeUndefined();
+    expect(knownOn({ copy: 1 })).toBeUndefined();
+    expect(knownOn({ copy: "x".repeat(COPY_MAX) })).toEqual({ copy: "x".repeat(COPY_MAX) });
+    expect(knownOn({ copy: "é".repeat(COPY_MAX / 2 + 1) })).toBeUndefined();
+    expect(knownOn({ navigate: { forward: { draft: "Issue #1 in me/app: Fix\n" } } })).toEqual({ navigate: { forward: { draft: "Issue #1 in me/app: Fix\n" } } });
+    expect(drawable({ kind: "button", on: { copy: "x" } })).toBe(true);
   });
 
   it("opens only https links of at most 2,000 characters", () => {

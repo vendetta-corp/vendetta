@@ -9,7 +9,7 @@ import { type OverviewAgent, taskDue, when } from "../../kit/overview";
 import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, pickerOptions, segmentOptions, showsAt, visible } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
-import { pageKey, targetOf } from "../../model/slices/ui";
+import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
 import { routePath, store, useApp } from "../../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, SkeletonRows, StateGlyph, Spinner, Switch, cx } from "../common";
 import { NewChat } from "../NewChat";
@@ -20,6 +20,7 @@ import { Age, Count, useFlip, useNow } from "./motion";
 import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesProvider, PageMarks, ThreadNode } from "./Diff";
 import { UsagePart } from "./UsagePart";
 import { AskDialog } from "./Ask";
+import { ForwardDialog, copyToClipboard } from "./Forward";
 import { ProviderElement } from "./Provider";
 import { uiBusyKey } from "../../model/slices/ui";
 
@@ -127,7 +128,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
   const [filter, setFilter] = useState<UiFilter>(() => keptUiFilter(readLocal<unknown>(storage, null)));
   useEffect(() => writeLocal(storage, narrows(filter) ? filter : null), [storage, filter]);
   const [confirm, setConfirm] = useState<Confirmation>();
-  const [newAgent, setNewAgent] = useState<{ project?: string }>();
+  const [dialog, setDialog] = useState<AppDialog>();
   const [filtering, setFiltering] = useState(false);
   const [focused, setFocused] = useState<string>();
   /** Cards answered here, collapsed until the page moves them on, by when. */
@@ -180,7 +181,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
         choice,
         {
           filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
-          newAgent: (project) => setNewAgent({ project }),
+          dialog: setDialog,
         },
         inPlace,
       ),
@@ -307,7 +308,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label }: { plugin: 
           <FilterSheetBody facets={facets} filter={filter} onChange={setFilter} />
         </Dialog>
       )}
-      {newAgent && <NewChat project={newAgent.project} onClose={() => setNewAgent(undefined)} />}
+      <AppDialogs dialog={dialog} onClose={() => setDialog(undefined)} />
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </main>
   );
@@ -324,16 +325,27 @@ function followOn(
   node: string,
   item: number | undefined,
   choice: number | undefined,
-  here: { filter: (facets: Record<string, string[]>) => void; newAgent: (project?: string) => void },
+  here: { filter: (facets: Record<string, string[]>) => void; dialog: (dialog: AppDialog) => void },
   inPlace = false,
 ) {
   if ("url" in on) return openUrl(on.url);
+  if ("copy" in on) return void copyToClipboard(on.copy);
   if ("filter" in on) return here.filter(on.filter);
   if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
   const target = targetOf(plugin, on);
   if (target?.kind === "route") store.show(target.route, inPlace);
   else if (target?.kind === "terminal") store.inspect(target.topic);
-  else if (target?.kind === "new_agent") here.newAgent(target.project);
+  else if (target?.kind === "new_agent" || target?.kind === "forward") here.dialog(target);
+}
+
+/** An app dialog a page's node opens: New agent (its project and first message), or Send to agent. */
+type AppDialog = Extract<UiTarget, { kind: "new_agent" | "forward" }>;
+
+/** The dialog a page opened, if any. */
+function AppDialogs({ dialog, onClose }: { dialog: AppDialog | undefined; onClose: () => void }) {
+  if (dialog?.kind === "new_agent") return <NewChat project={dialog.project} draft={dialog.draft} onClose={onClose} />;
+  if (dialog?.kind === "forward") return <ForwardDialog draft={dialog.draft} onClose={onClose} />;
+  return null;
 }
 
 /**
@@ -344,7 +356,7 @@ function followOn(
 export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string; page: string; narrow: boolean }) {
   const page = useApp((s) => s.uiPages.get(pageKey(plugin, pageId))?.data);
   const [confirm, setConfirm] = useState<Confirmation>();
-  const [newAgent, setNewAgent] = useState<{ project?: string }>();
+  const [dialog, setDialog] = useState<AppDialog>();
   const search = useRef<HTMLInputElement>(null);
   const context = useMemo<PageContext | undefined>(() => {
     if (!page) return undefined;
@@ -363,7 +375,7 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
       onFocus: () => {},
       onConfirm: setConfirm,
       onAnswered: () => {},
-      follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, newAgent: (project) => setNewAgent({ project }) }, inPlace),
+      follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace),
       openFilters: () => {},
       search,
     };
@@ -372,7 +384,7 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
   return (
     <Page.Provider value={context}>
       <Node k={context.page.root} />
-      {newAgent && <NewChat project={newAgent.project} onClose={() => setNewAgent(undefined)} />}
+      <AppDialogs dialog={dialog} onClose={() => setDialog(undefined)} />
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </Page.Provider>
   );

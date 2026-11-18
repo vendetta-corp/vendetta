@@ -913,3 +913,17 @@ button.ui-line__nums:focus-visible {
   flex-direction: column;
   align-items: stretch;
 }
+
+/* MARK: Send to agent: the draft's first line, then the live chats to pick from. */
+.forward-dialog__draft {
+  margin: 0 0 var(--space-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forward-dialog__project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
