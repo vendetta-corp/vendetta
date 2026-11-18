@@ -53,3 +53,27 @@ pub fn resume_from_file<'a>(provider: &str, file: &'a str) -> Result<Vec<&'a str
     );
     Ok(vec!["--resume", file])
 }
+
+/// A complete (newline-terminated) first line, or nothing.
+pub fn complete_line(reader: &mut impl std::io::BufRead) -> Option<String> {
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .ok()
+        .filter(|length| *length > 0)?;
+    line.ends_with('\n').then_some(line)
+}
+
+/// The saved ID and absolute working directory of a header, when they match.
+pub fn header_identity(
+    saved_id: &str,
+    cwd: &str,
+    id: &str,
+    valid_id: fn(&str) -> bool,
+) -> Option<(String, String)> {
+    (valid_id(saved_id)
+        && (id.is_empty() || saved_id == id)
+        && Path::new(cwd).is_absolute()
+        && !cwd.chars().any(char::is_control))
+    .then(|| (saved_id.into(), cwd.into()))
+}

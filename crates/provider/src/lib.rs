@@ -7,8 +7,10 @@ mod session;
 mod transcript;
 
 pub use commands::{Command, Reported};
-pub use session::{ResumeTarget, SessionLayout, resume_from_file, safe_session_id};
-pub use transcript::{Message, ParseContext, ProgressBlocks, TurnEvent};
+pub use session::{
+    ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
+};
+pub use transcript::{Message, ParseContext, ProgressBlocks, TurnEvent, fallback_id};
 
 use anyhow::{Result, bail, ensure};
 use serde_json::Value;
