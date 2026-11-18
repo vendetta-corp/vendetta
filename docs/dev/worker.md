@@ -17,7 +17,8 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - `crates/schedule`: schedules as the scheduler keeps them, and their timing (cron, one-time instants, next runs, cron in words), for the scheduler and the chooser.
 - `docs/protocol.md`: the plugin-facing socket contract; update it with any method or event change.
 - `docs/plugins.md`: what plugins are, the ones that ship, and how to write one; `tests/plugin_supervision.py` runs its Python example.
-- `crates/credentials`: command/env token sources.
+- `crates/credentials`: command/env token sources, and `{ secret }` ones read through the worker's `secret_config` (`worker.rs`).
+- `src/secrets/` and `src/control/methods/secrets.rs`: secrets (docs/dev/plans/secrets.md): policy, grants, approval requests, the audit, routing to `secrets-SCHEME` providers, and `vendetta secret`. Callers come from the kernel's peer: a plugin by its live manifest (`approves_secrets`, the shipped binary's alone), never as the owner; the owner by the terminal gate alone (`Control::terminal_owner_check`). Values pass only in a call's answer, never a file, event, log, or error.
 - `src/plugins/ui.rs`: plugin UI (docs/dev/plugin-ui.md): contributions and pages plugins publish, checked and bounded, each page's patches by revision (`vendetta-kit`'s `ui` diffs), and actions to the publishing plugin with its own arguments; `src/plugins/calls.rs` is the call registry it shares with providers' calls.
 - `plugins/dashboard`: the `vendetta-dashboard` plugin: the apps' Overview page from `overview` and `teams` (`page.rs`).
 - `src/plugins/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
