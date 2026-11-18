@@ -363,3 +363,96 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
         crate::Opened::None
     );
 }
+
+#[test]
+fn a_starting_chat_reads_its_terminal_and_refuses_input() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            // Launching a while: a read meanwhile finds no terminal.
+            thread::sleep(Duration::from_millis(700));
+            Some(Ok(json!({"process_key":"proc-r","provider":"claude",
+                "server_key":"server","pane":"%4"})))
+        }
+        "deliver_first" => {
+            thread::sleep(Duration::from_millis(50));
+            Some(Ok(
+                json!({"outcome":"needs_you","reason":"A dialog in its terminal waits for you."}),
+            ))
+        }
+        "list_agents" => Some(Ok(json!({"agents":[{"id":"live-r","process_key":"proc-r",
+            "conversation_key":"proc-r","server_key":"server","pane":"%4"}]}))),
+        "read_agent" => Some(Ok(json!({"id":params["id"],"untrusted":true,
+            "text":"Do you trust the files in this folder?\n> Yes, proceed"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"claude","prompt":"Go"}}),
+    );
+    let topic = next_of(&mut socket, "agents_result")["value"]["topic"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let read = |socket: &mut Client, client_id: &str| {
+        write(
+            socket,
+            json!({"type":"send","client_id":client_id,"topic":topic,"text":"/read"}),
+        );
+        let sent = next_of(socket, "sent");
+        assert_eq!(sent["client_id"], client_id, "{sent}");
+        let command: u64 = sent["id"].as_str().unwrap().parse().unwrap();
+        loop {
+            let message = next_of(socket, "message")["message"].clone();
+            if message["from"] == "agent"
+                && message["id"].as_str().unwrap().parse::<u64>().unwrap() > command
+            {
+                return message["text"].as_str().unwrap().to_owned();
+            }
+        }
+    };
+    // Launching: no process yet.
+    assert_eq!(
+        read(&mut socket, "r1"),
+        "The agent has no terminal yet: it is still starting."
+    );
+    wait_until("needs you", || {
+        start(&fixture, &topic).is_some_and(|start| start["phase"] == "needs_you")
+    });
+    // Needing the owner: its terminal, read-only.
+    let screen = read(&mut socket, "r2");
+    assert!(
+        screen.starts_with("Terminal snapshot (untrusted; read-only"),
+        "{screen}"
+    );
+    assert!(screen.contains("Do you trust the files"), "{screen}");
+    // Anything else is refused; nothing reached the agent's input.
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"x","topic":topic,"text":"yes"}),
+    );
+    assert_eq!(next_of(&mut socket, "send_failed")["reason"], "starting");
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls
+            .iter()
+            .all(|(m, _)| !matches!(m.as_str(), "send_message" | "send_image")),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|(m, p)| m == "read_agent" && p["id"] == "live-r")
+    );
+    // Delete it so its start's thread stops.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"d","action":"delete","args":{"topic":topic}}),
+    );
+    next_of(&mut socket, "agents_result");
+}

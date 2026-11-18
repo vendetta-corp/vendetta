@@ -8,6 +8,10 @@ comes in there, never a stuck or unknown screen. The contract is
 
 `agents create` replies at once with the chat, which the apps open; the agent starts after, and the chat's `start` shows each phase until it is ready, a failure with Retry in that same chat. Clients never guess the new chat or wait on the start: they render `start` through the kit's `start_view`. The router binds the agent to that chat through `Transport::opened_for`, the owner's exception to creating topics only once a conversation is known: matched exactly by the launch's server, pane, provider, and process or conversation key, never by name or folder, and holding adoption only while that launch has no receipt yet. `plugins/app/src/app/starting.rs` holds the starts. `fixtures/kit/fast_create.json` scripts a starting chat, one becoming ready, a failed one, a retried one, and a manager's, for `cargo test -p vendetta-kit` and the apps' mocks.
 
+A starting chat, or one ready but not yet bound, answers `/read` and `/status` itself
+(`app_server/starting.rs`'s `read_starting`): reading only, never input, since `needs_you`
+is when the owner most needs to see the terminal.
+
 ## Files
 
 - `plugins/app/src/app/starting.rs`: each start's saved phase and choices (never the first

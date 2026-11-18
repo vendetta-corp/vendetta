@@ -43,9 +43,20 @@ pub(super) fn handle(
                     .to_owned();
                 let outcome = (|| -> Result<String> {
                     if let Some(topic) = topic_arg(value)?
-                        && shared.hub.lock().start_of(&topic).is_some()
+                        && starting::starting_chat(shared, &topic)
                     {
-                        bail!("starting: {}", wire::Refusal::Starting.sentence());
+                        // A starting chat reads its agent's terminal; nothing
+                        // reaches the agent's input until it is bound.
+                        let text = value["text"].as_str().unwrap_or_default().trim();
+                        let bare = value["attachments"].as_array().is_none_or(Vec::is_empty)
+                            && value["reply_to"].is_null()
+                            && value["marks"].is_null();
+                        if bare && starting::READ_ONLY.contains(&text) {
+                            return starting::read_starting(shared, &topic, &client_id, text);
+                        }
+                        if shared.hub.lock().start_of(&topic).is_some() {
+                            bail!("starting: {}", wire::Refusal::Starting.sentence());
+                        }
                     }
                     let attachments = attachments(shared, device, &value["attachments"])?;
                     let kinds: Vec<AttachmentKind> = attachments

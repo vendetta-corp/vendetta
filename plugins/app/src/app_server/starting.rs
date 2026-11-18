@@ -676,3 +676,110 @@ fn cancel_started(shared: &Shared, topic: &str) {
         eprintln!("app: a deleted starting chat's agent was not deleted: {error:#}");
     }
 }
+
+/// The commands a starting chat answers itself: they only read.
+pub(super) const READ_ONLY: &[&str] = &["/read", "/status"];
+
+/// `/read` or `/status` sent to a starting chat, which the router has not
+/// bound: answered here, reading only. `/read` shows the terminal as soon as
+/// the start has a process, waiting or needing the owner; nothing reaches
+/// the agent's input. The command's message ID.
+pub(super) fn read_starting(
+    shared: &Arc<Shared>,
+    topic: &str,
+    client_id: &str,
+    command: &str,
+) -> Result<String> {
+    let (start, launch) = {
+        let state = shared.hub.lock();
+        (
+            state.start_of(topic).cloned(),
+            state.launch_of(topic).cloned(),
+        )
+    };
+    let id = shared.hub.lock().owner_command(topic, client_id, command);
+    shared.hub.changed.notify_all();
+    let owner = shared.clone();
+    let topic = topic.to_owned();
+    let command = command.to_owned();
+    std::thread::Builder::new()
+        .name("app-start-read".into())
+        .spawn(move || {
+            let text = if command == "/status" {
+                status_line(start.as_ref())
+            } else {
+                match launch.as_ref().and_then(|launch| snapshot(&owner, launch).transpose()) {
+                    Some(Ok(text)) => format!(
+                        "Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n{}",
+                        if text.is_empty() { "(empty)" } else { &text }
+                    ),
+                    Some(Err(error)) => format!("The terminal could not be read: {error:#}"),
+                    None => "The agent has no terminal yet: it is still starting.".to_owned(),
+                }
+            };
+            owner.hub.lock().notice(&topic, &text);
+            owner.hub.changed.notify_all();
+        })
+        .expect("read thread");
+    Ok(id)
+}
+
+fn status_line(start: Option<&StartRecord>) -> String {
+    let Some(start) = start else {
+        return "The agent is up; its own status follows.".to_owned();
+    };
+    let phase = match start.phase {
+        StartPhase::Launching => "Starting the agent.",
+        StartPhase::Waiting => "Waiting for the agent to take input.",
+        StartPhase::NeedsYou => "Waiting for you in its terminal.",
+        StartPhase::Failed => "The agent didn't start.",
+    };
+    match &start.reason {
+        Some(reason) => format!("{phase}\n{reason}"),
+        None => phase.to_owned(),
+    }
+}
+
+/// The start's agent's terminal, found as `deliver_first` finds it; none
+/// before the launch named a process.
+fn snapshot(shared: &Shared, launch: &LaunchRecord) -> Result<Option<String>> {
+    let keys: Vec<&str> = [&launch.process_key, &launch.conversation_key]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    if keys.is_empty() && launch.pane.is_none() {
+        return Ok(None);
+    }
+    let client = vendetta_protocol::Client::connect(&shared.control, "messaging")?;
+    let listing = client.call_timeout("list_agents", json!({}), CALL_TIMEOUT)?;
+    let agent = listing["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|agent| {
+            keys.iter()
+                .any(|key| agent["process_key"] == *key || agent["conversation_key"] == *key)
+                || match (&launch.server_key, &launch.pane) {
+                    (Some(server), Some(pane)) => {
+                        agent["server_key"] == server.as_str() && agent["pane"] == pane.as_str()
+                    }
+                    _ => false,
+                }
+        })
+        .context("Its process is not listed yet")?;
+    let id = agent["id"]
+        .as_str()
+        .context("Its process is not listed yet")?;
+    let read = client.call_timeout("read_agent", json!({"id": id}), CALL_TIMEOUT)?;
+    ensure!(
+        read["id"] == id && read["untrusted"] == true,
+        "Stale agent snapshot"
+    );
+    Ok(Some(
+        read["text"]
+            .as_str()
+            .context("Invalid agent snapshot")?
+            .to_owned(),
+    ))
+}
