@@ -4,6 +4,7 @@
 //! in a call's answer: never into a file, an event, a log, or an error.
 
 pub(crate) mod cli;
+pub(crate) mod page;
 pub(crate) mod policy;
 pub(crate) mod providers;
 pub(crate) mod requests;
@@ -316,6 +317,7 @@ impl Secrets {
     }
 
     fn changed(&self, changed: &[Changed]) {
+        page::touch(changed);
         if let Some(publish) = self.publish.lock().unwrap().as_ref() {
             publish(&Event::Secrets {
                 changed: changed.to_vec(),

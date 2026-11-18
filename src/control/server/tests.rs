@@ -828,3 +828,22 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     assert!(report("share_items_report").contains("share_items_report takes"));
     assert!(refused(report("expose_report")));
 }
+
+#[test]
+fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on() {
+    let (_directory, server) = server();
+    let client = Client::connect(server.path(), "test").unwrap();
+    // This test is no plugin and shows in no pane of this server's (it has no
+    // host); run by an agent, it runs under that agent. Never whom
+    // `secret_audit` serves.
+    let error = client
+        .call("ui_page", json!({"plugin": "vendetta", "page": "secrets"}))
+        .unwrap_err();
+    assert!(
+        !vendetta_protocol::uncertain(&error),
+        "answered, not dropped: {error:#}"
+    );
+    assert!(format!("{error:#}").contains("owner_only"), "{error:#}");
+    // The same connection keeps serving.
+    client.call("ui_contributions", json!({})).unwrap();
+}
