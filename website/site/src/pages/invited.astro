@@ -43,9 +43,9 @@ const shots = ["screen-iphone", "still-question-focus"].filter((slug) => hasMedi
     gap: var(--s-gap);
     align-items: flex-start;
     margin-top: 56px;
-    width: min(880px, 100vw - 2 * var(--s-gutter));
-    margin-left: 50%;
-    transform: translateX(-50%);
+    --wide: min(880px, 100vw - 2 * var(--s-gutter));
+    width: var(--wide);
+    margin-inline: calc((100% - var(--wide)) / 2);
   }
   .shots :global(.media) {
     flex: 1;

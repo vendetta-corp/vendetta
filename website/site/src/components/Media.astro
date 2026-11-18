@@ -23,6 +23,7 @@ const page = Astro.url.pathname;
 const m = getMedia(slug, page);
 const phones = m ? phoneTakes(m, page) : [];
 const desktop = m !== undefined && isDesktopTake(m);
+// Several takes of one moment stand as stills, so they show the same instant.
 const label: Record<string, string> = { terminal: "Your terminal", iphone: "Your iPhone", "web-phone": "A browser" };
 ---
 {m && !desktop && <Take m={m} mode={mode} title={title} caption={caption} eager={eager} still={still} sizes={sizes} class={cls} />}
@@ -30,7 +31,7 @@ const label: Record<string, string> = { terminal: "Your terminal", iphone: "Your
   <div class:list={["takes", cls]}>
     <Take m={m} skip={phones.length > 0 ? "phone" : undefined} zoom mode={mode} title={title} caption={caption} eager={eager} still={still} sizes={sizes} />
     {phones.map((take) => (
-      <Take m={take} skip="wide" eager={eager} still={still} mode={take.kind === "film" ? mode : undefined}
+      <Take m={take} skip="wide" eager={eager} still={still || phones.length > 1} mode={take.kind === "film" ? mode : undefined}
         caption={phones.length > 1 ? label[take.surface ?? ""] : caption} />
     ))}
     <button class="desk-view" type="button">Desktop view</button>
