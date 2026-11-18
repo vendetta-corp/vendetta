@@ -58,7 +58,7 @@ extension WirePlanStatus {
 /// mark, and how many are blocked. Words in sans, figures in mono.
 struct ProgressSummaryLine: View {
     var progress: WireProgress
-    /// The width the line has, measured where it sits; nil leaves it whole.
+    /// The width the line has, measured where it sits; nil, not yet measured, shows no text.
     var room: CGFloat? = nil
     /// Text sizes follow the reader's; widths are measured at the default size and scaled.
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
@@ -82,8 +82,10 @@ struct ProgressSummaryLine: View {
     /// characters fit does the mark stand alone. The counts never break.
     /// Measured rather than left to layout priorities, which simulators and
     /// phones weigh differently. The text's width: nil whole, 0 none.
+    /// Before the room is known the text waits: drawn whole, a long item
+    /// would widen the chat it is measured from, which then keeps that width.
     private func fit() -> (Bool, CGFloat?) {
-        guard let room, room > 0 else { return (true, nil) }
+        guard let room, room > 0 else { return (true, 0) }
         let mono = UIFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         let sans = UIFont.systemFont(ofSize: 15)
         func width(_ text: String, _ font: UIFont) -> CGFloat {
@@ -139,9 +141,9 @@ struct ProgressSummaryLine: View {
                         .foregroundStyle(item.status == .active ? Quiet.ink : Quiet.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        // The room left, given outright: stacks share leftover room differently on a simulator.
-                        .frame(width: text, alignment: .leading)
-                        .fixedSize(horizontal: text == nil, vertical: false)
+                        // The room left, as its most: stacks share leftover room differently on a
+                        // simulator. Never wider than offered, so a stale room cannot widen the chat.
+                        .frame(maxWidth: text, alignment: .leading)
                 }
             }
         }
