@@ -6,7 +6,7 @@
 # Waits for a free slot. Every checkout of this repo shares the locks, so agents in separate
 # worktrees take turns. VENDETTA_SLOTS sets the build slots (2).
 #
-# Integration tests run up to VENDETTA_INTEGRATION_SLOTS (4) at once, across all checkouts: each
+# Integration tests run up to VENDETTA_INTEGRATION_SLOTS (2) at once, across all checkouts: each
 # owns its state directory, tmux socket, worker, and loopback ports, so they do not meet. A test
 # marked `exclusive = true` in tests/map.toml runs alone, because it shares something one test at
 # a time can hold: the real desktop (Hyprland panels, Kitty, PipeWire), a fixed port, the
@@ -14,7 +14,7 @@
 # of the `integration` lock shared are the parallel tests; exclusive ones hold it alone, as every
 # integration test did before slots.
 #
-# iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (3) at once, each
+# iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (2) at once, each
 # on its own ports.
 set -u
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
@@ -32,7 +32,7 @@ if [ "${1:-}" = "--integration" ]; then
     *) lock=integration ;;
   esac
   if [ "$lock" = web ]; then
-    n=${VENDETTA_WEB_SLOTS:-3}
+    n=${VENDETTA_WEB_SLOTS:-2}
     while :; do
       for i in $(seq 1 "$n"); do
         name=web; [ "$i" -gt 1 ] && name=web$i
@@ -50,7 +50,7 @@ if [ "${1:-}" = "--integration" ]; then
     exec flock "$dir/integration-gate" flock "$dir/integration" "$@"
   fi
   # A parallel test: past the gate, the integration lock shared, then a counted slot.
-  n=${VENDETTA_INTEGRATION_SLOTS:-4}
+  n=${VENDETTA_INTEGRATION_SLOTS:-2}
   flock "$dir/integration-gate" true
   exec 9>"$dir/integration"
   flock -s 9
