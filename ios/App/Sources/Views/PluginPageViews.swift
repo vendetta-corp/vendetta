@@ -1453,18 +1453,20 @@ struct UiToggleRowView: View {
         let plain = !row.switchable && node["value"].isNull
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(row.title)
-                        .font(Quiet.Fonts.rowTitle)
-                        .foregroundStyle(row.switchable || plain ? Quiet.ink : Quiet.muted)
-                        .lineLimit(1)
-                    if let status = row.status {
-                        Text(status)
-                            .font(Quiet.Fonts.meta)
-                            .foregroundStyle(UiTone.color(row.tone) ?? Quiet.faint)
-                            .accessibilityIdentifier("\(id)-status")
+                let title = Text(row.title)
+                    .font(Quiet.Fonts.rowTitle)
+                    .foregroundStyle(row.switchable || plain ? Quiet.ink : Quiet.muted)
+                    .lineLimit(1)
+                // Beside the title, or under it when the line runs out of room.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        title
+                        statusLine(row, busy: busy)
                     }
-                    if busy { ProgressView().controlSize(.mini) }
+                    VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                        title
+                        statusLine(row, busy: busy)
+                    }
                 }
                 if let detail = row.detail {
                     Text(detail)
@@ -1514,6 +1516,27 @@ struct UiToggleRowView: View {
         } message: {
             Text(row.confirmOff ?? "")
         }
+    }
+
+    /// Its status in its tone, then its spans, such as a grant's end.
+    private func statusLine(_ row: UiToggleRow, busy: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let status = row.status {
+                Text(status)
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(UiTone.color(row.tone) ?? Quiet.faint)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("\(id)-status")
+            }
+            let spans = node["spans"].array ?? []
+            if !spans.isEmpty {
+                UiSpans(spans: spans, now: scope.now, strip: false)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("\(id)-spans")
+            }
+            if busy { ProgressView().controlSize(.mini) }
+        }
+        .fixedSize()
     }
 
     private func flip(_ row: UiToggleRow, to value: Bool) {
