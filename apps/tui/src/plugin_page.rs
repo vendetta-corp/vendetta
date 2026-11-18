@@ -59,6 +59,7 @@ const KINDS: &[&str] = &[
 /// The app pages a `navigate` may open here.
 const ROUTES: &[&str] = &[
     "new_agent",
+    "forward",
     "schedules",
     "schedule",
     "tasks",
@@ -91,12 +92,20 @@ pub(crate) enum On {
     Filter(BTreeMap<String, Vec<String>>),
     /// An https page outside the chooser.
     Url(String),
+    /// Text for the clipboard.
+    Copy(String),
 }
 
 /// An app page a `navigate` names, as the chooser opens it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    NewAgent(Option<String>),
+    /// The launch dialog, in `project`, its first message `draft`.
+    NewAgent {
+        project: Option<String>,
+        draft: Option<String>,
+    },
+    /// An agent the owner picks, its message `draft` to finish.
+    Forward(String),
     Schedules,
     Schedule(String),
     Tasks,
@@ -121,6 +130,9 @@ pub(crate) fn on(value: &Value) -> Option<On> {
     if object.contains_key("action") {
         return Some(On::Action);
     }
+    if let Some(copy) = object.get("copy").and_then(Value::as_str) {
+        return (!copy.is_empty()).then(|| On::Copy(copy.to_owned()));
+    }
     if let Some(url) = object.get("url").and_then(Value::as_str) {
         return url.starts_with("https://").then(|| On::Url(url.to_owned()));
     }
@@ -137,7 +149,11 @@ pub(crate) fn on(value: &Value) -> Option<On> {
     let (name, args) = object.get("navigate")?.as_object()?.iter().next()?;
     let field = |field: &str| args[field].as_str().map(str::to_owned);
     Some(On::Navigate(match name.as_str() {
-        "new_agent" => Route::NewAgent(field("project")),
+        "new_agent" => Route::NewAgent {
+            project: field("project"),
+            draft: field("draft"),
+        },
+        "forward" => Route::Forward(field("draft")?),
         "schedules" => Route::Schedules,
         "schedule" => Route::Schedule(field("id")?),
         "tasks" => Route::Tasks,
