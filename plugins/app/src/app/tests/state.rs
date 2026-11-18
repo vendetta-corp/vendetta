@@ -420,3 +420,62 @@ fn blobs_past_the_bound_go_least_recently_read_first_but_never_unread_input() {
             .is_err()
     );
 }
+
+#[test]
+fn a_snapshot_carries_each_chats_newest_messages_and_older_ones_come_on_request() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let chat = destination.thread.clone().unwrap();
+    let ids: Vec<String> = (0..SNAPSHOT_MESSAGES + 30)
+        .map(|n| {
+            app.send_tracked(
+                &destination,
+                &rendered(json!({"text": format!("reply {n}")})),
+            )
+            .unwrap()
+        })
+        .collect();
+    let state = hub.lock();
+    let snapshot = state.snapshot_json();
+    let shown: Vec<&str> = snapshot["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["topic"] == chat.as_str())
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        shown,
+        ids[30..].iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert_eq!(snapshot["older"], json!([chat]));
+    let older = |before: &str, limit: Option<u32>| {
+        state.older(wire::Older {
+            request: "r1".into(),
+            topic: Some(chat.clone()),
+            before: before.into(),
+            limit,
+        })
+    };
+    let page = older(&ids[30], Some(20));
+    assert_eq!(page["type"], "older_result");
+    assert_eq!(page["request"], "r1");
+    let read: Vec<&str> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        read,
+        ids[10..30].iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert_eq!(page["more"], true);
+    let last = older(&ids[10], None);
+    assert_eq!(last["messages"].as_array().unwrap().len(), 10);
+    assert_eq!(last["more"], false);
+    // A message it no longer holds still orders: what came before it is read.
+    let gone = (ids[5].parse::<u64>().unwrap() + 1).to_string();
+    assert_eq!(older(&gone, None)["messages"].as_array().unwrap().len(), 6);
+    assert_eq!(older(&ids[0], None)["messages"], json!([]));
+}

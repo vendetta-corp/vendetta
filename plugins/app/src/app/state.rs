@@ -320,6 +320,7 @@ impl State {
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
+            older: self.snapshot_older(),
         }
     }
 
@@ -346,6 +347,8 @@ impl State {
             queues: Vec<wire::Queue>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             progress: Vec<wire::AgentProgress>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            older: Vec<String>,
         }
         let frame = Frame {
             kind: "snapshot",
@@ -378,8 +381,66 @@ impl State {
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
+            older: self.snapshot_older(),
         };
         serde_json::to_string(&frame).expect("wire types serialize")
+    }
+
+    /// The chats a snapshot lists that hold more messages than it carries.
+    fn snapshot_older(&self) -> Vec<String> {
+        let mut older: Vec<String> = self
+            .messages
+            .iter()
+            .filter(|(topic, messages)| {
+                messages.len() > SNAPSHOT_MESSAGES
+                    && topic.as_ref().is_none_or(|topic| {
+                        self.persisted
+                            .topics
+                            .get(topic)
+                            .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
+                    })
+            })
+            .map(|(topic, _)| topic.clone().unwrap_or_default())
+            .collect();
+        older.sort();
+        older
+    }
+
+    /// The reply to `older`: up to `limit` of a chat's messages ordered
+    /// before `before`, oldest first, as clients order them.
+    pub(crate) fn older(&self, request: wire::Older) -> Value {
+        let limit = request
+            .limit
+            .map_or(50, |limit| limit as usize)
+            .clamp(1, wire::MAX_OLDER);
+        let before = request.before.parse::<u64>().unwrap_or(0);
+        let mut found: Vec<&wire::Message> = self
+            .messages
+            .get(&request.topic)
+            .into_iter()
+            .flatten()
+            .filter(|message| order_key(message) < before)
+            .collect();
+        found.sort_by_key(|message| order_key(message));
+        let more = found.len() > limit;
+        let messages = found[found.len().saturating_sub(limit)..]
+            .iter()
+            .map(|message| {
+                let mut message = (*message).clone();
+                self.link_refs(&mut message);
+                message
+            })
+            .collect();
+        wire::frame(
+            "older_result",
+            &wire::OlderResult {
+                request: request.request,
+                topic: request.topic,
+                before: request.before,
+                messages,
+                more,
+            },
+        )
     }
 
     /// The Progress of each chat a snapshot lists.
@@ -675,5 +736,15 @@ impl State {
                 Some((topic.clone(), message.id.clone(), timer.state))
             })
         })
+    }
+}
+
+/// Where clients place a message: by its numeric ID, else just after its time.
+fn order_key(message: &wire::Message) -> u64 {
+    match message.id.parse::<u64>() {
+        Ok(id) if id > 0 => id,
+        _ => (message.ts.max(0) as u64)
+            .saturating_mul(1000)
+            .saturating_add(999),
     }
 }
