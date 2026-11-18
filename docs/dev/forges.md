@@ -10,7 +10,7 @@ copied, sent to an agent, or made into a new agent's first message.
 | Where | What |
 |---|---|
 | `crates/forge` (`vendetta-forge`) | `Item` and its words (`key`, `reference`, `kind_word`, `mine`, `draft`), `PullStatus`, the `Forge` trait, `parse_remote`, the refresh policy (`poll`), and `fake::Fake`. No HTTP. |
-| `plugins/forges` (`vendetta-forges`) | Config, projects ↔ repos (`projects.rs`), the fetch thread, the pages (`page.rs`), Refresh, item pages on request. One provider module per forge: `github.rs`, `gitlab.rs`, `forgejo.rs`, each `impl Forge`, made in `main.rs`'s `make`. |
+| `plugins/forges` (`vendetta-forges`) | Config, projects ↔ repos (`projects.rs`), the fetch thread, the cache on disk (`cache.rs`), the pages (`page.rs`), Refresh, item pages on request. One provider module per forge: `github.rs`, `gitlab.rs`, `forgejo.rs`, each `impl Forge`, made in `main.rs`'s `make`. |
 | `plugins/github` | Keeps the github.com connection (device flow, `github/account.json`). Serves service `github`, method `token` (callers `plugin`; it refuses any caller but plugin `forges`): `{token, host, account}`. |
 
 Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
@@ -123,7 +123,18 @@ epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFo
   off, and reads the projects' remotes again (else every 10 min, every 15 s while no project
   has a repo). `list_tmux_sessions` is asked on a connection of its own: one opened before the
   tmux host started never lists its sessions.
-- At most 64 repos, and 1,500 rows on the page (open items first). The cache is memory only; a restart reads everything once.
+- At most 64 repos, and 1,500 rows on the page (open items first).
+
+## Cache on disk (`cache.rs`)
+
+`forges/cache.json` in the person's state folder (0600, written whole to a `.tmp` and
+renamed, by its own thread, at most every 30 s after a change, and on exit): `version`, each
+host's login, and each repo's items, ETag, and last read. No token, body, or comment; at most
+8 MiB, else not written. On start it is loaded and published before the first read; each repo
+is read again 5 min after its cached read, with its ETag, so a `304` keeps the cached items.
+A file of another version, larger than the limit, a link, or bad is ignored; items whose
+link is not https or whose repo differs are dropped. Cached repos no project names are
+dropped once the terminal host has listed its sessions.
 
 ## Projects and repos
 
@@ -187,11 +198,12 @@ an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORG
 sent, item pages' drafts and links, open pulls' CI and review spans and `review` in `mine`
 (GraphQL stand-ins for GitHub and GitLab, Forgejo's statuses and reviews), the Label facet,
 `304` reuse on Refresh (Forgejo's finished CI and unmoved reviews not asked again), a `429`
-noticed and backed off, no token in the log. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+noticed and backed off, no token in the log, and a restart with the stand-ins down and the
+plugin killed showing every item, CI and review included, from the cache. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
 the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
 and `isim`.
 
 ## Follow-ups
 
 Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; row actions (copy or send without opening the item); comments and body on the item
-page; a cache on disk; a default filter (open only); repos of people's shared projects.
+page; a default filter (open only); repos of people's shared projects.

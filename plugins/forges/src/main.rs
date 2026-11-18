@@ -1,7 +1,7 @@
 //! Issues and pull requests from the owner's forges as a plugin page
 //! (docs/dev/forges.md): the repos their projects' folders name as remotes,
 //! read by a fetch thread on `vendetta_forge::poll`'s schedule, kept in
-//! memory, and published as page `forges` beside the Overview, with a page
+//! memory and a cache on disk (`cache`), and published as page `forges` beside the Overview, with a page
 //! per item built on request.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -23,6 +23,7 @@ use vendetta_forge::{
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
+mod cache;
 mod forgejo;
 mod github;
 mod gitlab;
@@ -144,12 +145,20 @@ struct State {
     /// Configured repos, besides those.
     extra: Vec<RepoId>,
     repos: BTreeMap<RepoId, poll::Repo>,
-    /// The login on each host.
+    /// The login on each host, once it answered.
     accounts: BTreeMap<String, String>,
+    /// The last login each host answered, kept from the cache: whose items
+    /// are the owner's.
+    logins: BTreeMap<String, String>,
     /// A host that cannot be read at all, and why.
     host_problems: BTreeMap<String, String>,
     changed: bool,
     hurry: bool,
+    /// A change the cache on disk lacks.
+    unsaved: bool,
+    /// The terminal host listed sessions at least once: until then the
+    /// cache's repos are kept though no project names them yet.
+    listed: bool,
 }
 
 impl State {
@@ -195,7 +204,7 @@ impl State {
         page::View {
             items: self.repos.values().flat_map(|repo| &repo.items).collect(),
             projects: &self.projects,
-            accounts: &self.accounts,
+            accounts: &self.logins,
             problems,
         }
     }
@@ -291,7 +300,14 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
             let mut state = state.lock().unwrap();
             let wanted = state.wanted();
             let hurry = std::mem::take(&mut state.hurry);
-            state.repos.retain(|repo, _| wanted.contains(repo));
+            if state.listed {
+                let before = state.repos.len();
+                state.repos.retain(|repo, _| wanted.contains(repo));
+                if state.repos.len() != before {
+                    state.changed = true;
+                    state.unsaved = true;
+                }
+            }
             for repo in &wanted {
                 let cache = state.repos.entry(repo.clone()).or_default();
                 if hurry {
@@ -312,7 +328,10 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                 match forge.account() {
                     Ok(account) => {
                         let mut state = state.lock().unwrap();
-                        state.accounts.insert(host.clone(), account);
+                        state.accounts.insert(host.clone(), account.clone());
+                        if state.logins.insert(host.clone(), account.clone()) != Some(account) {
+                            state.unsaved = true;
+                        }
                         state.host_problems.remove(&host);
                         for (repo, cache) in &mut state.repos {
                             if repo.host == host && cache.failures > 0 {
@@ -369,6 +388,7 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                         state.accounts.remove(&host);
                     }
                     state.changed |= changed || had_error != has_error;
+                    state.unsaved = true;
                     open
                 };
                 if !listed {
@@ -387,6 +407,7 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                 let cache = state.repos.get_mut(repo).expect("wanted");
                 let changed = cache.record_pulls(now_ms(), statuses);
                 state.changed |= changed;
+                state.unsaved = true;
             }
         }
         thread::sleep(Duration::from_secs(1));
@@ -439,6 +460,19 @@ fn fake_projects(sessions: &[(String, String)]) -> BTreeMap<RepoId, String> {
         .collect()
 }
 
+/// Writes the cache when it lacks a change.
+fn save(state: &Mutex<State>, path: &std::path::Path) {
+    let snapshot = {
+        let mut state = state.lock().unwrap();
+        std::mem::take(&mut state.unsaved).then(|| (state.logins.clone(), state.repos.clone()))
+    };
+    if let Some((logins, repos)) = snapshot
+        && let Err(error) = cache::save(path, &logins, &repos)
+    {
+        eprintln!("vendetta-forges: the cache: {error:#}");
+    }
+}
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("vendetta-forges: {error:#}");
@@ -458,8 +492,13 @@ fn run() -> Result<()> {
     let client = Arc::new(Client::from_env(ID)?);
     client.subscribe(&[Topic::UiCalls, Topic::Resync])?;
 
+    // The cache's items are published before the first read.
+    let cache_path = cache::path();
+    let loaded = cache::load(&cache_path).unwrap_or_default();
     let state = Arc::new(Mutex::new(State {
         changed: true,
+        repos: loaded.repos,
+        logins: loaded.accounts,
         ..State::default()
     }));
     let mut forges: Vec<Box<dyn Forge>> = Vec::new();
@@ -505,6 +544,7 @@ fn run() -> Result<()> {
             projects::map(&sessions)
         };
         let mut state = state.lock().unwrap();
+        state.listed |= !sessions.is_empty();
         if state.projects != projects {
             state.projects = projects;
             state.changed = true;
@@ -512,6 +552,18 @@ fn run() -> Result<()> {
         Ok(())
     };
     remap(&state)?;
+    {
+        // Off the main loop: a slow disk never holds up the page.
+        let (state, path) = (state.clone(), cache_path.clone());
+        thread::Builder::new()
+            .name("forges-cache".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(cache::SAVE_EVERY);
+                    save(&state, &path);
+                }
+            })?;
+    }
     {
         let state = state.clone();
         thread::Builder::new()
@@ -597,5 +649,6 @@ fn run() -> Result<()> {
             remap(&state)?;
         }
     }
+    save(&state, &cache_path);
     Ok(())
 }
