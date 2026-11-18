@@ -108,15 +108,35 @@ export function emit(frame: J) {
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
 }
 
+/** As the server: each chat's newest `size` messages in a snapshot, the rest read by `older`; 0 sends every one. `/window?n=20` sets it. */
+export const windowing = { size: 0 };
+
+/** The messages a snapshot sends, and the chats (`""` the root) whose older ones it leaves for `older`. */
+function windowed(): { sent: J[]; older: string[] } {
+  if (!windowing.size) return { sent: messages, older: [] };
+  const counts = new Map<string, number>();
+  for (const m of messages) counts.set(m.topic ?? "", (counts.get(m.topic ?? "") ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const sent = messages.filter((m) => {
+    const k = m.topic ?? "";
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    return n > counts.get(k)! - windowing.size;
+  });
+  return { sent, older: [...counts].filter(([, n]) => n > windowing.size).map(([k]) => k) };
+}
+
 /** The full state, without transcript history the client already holds by content key. */
 export function snapshot(known: Set<string> = new Set()): J {
+  const { sent, older } = windowed();
   return {
     type: "snapshot",
     epoch,
     seq,
     groups,
     topics: Object.values(topics).map(wireTopic),
-    messages: messages.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(key)))),
+    messages: sent.filter((m) => !(m.history && m.same?.length && m.same.every((key: string) => known.has(key)))),
+    ...(older.length ? { older } : {}),
     root_read: "0",
     queues: Object.entries(queues).map(([topic, q]) => ({ topic, ...q })),
     progress: Object.entries(progress).map(([topic, p]) => ({ topic, progress: p })),

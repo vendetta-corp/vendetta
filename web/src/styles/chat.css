@@ -125,6 +125,16 @@
   align-self: center;
   margin: var(--space-xs) 0 var(--space-md);
 }
+/* Above the oldest message while Vendetta holds older ones: the same height loading or not, so nothing shifts. */
+.older {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: 36px;
+  color: var(--q-muted);
+  font-size: 0.8125rem;
+}
 .day {
   display: flex;
   justify-content: center;
