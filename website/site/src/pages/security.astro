@@ -13,6 +13,8 @@ const outbound: [string, string, string][] = [
   ["Web push", "Alert text, to the browser's push service.", "Push notifications in the web client's Settings"],
   ["ntfy", "Alert text, to the topic you name.", "<code>[plugins.ntfy] url</code>"],
   ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
+  ["A password manager plugin", "Reads and saves in the vaults you gave it, for the commands and plugins you allowed.", "<code>[plugins.proton-pass]</code>"],
+  ["Forges", "Requests to the hosts you list with your token: your projects' issues and pull requests.", "<code>[plugins.forges]</code> and its <code>hosts</code>"],
   ["The app port", "Nothing by itself. Paired devices connect in to it over the network you publish it on.", "Publishing the port, for example on your tailnet"],
   ["Webhooks", "Nothing. Services you choose call in, with signed requests.", "<code>[plugins.webhooks]</code>"],
 ];
@@ -36,6 +38,17 @@ const outbound: [string, string, string][] = [
   <h2><span class="with-glyph"><Glyph kind="appr" />Approvals</span></h2>
   <p>Agents Vendetta starts on your computer ask before running commands by default. You can change the arguments they launch with, per provider, in the configuration. <a class="link" href={docs("using/agents")}>Launch arguments</a></p>
   <p>Agents in containers don't ask. The container is the boundary. It holds a private clone of the repository, and your logins reach it through a proxy and are never copied in.</p>
+
+  <h2>Passwords and tokens</h2>
+  <p>Agents can use items from your password manager once you turn it on. Vendetta ships a plugin for Proton Pass.</p>
+  <ul>
+    <li><b>Agents see no vault until you name it.</b> An agent asking for an item in another vault is told it doesn't exist.</li>
+    <li><b>Each read waits for you.</b> A card names the agent, the item, its reason, and its command. You choose This session, Once, Project for up to 7 days, Always, or Deny, in the apps, in Telegram or Discord, or in the chooser. A card nobody answers expires after 10 minutes.</li>
+    <li><b>A value goes to one command.</b> It arrives in an environment variable, on stdin, or in a private file removed when the command ends. It is never written to the agent's transcript, a chat, a log, or Vendetta's state.</li>
+    <li><b>Every read is recorded.</b> The audit names the agent, the item, how it was allowed, and the program that got the value. Grants can be revoked.</li>
+    <li><b>Approval is the protection.</b> A command that holds a value can still print it in another form if the agent wants it to. Grant what a task needs, for as long as it needs it.</li>
+  </ul>
+  <p><a class="link" href={docs("using/secrets")}>Secrets</a></p>
 
   <h2>What leaves the computer</h2>
   <p>Nothing, until you turn something on. Each row is off until you set what the last column names.</p>

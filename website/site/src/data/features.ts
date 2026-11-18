@@ -17,6 +17,8 @@ export const groups: Group[] = [
       { title: "Search, filters, and bulk actions", slug: "search", docs: "using/search-keyboard", text: "Search across names, paths, providers, and states, or filter to the agents that need you. Select several agents and act on them together." },
       { title: "Restore", slug: "restore", docs: "using/chooser", text: "Ended conversations stay listed for a week. Enter, or a message in the chat or topic, restores the exact one." },
       { title: "Changes", slug: "change-diff", docs: "using/changes", text: "Committed work shows as a change with its revisions and merged state, as a unified or side-by-side diff. Mark a line, a range, or a file, and the comment follows the code as it moves." },
+      { title: "Issues and pull requests", slug: "forges-issues", docs: "running/plugins", text: "The forges plugin lists the open issues and pull requests of your projects' repositories on GitHub, GitLab, and Forgejo, and those closed in the last 30 days. Filter by project, kind, state, and what is assigned to you or opened by you." },
+      { title: "Start an agent on an issue", slug: "forges-item", docs: "running/plugins", text: "An item opens with its description and latest comments. New agent starts one in its project with the link in the first message, Send to agent hands it to one that is running, and Copy link is in each row's menu." },
       { title: "Agent states in tmux tabs", slug: "tab-labels", docs: "using/hud", text: "Each project gets an Agents tab, and tab labels carry each agent's state in the tmux status bar. They show over SSH too." },
       { title: "Desktop HUD", slug: "hud", docs: "using/hud", text: "Cards over your windows for agents, to-dos, and alerts. They never take the keyboard." },
       { title: "Your own HUD section", slug: "hud-section", docs: "using/hud-sections", text: "Any program can add a section to the HUD by printing JSON." },
@@ -43,6 +45,9 @@ export const groups: Group[] = [
       { title: "Narration and on-screen text", slug: "cue-sheet", docs: "using/marks", text: "When a video has text tracks, the cue list shows a frame at each cue. Change a cue to your exact wording, remove it, add one after it, or leave a note." },
       { title: "Marks on audio", slug: "marks-audio", docs: "using/marks", text: "Mark a time or a segment on a waveform, so a note names the sample it is about." },
       { title: "Pages in the chat", slug: "page-pinned", docs: "guides/checklist-page", text: "An agent answers with an interactive page, such as a checklist, a comparison, or a form. It can send your choices back, and you can pin up to ten per chat. What you tick is saved for you, on each of your devices." },
+      { title: "Secrets on a card", slug: "secret-request", docs: "using/secrets", text: "An agent that needs a password or a token asks for it by name. The card shows the item, the agent's reason, and its command, and you choose This session, Once, Project, Always, or Deny. The value goes to that command, and <code>[secret]</code> replaces it in what the command prints." },
+      { title: "Grants and the audit", slug: "secrets-settings", docs: "using/secrets", text: "Settings, Secrets has a switch for each vault agents see, the grants in force with Revoke, and every read, save, request, and decision. Agents see no vault until you name one. Vendetta ships a plugin for Proton Pass." },
+      { title: "Switch model and effort", slug: "model-effort", docs: "using/apps", text: "A running Claude or omp agent switches model or effort from Usage & Context in its chat. Claude waits for a running turn to end, omp takes it while idle, and later restores keep the new pair." },
       { title: "Queue", slug: "queue", docs: "using/apps", text: "Up to 50 messages held for after the agent's turn. Reorder, edit, or remove them." },
       { title: "New agent from the phone", slug: "new-agent", docs: "using/apps", text: "Start one with a first message that can carry photos, files, video, or a voice note. Pick the project, provider, model, and effort, or make it ephemeral." },
       { title: "Alerts and timers", slug: "alert-timer", docs: "using/apps", text: "An agent on your computer can sound an alert or start a countdown on your devices. You hear it even with notifications muted. Agents in containers can't send alerts, timers, or Live Activities." },
@@ -71,7 +76,7 @@ export const groups: Group[] = [
     title: "On a schedule",
     intro: "Prompts that run without you, each with a record of what happened.",
     features: [
-      { title: "Schedules", slug: "schedule-history", docs: "using/scheduling", text: "Cron, once, or on demand, to a new agent, the same agent, or one exact conversation. History keeps 1,000 runs, and a failed run stops until you look. In a container project every run starts a new agent." },
+      { title: "Schedules", slug: "schedule-history", docs: "using/scheduling", text: "Cron, once, or on demand, to a new agent, the same agent, or one exact conversation. History keeps 1,000 runs, and a failed run stops until you look. In a container project a run starts a new agent in the container, or with <code>--reuse</code> prompts the conversation its first run started." },
       { title: "Webhooks", slug: "webhook-run", docs: "using/webhooks", text: "A URL that runs a schedule when a service calls it. Requests are signed, from GitHub, Forgejo, or any HMAC sender." },
       { title: "Project file", docs: "running/project-file", text: "<code>vendetta.toml</code> declares a project's always-running agents, teams, and schedules. Nothing runs until you trust it." },
       { title: "Tasks", slug: "still-tasks-focus", docs: "using/tasks", text: "Tasks from any plugin that serves them, such as an Obsidian vault. A list and a week calendar, with snooze and priority, in the terminal, the apps, and the HUD." },
@@ -99,7 +104,11 @@ export const rest: [string, string][] = [
 
 /** The plugins that ship, from the product's plugin docs. */
 export const plugins: [string, string][] = [
-  ["messaging", "Telegram, Discord, and the endpoint the iPhone and web apps connect to"],
+  ["telegram", "A Telegram topic for each conversation"],
+  ["discord", "A Discord channel for each conversation, with status cards"],
+  ["app", "The endpoint the iPhone and web apps connect to"],
+  ["forges", "Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories"],
+  ["proton-pass", "Your Proton Pass vaults, for the secrets agents and plugins use"],
   ["hud", "Cards over every window: agents, tasks, alerts, and your own sections. Hyprland, or macOS with the Vendetta app"],
   ["hud-kitty", "A panel in the corner of your Kitty terminal on Hyprland"],
   ["host-tmux", "tmux as a terminal host: chooser, panes, launches, shortcuts, and tab labels"],

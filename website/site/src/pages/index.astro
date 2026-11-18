@@ -28,7 +28,7 @@ const apps = [
   { slug: "schedule-history-web", title: "Schedules", pos: "50% 86%" },
   { slug: "alert-timer", title: "Alerts and timers", pos: "50% 72%" },
   { slug: "share-sheet", title: "The share sheet" },
-  { slug: "working-line", title: "The step it's on", pos: "50% 84%" },
+  { slug: "secret-request-web", title: "A password it asks for", pos: "50% 62%" },
 ];
 
 const cases = [
@@ -81,7 +81,7 @@ const latest = releases.slice(0, 3);
   </Section>
 
   <Section title="The apps do far more than chat and approve." wide link={{ href: "/features", label: "Everything the apps do" }}>
-    <p>Voice notes, Listen, marks on a video frame, diffs, pages, schedules, timers, and the iPhone share sheet.</p>
+    <p>Voice notes, Listen, marks on a video frame, diffs, pages, schedules, timers, a password an agent asks you for, and the iPhone share sheet.</p>
     <Tiles slot="visual" items={apps} n={4} max={8} crop="3 / 2" stills />
   </Section>
 
@@ -98,12 +98,12 @@ const latest = releases.slice(0, 3);
   </Section>
 
   {latest.length > 0 && (
-    <Section title="What changed lately" wide link={{ href: "/changelog", label: "All releases" }}>
+    <Section title="What changed lately" wide link={{ href: "/changelog", label: "All changes" }}>
       <ul slot="visual" class="ruled changes" style={`--n:${latest.length}`}>
         {latest.map((release) => (
           <li>
             <a href="/changelog">
-              <span><span class="mono muted">{release.version} · {release.date}</span><br />{release.changes[0]}</span>
+              <span><span class="mono muted">{release.date}</span><br />{release.title}</span>
             </a>
           </li>
         ))}

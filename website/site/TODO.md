@@ -40,11 +40,11 @@ Not captured, so its place shows text only. `bun run check:media` lists the page
 
 Other open items:
 
+- `secret-request`, `secrets-settings`, `forges-issues`, `forges-item`, and `model-effort` come
+  from the product's web mock; there is no native iPhone or chooser capture of them.
 - The five use case films (`film-developers`, `film-founders`, `film-friends`,
   `film-families`, `film-video`) have no portrait cut, so a phone shows the wide film with
   "Desktop view". `tall(...)` in `media/films/src/films.ts` makes one.
-- `promo.json` is written by `media/films/promo/render.ts`, which does not keep the
-  hand-set `phone` field: after a promo render, put `"phone": "question-arrives"` back.
 - The terminal's phone takes wrap the fixture agent's long lines at the pane's edge, in
   the middle of a word, where a real agent would wrap at a space.
 - The WebKit check runs Playwright's Linux WebKit with an iPhone profile, not Safari on a phone.
