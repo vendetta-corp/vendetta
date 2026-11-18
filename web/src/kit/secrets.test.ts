@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemWords, outcomeWords, requesterWords, saveWords, scopeWords, secretProvider, secretVerb, secretWhat, timeLeft } from "./secrets";
+import { agentName, agentText, itemWords, outcomeWords, requesterWords, saveWords, scopeWords, secretProvider, secretVerb, secretWhat, timeLeft } from "./secrets";
 import type * as Wire from "./wire";
 
 const NOW = 1_800_000_000_000;
@@ -54,7 +54,8 @@ describe("secret cards, in the iOS app's words", () => {
 
   it("words how it ended", () => {
     expect(outcomeWords({ state: "allowed", scope: "session" })).toBe("Allowed · this session");
-    expect(outcomeWords({ state: "allowed", scope: "project" })).toBe("Allowed · project, 8 h");
+    // How long a project grant lasts is the worker's to word; the line names the scope alone.
+    expect(outcomeWords({ state: "allowed", scope: "project" })).toBe("Allowed · project");
     expect(outcomeWords({ state: "allowed", scope: "once", vault: "Ops" })).toBe("Allowed · once · to Ops");
     expect(outcomeWords({ state: "allowed" })).toBe("Allowed");
     expect(outcomeWords({ state: "denied" })).toBe("Denied");
@@ -67,5 +68,21 @@ describe("secret cards, in the iOS app's words", () => {
     expect(timeLeft(read.expires_ms, NOW)).toBe("10 min left");
     expect(timeLeft(save.expires_ms, NOW)).toBe("1 min left");
     expect(timeLeft(NOW, NOW)).toBe("expiring");
+  });
+
+  it("takes bidi controls and invisible characters out of the agent's words, keeping joiners", () => {
+    expect(agentText("echo safe \u202E;~ fr- mr\u202C")).toBe("echo safe ;~ fr- mr");
+    expect(agentText("a\u2066b\u2069c\u200Bd\u200Ee\u200Ff\u061Cg\u2060h\uFEFF")).toBe("abcdefgh");
+    // A family emoji keeps its joiners; Persian keeps its non-joiner.
+    expect(agentText("👨\u200D👩\u200D👧")).toBe("👨\u200D👩\u200D👧");
+    expect(agentText("می\u200Cخواهم")).toBe("می\u200Cخواهم");
+  });
+
+  it("quotes the agent's title, so one called You never reads as the owner", () => {
+    expect(agentName("Release")).toBe("“Release”");
+    expect(agentName("Y\u200Bou\u202E")).toBe("“You”");
+    expect(agentName(" \u200B ")).toBe("An agent");
+    expect(secretWhat({ ...save, save: { ...save.save!, title: "CI\u202E token" } })).toBe("CI token");
+    expect(saveWords({ ...save.save!, fields: ["pass\u200Bword"] })).toBe("password · Proton Pass");
   });
 });

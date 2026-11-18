@@ -53,6 +53,15 @@ test.describe("the settings slot", () => {
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/secrets-page-1600x1000.png`, fullPage: true });
   });
 
+  test("another plugin's settings row says whose it is; the worker's own does not", async ({ page }) => {
+    await open(page, "#/settings");
+    await fetch(`${MOCK}/secrets/other`);
+    const other = page.getByTestId("settings-ui-backup-backups");
+    await expect(other).toContainText("Backups");
+    await expect(other).toContainText("from backup");
+    await expect(page.getByTestId("settings-ui-vendetta-secrets")).not.toContainText("from");
+  });
+
   test("a vault's switch calls agents_see with the vault; config's is locked, saying so", async ({ page }) => {
     await open(page, "#/p/vendetta/secrets");
     const vaults = section(page, "Vaults agents see");

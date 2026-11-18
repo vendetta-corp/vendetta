@@ -5,14 +5,33 @@
 import { providerName } from "./usage";
 import type * as Wire from "./wire";
 
-const SCOPES: Record<Wire.SecretScope, string> = { session: "this session", once: "once", project: "project, 8 h", always: "always" };
+// The folded line names the scope alone: how long a project grant lasts is the worker's to say.
+const SCOPES: Record<Wire.SecretScope, string> = { session: "this session", once: "once", project: "project", always: "always" };
+
+/**
+ * Bidi controls (embeddings, overrides, isolates, marks) and invisible
+ * zero-width characters with no part in a title or command: an agent could use
+ * them to make its words read as something else, such as a reordered command or
+ * a title that looks like another. Joiners stay, since emoji and some scripts
+ * need them. What is left is drawn isolated (`dir="auto"`, `unicode-bidi: isolate`).
+ */
+const HIDDEN = /[\u061C\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/** An agent's words as the card shows them: without bidi controls or invisible characters. */
+export const agentText = (text: string) => text.replace(HIDDEN, "");
+
+/** The agent's title as its words, quoted, so one titled "You" never reads as the owner. */
+export function agentName(name: string): string {
+  const clean = agentText(name).trim();
+  return clean ? `“${clean}”` : "An agent";
+}
 
 /** How long a yes lasts, as the folded line says it. */
 export const scopeWords = (scope: Wire.SecretScope) => SCOPES[scope];
 
 /** What the card names: a save's new item, a read's one item, or how many. */
 export function secretWhat(card: Wire.SecretCard): string {
-  if (card.save) return card.save.title;
+  if (card.save) return agentText(card.save.title);
   const titles = (card.items ?? []).map((i) => i.title);
   if (titles.length && new Set(titles).size === 1) return titles[0];
   return titles.length ? `${titles.length} secrets` : "a secret";
@@ -38,7 +57,7 @@ export function requesterWords(requester: Wire.SecretRequester): string {
 export const itemWords = (item: Wire.SecretItem) => [item.field, item.vault, item.provider].filter(Boolean).join(" · ");
 
 /** A save's fields and password manager. */
-export const saveWords = (save: Wire.SecretSave) => [save.fields.join(", "), save.provider].filter(Boolean).join(" · ");
+export const saveWords = (save: Wire.SecretSave) => [save.fields.map(agentText).join(", "), save.provider].filter(Boolean).join(" · ");
 
 /** How it ended, as the folded line says: "Allowed · this session", "Allowed · once · to Agents", "Denied". */
 export function outcomeWords(decision: Wire.SecretDecision): string {
