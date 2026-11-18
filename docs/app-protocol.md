@@ -1049,8 +1049,8 @@ reply whole, Markdown included.
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
 replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
 as the chooser ranks them), `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models, efforts, team:{model?, effort?}}]}`:
-what `create` may take), `history` (`list_history`,
+`{default_provider, ephemeral_after_ms, providers:[{provider, models, efforts, live, team:{model?, effort?}}]}`:
+what `create` may take, `live` when a running agent of that provider takes `set_choice`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (an optional
@@ -1164,6 +1164,12 @@ agents it creates run with. `team_choices {topic}` (`team`) replies `{choices:
 {PROVIDER: {model?, effort?}}}` for the manager behind the chat, and `set_team_choice
 {topic, provider, model?, effort?}` (`set_team_choice`) replaces one provider's and
 replies the same; a part left out is that provider's `team` in `options`.
+`set_choice {topic, model?, effort?}` (`set_agent_choice` for the running agent behind the
+chat) moves it to another model, effort, or both, and replies `{model?, effort?, queued,
+saved}`: `queued` when it waits for the running turn to end, `saved` when restores run with
+it too. A refusal (an open question or approval, OMP mid-turn, an agent not running) is an
+error whose message says why; nothing changed. The chat's `info` shows the new pair once the
+agent's provider records it.
 `info {topic}` (`agent_info` for the conversation behind the chat) replies with
 what the agent's own records say about it, each part `null` when its provider
 does not record it: `model {id,name,provider,effort,detail}`, `context

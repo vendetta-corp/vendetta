@@ -1945,17 +1945,38 @@ public struct WireLaunchChoice: Codable, Equatable, Sendable {
 /// What a new agent of one provider can run with: suggested models (any
 /// other may be typed), its efforts lowest first (none for OpenCode), and
 /// what the agents a manager creates run with unless it names its own.
+/// `live`: a running agent of it takes another model and effort
+/// (`agents set_choice`).
 public struct WireLaunchProvider: Codable, Equatable, Sendable {
 	public let provider: String
 	public let models: [String]
 	public let efforts: [String]
+	public let live: Bool?
 	public let team: WireLaunchChoice
 
-	public init(provider: String, models: [String], efforts: [String], team: WireLaunchChoice) {
+	public init(provider: String, models: [String], efforts: [String], live: Bool?, team: WireLaunchChoice) {
 		self.provider = provider
 		self.models = models
 		self.efforts = efforts
+		self.live = live
 		self.team = team
+	}
+}
+
+/// `agents set_choice`: the model and effort a chat's running agent was
+/// moved to, the part not changed absent. `queued` when it waits for the
+/// running turn to end; `saved` when its restores run with them too.
+public struct WireAgentChoiceChange: Codable, Equatable, Sendable {
+	public let model: String?
+	public let effort: String?
+	public let queued: Bool
+	public let saved: Bool
+
+	public init(model: String?, effort: String?, queued: Bool, saved: Bool) {
+		self.model = model
+		self.effort = effort
+		self.queued = queued
+		self.saved = saved
 	}
 }
 

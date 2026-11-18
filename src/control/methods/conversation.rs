@@ -3,7 +3,7 @@
 use super::*;
 use vendetta_protocol::rpc::conversation::{
     AnswerAgentApproval, AnswerAgentQuestion, ReadAgentHistory, ReadAgentMessages,
-    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentPlan,
+    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentChoice, SetAgentPlan,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -22,6 +22,7 @@ pub(super) const METHODS: &[Method] = &[
     ("answer_agent_approval", answer_agent_approval),
     ("answer_agent_question", answer_agent_question),
     ("send_message", send_message),
+    ("set_agent_choice", set_agent_choice),
     ("interrupt_agent", interrupt_agent),
     ("record_prompt", record_prompt),
     ("notify_reply", notify_reply),
@@ -507,6 +508,93 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         watch,
     );
     Ok(receipt)
+}
+
+/// Moves a running agent to another model, effort, or both through its
+/// provider's own commands, behind the same guards as a prompt: never into an
+/// open question or approval. Claude's Mod queues them behind a running turn;
+/// OMP takes them typed, only while idle. The saved launch a restore repeats
+/// takes them once the agent did. The owner's and supervised plugins' alone.
+fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: SetAgentChoice = serde_json::from_value(arguments)?;
+    let id = match (args.id, args.conversation_key) {
+        (Some(id), None) => id,
+        (None, Some(key)) => control
+            .live_handle(&key)
+            .context(InputBlockReason::NotRunning)?,
+        _ => bail!("Give either id or conversation_key"),
+    };
+    let choice = crate::agents::harnesses::Choice {
+        model: args.model,
+        effort: args.effort,
+    };
+    let (_, agent) = control.resolve(&id)?;
+    let commands = crate::agents::harnesses::live_commands(agent.provider, &choice)?;
+    let reject = |reason: InputBlockReason| {
+        Ok(
+            json!({"id":id,"changed":false,"rejected":true,"reason":reason,
+            "message":reason.message()}),
+        )
+    };
+    // Typed commands would reach a working OMP's turn: only while idle.
+    let queued = agent.state == State::Running;
+    if queued && !agent.provider.has_mod() {
+        return reject(InputBlockReason::Working);
+    }
+    for command in &commands {
+        let target = match control.prompt_preflight(&id, agent.provider.has_mod(), true) {
+            Ok(target) => target,
+            Err(reason) => return reject(reason),
+        };
+        let (_, current) = control.resolve(&id)?;
+        let start = control
+            .agents
+            .get(&id)
+            .context("Agent identity unavailable")?
+            .start
+            .clone();
+        match target {
+            Some(target) => target.submit(command)?,
+            None => {
+                match crate::agents::interactive::send_text(&current, &start, command, false, None)
+                {
+                    Ok(_) => {}
+                    Err(error) if crate::agents::interactive::rejected(&error) => {
+                        let stopped = crate::agents::interactive::inspect(&current, &start)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|inspection| inspection.stopped);
+                        return reject(if stopped {
+                            InputBlockReason::Stopped
+                        } else {
+                            InputBlockReason::Unavailable
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    control.prompted(&id);
+    let identity = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?;
+    // The change reached the agent: a launch that cannot be updated keeps
+    // the agent's new model all the same, and says so.
+    let saved = crate::agents::launch::rechoose(
+        &identity.server,
+        identity.pane_pid,
+        &identity.pane_start,
+        identity.provider,
+        &identity.session_id,
+        &choice,
+    );
+    Ok(json!({"id":id,"changed":true,"queued":queued,
+        "model":choice.model,"effort":choice.effort,
+        "saved":saved.as_ref().is_ok_and(|saved| *saved),
+        "save_error":saved.err().map(|error| format!("{error:#}"))}))
 }
 
 fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

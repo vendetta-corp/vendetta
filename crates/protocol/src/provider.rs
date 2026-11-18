@@ -88,6 +88,13 @@ impl Provider {
         matches!(self, Self::Omp)
     }
 
+    /// A running agent's model and effort change through its own commands:
+    /// Claude's `/model` and `/effort` through its Mod, queued behind a
+    /// running turn; OMP's `/switch` and `/effort`, typed while idle.
+    pub const fn changes_model_live(self) -> bool {
+        matches!(self, Self::Omp | Self::Claude)
+    }
+
     /// Launches with and resumes under a session capability profile.
     pub const fn has_session_profiles(self) -> bool {
         matches!(self, Self::Omp | Self::Claude)

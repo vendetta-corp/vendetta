@@ -166,6 +166,8 @@ pub enum InputBlockReason {
     NoTerminal,
     NotRunning,
     Stopped,
+    /// The agent is working, and what was asked waits for it to be idle.
+    Working,
 }
 
 impl InputBlockReason {
@@ -191,6 +193,7 @@ impl InputBlockReason {
             Self::NativeInspection => "The native question state could not be safely inspected.",
             Self::NoTerminal => "This agent has no terminal that Vendetta can type into.",
             Self::NotRunning => "The agent isn't working on a turn.",
+            Self::Working => "The agent is working on a turn; try again once it is idle.",
             Self::Stopped => {
                 "Escape was pressed in this agent's terminal. Claude takes prompts from Vendetta again once something is typed there."
             }

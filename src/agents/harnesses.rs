@@ -295,6 +295,32 @@ pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<Strin
     Ok(arguments)
 }
 
+/// The provider's own commands that move a running agent to `choice`'s
+/// model, then its effort, as typed; checked as a launch's are.
+pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
+    anyhow::ensure!(
+        provider.changes_model_live(),
+        "{provider} cannot change a running agent's model or effort"
+    );
+    anyhow::ensure!(
+        choice.model.is_some() || choice.effort.is_some(),
+        "Give a model, an effort, or both"
+    );
+    // The launch's checks, so a live change takes what a launch takes.
+    arguments(provider, choice)?;
+    let mut commands = Vec::new();
+    if let Some(model) = &choice.model {
+        commands.push(match provider {
+            Provider::Omp => format!("/switch {model}"),
+            _ => format!("/model {model}"),
+        });
+    }
+    if let Some(effort) = &choice.effort {
+        commands.push(format!("/effort {effort}"));
+    }
+    Ok(commands)
+}
+
 /// What an agent its manager creates runs with, each part on its own: what
 /// the create names, else the manager's team's for the provider, else
 /// `[harnesses.PROVIDER] team`'s.
@@ -338,6 +364,7 @@ pub(crate) fn options() -> serde_json::Value {
                 "provider": provider.as_str(),
                 "models": harness.offered(provider),
                 "efforts": efforts(provider),
+                "live": provider.changes_model_live(),
                 "team": {"model": harness.team.model, "effort": harness.team.effort},
             }))
         })
@@ -388,6 +415,43 @@ mod tests {
             (Provider::Claude, choice(Some(""), None)),
         ] {
             assert!(arguments(provider, &bad).is_err(), "{provider} {bad:?}");
+        }
+    }
+
+    #[test]
+    fn live_changes_use_each_providers_own_commands() {
+        let choice = |model: Option<&str>, effort: Option<&str>| Choice {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        assert_eq!(
+            live_commands(Provider::Claude, &choice(Some("opus[1m]"), Some("max"))).unwrap(),
+            ["/model opus[1m]", "/effort max"]
+        );
+        assert_eq!(
+            live_commands(
+                Provider::Omp,
+                &choice(Some("anthropic/claude-opus-5-5"), Some("off"))
+            )
+            .unwrap(),
+            ["/switch anthropic/claude-opus-5-5", "/effort off"]
+        );
+        assert_eq!(
+            live_commands(Provider::Claude, &choice(None, Some("low"))).unwrap(),
+            ["/effort low"]
+        );
+        for (provider, wrong) in [
+            (Provider::Claude, choice(None, None)),
+            (Provider::Claude, choice(None, Some("off"))),
+            (Provider::Claude, choice(Some("two words"), None)),
+            (Provider::Claude, choice(Some("-x"), None)),
+            (Provider::Codex, choice(Some("gpt-5.5"), None)),
+            (Provider::OpenCode, choice(Some("x"), None)),
+        ] {
+            assert!(
+                live_commands(provider, &wrong).is_err(),
+                "{provider} {wrong:?}"
+            );
         }
     }
 
