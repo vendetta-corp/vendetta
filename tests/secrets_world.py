@@ -59,11 +59,18 @@ def wait(predicate, message, timeout=30, every=.05):
 
 # A Codex stand-in outside every tmux server, on its own pty. It runs each
 # command dropped in its folder as `run-ID.json` as its own child, several at
-# once, and writes `done-ID.json`; `session` names a new conversation.
+# once, and writes `done-ID.json`; `session` names a new conversation. It ends
+# when its folder or the test that started it is gone.
 LAUNCHER = r'''
 import ctypes, json, os, pathlib, pty, select, subprocess, sys, threading, time
-state, ready, folder, session = sys.argv[1:]
+state, ready, folder, session, test = sys.argv[1:]
 folder = pathlib.Path(folder)
+test_stat = pathlib.Path(f"/proc/{test}/stat").read_text()
+def orphaned():
+    try:
+        return not folder.is_dir() or pathlib.Path(f"/proc/{test}/stat").read_text() != test_stat
+    except OSError:
+        return True
 if os.fork():
     os._exit(0)
 os.setsid()
@@ -94,6 +101,8 @@ if pid == 0:
         out.write_text(json.dumps(result))
         out.replace(folder / ("done-" + name + ".json"))
     while True:
+        if orphaned():
+            os.killpg(0, 9)
         renamed = folder / "session"
         if renamed.exists():
             record(renamed.read_text())
@@ -141,9 +150,10 @@ class Agent:
         launcher = world.root / 'agents' / 'launcher.py'
         launcher.write_text(LAUNCHER)
         subprocess.run([sys.executable, str(launcher), str(world.hooks), str(ready), str(self.folder),
-                        session if session is not None else f'{name}-{world.root.name}'],
+                        session if session is not None else f'{name}-{world.root.name}', str(os.getpid())],
                        cwd=self.project, env=world.env, check=True, timeout=10)
         self.pid = int(wait(lambda: ready.exists() and ready.read_text(), f'agent {name} did not start'))
+        self.started = start_time(self.pid)
         self.counter = 0
 
     def listed(self):
@@ -210,21 +220,60 @@ class Agent:
         (self.folder / 'session').write_text(session)
         wait(lambda: not (self.folder / 'session').exists(), 'the agent did not take its new session')
 
+    def processes(self, text):
+        """This agent's live descendants whose command line holds `text`."""
+        return owned(self.pid, text, self.world.root / 'state')
+
     def stop(self):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(self.pid, signal.SIGKILL)
+        """Kills the agent and everything it started, and nothing else: a
+        pid that now names another process is left alone."""
+        if start_time(self.pid) != self.started:
+            return
+        for pid in [*descendants(self.pid), self.pid]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.pid, signal.SIGKILL)
 
 
-def pids(text):
-    """Live processes whose command line holds `text`."""
-    found = []
+def start_time(pid):
+    """A process's start time, which tells it from a later one with its pid."""
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def descendants(root):
+    """Every live process below `root`, by parent links."""
+    children = {}
     for entry in Path('/proc').iterdir():
         if entry.name.isdigit():
             try:
-                if text.encode() in (entry / 'cmdline').read_bytes():
-                    found.append(int(entry.name))
-            except OSError:
-                pass
+                parent = int(entry.joinpath('stat').read_text().rsplit(')', 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            children.setdefault(parent, []).append(int(entry.name))
+    found, queue = [], list(children.get(root, []))
+    while queue:
+        pid = queue.pop()
+        found.append(pid)
+        queue.extend(children.get(pid, []))
+    return found
+
+
+def owned(root, text, state):
+    """The processes below `root` whose command line holds `text` and whose
+    environment names XDG_STATE_HOME `state`: only what this test started,
+    never the owner's own processes, which a test must never signal."""
+    found = []
+    for pid in descendants(root):
+        try:
+            if text.encode() in Path(f'/proc/{pid}/cmdline').read_bytes() and \
+                    f'XDG_STATE_HOME={state}'.encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'):
+                found.append(pid)
+        except OSError:
+            pass
     return found
 
 
@@ -300,7 +349,7 @@ class PluginCaller:
         return int(path.read_text()) if path.exists() else None
 
     def wait_started(self, after=None):
-        return wait(lambda: self.pid() not in (None, after) and self.pid() in pids(str(self.script))
+        return wait(lambda: self.pid() not in (None, after) and self.pid() in self.world.plugins(str(self.script))
                     and self.pid(), f'plugin {self.name} did not start', timeout=60)
 
     def call(self, method, params=None, timeout=60):
@@ -346,6 +395,7 @@ class World:
         self.write_config(config)
         self.stack = contextlib.ExitStack()
         self.control = None
+        self.worker = None
         self.agents = []
         self.started = False
         self.passed, self.pending, self.failed = [], [], []
@@ -365,8 +415,8 @@ class World:
         decides for later ones."""
         assert BINARY.exists(), f'Build first: {build.BUILD}'
         (self.vault / 'ready').unlink(missing_ok=True)
-        self.stack.enter_context(owned_worker.worker(BINARY, self.root / 'tmux.sock', self.config, self.env,
-                                                     self.log))
+        self.worker = self.stack.enter_context(owned_worker.worker(BINARY, self.root / 'tmux.sock', self.config,
+                                                                   self.env, self.log))
         self.control = owned_worker.Control(self.env, 'secrets-test-owner')
         if not (self.vault / 'hold').exists():
             wait(lambda: (self.vault / 'ready').exists(),
@@ -395,6 +445,7 @@ class World:
             self.control = None
         self.stack.close()
         self.stack = contextlib.ExitStack()
+        self.worker = None
 
     def restart(self):
         self.stop()
@@ -408,6 +459,11 @@ class World:
             print('kept', self.root)
         else:
             shutil.rmtree(self.root, ignore_errors=True)
+
+    def plugins(self, text):
+        """The owned worker's live descendants whose command line holds
+        `text`, such as its plugins: the only processes this test signals."""
+        return owned(self.worker.pid, text, self.root / 'state') if self.worker else []
 
     def agent(self, name, project, session=None):
         agent = Agent(self, name, project, session)
@@ -494,9 +550,9 @@ class World:
         except Pending as pending:
             self.pending.append(name)
             print(f'PENDING {name}: not built yet ({pending})')
-        except AssertionError as error:
+        except Exception as error:  # noqa: BLE001 - every failure is reported, then the next check runs
             self.failed.append(name)
-            print(f'FAIL {name}: {error}', file=sys.stderr)
+            print(f'FAIL {name}: {self.redact(str(error))}', file=sys.stderr)
             traceback.print_exc(limit=-3)
         else:
             self.passed.append(name)

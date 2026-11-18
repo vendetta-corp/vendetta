@@ -28,7 +28,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secrets_world  # noqa: E402
-from secrets_world import pids, sha, wait  # noqa: E402
+from secrets_world import sha, wait  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
 
 NTFY_REF = 'test://Personal/ntfy'
@@ -88,10 +88,11 @@ def main():
         assert not world.owner('secret_policy').get('config_pending'), 'confirming left it pending'
 
     def restart_ntfy():
-        [old] = pids('vendetta-ntfy') or [None]
-        if old:
-            os.kill(old, signal.SIGTERM)
-        wait(lambda: [pid for pid in pids('vendetta-ntfy') if pid != old], 'ntfy did not come back', timeout=60)
+        """Restarts the owned worker's ntfy plugin, found among its own descendants alone."""
+        ours = str(secrets_world.BINARY.parent / 'vendetta-ntfy')
+        [old] = wait(lambda: world.plugins(ours), 'the owned ntfy plugin is not running', timeout=30)
+        os.kill(old, signal.SIGTERM)
+        wait(lambda: [pid for pid in world.plugins(ours) if pid != old], 'ntfy did not come back', timeout=60)
 
     try:
         # The owner trusts the stand-in first; the references come after.
@@ -202,18 +203,27 @@ def main():
             extra = world.root / 'vault-extra'
             current = world.config.read_text()
             world.config.write_text(current + fake.table(extra, plugin='extra-secrets', scheme='extra'))
-            wait(lambda: (extra / 'ready').exists(), 'the second stand-in did not start', timeout=30)
-            pending = wait(lambda: world.owner('secret_policy').get('config_pending'),
-                           'a new provider did not wait for the owner', timeout=30)
-            claims = [(claim['scheme'], claim['plugin']) for claim in pending['providers']]
-            assert claims == [('extra', 'extra-secrets')], claims
-            refused = world.owner('secret_search', {'query': 'github', 'scheme': 'extra'}, error=True)
-            assert refused.startswith('secrets_unavailable') and 'confirm' in refused, refused
-            assert not fake.calls(extra, 'search'), 'an unconfirmed provider was asked'
-            confirm()
-            found = world.owner('secret_search', {'query': 'github', 'scheme': 'extra'})['items']
-            assert [entry['reference'] for entry in found] == ['extra://Agents/GitHub PAT'], found
-            world.config.write_text(current)
+            try:
+                wait(lambda: (extra / 'ready').exists(), 'the second stand-in did not start', timeout=30)
+                pending = wait(lambda: world.owner('secret_policy').get('config_pending'),
+                               'a new provider did not wait for the owner', timeout=30)
+                claims = [(claim['scheme'], claim['plugin']) for claim in pending['providers']]
+                assert claims == [('extra', 'extra-secrets')], claims
+                frame = world.control.receive(world.control.send('secret_search', {'query': 'github',
+                                                                                   'scheme': 'extra'}))
+                assert frame.get('error') or frame['result']['items'] == [], world.redact(frame)
+                refused = world.owner('secret_reveal', {'references': ['extra://Agents/GitHub PAT'],
+                                                        'any_vault': True}, error=True)
+                assert refused.startswith('secrets_unavailable') and 'confirm' in refused, refused
+                assert not fake.calls(extra), 'an unconfirmed provider was asked'
+                confirm()
+                found = world.owner('secret_search', {'query': 'github', 'scheme': 'extra'})['items']
+                assert [entry['reference'] for entry in found] == ['extra://Agents/GitHub PAT'], found
+            finally:
+                world.config.write_text(current)
+                wait(lambda: 'secrets-extra' not in [service['name'] for service in
+                                                     world.owner('services')['services']],
+                     'the second stand-in did not stop', timeout=30)
         world.check('a provider other than the shipped one waits for the owner before it is asked anything',
                     new_provider_waits)
 
@@ -253,7 +263,7 @@ def main():
 
         def provider_not_up():
             (world.vault / 'hold').write_text('')
-            for pid in pids(str(world.vault) + '\0'):
+            for pid in world.plugins(str(world.vault) + '\0'):
                 os.kill(pid, signal.SIGTERM)
             wait(lambda: 'secrets-test' not in [service['name'] for service in world.owner('services')['services']],
                  'the stand-in did not go', timeout=30)
