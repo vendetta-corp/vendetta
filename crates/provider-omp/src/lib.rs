@@ -16,7 +16,7 @@ use std::{
 use vendetta_protocol::Provider;
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, resume_from_file,
+    SessionLayout, TurnEvent, Unattended, resume_from_file,
 };
 
 /// omp's `--thinking` levels, lowest first.
@@ -49,6 +49,70 @@ impl ProviderPlugin for Omp {
     }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
+    }
+    fn model_command(&self, model: &str) -> String {
+        format!("/switch {model}")
+    }
+    fn unattended(&self) -> Unattended {
+        Unattended {
+            arguments: &["--approval-mode=yolo"],
+            environment: &[],
+        }
+    }
+    fn status_source(&self) -> &'static str {
+        "extension"
+    }
+    fn pane_title(
+        &self,
+        terminal: &str,
+        _conversation: Option<&str>,
+        _project: &str,
+        _cwd: &str,
+    ) -> String {
+        vendetta_protocol::omp_title(terminal)
+    }
+    fn conversation_title(&self, file: &mut File, id: &str) -> Option<String> {
+        records::conversation_title(file, id)
+    }
+    fn profile_arguments(
+        &self,
+        skills: Option<&[String]>,
+        tools: Option<&[String]>,
+    ) -> Vec<String> {
+        let mut arguments = Vec::new();
+        for (values, flag, disabled) in [
+            (skills, "--skills", "--no-skills"),
+            (tools, "--tools", "--no-tools"),
+        ] {
+            match values {
+                Some([]) => arguments.push(disabled.into()),
+                Some(values) => arguments.push(format!("{flag}={}", values.join(","))),
+                None => {}
+            }
+        }
+        arguments
+    }
+    fn is_service(&self, command_line: &[u8]) -> bool {
+        is_service(command_line)
+    }
+    /// An omp user message, steering included.
+    fn user_text(&self, value: &Value) -> Option<String> {
+        let message = &value["message"];
+        if value["type"] != "message" || message["role"] != "user" {
+            return None;
+        }
+        match &message["content"] {
+            Value::String(text) => Some(text.clone()),
+            Value::Array(parts) => Some(
+                parts
+                    .iter()
+                    .filter(|part| part["type"] == "text")
+                    .filter_map(|part| part["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(""),
+            ),
+            _ => None,
+        }
     }
     fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
         name == "omp" && !is_service(command_line)

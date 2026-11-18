@@ -27,13 +27,13 @@ pub(crate) fn python_entrypoint(command_line: &[u8]) -> Option<&str> {
     (!entry.starts_with('-') && !entry.is_empty()).then_some(entry)
 }
 
-/// Match executable identities, never agent names buried in prompts or shell arguments.
 /// A process named `name` is identified by its command line: a runtime
 /// running a provider's script, or omp, whose services share its name.
 pub(crate) fn needs_command_line(name: &str) -> bool {
     is_runtime(name) || name == "omp"
 }
 
+/// Match executable identities, never agent names buried in prompts or shell arguments.
 pub fn process_provider(name: &str, command_line: &[u8]) -> Option<Provider> {
     if name == "omp" && is_omp_service(command_line) {
         return None;
