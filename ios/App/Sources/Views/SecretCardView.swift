@@ -232,7 +232,8 @@ struct SecretCardView: View {
     /// The agent's reason and command: its words, not Vendetta's, shown as written.
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("In \(card.requester.name)'s words")
+            // The agent's title is its own text: verbatim, never Markdown.
+            Text(verbatim: "In \(card.requester.name)'s words")
                 .font(Quiet.Fonts.kicker)
                 .foregroundStyle(Quiet.faint)
             if let reason = card.reason {
@@ -242,7 +243,7 @@ struct SecretCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Rectangle().fill(Quiet.rule2).frame(width: 2) }
-                    .accessibilityLabel("Its reason: \(reason)")
+                    .accessibilityLabel(Text(verbatim: "Its reason: \(reason)"))
                     .accessibilityIdentifier("secret-reason")
             }
             if let command = card.command {
@@ -338,7 +339,7 @@ struct SecretCardView: View {
         .frame(minHeight: 24)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(outcome): \(card.requester.name), \(SecretWords.what(card))")
+        .accessibilityLabel(Text(verbatim: "\(outcome): \(card.requester.name), \(SecretWords.what(card))"))
         .accessibilityHint(open ? "Folds the request" : "Shows the request")
     }
 
