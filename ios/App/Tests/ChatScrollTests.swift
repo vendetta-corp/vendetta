@@ -170,6 +170,29 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(chat.scroll.sets, 0)
     }
 
+    /// A scroll that ends a few points short of the end, as rounding and the
+    /// composer's inset leave it, still follows; one that ends a screen up does not.
+    func testAFewPointsShortOfTheEndStillFollows() {
+        for short: CGFloat in [0.2, 5.4, 12.7] {
+            let chat = Chat(rows: 60)
+            chat.scrollUp(to: chat.end - short)
+            XCTAssertTrue(chat.tracker.following, "\(short) pt short")
+            chat.rows.append(("new", 240.6))
+            chat.layOut()
+            XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1, "\(short) pt short")
+            // The composer grows by a line; the chat follows it as ChatView does when the bars change height.
+            chat.scroll.contentInset.bottom += 22.3
+            chat.scroll.layoutIfNeeded()
+            XCTAssertTrue(chat.tracker.following, "\(short) pt short, composer grew")
+            chat.tracker.follow()
+            XCTAssertEqual(chat.scroll.contentOffset.y, chat.end, accuracy: 1, "\(short) pt short, composer grew")
+            XCTAssertNil(chat.tracker.anchor)
+        }
+        let chat = Chat(rows: 60)
+        chat.scrollUp(to: chat.end - 300)
+        XCTAssertFalse(chat.tracker.following)
+    }
+
     /// At the end, the chat follows each new message, growing message, and card.
     func testAtTheEndTheChatFollows() {
         let chat = Chat(rows: 60)
