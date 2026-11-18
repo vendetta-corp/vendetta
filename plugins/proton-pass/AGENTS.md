@@ -22,7 +22,12 @@ owner's guide is docs/plugins.md, "Proton Pass".
 - Items are found by id, then exact title; more than one is `secrets_ambiguous`, never a
   first match. An empty `vaults` list searches none; only an absent one searches all.
 - A save is never retried; once pass-cli started, an unclear outcome says to search first.
-- Values and lists are memory only, at most five minutes.
+- No value is kept past its call or served from memory: each reveal checks the keyring and
+  session and reads pass-cli, so Proton Pass logs it. Lists are memory only, five minutes.
+- Zero what held a secret: the token and its environment copy, the save payload, pass-cli's
+  output (`Output` zeroes itself), and answered values.
+- Field names go to pass-cli as given. `describe` reads no value; the field is checked at
+  `reveal`. `status` lists vaults from the kept list.
 
 ## Files
 

@@ -1,7 +1,8 @@
 //! Runs one program to its end within a deadline: argv and environment
 //! exactly as given (no shell, no inherited variables), a payload on stdin,
 //! and stdout and stderr captured in memory with bounds. Nothing here logs or
-//! keeps what a program printed.
+//! keeps what a program printed; its output and the payload are zeroed when
+//! dropped.
 
 use std::{
     ffi::OsString,
@@ -12,6 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use zeroize::{Zeroize, Zeroizing};
 
 /// What stderr is kept to, for telling failures apart; the rest is read and dropped.
 const STDERR_KEPT: usize = 16 * 1024;
@@ -26,11 +28,18 @@ pub struct Output {
 impl Output {
     /// Stdout and stderr together, lowercased, for an allowlisted classifier
     /// alone: never shown, logged, or passed on.
-    pub fn diagnostic(&self) -> String {
-        let mut text = String::from_utf8_lossy(&self.stderr).to_lowercase();
+    pub fn diagnostic(&self) -> Zeroizing<String> {
+        let mut text = Zeroizing::new(String::from_utf8_lossy(&self.stderr).to_lowercase());
         text.push('\n');
         text.push_str(&String::from_utf8_lossy(&self.stdout).to_lowercase());
         text
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.stdout.zeroize();
+        self.stderr.zeroize();
     }
 }
 
@@ -117,14 +126,18 @@ fn drain(
     limit: usize,
     keep_past_limit: bool,
 ) -> Result<bool, Failure> {
-    let mut buffer = [0u8; 8192];
+    let mut buffer = Zeroizing::new([0u8; 8192]);
     loop {
-        match pipe.read(&mut buffer) {
+        match pipe.read(&mut buffer[..]) {
             Ok(0) => return Ok(true),
             Ok(count) => {
                 let room = limit.saturating_sub(into.len());
                 if count > room && !keep_past_limit {
                     return Err(Failure::TooLarge);
+                }
+                // Never grown past its first room: no copy is left behind unzeroed.
+                if !keep_past_limit && limit <= 64 * 1024 && into.capacity() < limit {
+                    into.reserve_exact(limit - into.len());
                 }
                 into.extend_from_slice(&buffer[..count.min(room)]);
             }
@@ -140,7 +153,7 @@ fn collect(child: &mut Child, spec: &Run<'_>) -> Result<Output, Failure> {
     // reading all of it cannot stall both sides; it ends with the pipe.
     let writer = match (child.stdin.take(), spec.stdin) {
         (Some(mut pipe), Some(payload)) => {
-            let payload = payload.to_vec();
+            let payload = Zeroizing::new(payload.to_vec());
             Some(
                 thread::Builder::new()
                     .name("pass-cli-stdin".into())

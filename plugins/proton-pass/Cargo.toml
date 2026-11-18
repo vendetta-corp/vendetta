@@ -19,6 +19,7 @@ sha2.workspace = true
 toml.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+zeroize = "1"
 
 [dev-dependencies]
 tempfile.workspace = true
