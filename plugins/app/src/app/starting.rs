@@ -199,7 +199,8 @@ impl State {
             let Some(launch) = &meta.launch else {
                 continue;
             };
-            if launch.provider != agent.provider.as_str() {
+            // A launch whose provider is not known yet is the worker default's: any.
+            if !launch.provider.is_empty() && launch.provider != agent.provider.as_str() {
                 continue;
             }
             if launch.in_flight {

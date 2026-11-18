@@ -328,11 +328,15 @@ impl Router {
                 crate::Opened::Bind(destination) => Some(destination),
             },
         };
+        // A deleted topic's destination is free again only for a chat the
+        // platform opened for this agent, which outlived that topic.
+        let opened = original_destination.is_some() && self.session_destination(agent).is_none();
         ensure!(
             original_destination.as_ref().is_none_or(|destination| !self
                 .state
                 .topics
                 .iter()
+                .filter(|topic| !(opened && topic.deleted))
                 .any(|topic| topic.destination.as_ref() == Some(destination))),
             "Original topic is already bound"
         );

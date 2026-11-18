@@ -1097,6 +1097,9 @@ Leaving the chat changes nothing: the start goes on. `delete {topic}` on a start
 chat deletes the chat at once and never sends its first message; a process of the start
 is deleted as the worker's `delete_agent` deletes, and one that refuses keeps running and
 gets a chat of its own. `stop` and `interrupt` are refused while `start` is present.
+Auto-delete never counts down a chat with a `start` (no `deletes_ms`, failed ones too) and
+never removes it: when an auto-delete pass or an ephemeral end deletes the conversation behind
+it, the chat stays with its Retry, which starts the agent anew.
 
 `create` may carry `attachments`, `[{kind, mime, data, file_name?, duration?}]` as
 `send` takes them (photos, documents, and uploaded videos together, or one voice note; the

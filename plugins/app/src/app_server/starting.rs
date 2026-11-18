@@ -313,7 +313,18 @@ fn run_start(
         )
     };
     let record = record.ok_or_else(|| failed("This chat has no start"))?;
-    let mut launch = launch.unwrap_or_default();
+    // A chat whose launch went with its deleted conversation starts afresh.
+    let mut launch = launch.unwrap_or_else(|| LaunchRecord {
+        provider: record.choices["provider"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        project: record.choices["project"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        ..LaunchRecord::default()
+    });
     transcribe(shared, topic)?;
     // A process an earlier start left running is waited on again.
     let alive = launch.process_key.as_deref().is_some_and(|key| {

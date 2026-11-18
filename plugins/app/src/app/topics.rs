@@ -62,7 +62,12 @@ impl State {
             kept: self.kept.contains(&topic.id),
             ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
-            deletes_ms: self.deletes.get(&topic.id).copied(),
+            // A new agent's start is never counted down: its Retry stays.
+            deletes_ms: topic
+                .start
+                .is_none()
+                .then(|| self.deletes.get(&topic.id).copied())
+                .flatten(),
             machine: self.machines.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),

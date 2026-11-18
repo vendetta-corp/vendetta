@@ -110,6 +110,11 @@ impl App {
         let mut state = self.hub.lock();
         let topic =
             Self::check(&state, destination)?.context("Refusing to delete the root chat")?;
+        // A new agent's chat still starting, failed ones too, is the start's:
+        // its conversation goes, and the chat stays unbound for Retry.
+        if state.start_of(&topic).is_some() {
+            return Ok(());
+        }
         let meta = state.persisted.topics.get_mut(&topic).expect("checked");
         meta.deleted = true;
         let avatar = meta.avatar.take();
