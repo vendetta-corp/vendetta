@@ -238,6 +238,13 @@ def page(control, name='forges'):
 
 def check(control, log):
     keys = {key: project for forge in FORGES for key, project in forge.KEYS.items()}
+    # The plugin reads the projects at its start, maybe before the tmux host
+    # has them; Refresh reads them again.
+    wait(lambda: any(s.get('tmux_session_name') == PROJECT and s.get('cwd')
+                     for s in control.call('list_tmux_sessions').get('sessions', [])),
+         lambda: f'The project\'s session is not listed: {control.call("list_tmux_sessions")}')
+    wait(lambda: page(control), 'No page forges')
+    refresh(control)
 
     def listed():
         shown = page(control)

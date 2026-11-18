@@ -367,8 +367,11 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
     }
 }
 
-/// The projects as `list_tmux_sessions` names them, `(tmux_session_name, cwd)`.
-fn sessions(client: &Client) -> Result<Vec<(String, String)>> {
+/// The projects as `list_tmux_sessions` names them, `(tmux_session_name, cwd)`, asked
+/// on a connection of their own: one opened before the tmux host started
+/// never lists its sessions.
+fn sessions() -> Result<Vec<(String, String)>> {
+    let client = Client::from_env("forges-projects")?;
     let listed = client.call_timeout("list_tmux_sessions", json!({}), CALL_TIME)?;
     Ok(listed["sessions"]
         .as_array()
@@ -451,7 +454,7 @@ fn run() -> Result<()> {
         }
     }
     if settings.fake {
-        let projects = fake_projects(&sessions(&client)?);
+        let projects = fake_projects(&sessions()?);
         let mut repos: Vec<&str> = projects.keys().map(|repo| repo.path.as_str()).collect();
         if repos.is_empty() {
             repos.push("me/app");
@@ -469,7 +472,7 @@ fn run() -> Result<()> {
         )));
     }
     let remap = |state: &Mutex<State>| -> Result<()> {
-        let sessions = sessions(&client)?;
+        let sessions = sessions()?;
         let projects = if settings.fake {
             fake_projects(&sessions)
         } else {

@@ -59,7 +59,7 @@ closed or merged since `query.closed_since_ms` (30 days), newest first, at most
   and `/merge_requests` (`state=opened`; `state=all&updated_after`, the open ones dropped),
   `order_by=updated_at&sort=desc&per_page=100`; MR `state` `merged`; `draft`.
 - Forgejo: `GET /repos/P/issues?type=issues|pulls&limit=50` (its page cap), `state=open` and
-  `state=closed&since`; `pull_request.merged`; `pull_request.draft` or a `WIP:` title.
+  `state=closed&since` (the window's first day, so the URL keeps its ETag all day); `pull_request.merged`; `pull_request.draft` or a `WIP:` title.
 
 GitLab and Forgejo have no sort that puts closed items after open ones, so each kind is two
 lists: every open one, then those closed in the window. Each list pages up to `limit`. Every
@@ -85,7 +85,8 @@ epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFo
   `Unauthorized` asks for the account (and GitHub's token) again. `NotFound` empties it.
 - Refresh (the page's button) reads every repo not read in the last 30 s and not backing
   off, and reads the projects' remotes again (else every 10 min, every 15 s while no project
-  has a repo).
+  has a repo). `list_tmux_sessions` is asked on a connection of its own: one opened before the
+  tmux host started never lists its sessions.
 - At most 64 repos, and 1,500 rows on the page (open items first). The cache is memory only; a restart reads everything once.
 
 ## Projects and repos
