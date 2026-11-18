@@ -191,8 +191,8 @@ extension AppModel {
             guard let url = URL(string: link) else { return false }
             UIApplication.shared.open(url)
         case .copy(let text):
-            UIPasteboard.general.string = text
             toast = Toast(text: "Copied")
+            UIPasteboard.general.string = text
         case .action, .filter:
             return false
         }
