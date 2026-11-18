@@ -1,0 +1,14 @@
+{
+  "slug": "film-video-vertical",
+  "kind": "film",
+  "surface": "film",
+  "seconds": 33.2,
+  "alt": "Reviewing an agent's video from a phone: the cut arrives in the chat and opens in the marks editor, a frame is boxed with a note, a stretch is marked to cut, a narration line is rewritten, a sound is marked on its waveform, a voice note says the rest, the working line shows the agent's step, and in the chat the agent answers that the next cut follows",
+  "frame": "none",
+  "src": "/media/film-video-vertical.mp4",
+  "poster": "/media/film-video-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "captions": "/media/film-video.onscreen.srt",
+  "phone": "film-video-vertical"
+}
