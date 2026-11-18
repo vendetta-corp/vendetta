@@ -1812,7 +1812,8 @@ fn ask_lines(
     width: usize,
     look: &Look,
 ) {
-    let icon = look.icons.get(Icon::Secret);
+    // The lock: a password manager's item.
+    let icon = look.icons.get(Icon::Untrusted);
     lines.push(Line::from(vec![
         Span::styled(format!(" {icon} "), Style::default().fg(YELLOW)),
         Span::styled(

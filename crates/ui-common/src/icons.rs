@@ -74,12 +74,10 @@ pub enum Icon {
     Given,
     /// A conversation deleted once idle.
     Ephemeral,
-    /// A password manager's secret an agent asks for.
-    Secret,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 43] = [
+const GLYPHS: [(&str, &str); 42] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{ec82}", "Claude"),   // nf-cod-claude
@@ -122,7 +120,6 @@ const GLYPHS: [(&str, &str); 43] = [
     ("\u{f04e1}", "⇄"),       // nf-md-swap_horizontal
     ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
     ("\u{f253}", "⧖"),        // nf-fa-hourglass_end
-    ("\u{f084}", "⚿"),        // nf-fa-key
 ];
 
 pub struct IconSet {
