@@ -401,7 +401,10 @@ pub(crate) fn request(args: RequestArgs) -> Result<()> {
             std::process::exit(1);
         }
         RequestState::Expired => {
-            eprintln!("The request expired undecided; ask again.");
+            eprintln!(
+                "The request no longer reads: it expired undecided, or its grant was used \
+                 (once) or revoked. Ask again."
+            );
             std::process::exit(1);
         }
     }
