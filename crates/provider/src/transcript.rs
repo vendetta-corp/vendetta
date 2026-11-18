@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use std::path::Path;
-use vendetta_protocol::{FinalReference, MessageImage};
+use vendetta_protocol::{FinalReference, MessageImage, Provider};
 
 /// One completed reply read from a transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,4 +37,9 @@ pub struct ParseContext<'a> {
     pub line_hash: u64,
     pub blob_root: Option<&'a Path>,
     pub text_end: usize,
+}
+
+/// A message ID for a record that carries none of its own.
+pub fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
+    format!("{provider}-line-{line_start:016x}-{line_hash:016x}")
 }
