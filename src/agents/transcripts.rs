@@ -22,13 +22,13 @@ pub(super) use vendetta_protocol::{
 };
 use vendetta_protocol::{Provider, THINKING};
 
-pub(super) const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) use vendetta_provider::{
+    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, hash_bytes,
+    same_blob_metadata,
+};
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
-pub(super) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
-pub(super) const MAX_IMAGES: usize = 10;
 // A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
 const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
 pub(super) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
@@ -1865,20 +1865,6 @@ fn parse_message(
     }))
 }
 
-pub(super) fn same_blob_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
-    after.is_file()
-        && before.dev() == after.dev()
-        && before.ino() == after.ino()
-        && before.uid() == after.uid()
-        && before.mode() == after.mode()
-        && before.nlink() == after.nlink()
-        && before.len() == after.len()
-        && before.mtime() == after.mtime()
-        && before.mtime_nsec() == after.mtime_nsec()
-        && before.ctime() == after.ctime()
-        && before.ctime_nsec() == after.ctime_nsec()
-}
-
 fn complete_end(file: &mut File, len: u64) -> Result<u64> {
     let lower = len.saturating_sub(MAX_LINE_BYTES as u64);
     let mut end = len;
@@ -1913,15 +1899,6 @@ fn anchor(file: &mut File, offset: u64) -> Result<Option<u64>> {
     }
     // Hash the last complete record, not OMP's mutable leading title slot.
     Ok(Some(hash_bytes(&line)))
-}
-
-pub(super) fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
 }
 
 fn encode_cursor(cursor: &Cursor) -> Result<String> {

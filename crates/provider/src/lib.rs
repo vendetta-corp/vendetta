@@ -10,7 +10,10 @@ pub use commands::{Command, Reported};
 pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
 };
-pub use transcript::{Message, ParseContext, ProgressBlocks, TurnEvent, fallback_id};
+pub use transcript::{
+    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
+    ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,
+};
 
 use anyhow::{Result, bail, ensure};
 use serde_json::Value;
