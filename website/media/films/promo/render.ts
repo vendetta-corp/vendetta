@@ -1,0 +1,73 @@
+// Renders the promo: cd media/films && bun promo/render.ts
+//   --prepare   only stage fonts, captures, textures, and audio under public/ (for stills and the studio)
+//   --draft     half size into out/, nothing published
+// Two masters from one timeline: with the music bed, and without it but with the sounds.
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { FPS, H, TEXT, TOTAL, W, beatT } from "./src/timeline";
+import { CAPTURES } from "./src/lib/Devices";
+
+const HERE = import.meta.dir;
+const FILMS = resolve(HERE, "..");
+const SITE = resolve(HERE, "../../..");
+const MEDIA = join(SITE, "site/public/media");
+const PUBLIC = join(FILMS, "public");
+const OUT = join(FILMS, "out");
+const ENTRY = "promo/src/index.ts";
+const MAX_BYTES = 24_000_000;
+const ALT = "Vendetta in a minute: the overview sorts every agent by what it needs, one agent's question reaches a phone as buttons and is answered there, the same conversation shows in the terminal, the browser, and the phone, then a voice note, a box drawn on a video frame, the line that shows an agent's step, and a manager's team";
+
+function stage(from: string, to: string) {
+  if (existsSync(to) && statSync(to).mtimeMs >= statSync(from).mtimeMs && statSync(to).size === statSync(from).size) return;
+  copyFileSync(from, to);
+}
+function prepare() {
+  for (const dir of ["media", "fonts", "promo/textures", "promo/audio/sfx"]) mkdirSync(join(PUBLIC, dir), { recursive: true });
+  mkdirSync(OUT, { recursive: true });
+  for (const font of readdirSync(join(SITE, "shared/fonts"))) stage(join(SITE, "shared/fonts", font), join(PUBLIC, "fonts", font));
+  for (const c of Object.values(CAPTURES)) stage(join(MEDIA, c.file.replace(/^media\//, "")), join(PUBLIC, c.file));
+  cpSync(join(HERE, "assets/textures"), join(PUBLIC, "promo/textures"), { recursive: true });
+  const sfx = join(HERE, "audio/sfx");
+  if (existsSync(sfx)) for (const f of readdirSync(sfx)) if (/\.(mp3|wav)$/.test(f)) stage(join(sfx, f), join(PUBLIC, "promo/audio/sfx", f));
+  if (!existsSync(join(PUBLIC, "promo/audio/bgm.wav"))) execFileSync("sh", [join(HERE, "audio/build-bgm.sh"), join(PUBLIC, "promo/audio")], { stdio: "inherit" });
+}
+
+const stamp = (seconds: number) => {
+  const ms = Math.max(0, Math.round(seconds * 1000));
+  const p = (n: number, w = 2) => String(n).padStart(w, "0");
+  return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+};
+const remotion = (args: string[]) => execFileSync("nice", ["-n", "15", "bunx", "remotion", ...args, "--concurrency", process.env.FILMS_CONCURRENCY ?? "2", "--log", "error", "--public-dir", PUBLIC], { cwd: FILMS, stdio: "inherit" });
+
+function render() {
+  const takes: [string, object][] = [["promo", { bgm: true, sfx: true }], ["promo-nomusic", { bgm: false, sfx: true }]];
+  for (const [name, props] of takes) {
+    const propsFile = join(OUT, `${name}.props.json`);
+    writeFileSync(propsFile, JSON.stringify(props));
+    if (process.argv.includes("--draft")) {
+      remotion(["render", ENTRY, "Promo", join(OUT, `${name}.draft.mp4`), "--scale", "0.5", "--image-format", "jpeg", "--crf", "22", `--props=${propsFile}`]);
+      continue;
+    }
+    const master = join(OUT, `${name}.master.mp4`);
+    remotion(["render", ENTRY, "Promo", master, "--crf", "8", "--codec", "h264", "--pixel-format", "yuv420p", "--audio-codec", "aac", "--audio-bitrate", "320k", `--props=${propsFile}`]);
+    const mp4 = join(MEDIA, `${name}.mp4`);
+    for (const crf of [19, 21, 23, 25, 27, 29]) {
+      execFileSync("nice", ["-n", "15", "ffmpeg", "-y", "-v", "error", "-i", master, "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4]);
+      if (statSync(mp4).size <= MAX_BYTES) break;
+    }
+    if (statSync(mp4).size > MAX_BYTES) throw new Error(`${name}: ${statSync(mp4).size} bytes`);
+    console.log(`${name}: ${(TOTAL / FPS).toFixed(1)} s, ${(statSync(mp4).size / 1e6).toFixed(2)} MB`);
+  }
+  if (process.argv.includes("--draft")) return;
+  execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", String(beatT(128)), "-i", join(OUT, "promo.master.mp4"), "-frames:v", "1", "-q:v", "3", join(MEDIA, "promo.jpg")]);
+  const cues = Object.values(TEXT).map((t) => ({ from: beatT(t.beats[0]), to: Math.min(TOTAL / FPS, beatT(t.beats[1])), text: t.text })).sort((a, b) => a.from - b.from);
+  writeFileSync(join(MEDIA, "promo.onscreen.srt"), cues.map((c, i) => `${i + 1}\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.text}\n`).join("\n"));
+  writeFileSync(
+    join(SITE, "media/manifest/promo.json"),
+    JSON.stringify({ slug: "promo", kind: "film", surface: "film", src: "/media/promo.mp4", poster: "/media/promo.jpg", width: W, height: H, seconds: Math.round((TOTAL / FPS) * 10) / 10, alt: ALT, frame: "none", captions: "/media/promo.onscreen.srt", noMusic: "/media/promo-nomusic.mp4" }, null, 2) + "\n",
+  );
+}
+
+prepare();
+if (!process.argv.includes("--prepare")) render();
