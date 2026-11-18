@@ -31,8 +31,9 @@ struct StartBar: View {
     let topic: Topic
 
     var body: some View {
+        // The chat's topic as it is now, read on each tick, so a new phase shows at once.
         TimelineView(.periodic(from: .now, by: startTick)) { context in
-            if let view = topic.startView(at: context.date) {
+            if let view = (model.feed(topic.id).topic ?? topic).startView(at: context.date) {
                 content(view)
             }
         }
@@ -131,12 +132,13 @@ struct StartMark: View {
 
 /// A chat row's line while its agent starts: the start's title in its tone.
 struct StartLine: View {
+    @Environment(AppModel.self) private var model
     let topic: Topic
     var lineLimit = 1
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: startTick)) { context in
-            if let view = topic.startView(at: context.date) {
+            if let view = (model.feed(topic.id).topic ?? topic).startView(at: context.date) {
                 HStack(spacing: 6) {
                     StartMark(view: view, size: 11)
                     Text(view.title)
