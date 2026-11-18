@@ -27,6 +27,7 @@ files = [
   "tests/stand_in_instances.py",
   "tests/stand_in_mcp.py",
   "tests/stand_in_secrets.py",
+  "tests/secrets_world.py",
   "tests/machine_model.py",
   "tests/kitty_key.py",
   "tests/web_push_browser.ts",
@@ -717,6 +718,18 @@ note = "The stand-in password manager (tests/stand_in_secrets.py) keeps the prov
 run = "python3 tests/proton_pass.py"
 paths = ["plugins/proton-pass/**", "src/plugins/services.rs"]
 before = ["itest"]
+
+[[test]]
+run = "python3 tests/secrets_config.py"
+paths = ["crates/credentials/**", "crates/protocol/src/secrets.rs", "plugins/ntfy/**", "tests/secrets_config.py"]
+before = ["itest"]
+note = "{ secret } config references end to end; prints PENDING for what core does not serve yet."
+
+[[test]]
+run = "python3 tests/secrets_agents.py"
+paths = ["crates/protocol/src/secrets.rs", "src/plugins.rs", "tests/secrets_agents.py"]
+before = ["itest"]
+note = "Visibility, requests, grants and scopes, YOLO, revoke, audit; prints PENDING for what core does not serve yet."
 
 [[test]]
 run = "python3 tests/ntfy.py"
