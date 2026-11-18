@@ -795,6 +795,11 @@ final class AppModelTests: XCTestCase {
         let first = try XCTUnwrap(model.state.messages[id]?.first { $0.from == .owner })
         XCTAssertEqual(first.text, "Fix the failing test")
         XCTAssertEqual(first.receipt, .waiting)
+        // A send that reaches it while it starts is refused as starting, and queued instead.
+        model.send(text: "Also check the docs", topic: id)
+        let queued = await wait { model.feed(id).queue?.items.contains { $0.text == "Also check the docs" } == true }
+        XCTAssertTrue(queued)
+        XCTAssertFalse(model.state.messages[id]?.contains { $0.text == "Also check the docs" } ?? true, "no failed copy is left")
         // It needs the owner in its terminal, then becomes ready, the message read.
         let asked = await wait { model.state.topics[id]?.startView()?.phase == "needs_you" }
         XCTAssertTrue(asked)

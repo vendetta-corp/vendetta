@@ -854,6 +854,10 @@ final class AppModel {
         }
         // Voice notes Vendetta accepted or transcribed need not be kept.
         for id in KeptVoice.settled(by: events, in: state) { blobs.unkeep(id) }
+        // Sends the server refused because their chat's agent is still starting: queued instead.
+        let startingRefusals = Set(events.compactMap { event in
+            event["type"] == "send_failed" && event["reason"] == "starting" ? event["client_id"].string : nil
+        })
         for effect in effects {
             switch effect {
             case .paired(let device, let token):
@@ -865,6 +869,9 @@ final class AppModel {
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
             case .toast(let text):
                 toast = Toast(text: text)
+            case .sendFailed(let client, _) where startingRefusals.contains(client) && queueStarting(client):
+                letSleep(client)
+                settleSend(client, .accepted(client))
             case .sendFailed(let client, let message):
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
@@ -1427,6 +1434,25 @@ final class AppModel {
     func resendDropped(_ message: Message) {
         guard canResend(message), let text = message.resendText else { return }
         send(text: text, topic: message.topic)
+    }
+
+    /// A send refused because its chat's agent is still starting (`reason:
+    /// "starting"`) goes to the chat's queue instead, which goes on after the
+    /// agent's first turn; its failed copy leaves the chat. Text only: a send
+    /// with attachments stays failed, with Resend, as the queue holds text.
+    func queueStarting(_ client: String) -> Bool {
+        guard let message = state.messages.values.lazy.compactMap({ $0.last { $0.clientId == client && $0.from == .owner } }).first,
+            let topic = message.topic, message.blobs.isEmpty, !message.text.isEmpty
+        else { return false }
+        let text = message.text
+        change { $0.discard(clientId: client) }
+        toast = Toast(text: "Queued: it goes once the agent is ready.")
+        Task { @MainActor in
+            if await queue("add", topic: topic, text: text) == false {
+                toast = Toast(text: "It wasn't queued: send it again once the agent is ready.", isError: true)
+            }
+        }
+        return true
     }
 
     func discard(_ message: Message) {
