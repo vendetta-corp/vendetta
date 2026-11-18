@@ -7,7 +7,7 @@ description: Every vendetta command with its arguments and options, as the binar
 
 Every command of the `vendetta` binary, for whoever runs it or scripts it. This page is written from `vendetta 0.1.0`'s own `--help`; `vendetta COMMAND --help` prints the same for the version you have installed.
 
-`vt` is a short name for `vendetta`. `diff`, `messaging`, `tui` are plugin commands, each served by a plugin's binary installed beside it.
+`vt` is a short name for `vendetta`. `app`, `diff`, `telegram`, `tui` are plugin commands, each served by a plugin's binary installed beside it.
 
 ## Options for every command
 
@@ -53,8 +53,9 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | [`vendetta install-claude`](#vendetta-install-claude) | Install the native Claude Code integration, preserving unrelated settings |
 | [`vendetta install-gemini`](#vendetta-install-gemini) | Merge observer hooks into ~/.gemini/settings.json, preserving settings |
 | [`vendetta install-opencode`](#vendetta-install-opencode) | Install the OpenCode observer in its config directory's plugins/ |
+| [`vendetta app`](#vendetta-app) | Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery |
 | [`vendetta diff`](#vendetta-diff) | Changes: open and keep your committed work on a branch for the owner to review |
-| [`vendetta messaging`](#vendetta-messaging) | Pair and manage app devices (app pair, devices, revoke) and inspect messaging recovery |
+| [`vendetta telegram`](#vendetta-telegram) | Inspect or retire Telegram's uncertain operations (recovery) |
 | [`vendetta tui`](#vendetta-tui) | The chooser in this terminal: projects, agents, history, and preview |
 
 ## `vendetta snapshot`
@@ -215,7 +216,7 @@ Options:
 
 ### `vendetta agent todos`
 
-The agent's todo list: its harness's, or the plan it set itself
+The agent's Progress: its harness's todo list, or the one it set with `plan`
 
 ```text
 vendetta agent todos [OPTIONS] <AGENT>
@@ -228,7 +229,7 @@ Arguments:
 
 ### `vendetta agent plan`
 
-Your own plan, which the owner's apps show above the composer as your todo list. Keep it current as you work when your harness has no todo tool. Only an agent sets its own; it lasts while this process runs this conversation, and a newer list from your harness's todo tool replaces it
+Your own Progress, which the owner's apps show above the composer: what is in progress, next, and done. Keep it current as you work when your harness has no todo tool, or to link items to agents, replies, and changes. Only an agent sets its own; it lasts while this process runs this conversation, and a newer list from your harness's todo tool replaces it
 
 ```text
 vendetta agent plan [OPTIONS] <COMMAND>
@@ -236,7 +237,7 @@ vendetta agent plan [OPTIONS] <COMMAND>
 
 ### `vendetta agent plan set`
 
-Replace your plan with ITEMS, in order. Each is STATUS:TEXT, STATUS one of pending, in\_progress, done, blocked, abandoned; TEXT alone is pending. "-" reads JSON from stdin: an array of {text, status}, or {"phases": [{"name", "items": [{text, status}]}]}. At most 256 items and 64 KiB
+Replace your Progress with ITEMS, in order. Each is STATUS:TEXT, STATUS one of pending, in\_progress, done, blocked, abandoned; TEXT alone is pending. Links at the end of TEXT, copied as printed, attach to the item: an agent's or reply's vendetta://conversation/… link (who does it) and a change's vendetta://page/diff/change-ID, one of each. "-" reads JSON from stdin: an array of {text, status, link?, change?}, or {"phases": [{"name", "items": [...]}]}. At most 256 items and 64 KiB
 
 ```text
 vendetta agent plan set [OPTIONS] <ITEMS>...
@@ -254,7 +255,7 @@ Options:
 
 ### `vendetta agent plan clear`
 
-Clear your plan: no todo list shows until you or your harness set one
+Clear your Progress: none shows until you or your harness set one
 
 ```text
 vendetta agent plan clear [OPTIONS]
@@ -262,7 +263,7 @@ vendetta agent plan clear [OPTIONS]
 
 ### `vendetta agent plan show`
 
-Your todo list as the apps show it
+Your Progress as the apps show it
 
 ```text
 vendetta agent plan show [OPTIONS]
@@ -836,6 +837,21 @@ Project files Vendetta found, and each declared agent's state. Trust a folder, o
 
 ```text
 vendetta project status [OPTIONS]
+```
+
+### `vendetta project adopt`
+
+Bind a declared agent to one already running its work, so trusting the folder starts none beside it. Only the owner, from a terminal they see. AGENT is its conversation or process key (`vendetta agent list`)
+
+```text
+vendetta project adopt [OPTIONS] <FOLDER> <ID> <AGENT>
+```
+
+```text
+Arguments:
+  <FOLDER>  
+  <ID>      
+  <AGENT>   
 ```
 
 ## `vendetta schedule`
@@ -1903,6 +1919,107 @@ Install the OpenCode observer in its config directory's plugins/
 vendetta install-opencode [OPTIONS]
 ```
 
+## `vendetta app`
+
+The Vendetta app and web client's endpoint; started by the notification worker
+
+```text
+vendetta app [OPTIONS] [COMMAND]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta app pair`
+
+Show a one-time pairing code and QR for a new device
+
+```text
+vendetta app pair [OPTIONS]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+      --json             Print `{code, qr, web_url, expires_ms}` as JSON, the QR as its link
+```
+
+### `vendetta app devices`
+
+List paired devices as JSON
+
+```text
+vendetta app devices [OPTIONS]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta app revoke`
+
+Revoke one paired device; its connections close within seconds
+
+```text
+vendetta app revoke [OPTIONS] <ID>
+```
+
+```text
+Arguments:
+  <ID>  The device's ID, as `devices` lists it
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta app recovery`
+
+Inspect or retire exact app fences offline, without replay
+
+```text
+vendetta app recovery [OPTIONS] <COMMAND>
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta app recovery list`
+
+List checkpoint revisions and exact operation handles as JSON
+
+```text
+vendetta app recovery list [OPTIONS]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta app recovery retire`
+
+Retire one supported fence, accepting lost input or an untracked topic
+
+```text
+vendetta app recovery retire [OPTIONS] --checkpoint <CHECKPOINT> --revision <REVISION> --operation <OPERATION> --without-replay
+```
+
+```text
+Options:
+      --checkpoint <CHECKPOINT>  The checkpoint's basename, as `recovery list` names it
+      --config <CONFIG>          Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+      --revision <REVISION>      The checkpoint's revision from `recovery list`; a stale one is refused
+      --operation <OPERATION>    The operation handle from `recovery list`
+      --without-replay           Required: the operation is never replayed
+```
+
 ## `vendetta diff`
 
 Changes: your committed work on a branch, for the owner to read and mark in the apps
@@ -2046,12 +2163,12 @@ Options:
       --json  Print the plugin's answer as JSON
 ```
 
-## `vendetta messaging`
+## `vendetta telegram`
 
-Telegram, Discord, and native app messaging for Vendetta; started by the notification worker
+Telegram for Vendetta agents; started by the notification worker
 
 ```text
-vendetta messaging [OPTIONS] [COMMAND]
+vendetta telegram [OPTIONS] [COMMAND]
 ```
 
 ```text
@@ -2059,12 +2176,12 @@ Options:
       --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
 ```
 
-### `vendetta messaging recovery`
+### `vendetta telegram recovery`
 
-Inspect or retire exact messaging fences offline, without replay
+Inspect or retire exact Telegram fences offline, without replay
 
 ```text
-vendetta messaging recovery [OPTIONS] <COMMAND>
+vendetta telegram recovery [OPTIONS] <COMMAND>
 ```
 
 ```text
@@ -2072,12 +2189,12 @@ Options:
       --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
 ```
 
-### `vendetta messaging recovery list`
+### `vendetta telegram recovery list`
 
 List checkpoint revisions and exact operation handles as JSON
 
 ```text
-vendetta messaging recovery list [OPTIONS]
+vendetta telegram recovery list [OPTIONS]
 ```
 
 ```text
@@ -2085,12 +2202,12 @@ Options:
       --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
 ```
 
-### `vendetta messaging recovery retire`
+### `vendetta telegram recovery retire`
 
 Retire one supported fence, accepting lost input or an untracked topic
 
 ```text
-vendetta messaging recovery retire [OPTIONS] --checkpoint <CHECKPOINT> --revision <REVISION> --operation <OPERATION> --without-replay
+vendetta telegram recovery retire [OPTIONS] --checkpoint <CHECKPOINT> --revision <REVISION> --operation <OPERATION> --without-replay
 ```
 
 ```text
@@ -2100,64 +2217,6 @@ Options:
       --revision <REVISION>      The checkpoint's revision from `recovery list`; a stale one is refused
       --operation <OPERATION>    The operation handle from `recovery list`
       --without-replay           Required: the operation is never replayed
-```
-
-### `vendetta messaging app`
-
-Pair and manage native app devices
-
-```text
-vendetta messaging app [OPTIONS] <COMMAND>
-```
-
-```text
-Options:
-      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
-```
-
-### `vendetta messaging app pair`
-
-Show a one-time pairing code and QR for a new device
-
-```text
-vendetta messaging app pair [OPTIONS]
-```
-
-```text
-Options:
-      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
-      --json             Print `{code, qr, web_url, expires_ms}` as JSON, the QR as its link
-```
-
-### `vendetta messaging app devices`
-
-List paired devices as JSON
-
-```text
-vendetta messaging app devices [OPTIONS]
-```
-
-```text
-Options:
-      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
-```
-
-### `vendetta messaging app revoke`
-
-Revoke one paired device; its connections close within seconds
-
-```text
-vendetta messaging app revoke [OPTIONS] <ID>
-```
-
-```text
-Arguments:
-  <ID>  The device's ID, as `app devices` lists it
-```
-
-```text
-Options:
-      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
 ```
 
 ## `vendetta tui`

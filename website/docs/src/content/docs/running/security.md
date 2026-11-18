@@ -30,14 +30,14 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 
 | Connects to | Sends | Turned on by |
 | --- | --- | --- |
-| Telegram's Bot API | What your topics show: replies, progress, questions, media | `[plugins.messaging.telegram]` |
-| Discord | The same, for your channels | `[plugins.messaging.discord]` |
-| Apple's push service | Notice titles, and up to 150 characters of each message unless `preview = false`; Live Activity contents | `[plugins.messaging.app.apns]` |
-| A browser's push service | The same notices, encrypted for that browser | A browser turning on Push notifications in its Settings; `[plugins.messaging.app.web_push] enabled = false` turns it off for all |
+| Telegram's Bot API | What your topics show: replies, progress, questions, media | `[plugins.telegram]` |
+| Discord | The same, for your channels | `[plugins.discord]` |
+| Apple's push service | Notice titles, and up to 150 characters of each message unless `preview = false`; Live Activity contents | `[plugins.app.apns]` |
+| A browser's push service | The same notices, encrypted for that browser | A browser turning on Push notifications in its Settings; `[plugins.app.web_push] enabled = false` turns it off for all |
 | Your ntfy server | The provider, the event, and your label; the title and the start of the reply only when `[notifications]` opts in. Never prompts or paths. | `[plugins.ntfy] url` |
 | ElevenLabs, ChatGPT, or the endpoint you name | Your voice recordings, for transcription | `[plugins.speech.transcription] provider` set to `elevenlabs`, `chatgpt`, or `codex-lb`. `command` stays local. |
 | ElevenLabs | The text of replies you listen to | `[plugins.speech.narration] provider = "elevenlabs"`. `command` stays local. |
-| The rewrite model's provider | Each reply you listen to, through that provider's CLI | `[plugins.messaging.narration.rewrite]` |
+| The rewrite model's provider | Each reply you listen to, through that provider's CLI | `[plugins.app.narration.rewrite]` |
 | Anthropic's API | Model requests from Claude in your machines and people's, with your login added by the proxy | `[plugins.claude-proxy]` |
 | The git hosts you list | Clone, fetch, and push from machines, with your token added by the proxy | `[plugins.claude-proxy.git.hosts]` |
 | GitHub | Sign-in, your repository list, and git through your token | `[plugins.github]`, then Connect |
@@ -56,9 +56,9 @@ Tokens for all of these are named in the config as an environment variable or a 
 ## Pairing and devices
 
 - Every connection to the app endpoint needs a paired device's token.
-- `vendetta messaging app pair` makes one code. It works once, within 10 minutes; five wrong tries discard it, and ten failures in a minute make every new attempt wait.
+- `vendetta app pair` makes one code. It works once, within 10 minutes; five wrong tries discard it, and ten failures in a minute make every new attempt wait.
 - The device's token is shown to it once. The computer stores only its SHA-256 digest.
-- Up to 16 devices. `vendetta messaging app devices` lists them and `vendetta messaging app revoke ID` disconnects one within seconds.
+- Up to 16 devices. `vendetta app devices` lists them and `vendetta app revoke ID` disconnects one within seconds.
 - Telegram and Discord accept input only from the owner ID in the config.
 
 :::caution
@@ -121,7 +121,7 @@ Inside a :term[machine], agents run without approvals: Claude runs in bypass mod
 | Changes | Revisions and where each comment was | A comment's text, which stays in the agent's chat |
 | Kept dictations | Recordings not yet delivered, for a week at most | |
 
-Messages in the apps live in the messaging plugin's memory and on each paired device. The speech plugin keeps neither audio nor transcripts. Conversations themselves are the providers' files, in the providers' folders.
+Messages in the apps live in the app plugin's memory and on each paired device. The speech plugin keeps neither audio nor transcripts. Conversations themselves are the providers' files, in the providers' folders.
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
 

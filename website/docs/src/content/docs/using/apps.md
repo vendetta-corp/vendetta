@@ -2,7 +2,7 @@
 title: "iOS and web apps"
 description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -109,6 +109,13 @@ others; change them from the manager's chat. Choosing chats and then New Manager
 the manager's sheet with them as its team. An ephemeral chat shows a flame by its name
 and, while idle, when it goes; **Make Ephemeral** or **Not Ephemeral** in its menu
 changes it, and keeping a chat ends it.
+
+Starting opens the new chat at once, your first message in it waiting. Until the agent
+takes input, a bar above the composer says where it is: starting, waiting for the agent,
+a prompt to answer in its terminal (such as trusting the folder), or that it is taking
+longer than usual. If it doesn't start, the bar says why, with **Retry**. Meanwhile
+the composer queues what you write; it goes after the agent's first turn. Going back
+leaves it starting, its row in the list showing the same, and **Delete** works on it.
 
 The composer writes rich text: bold, italic, strikethrough, code, links, quotes,
 bulleted lists, and code blocks, from the text's Format menu (or Cmd+B, I, E, K and

@@ -13,7 +13,7 @@ The commonest setup is a :term[tailnet] with `tailscale serve`, below. The [Tail
 ### Turn on the app endpoint
 
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.messaging.app]
+[plugins.app]
 public_url = "wss://workstation.example.ts.net:8743/v1"
 ```
 
@@ -30,7 +30,7 @@ Tailscale provides the certificate and limits the address to your tailnet.
 ### Pair a device
 
 ```sh
-vendetta messaging app pair
+vendetta app pair
 ```
 
 Open `https://workstation.example.ts.net:8743/` in a browser and enter the code, or scan the QR in the iPhone app. [Connect your phone or browser](/start/connect/) walks through each screen.
@@ -63,7 +63,7 @@ When a name answers, the worker makes it the address in use: new pairing codes, 
 Any reverse proxy that terminates HTTPS and forwards to `127.0.0.1:8743` works. Set `public_url` to the address it gives you, with the `wss://` scheme and the `/v1` path:
 
 ```toml
-[plugins.messaging.app]
+[plugins.app]
 public_url = "wss://vendetta.example.com/v1"
 ```
 
@@ -85,18 +85,18 @@ A plugin of your own can take over the exposing job from the Tailscale plugin (t
 | What | Listens on | Reached by | Turned on by |
 | --- | --- | --- | --- |
 | The worker's control socket | A private Unix socket | The chooser, plugins, and `vendetta` commands, as you | `vendetta notify start` |
-| App endpoint: WebSocket `/v1`, the web client, `/media/` | `127.0.0.1:8743` | Whatever you put in front of it | `[plugins.messaging.app]` |
+| App endpoint: WebSocket `/v1`, the web client, `/media/` | `127.0.0.1:8743` | Whatever you put in front of it | `[plugins.app]` |
 | Each person's app endpoint | A loopback port of their own, from 8744 | The same, per person | `vendetta instance add` |
 | Webhooks: `/hooks/NAME` | `127.0.0.1:8787` | Whatever you put in front of it | `[plugins.webhooks]` |
 | Claude and git proxies for machines | Unix sockets, one per machine | That machine's container | `[plugins.claude-proxy]` |
 
-With no `[plugins.messaging.app]` and no `[plugins.webhooks]`, nothing listens on a TCP port.
+With no `[plugins.app]` and no `[plugins.webhooks]`, nothing listens on a TCP port.
 
 ## Devices
 
 ```sh
-vendetta messaging app devices    # list paired devices
-vendetta messaging app revoke ID  # disconnect one; its connections close within seconds
+vendetta app devices    # list paired devices
+vendetta app revoke ID  # disconnect one; its connections close within seconds
 ```
 
 Up to 16 devices can be paired. Each browser and each phone is its own device. Revoke a lost one at once.

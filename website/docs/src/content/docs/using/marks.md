@@ -152,7 +152,7 @@ The pictures go to the agent as images, or as private files for a provider that 
 | A note | 1,000 characters |
 | Marked pictures in one send | 10, each up to 2048 pixels long |
 | Suggested cue wording | 1,000 characters and 8 lines |
-| Spoken notes and message in one send | Together as long as one voice note may be (`[plugins.messaging.voice] max_seconds`, 15 minutes by default) |
+| Spoken notes and message in one send | Together as long as one voice note may be (`[plugins.app.voice] max_seconds`, 15 minutes by default) |
 | Text tracks | SRT or WebVTT, up to 1 MiB and 5,000 cues each; 6 tracks per video |
 | Media that can be marked | What the agent sent and Vendetta still keeps. A copy that reads "No longer kept" cannot be marked. |
 

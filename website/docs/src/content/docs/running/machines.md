@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -231,11 +231,14 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - **Teams stay on one side.** A manager inside a machine leads members in that machine. A
   host manager cannot have machine members, nor the other way.
 - No Master, no session profiles, and only providers the image has (Claude).
+- A [project file](/running/project-file/#container-projects) in the clone runs its agents and
+  teams in the machine, trusted from the host.
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
-- A schedule in a machine project starts a new agent each run; reusing schedules stay on
-  the host.
+- A schedule in a machine project starts a new agent in the machine, or with `--reuse`
+  prompts the conversation its first run started there, resumed once exited and replaced
+  only once the machine no longer has it. An exact `--session-id` is the host's only.
 - An agent's `vendetta alert` and `vendetta timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's

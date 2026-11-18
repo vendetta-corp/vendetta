@@ -14,20 +14,20 @@ The TestFlight link is on [vendetta.sh/install](https://vendetta.sh/install). Op
 On the computer:
 
 ```sh
-vendetta messaging app pair
+vendetta app pair
 ```
 
 It prints a pairing code, a link, and, with `qrencode` installed, a QR code. In the app, tap **Scan pairing code** and scan the QR, or paste the code or link and tap **Pair**.
 
 - A code works once, within 10 minutes. Five wrong tries discard it; run the command again for a new one.
-- The phone must reach the address in `[plugins.messaging.app] public_url`. On a tailnet, that means Tailscale is on and connected on the phone.
+- The phone must reach the address in `[plugins.app] public_url`. On a tailnet, that means Tailscale is on and connected on the phone.
 - For someone else's phone, make their code with `vendetta instance pair NAME`, or from People in your own app. See [People](/running/people/).
 
 Settings shows the server's host, the connection's state, and **This device**, its ID. **Unpair this device** removes the pairing from the phone. To cut a device off from the computer:
 
 ```sh
-vendetta messaging app devices
-vendetta messaging app revoke ID
+vendetta app devices
+vendetta app revoke ID
 ```
 
 ## Push notifications
@@ -35,7 +35,7 @@ vendetta messaging app revoke ID
 Your own worker sends pushes straight to Apple, signed with an APNs key for the app's bundle identifier. No Vendetta server sits in between.
 
 ```toml
-[plugins.messaging.app.apns]
+[plugins.app.apns]
 team_id = "ABCDE12345"
 key_id = "KEY1234567"
 topics = ["dev.example.vendetta"]   # the apps' bundle identifiers
@@ -73,7 +73,7 @@ Settings → Notifications:
 
 ## Live Activities
 
-With `[plugins.messaging.app.apns]` set up for your build, the lock screen shows how many agents need you, a row per busy project, the question waiting longest, and how much usage is left. An agent can show its own with `vendetta live`. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
+With `[plugins.app.apns]` set up for your build, the lock screen shows how many agents need you, a row per busy project, the question waiting longest, and how much usage is left. An agent can show its own with `vendetta live`. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
 
 Settings → Notifications → Live Activities turns the status activity off on that iPhone, shows whether iOS allows Live Activities, and says whether the iPhone has registered.
 
@@ -118,5 +118,5 @@ Bundle IDs, the team, App Groups, and the push environment come from the profile
 
 ### Point push at your build
 
-Put your build's bundle identifier in `topics` and your team's APNs key in `[plugins.messaging.app.apns]`, as [above](#push-notifications).
+Put your build's bundle identifier in `topics` and your team's APNs key in `[plugins.app.apns]`, as [above](#push-notifications).
 ::::

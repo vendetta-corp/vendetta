@@ -77,7 +77,7 @@ Its integration isn't loaded. Install it, then restart the agent or trust its ho
 
 Its history journals hold states and metadata, never prompts, messages, or tool arguments.
 
-Chat history in the apps is read from each agent's own transcript. The messaging plugin holds messages in memory only, and keeps private copies of the photos, videos, and audio a chat shows.
+Chat history in the apps is read from each agent's own transcript. The app plugin holds messages in memory only, and keeps private copies of the photos, videos, and audio a chat shows.
 
 ## A schedule failed. Will it run again by itself?
 

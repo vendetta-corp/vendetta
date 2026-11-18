@@ -6,10 +6,10 @@ import { CONTACT_EMAIL, docs } from "../lib/site";
 
 const outbound: [string, string, string][] = [
   ["Your agents' own traffic", "Their providers, as before. Vendetta is not in that path.", "Running the agent"],
-  ["Telegram or Discord bot", "What those chats show. Bot chats are not end-to-end encrypted.", "<code>[plugins.messaging]</code> with a <code>telegram</code> or <code>discord</code> table"],
+  ["Telegram or Discord bot", "What those chats show. Bot chats are not end-to-end encrypted.", "<code>[plugins.telegram]</code> or <code>[plugins.discord]</code>"],
   ["Voice notes and dictation", "The audio, to the transcription provider you pick. A local command sends nothing.", "<code>[plugins.speech]</code>, its <code>transcription</code> table"],
   ["Replies read aloud", "The reply's text, to the voice provider you pick. A local command or the device's own voice sends nothing.", "<code>[plugins.speech]</code>, its <code>narration</code> table"],
-  ["iPhone push", "Alert text, to Apple's push service.", "<code>[plugins.messaging.app.apns]</code>"],
+  ["iPhone push", "Alert text, to Apple's push service.", "<code>[plugins.app.apns]</code>"],
   ["Web push", "Alert text, to the browser's push service.", "Push notifications in the web client's Settings"],
   ["ntfy", "Alert text, to the topic you name.", "<code>[plugins.ntfy] url</code>"],
   ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
@@ -50,7 +50,7 @@ const outbound: [string, string, string][] = [
 
   <h2>Pairing and revoking</h2>
   <p>Each phone and each browser is paired once. A pairing code works once, within 10 minutes, and every connection after that needs the device's token. Messages and media stay in memory on your machine, and each device keeps its own history.</p>
-  <Code lang="sh" code={`vendetta messaging app pair        # a new code\nvendetta messaging app devices     # list paired devices\nvendetta messaging app revoke ID   # disconnect one`} />
+  <Code lang="sh" code={`vendetta app pair        # a new code\nvendetta app devices     # list paired devices\nvendetta app revoke ID   # disconnect one`} />
 
   <h2>What a person you add can reach</h2>
   <ul>
