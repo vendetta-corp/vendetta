@@ -8,5 +8,6 @@
   "height": 660,
   "seconds": 8.7,
   "alt": "A tmux window with a Claude Code agent running and, in the status bar, a tab per agent labelled with its provider, state and title; the second tab's state changes from working to waiting for an answer, then back",
-  "frame": "terminal"
+  "frame": "terminal",
+  "phone": "tab-labels-part"
 }

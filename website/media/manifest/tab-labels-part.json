@@ -1,0 +1,11 @@
+{
+  "slug": "tab-labels-part",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tab-labels-part.png",
+  "width": 960,
+  "height": 420,
+  "alt": "Part of a tmux window: the status bar, with a tab per agent labelled with its provider, state, and title",
+  "frame": "terminal",
+  "phone": "tab-labels-part"
+}

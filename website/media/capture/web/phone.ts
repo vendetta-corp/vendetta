@@ -78,6 +78,20 @@ const takes: Take[] = [
     },
   },
   {
+    slug: "usage-web", world: "dev", route: "#/topic/t1",
+    alt: "Usage and context on a phone, from a chat's menu: the model, how full its context is, and the 5-hour and weekly limits with their reset times",
+    arrange: async (page) => {
+      await page.getByRole("button", { name: "More", exact: true }).last().click();
+      await page.getByText("Usage & Context").first().click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    slug: "restore-web", world: "dev", route: "#/",
+    alt: "History on a phone: ended conversations stay listed under the chats, each one a tap away from being restored",
+    arrange: async (page) => { await page.getByRole("button", { name: "History", exact: true }).or(page.getByRole("tab", { name: "History", exact: true })).or(page.getByRole("radio", { name: "History", exact: true })).first().click(); await page.waitForTimeout(600); },
+  },
+  {
     slug: "still-tasks-web", world: "dev", route: "#/tasks",
     alt: "Tasks on a phone, grouped by project, with due dates and priorities",
   },
