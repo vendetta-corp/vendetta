@@ -5,7 +5,8 @@ overview as a tab; Enter on an item opens its page on request; Copy link
 puts its URL on the clipboard through OSC 52 (tmux's buffer, with
 `set-clipboard on`) and says so; Send to agent picks a live agent and opens
 the message with the item's draft; New agent opens the launch dialog in the
-item's project, the draft its first message.
+item's project, the draft its first message. On the list, a row's actions
+menu (`a`) copies its link without opening it.
 
 Usage, after cargo build --profile itest --locked: tests/tmux_forges.py
 """
@@ -198,6 +199,20 @@ with tempfile.TemporaryDirectory(prefix='vendetta-forges-') as temp:
         assert re.search(r'me/[a-z0-9-]+ #1 ', page), page
         capture('issues')
         print('PASS the Issues page draws the fake forge\'s open and closed items as a nav tab')
+
+        # A row's actions menu: its three actions; Copy link copies without opening the item.
+        focus('Retry uploads on a dropped link', 'no row reached the item to copy')
+        assert 'actions' in screen(), screen()
+        key('a')
+        wait_for(lambda: all(word in screen() for word in ('New agent', 'Send to agent', 'Copy link')),
+                 'a did not open the row\'s actions menu')
+        capture('row-menu')
+        key('Down', 'Down', 'Enter')
+        copied = wait_for(lambda: re.search(r'Copied (https://git\.example\.dev/me/[a-z0-9-]+/(?:issues|pulls)/\d+)',
+                                            screen()), 'the row\'s Copy link did not say it copied').group(1)
+        wait_for(lambda: copied in tmux('show-buffer'), 'the row\'s URL never reached the clipboard')
+        assert 'Issues and pull requests' in screen() and not copied.endswith('/issues/1'), screen()
+        print('PASS a row\'s actions menu copies its link without opening the item')
 
         # Enter on an item opens its page, built on request.
         focus('Crash when the config is empty', 'no row reached the first item')

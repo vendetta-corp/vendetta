@@ -668,6 +668,77 @@ fn an_items_buttons_copy_start_an_agent_and_forward_its_draft() {
 }
 
 #[test]
+fn a_rows_actions_menu_copies_and_starts_an_agent_without_opening_it() {
+    let (mut screen, sender, log) = screen();
+    let draft = "Issue #12 in me/app: Crash on start\nhttps://git.example.dev/me/app/issues/12\n\n";
+    let page = Page {
+        rev: 1,
+        title: "Issues".into(),
+        root: "open".into(),
+        nodes: serde_json::from_value(json!({
+            "open": {"kind": "list", "title": "Open", "children": ["item"]},
+            "item": {"kind": "row", "kicker": "me/app #12", "title": "Crash on start",
+                "on": {"page": "item-1"},
+                "actions": [
+                    {"label": "New agent", "on": {"navigate": {"new_agent": {"project": "app", "draft": draft}}}},
+                    {"label": "Send to agent", "on": {"navigate": {"forward": {"draft": draft}}}},
+                    {"label": "Copy link", "on": {"copy": "https://git.example.dev/me/app/issues/12"}},
+                ]},
+        }))
+        .unwrap(),
+    };
+    screen.open_page("forges", "forges");
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "forges".into(),
+                    page: "forges".into(),
+                },
+                Ok(Some(page)),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    screen.view.as_mut().unwrap().focus = Some("item".into());
+    assert!(
+        draw(&screen, 120, 20).contains("actions"),
+        "the hint names the key"
+    );
+    press(&mut screen, KeyCode::Char('a'));
+    let drawn = draw(&screen, 120, 20);
+    assert!(
+        drawn.contains("Crash on start")
+            && drawn.contains("New agent")
+            && drawn.contains("Send to agent")
+            && drawn.contains("Copy link"),
+        "{drawn}"
+    );
+    press(&mut screen, KeyCode::Down);
+    press(&mut screen, KeyCode::Down);
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.menu.is_none());
+    assert_eq!(
+        wait(&log, "copy"),
+        json!("https://git.example.dev/me/app/issues/12")
+    );
+    assert_eq!(
+        screen.shown.as_ref().unwrap().page,
+        "forges",
+        "the item stays closed"
+    );
+    press(&mut screen, KeyCode::Char('a'));
+    match press(&mut screen, KeyCode::Enter) {
+        Outcome::NewAgent { project, draft } => {
+            assert_eq!(project.as_deref(), Some("app"));
+            assert!(draft.unwrap().starts_with("Issue #12 in me/app"));
+        }
+        _ => panic!("not the launch dialog"),
+    }
+}
+
+#[test]
 fn forward_targets_are_the_live_agents_most_recent_first() {
     let listed = json!({"agents": [
         {"process_key": "p:old", "pid": 1, "title": "Old", "project": "a", "state": "idle", "updated_ms": 5},

@@ -6,9 +6,11 @@ use crate::http::{self, Api, Chain};
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::time::Duration;
 use vendetta_forge::{
-    Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing, RepoId,
+    Checks, Comment, DETAIL_COMMENTS, Detail, Forge, ForgeError, ForgeKind, Item, ItemKind,
+    ItemState, ListQuery, Listing, PullStatus, RepoId, Review, poll,
 };
 use vendetta_protocol::Client;
 
@@ -147,7 +149,111 @@ impl Issue {
                 format!("{}/{segment}/{}", repo.web_url(), self.number)
             },
             updated_ms: http::parse_time(&self.updated_at)?,
+            status: None,
         })
+    }
+}
+
+/// The open pulls' CI (the head commit's check runs and statuses rolled
+/// up), review decision, and requested reviewers, newest first: one query.
+pub(crate) const PULLS_QUERY: &str = "query($owner: String!, $name: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        reviewDecision
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}";
+
+/// [`PULLS_QUERY`]'s answer, by number.
+pub(crate) fn statuses(data: &serde_json::Value) -> BTreeMap<u64, PullStatus> {
+    let nodes = data["repository"]["pullRequests"]["nodes"].as_array();
+    nodes
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let number = node["number"].as_u64()?;
+            let rollup = &node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"];
+            let checks = match rollup.as_str() {
+                Some("SUCCESS") => Some(Checks::Passed),
+                Some("FAILURE" | "ERROR") => Some(Checks::Failed),
+                Some("PENDING" | "EXPECTED") => Some(Checks::Pending),
+                _ => None,
+            };
+            let review = match node["reviewDecision"].as_str() {
+                Some("APPROVED") => Some(Review::Approved),
+                Some("CHANGES_REQUESTED") => Some(Review::ChangesRequested),
+                Some("REVIEW_REQUIRED") => Some(Review::Required),
+                _ => None,
+            };
+            let reviewers = node["reviewRequests"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|request| request["requestedReviewer"]["login"].as_str())
+                .map(str::to_owned)
+                .collect();
+            Some((
+                number,
+                PullStatus {
+                    checks,
+                    review,
+                    reviewers,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// `/repos/OWNER/REPO/issues/N`: the description and the comment count
+/// (pulls answer here too).
+#[derive(Deserialize)]
+pub(crate) struct Single {
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    comments: usize,
+}
+
+/// One of `/issues/N/comments`.
+#[derive(Deserialize)]
+pub(crate) struct Note {
+    user: Option<Login>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    created_at: String,
+}
+
+impl Note {
+    pub(crate) fn comment(self) -> Option<Comment> {
+        Some(Comment {
+            author: self.user.map(|user| user.login).unwrap_or_default(),
+            created_ms: http::parse_time(&self.created_at)?,
+            text: self.body.unwrap_or_default(),
+        })
+    }
+}
+
+/// The item's API path: `/repos/OWNER/REPO/issues/N`.
+fn issue_path(item: &Item) -> String {
+    let path: Vec<String> = item.repo.path.split('/').map(http::segment).collect();
+    format!("/repos/{}/issues/{}", path.join("/"), item.number)
+}
+
+/// The comment pages that hold the latest [`DETAIL_COMMENTS`] of `count`,
+/// [`PER_PAGE`] a page, oldest first (GitHub lists comments oldest first).
+pub(crate) fn comment_pages(count: usize) -> Vec<usize> {
+    let last = count.div_ceil(PER_PAGE).max(1);
+    let on_last = count - (last - 1) * PER_PAGE;
+    if last > 1 && on_last < DETAIL_COMMENTS {
+        vec![last - 1, last]
+    } else {
+        vec![last]
     }
 }
 
@@ -221,6 +327,45 @@ impl Forge for Github {
             items: split(open, closed, query),
             etag,
         })
+    }
+
+    fn pulls(
+        &mut self,
+        repo: &RepoId,
+        numbers: &[u64],
+    ) -> Result<BTreeMap<u64, PullStatus>, ForgeError> {
+        let Some((owner, name)) = repo.path.split_once('/') else {
+            return Ok(BTreeMap::new());
+        };
+        let url = self.api.graphql_url();
+        let data = self.api.graphql(
+            &url,
+            PULLS_QUERY,
+            json!({"owner": owner, "name": name, "first": poll::MAX_PULL_STATUSES}),
+        )?;
+        let mut statuses = statuses(&data);
+        statuses.retain(|number, _| numbers.contains(number));
+        Ok(statuses)
+    }
+
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError> {
+        let path = issue_path(item);
+        let single: Single = http::get_json(&mut self.api, &path)?;
+        let mut comments = Vec::new();
+        if single.comments > 0 {
+            for page in comment_pages(single.comments) {
+                let notes: Vec<Note> = http::get_json(
+                    &mut self.api,
+                    &format!("{path}/comments?per_page={PER_PAGE}&page={page}"),
+                )?;
+                comments.extend(notes.into_iter().filter_map(Note::comment));
+            }
+        }
+        Ok(Detail::new(
+            single.body.as_deref().unwrap_or_default(),
+            comments,
+            single.comments,
+        ))
     }
 }
 

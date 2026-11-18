@@ -121,6 +121,12 @@ extension MockSocket {
                     "mine": .array(item.mine.map(JSON.string)),
                 ],
                 "on": ["page": .string(item.page)],
+                "actions": [
+                    ["label": "New agent", "icon": ["symbol": "plus"],
+                     "on": ["navigate": ["new_agent": ["project": .string(item.project), "draft": .string(item.draft)]]]],
+                    ["label": "Send to agent", "icon": ["symbol": "forward"], "on": ["navigate": ["forward": ["draft": .string(item.draft)]]]],
+                    ["label": "Copy link", "icon": ["symbol": "link"], "aria": .string("Copy the link to \(item.title)"), "on": ["copy": .string(item.url)]],
+                ],
             ]
             if item.state != "open" { node["tone"] = "muted" }
             let key = "item:\(item.key)"
