@@ -24,7 +24,7 @@ Between "professional" and "bold": the product is calm and exact, the film is a 
 | Curves | The product's `--ease-out` (0.16, 1, 0.3, 1) and `--ease-in-out` (0.65, 0, 0.35, 1) |
 | Durations | 6 / 12 / 20 / 36 frames |
 | Overshoot | None on fades and slides; up to 1.04 where something lands with weight |
-| Camera | No handheld shake. One whole-frame impact each at beats 16, 40, 116 |
+| Camera | No handheld shake. One whole-frame impact each at beats 16, 48, 116 |
 | Holds | A landed caption or card rests at least 30 frames; the wordmark at least 45 |
 
 ## Music
@@ -37,11 +37,11 @@ every 0.46155 s. `analysis/bed/grid_drift.json` holds the candidates and the acc
 | Beats | Time | Music | Film |
 | --- | --- | --- | --- |
 | 0–16 | 0–7.4 s | Pads, no drums; a rise in the last bar | open |
-| 16–48 | 7.4–22.2 s | Drums in; a build in the last bar | hero, phone |
-| 48–112 | 22.2–51.7 s | Full mix; one thinner bar at 80–84 | screens, trio, deal |
+| 16–48 | 7.4–22.2 s | Drums in; a build in the last bar | left, the first half of adds |
+| 48–112 | 22.2–51.7 s | Full mix; one thinner bar at 80–84 | the answer, harness, apps |
 | 112–116 | 51.7–53.5 s | Thinner bar | outro gathers |
-| 116–128 | 53.5–59.1 s | Full mix | wordmark lands and holds |
-| 128–144 | 59.1–66.5 s | The track's fade | tagline and address rest |
+| 116–128 | 53.5–59.1 s | Full mix | the mark lands and holds |
+| 128–144 | 59.1–66.5 s | The track's fade | the line and the address rest |
 
 ## Shot cards
 
@@ -50,10 +50,9 @@ materials are the product's.
 
 | Shot | Card | Kept from the card | Changed for this film |
 | --- | --- | --- | --- |
-| open | `opening/text-as-mask` | Thick headline cut as a window onto the moving product, the breath before the plunge, the exponential zoom through a letter | Day paper stage, Plex Sans, the real overview inside the letters |
-| hero | `opening/spotlight-hero-card` | Lights down, a beam that sweeps and locks, oblique push, the card lifts and floats, an outline light, a 3D note, the card settles back | Neutral white light for the tungsten; the question card of the real overview |
-| phone | `transition/shot-transitions` (whip-pan) into `camera/crash-zoom-punch` | Wide hold, six-frame punch to the target, hold on the close-up | The target is the answer buttons in the native iPhone capture; the tap happens in the close-up |
-| screens | `camera/basic-3d-scene` | Slabs at different positions and angles, the camera takes each one's inverse pose in turn, a last pull to the overview | Three slabs: phone, terminal, browser, all showing the same answered question |
-| trio | `camera/depth-layer-moves` (multiplane) | A rail of layers at three depths sliding at three speeds, the hero lifting when the rail stops | Three stops, one per feature, each a native iPhone capture playing |
-| deal | `ui-entrance/deck-deal-flyin` | Stack close-up with an orbit, the light moving to the board, cards dealt faster and faster into their real slots, the camera rising to a full board, half a second of rest | The company world's ten agent cards into the real overview's lanes |
-| outro | `outro/outro-group-photo-launch` | One element from each shown feature flying in around the mark, crane, stage light, the hold | Neutral light and dust; the VT monogram, the wordmark, one line, the address |
+| open | `opening/text-as-mask` | Thick headline cut as a window onto the moving product, the breath before the plunge, the exponential zoom through a letter | Day paper stage, Plex Sans, the real chooser inside the letters |
+| left | `camera/terminal-3d` | Terminal windows at different places in one dark space, the camera flying window to window with a pull-out on the way, each window alive when the camera arrives | The windows are captures: the chooser, a Claude Code pane, an omp pane that asks its question as the camera rests on it. Nothing is typed by the film |
+| adds | `transition/shot-transitions` (whip-pan) into `camera/crash-zoom-punch` | A pan that brakes hard on the new subject; a wide hold, a six-frame punch to the target, a long hold on the close-up | The target is the answer options in the native iPhone capture; the tap happens in the close-up |
+| harness | `ui-entrance/deck-deal-flyin` | Stack close-up with an orbit, the light moving to the board, cards dealt faster and faster into their real slots, the camera rising to a full board, half a second of rest | The `dev` world's nine agent cards, run by three different harnesses, into the real overview's lanes |
+| apps | `camera/depth-layer-moves` (multiplane) | A rail of layers at three depths sliding at three speeds, the hero lifting when the rail stops | Seven stops on the bar lines, each a capture that plays while it is lifted |
+| outro | `outro/outro-group-photo-launch` | One element from each shown point flying in around the mark, crane, stage light, the hold | Neutral light and dust; the VT monogram, the wordmark, one line, the address |
