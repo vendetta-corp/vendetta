@@ -12,6 +12,7 @@ import { overview } from "./agents";
 import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
+import { resetSecrets, secretsAct, secretsContribution, secretsHooks, secretsPage, secretsRoute } from "./secrets";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -33,6 +34,7 @@ export function resetUi() {
   held.clear();
   resetDiff();
   resetForges();
+  resetSecrets();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -198,6 +200,7 @@ export function contributions(): J[] {
     ...diffContributions(),
     ...forgesContributions(),
     ...connections.contributions(),
+    secretsContribution(),
   ];
 }
 
@@ -211,6 +214,8 @@ function build(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   if (plugin === "diff") return diffPage(page);
   if (plugin === "forges") return forgesPage(page);
+  // The worker's own Settings page (mock/secrets.ts).
+  if (plugin === "vendetta" && page === "secrets") return secretsPage();
   if (connections.owns(plugin)) return connections.page(plugin, page);
   return plugin === "dashboard" && page === "overview" && uiWorld.dashboard ? dashboardPage(overview()) : undefined;
 }
@@ -266,6 +271,7 @@ export function worldChanged() {
 emitted.add(worldChanged);
 diffHooks.changed = worldChanged;
 connections.hooks.changed = worldChanged;
+secretsHooks.changed = worldChanged;
 
 /** The `on` a `ui_action` runs: the node's (a page's) or the contribution's, its `actions[item]`, then its `ask.choices[choice]`. */
 function publishedOn(frame: J): J | undefined {
@@ -303,6 +309,14 @@ export function handleUi(ws: any, frame: J): boolean {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...forgesAction(frame) }));
         return true;
       }
+      if (frame.plugin === "vendetta" && frame.page === "secrets") {
+        const on = publishedOn(frame);
+        const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
+        if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
+        const body = secretsAct(on.action, on.args ?? {});
+        setTimeout(() => reply(body), 100);
+        return true;
+      }
       if (connections.owns(frame.plugin)) {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
@@ -326,6 +340,8 @@ export function handleUi(ws: any, frame: J): boolean {
 /** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
+  const secrets = secretsRoute(url);
+  if (secrets) return secrets;
   const diff = diffRoute(url);
   if (diff) return diff;
   if (forgesRoute(url)) {

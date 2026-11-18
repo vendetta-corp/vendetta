@@ -125,6 +125,9 @@ export function App() {
     route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && (c.on.page === route.page || (c.slot === "people" && route.page.startsWith(`${c.on.page}-`))))?.label : undefined,
   );
 
+  // A `settings` page goes back to Settings.
+  const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
+
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
 
@@ -158,7 +161,7 @@ export function App() {
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
       break;
     case "plugin":
-      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} />;
+      screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={backToSettings} />;
       break;
     default:
       // A phone's home is the chat list; a desktop's, a plugin's home page, else it waits for a chat.
@@ -174,8 +177,8 @@ export function App() {
       <ContextAccent />
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
-          <a className="back-link" href="#/">
-            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">Chats</span>
+          <a className="back-link" href={backToSettings ? "#/settings" : "#/"}>
+            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{backToSettings ? "Settings" : "Chats"}</span>
           </a>
         )}
         {screen}

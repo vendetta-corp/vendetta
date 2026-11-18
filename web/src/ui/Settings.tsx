@@ -6,6 +6,8 @@ import { type PairingLink, enteredPairing, parsePairingLink, sameOriginServer } 
 import { PROJECT_LIMITS, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, cx } from "./common";
 import { ConnectionsPanel } from "./Connections";
+import { UiIcon } from "./plugin/icons";
+import { runContribution, useSlot } from "./plugin/slots";
 import { ClaudeLoginPanel, PeopleRow, SharingRow } from "./Sharing";
 import { ShortcutsPanel } from "./shortcuts";
 
@@ -139,6 +141,36 @@ function AccentPicker() {
   );
 }
 
+/**
+ * The `settings` slot (docs/dev/plugin-ui.md, "Settings"), after the app's own
+ * entries as on iOS: a row per contribution, by order, opening its page, with
+ * its badge, the count of what waits for the owner there.
+ */
+function PluginSettings() {
+  const slot = useSlot("settings");
+  if (!slot.length) return null;
+  return (
+    <section className="panel panel--slot" aria-label="More settings">
+      {slot.map((c) => (
+        <div key={`${c.plugin}/${c.id}`} className="setting" data-testid={`settings-ui-${c.plugin}-${c.id}`}>
+          <UiIcon icon={c.icon} size={18} />
+          <div className="setting__text">
+            <strong>{c.label}</strong>
+          </div>
+          {!!c.badge && (
+            <span className="setting__count num" aria-label={`${c.badge} waiting`}>
+              {c.badge > 99 ? "99+" : c.badge}
+            </span>
+          )}
+          <Button size="sm" label={`Open ${c.label}`} onClick={() => runContribution(c)}>
+            Open
+          </Button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function Settings({ section }: { section?: "connections" | "claude-login" | "shortcuts" }) {
   // `#/connections` and `#/claude-login` open here, at that panel, as iOS opens their screens.
   useEffect(() => {
@@ -229,6 +261,7 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
             </section>
           )}
           {admin && !simple && <ClaudeLoginPanel />}
+          <PluginSettings />
           <section className="panel">
             <SectionLabel title="Appearance" />
             <div className="setting">

@@ -1,0 +1,428 @@
+// Secrets: the worker's Secrets settings page, as src/secrets/page.rs builds it
+// (docs/dev/plugin-ui-secrets.md), published as plugin `vendetta` in the
+// `settings` slot from made-up secret_* data: a config change waiting for
+// Confirm, the providers, the vaults agents see, saves without asking, YOLO and
+// allow entries (config's read-only), grants with Revoke, the chat plugins that
+// approve, and the Activity. Never a value: there are none here to show.
+//   /secrets/reset               everything as it started
+//   /secrets/pending[?off]       a config change waiting for Confirm, or none
+//   /secrets/provider?state=S    the provider's state: ready, locked, signed_out, error, none
+//   /secrets-actions             the page actions taken, in order
+import { add } from "./world";
+import { change, emit, out } from "./engine";
+
+type J = any;
+
+const HOUR = 3600_000;
+const SCHEME = "pass";
+
+interface World {
+  /** `none`: no password manager plugin runs. */
+  provider: { state: string; account?: string };
+  vaults: { id: string; name: string; writable: boolean }[];
+  /** Vault ids agents see and save to without asking, the apps' and config's apart. */
+  agentVaults: Set<string>;
+  configVaults: Set<string>;
+  saveVaults: Set<string>;
+  configSaves: Set<string>;
+  yolo: boolean;
+  allow: { item: string; title: string; projects: string[]; config: boolean }[];
+  grants: { id: string; items: string; who: string; expires?: number }[];
+  approvals: { plugin: string; label: string; on: boolean }[];
+  pending: boolean;
+  audit: { seq: number; at: number; title: string; project?: string; how?: string; program?: string; reason?: string; outcome: string }[];
+}
+
+function initial(): World {
+  const now = Date.now();
+  return {
+    provider: { state: "ready", account: "owner@example.test" },
+    vaults: [
+      { id: "v-agents", name: "Agents", writable: true },
+      { id: "v-vendetta", name: "Vendetta", writable: true },
+      { id: "v-personal", name: "Personal", writable: true },
+      { id: "v-family", name: "Family", writable: false },
+    ],
+    agentVaults: new Set(["v-agents"]),
+    configVaults: new Set(["v-vendetta"]),
+    saveVaults: new Set(["v-agents"]),
+    configSaves: new Set(),
+    yolo: false,
+    allow: [
+      { item: "pass://Agents/npm token", title: "npm token", projects: ["vendetta"], config: false },
+      { item: "pass://Vendetta/Telegram bot", title: "Telegram bot", projects: [], config: true },
+    ],
+    grants: [
+      { id: "g-1", items: "GitHub PAT · password", who: "Release · this session" },
+      { id: "g-2", items: "Cloudflare deploy · password", who: "vendetta · project", expires: now + 6 * HOUR },
+      { id: "g-3", items: "Saves to Agents", who: "Deploy bot · this session" },
+    ],
+    approvals: [
+      { plugin: "telegram", label: "Telegram", on: true },
+      { plugin: "discord", label: "Discord", on: false },
+    ],
+    pending: true,
+    audit: [
+      { seq: 7, at: now - 3 * 60_000, title: "Release read GitHub PAT", project: "vendetta", how: "session", program: "gh", reason: "publish v1.2", outcome: "ok" },
+      { seq: 6, at: now - 40 * 60_000, title: "You allowed Release GitHub PAT", project: "vendetta", how: "session", outcome: "ok" },
+      { seq: 5, at: now - 55 * 60_000, title: "You denied Scraper Personal email", project: "web", reason: "log in to check the inbox", outcome: "secrets_denied" },
+      { seq: 4, at: now - 2 * HOUR, title: "Deploy bot saved Cloudflare deploy", project: "vendetta", how: "allowed", outcome: "ok" },
+      { seq: 3, at: now - 5 * HOUR, title: "telegram read Telegram bot", how: "config", outcome: "ok" },
+      { seq: 2, at: now - 7 * HOUR, title: "Migrate read Postgres admin", project: "infra", how: "once", program: "psql", outcome: "secrets_locked" },
+      { seq: 1, at: now - 26 * HOUR, title: "You confirmed config", how: "you", outcome: "ok" },
+    ],
+  };
+}
+
+let world = initial();
+/** Every page action taken, in order: `{action, args}`. */
+export const secretsActions: J[] = [];
+export const secretsHooks = { changed: () => {} };
+
+export function resetSecrets() {
+  world = initial();
+  secretsActions.length = 0;
+}
+
+const STATUS: Record<string, { text: string; tone: string }> = {
+  ready: { text: "Ready", tone: "ok" },
+  locked: { text: "Locked", tone: "ask" },
+  signed_out: { text: "Signed out", tone: "ask" },
+  error: { text: "Error", tone: "alarm" },
+};
+
+const left = (ms: number) => `${Math.max(1, Math.round((ms - Date.now()) / HOUR))} h left`;
+/** The switches' and rows' keys hash their identity, as the worker's do. */
+const keyOf = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16);
+
+export const secretsContribution = (): J => ({
+  plugin: "vendetta",
+  id: "secrets",
+  slot: "settings",
+  label: "Secrets",
+  icon: { symbol: "key" },
+  ...(world.pending ? { badge: 1 } : {}),
+  on: { page: "secrets" },
+});
+
+export function secretsPage(): J {
+  const nodes: Record<string, J> = {};
+  const top: string[] = ["head"];
+  const running = world.provider.state !== "none";
+  const ready = world.provider.state === "ready";
+  const providerState = running ? `Proton Pass ${(STATUS[world.provider.state]?.text ?? world.provider.state).toLowerCase()}` : "No password manager running";
+  nodes.head = { kind: "header", title: "Secrets", subtitle: world.pending ? "Config changes wait for you" : `${providerState} · ${world.grants.length} ${world.grants.length === 1 ? "grant" : "grants"}` };
+
+  if (world.pending) {
+    const rows = ["confirm:0", "confirm:1"];
+    nodes.confirm = { kind: "section", title: "Waiting for you", children: ["confirm:note", ...rows, "confirm:button"] };
+    nodes["confirm:note"] = { kind: "text", style: "caption", text: "config.toml changed what agents and plugins may read. It applies once you confirm." };
+    nodes["confirm:0"] = { kind: "toggle_row", title: "Agents see Vendetta", detail: "pass://Vendetta" };
+    nodes["confirm:1"] = { kind: "toggle_row", title: "telegram · token", detail: "pass://Vendetta/Telegram bot" };
+    nodes["confirm:button"] = {
+      kind: "button",
+      label: "Confirm",
+      style: "primary",
+      ask: { title: "Confirm config.toml?", text: "Agents see the Vendetta vault, and the Telegram plugin reads pass://Vendetta/Telegram bot from its next start.", choices: [{ label: "Confirm", style: "primary", on: { action: "confirm", args: { hash: "h-1" } } }] },
+    };
+    top.push("confirm");
+  }
+
+  nodes.providers = { kind: "section", title: "Password managers", children: [] };
+  if (running) {
+    const status = STATUS[world.provider.state] ?? { text: world.provider.state, tone: "alarm" };
+    nodes.providers.children.push(`provider:${SCHEME}`);
+    nodes[`provider:${SCHEME}`] = { kind: "toggle_row", title: "Proton Pass", detail: [ready ? world.provider.account : undefined, `${SCHEME}://`].filter(Boolean).join(" · "), status: status.text, tone: status.tone };
+  } else {
+    nodes.providers.children.push("providers:empty");
+    nodes["providers:empty"] = { kind: "empty", title: "No password manager", text: "Turn on the proton-pass plugin in config.toml to use Proton Pass." };
+  }
+  top.push("providers");
+
+  if (ready) {
+    nodes.vaults = { kind: "section", title: "Vaults agents see", children: [] };
+    for (const v of world.vaults) {
+      const key = `vault:${SCHEME}:${v.id}`;
+      const config = world.configVaults.has(v.id);
+      const on = config || world.agentVaults.has(v.id);
+      nodes.vaults.children.push(key);
+      nodes[key] = { kind: "toggle_row", title: v.name, detail: v.writable ? "Proton Pass" : "Proton Pass · read only", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "agents_see", args: { scheme: SCHEME, vault: v.id, on: !on } } };
+    }
+    top.push("vaults");
+
+    const writable = world.vaults.filter((v) => v.writable && (world.agentVaults.has(v.id) || world.configVaults.has(v.id)));
+    if (writable.length) {
+      nodes.saves = { kind: "section", title: "Saves without asking", children: [] };
+      for (const v of writable) {
+        const key = `save:${SCHEME}:${v.id}`;
+        const config = world.configSaves.has(v.id);
+        const on = config || world.saveVaults.has(v.id);
+        nodes.saves.children.push(key);
+        nodes[key] = { kind: "toggle_row", title: v.name, detail: "New items agents save here", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "save_vault", args: { scheme: SCHEME, vault: v.id, on: !on } } };
+      }
+      top.push("saves");
+    }
+  }
+
+  nodes.free = { kind: "section", title: "Without asking", children: ["yolo"] };
+  nodes.yolo = {
+    kind: "toggle_row",
+    title: "YOLO",
+    detail: "Every read and save agents ask for in the vaults they see, without asking you. Still audited.",
+    value: world.yolo,
+    on: { action: "yolo", args: { on: !world.yolo } },
+    ...(world.yolo ? {} : { ask: { title: "Turn on YOLO?", text: "Agents get every secret they ask for in the vaults they see, with no card to approve.", note: "Each read still shows in Activity.", choices: [{ label: "Turn on YOLO", style: "destructive", on: { action: "yolo", args: { on: true } } }] } }),
+  };
+  for (const a of world.allow) {
+    const key = `allow:${keyOf(a.item + a.projects.join(","))}`;
+    nodes.free.children.push(key);
+    nodes[key] = {
+      kind: "toggle_row",
+      title: a.title,
+      detail: `${a.item} · ${a.projects.length ? a.projects.join(", ") : "every project"}`,
+      ...(a.config
+        ? { status: "in config" }
+        : { actions: [{ label: "Remove", aria: `Remove ${a.title}`, on: { action: "allow_remove", args: { item: a.item, projects: a.projects } }, ask: { title: `Remove ${a.title}?`, text: "Agents ask for it again.", choices: [{ label: "Remove", style: "destructive", on: { action: "allow_remove", args: { item: a.item, projects: a.projects } } }] } }] }),
+    };
+  }
+  top.push("free");
+
+  if (world.grants.length) {
+    nodes.grants = { kind: "section", title: "Grants", children: [] };
+    for (const g of world.grants) {
+      const key = `grant:${g.id}`;
+      nodes.grants.children.push(key);
+      nodes[key] = {
+        kind: "toggle_row",
+        title: g.items,
+        detail: g.who,
+        status: g.expires ? left(g.expires) : "until revoked",
+        actions: [{ label: "Revoke", aria: `Revoke ${g.items}`, on: { action: "revoke", args: { grant: g.id } }, ask: { title: "Revoke this grant?", text: `${g.who.split(" · ")[0]} asks again next time.`, choices: [{ label: "Revoke", style: "destructive", on: { action: "revoke", args: { grant: g.id } } }] } }],
+      };
+    }
+    top.push("grants");
+  }
+
+  nodes.approvals = { kind: "section", title: "Approve from", children: [] };
+  for (const a of world.approvals) {
+    const key = `approval:${a.plugin}`;
+    nodes.approvals.children.push(key);
+    nodes[key] = { kind: "toggle_row", title: a.label, detail: "Approval cards in the agent's topic", value: a.on, on: { action: "approvals", args: { plugin: a.plugin, on: !a.on } } };
+  }
+  top.push("approvals");
+
+  nodes.activity = { kind: "section", title: "Activity", children: ["activity:list", "activity:more"] };
+  nodes["activity:list"] = { kind: "list", empty: "Nothing yet", children: [] };
+  for (const e of world.audit) {
+    const key = `audit:${e.seq}`;
+    nodes["activity:list"].children.push(key);
+    nodes[key] = {
+      kind: "row",
+      title: e.title,
+      ...(e.project ? { project: { name: e.project } } : {}),
+      ...(e.outcome !== "ok" ? { tone: "alarm" } : {}),
+      spans: [
+        ...(e.how ? [{ text: e.how }] : []),
+        ...(e.program ? [{ text: e.program, mono: true }] : []),
+        ...(e.reason ? [{ text: e.reason, faint: true }] : []),
+        ...(e.outcome !== "ok" ? [{ text: e.outcome, mono: true, tone: "alarm" }] : []),
+        { time: e.at, style: "age" },
+      ],
+    };
+  }
+  nodes["activity:more"] = { kind: "text", style: "caption", text: "Older entries: vendetta secret audit" };
+  top.push("activity");
+
+  nodes.top = { kind: "stack", children: top };
+  return { title: "Secrets", root: "top", nodes };
+}
+
+/** A page action, as the worker answers it: `{ok}`, or `{ok: false, message}`. */
+export function secretsAct(action: string, args: J): J {
+  secretsActions.push({ action, args });
+  const set = (s: Set<string>, id: string, on: boolean) => (on ? s.add(id) : s.delete(id));
+  switch (action) {
+    case "confirm":
+      if (args.hash !== "h-1") return { ok: false, message: "changed" };
+      world.pending = false;
+      break;
+    case "agents_see":
+      set(world.agentVaults, args.vault, args.on);
+      if (!args.on) world.saveVaults.delete(args.vault);
+      break;
+    case "save_vault":
+      set(world.saveVaults, args.vault, args.on);
+      break;
+    case "yolo":
+      world.yolo = args.on === true;
+      break;
+    case "allow_remove":
+      world.allow = world.allow.filter((a) => a.config || a.item !== args.item || a.projects.join() !== (args.projects ?? []).join());
+      break;
+    case "revoke":
+      world.grants = world.grants.filter((g) => g.id !== args.grant);
+      break;
+    case "approvals": {
+      const found = world.approvals.find((a) => a.plugin === args.plugin);
+      if (found) found.on = args.on === true;
+      break;
+    }
+    default:
+      return { ok: false, message: "No such action" };
+  }
+  secretsHooks.changed();
+  return { ok: true };
+}
+
+export function secretsRoute(url: URL): Response | undefined {
+  if (url.pathname === "/secrets-actions") return Response.json(secretsActions);
+  if (!url.pathname.startsWith("/secrets/")) return undefined;
+  switch (url.pathname) {
+    case "/secrets/reset":
+      resetSecrets();
+      break;
+    case "/secrets/pending":
+      world.pending = !url.searchParams.has("off");
+      break;
+    case "/secrets/provider":
+      world.provider.state = url.searchParams.get("state") ?? "ready";
+      break;
+    default:
+      return new Response("not found", { status: 404 });
+  }
+  secretsHooks.changed();
+  return new Response("ok");
+}
+
+// MARK: Approval cards
+
+// A secret request's card in an agent's chat (docs/app-protocol.md, "Secret
+// requests"): a message with `secret` and buttons, the vaults of a save first,
+// then the choices, then Deny. A press answers it once, or picks a save's vault.
+//   /secret?kind=read|save|config|many[&topic=T][&state=allowed|denied|expired|closed][&quiet]
+//                       a card, live unless `quiet`; settled when `state` names how
+//   /secret/settle?request=ID&state=S[&scope=SC]   it ends elsewhere, or expires
+
+const MINUTE = 60_000;
+const VAULTS = [
+  { id: "v-agents", name: "Agents" },
+  { id: "v-vendetta", name: "Vendetta" },
+];
+const CHOICE_LABEL: Record<string, string> = { session: "This session", once: "Once", project: "Project, 8 h", always: "Always" };
+
+/** The card a kind of request makes, by request id. */
+function cardOf(kind: string, request: string): { secret: J; text: string } {
+  const choices = (scopes: string[]) => scopes.map((scope) => ({ scope, label: CHOICE_LABEL[scope], data: `s:${request}:scope:${scope}` }));
+  const base = { request, expires_ms: Date.now() + 10 * MINUTE, deny: `s:${request}:deny` };
+  switch (kind) {
+    case "save":
+      return {
+        text: "Deploy bot asks to save Cloudflare deploy (password) to Agents, Proton Pass",
+        secret: {
+          ...base,
+          access: "save",
+          requester: { kind: "agent", name: "Deploy bot", provider: "Claude", project: "vendetta" },
+          save: { provider: "Proton Pass", title: "Cloudflare deploy", fields: ["password"], vault: VAULTS[0].id, vaults: VAULTS.map((v) => ({ ...v, data: `s:${request}:vault:${v.id}` })) },
+          reason: "zone:read token for the deploy job, expires 2027-01-01",
+          command: "./scripts/mint-token.sh --zone example.test",
+          choices: choices(["once", "session", "project"]),
+        },
+      };
+    case "config":
+      return {
+        text: "The telegram plugin reads Telegram bot (password, Vendetta, Proton Pass) for token in its config",
+        secret: {
+          ...base,
+          access: "read",
+          requester: { kind: "plugin", name: "telegram", path: ["token"] },
+          items: [{ reference: "pass://Vendetta/Telegram bot/password", provider: "Proton Pass", vault: "Vendetta", title: "Telegram bot", kind: "login", field: "password" }],
+          choices: [{ scope: "always", label: "Allow", data: `s:${request}:scope:always` }],
+        },
+      };
+    case "many":
+      return {
+        text: "Migrate asks for Postgres admin and Postgres replica (password, Agents, Proton Pass)",
+        secret: {
+          ...base,
+          access: "read",
+          requester: { kind: "agent", name: "Migrate", provider: "Codex", project: "infra", machine: "infra-box" },
+          items: [
+            { reference: "pass://Agents/Postgres admin/password", provider: "Proton Pass", vault: "Agents", title: "Postgres admin", kind: "login", field: "password" },
+            { reference: "pass://Agents/Postgres replica/password", provider: "Proton Pass", vault: "Agents", title: "Postgres replica", kind: "login", field: "password" },
+          ],
+          reason: "run the schema migration on both databases",
+          command: "psql -f migrations/0042_accounts.sql",
+          choices: choices(["session", "once", "project", "always"]),
+        },
+      };
+    default:
+      return {
+        text: "Release notes asks for GitHub PAT (password, Agents, Proton Pass)",
+        secret: {
+          ...base,
+          access: "read",
+          requester: { kind: "agent", name: "Release notes", provider: "Claude", project: "vendetta" },
+          items: [{ reference: "pass://Agents/GitHub PAT/password", provider: "Proton Pass", vault: "Agents", title: "GitHub PAT", kind: "login", field: "password" }],
+          reason: "publish v1.2",
+          command: "gh release create v1.2 --notes-file NOTES.md",
+          choices: choices(["session", "once", "project", "always"]),
+        },
+      };
+  }
+}
+
+/** The message's buttons: a save's vaults (the current one `✓ NAME`), the choices, Deny. */
+function buttonsOf(secret: J): J[][] {
+  const rows: J[][] = [];
+  if (secret.save) rows.push(secret.save.vaults.map((v: J) => ({ text: v.id === secret.save.vault ? `✓ ${v.name}` : v.name, data: v.data })));
+  rows.push(secret.choices.map((c: J) => ({ text: c.label, data: c.data })));
+  rows.push([{ text: "Deny", data: secret.deny, role: "destructive" }]);
+  return rows;
+}
+
+let requests = 0;
+const decided = (secret: J, decision: J) => ({ ...secret, decision });
+
+/** Adds a card to a chat; `state` adds one that already ended so. */
+export function addSecretCard(kind: string, topic: string, state?: string, quiet = false): J {
+  const request = `req-${++requests}`;
+  const { secret, text } = cardOf(kind, request);
+  const ended = state ? decided(secret, { state, ...(state === "allowed" ? { scope: secret.choices[0].scope, ...(secret.save ? { vault: VAULTS[0].name } : {}) } : {}) }) : secret;
+  const message = add({ topic, from: "agent", ts: Date.now(), text, format: "plain", secret: ended, buttons: state ? [] : buttonsOf(secret) });
+  if (!quiet) emit({ type: "message", message });
+  return message;
+}
+
+/** A press on a card: a vault picks where a save goes; a choice or Deny answers it once. */
+export function pressSecret(ws: any, message: J, data: string) {
+  const secret = message.secret;
+  if (!secret || secret.decision) return out(ws, JSON.stringify({ type: "toast", text: "That request is no longer open" }));
+  const [, , what, value] = data.split(":");
+  if (what === "vault") {
+    const next = { ...secret, save: { ...secret.save, vault: value } };
+    change({ ...message, secret: next, buttons: buttonsOf(next) });
+    return;
+  }
+  const allowed = what === "scope";
+  const choice = secret.choices.find((c: J) => c.scope === value);
+  const vault = secret.save?.vaults.find((v: J) => v.id === secret.save.vault)?.name;
+  const decision = allowed ? { state: "allowed", scope: value, ...(vault ? { vault } : {}) } : { state: "denied" };
+  out(ws, JSON.stringify({ type: "toast", text: allowed ? (secret.save ? `Saved to ${vault}` : `Allowed: ${choice?.label ?? value}`) : "Denied" }));
+  change({ ...message, secret: decided(secret, decision), buttons: [] });
+}
+
+export function secretCardRoute(url: URL, messages: J[]): Response | undefined {
+  if (url.pathname === "/secret") {
+    const message = addSecretCard(url.searchParams.get("kind") ?? "read", url.searchParams.get("topic") ?? "t1", url.searchParams.get("state") ?? undefined, url.searchParams.has("quiet"));
+    return new Response(message.secret.request);
+  }
+  if (url.pathname === "/secret/settle") {
+    const message = messages.find((m) => m.secret?.request === url.searchParams.get("request"));
+    if (!message) return new Response("no such request", { status: 404 });
+    const state = url.searchParams.get("state") ?? "closed";
+    const scope = url.searchParams.get("scope");
+    change({ ...message, secret: decided(message.secret, { state, ...(scope ? { scope } : {}) }), buttons: [] });
+    return new Response("ok");
+  }
+  return undefined;
+}
