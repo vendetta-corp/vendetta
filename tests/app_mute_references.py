@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 
+import owned_worker  # noqa: F401  A terminal of its own: the worker takes only a terminal's caller as the owner.
 from app_transport import Client as BaseClient, free_port, wait_for
 from fixtures import build  # noqa: E402
 
