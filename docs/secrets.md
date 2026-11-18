@@ -15,7 +15,8 @@ Proton Pass:
 ```
 
 It signs in with a Proton Pass token of its own; [Plugins](plugins.md) lists its
-settings. Check it:
+settings. Any other password manager plugin is asked nothing until you confirm it with
+`vendetta secret confirm`, as below, and again whenever its command changes. Check it:
 
 ```sh
 vendetta secret status      # each password manager, its state, and its vaults
@@ -55,7 +56,8 @@ vendetta secret confirm
 ```
 
 or with Confirm in Settings → Secrets. Restarts read a confirmed reference without
-asking. Pointing a plugin at another item, or naming a new one, waits for you again, so
+asking. Pointing a plugin at another item, naming a new one, or changing the plugin's
+`command` waits for you again, so
 an agent that edits `config.toml` can't send a token anywhere on its own. A plugin reads
 only the references in its own table.
 
@@ -149,8 +151,9 @@ vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
 private file removed when it ends, and replaces it with `[secret]` in what the command
 prints. `save` puts a new token in your vault without the agent seeing it.
 
-Your own `vendetta secret exec`, in a terminal you see, needs no card and is audited as
-yours. A script or timer with no terminal is refused.
+Your own `vendetta secret exec`, in a terminal you see, needs no card in the vaults agents
+see and is audited as yours; in any other vault it shows you a card first. A script or
+timer with no terminal is refused.
 
 ## Limits
 
