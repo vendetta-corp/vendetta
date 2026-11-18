@@ -46,6 +46,11 @@ fn items() -> Vec<Item> {
     vec![
         item("i-gh", ("v-a", "Agents"), "GitHub PAT"),
         item("i-bank", ("v-p", "Private"), "Bank"),
+        Item {
+            kind: "ssh_key".into(),
+            fields: vec!["private_key".into()],
+            ..item("i-key", ("v-a", "Agents"), "Deploy key")
+        },
     ]
 }
 
@@ -271,8 +276,15 @@ fn agents_see_only_their_vaults_and_no_account() {
         .secrets
         .search(&Who::Agent(agent("c1")), "a", None, None, &stop())
         .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].reference.to_string(), "test://Agents/GitHub PAT");
+    let references: Vec<String> = found.iter().map(|f| f.reference.to_string()).collect();
+    // A key's reference names its main field, so it reads as written.
+    assert_eq!(
+        references,
+        [
+            "test://Agents/GitHub PAT",
+            "test://Agents/Deploy key/private_key"
+        ]
+    );
     assert_eq!(
         setup.calls.lock().unwrap().search,
         [Some(vec!["v-a".to_owned()])]
