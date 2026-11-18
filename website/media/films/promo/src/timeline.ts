@@ -19,11 +19,10 @@ const span = (a: number, b: number): Span => ({ from: beatF(a), to: beatF(b) });
 /** Shots, in beats of the bed. Bars are four beats; the drums enter at beat 16 and the full mix at 48. */
 export const SHOT_BEATS = {
   open: [0, 16],
-  hero: [16, 32],
-  phone: [32, 48],
-  screens: [48, 64],
-  trio: [64, 88],
-  deal: [88, 112],
+  left: [16, 36],
+  adds: [36, 60],
+  harness: [60, 84],
+  apps: [84, 112],
   outro: [112, 138],
 } as const;
 export type ShotName = keyof typeof SHOT_BEATS;
@@ -36,15 +35,20 @@ export const localBeat = (name: ShotName, n: number) => beatF(n) - SHOTS[name].f
 /** Every text the film shows, in beats: the shots draw them, render.ts writes the .srt from them. */
 export const TEXT = {
   headline: { beats: [1.5, 15], text: "Remote control for the agents on your computer" },
-  sorted: { beats: [17, 23], text: "Every agent, sorted by what it needs" },
-  waiting: { beats: [24.5, 31], text: "This one has a question" },
-  buttons: { beats: [33, 40], text: "The question reaches your phone as buttons" },
-  answer: { beats: [41, 47.5], text: "Answer from wherever you are" },
-  one: { beats: [50, 63.5], text: "One conversation on terminal, browser and phone" },
-  voice: { beats: [65, 71.5], text: "Say it in a voice note" },
-  marks: { beats: [73, 79.5], text: "Draw a box on the frame that's off" },
-  working: { beats: [81, 87.5], text: "See the step it's on" },
-  lead: { beats: [96, 111], text: "Agents that lead agents" },
+  // The four selling points (plan/positioning.md), in their order.
+  left: { beats: [18, 26.5], text: "Your agents are where you left them" },
+  terminal: { beats: [27.5, 35.5], text: "On your computer, in the terminal you started them in" },
+  adds: { beats: [37, 46.5], text: "Vendetta adds to your workflow. Nothing is wrapped or replaced." },
+  answer: { beats: [49, 59.5], text: "The question it asked is on your phone. Answer it there." },
+  harness: { beats: [70, 83.5], text: "Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side" },
+  apps: { beats: [85, 111.5], text: "The apps go far beyond chatting and approving" },
+  voice: { beats: [84.5, 87.75], text: "Voice notes" },
+  listen: { beats: [88.5, 91.75], text: "Listen" },
+  marks: { beats: [92.5, 95.75], text: "Marks on a video frame" },
+  diffs: { beats: [96.5, 99.75], text: "Diffs" },
+  pages: { beats: [100.5, 103.75], text: "Pages" },
+  schedules: { beats: [104.5, 107.75], text: "Schedules" },
+  timers: { beats: [108.5, 111.75], text: "Timers" },
   wordmark: { beats: [117, 138], text: "Vendetta" },
   open: { beats: [121, 138], text: "Free and open source. Runs on your computer." },
   url: { beats: [124, 138], text: "vendetta.sh" },

@@ -5,14 +5,13 @@ import { C } from "./lib/look";
 import { SHOTS, type ShotName } from "./timeline";
 import { Sound } from "./sound";
 import { Open } from "./shots/Open";
-import { Hero } from "./shots/Hero";
-import { PhoneShot } from "./shots/Phone";
-import { Screens } from "./shots/Screens";
-import { Trio } from "./shots/Trio";
-import { Deal } from "./shots/Deal";
+import { Left } from "./shots/Left";
+import { Adds } from "./shots/Adds";
+import { Harness } from "./shots/Harness";
+import { Apps } from "./shots/Apps";
 import { Outro } from "./shots/Outro";
 
-export const SHOT_COMPONENTS: Record<ShotName, React.FC> = { open: Open, hero: Hero, phone: PhoneShot, screens: Screens, trio: Trio, deal: Deal, outro: Outro };
+export const SHOT_COMPONENTS: Record<ShotName, React.FC> = { open: Open, left: Left, adds: Adds, harness: Harness, apps: Apps, outro: Outro };
 
 export const Main: React.FC<{ bgm?: boolean; sfx?: boolean }> = ({ bgm = true, sfx = true }) => (
   <AbsoluteFill style={{ background: C.stage }}>
