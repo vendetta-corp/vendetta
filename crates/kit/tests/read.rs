@@ -36,6 +36,7 @@ fn mark_as_read_covers_each_target_recursively() {
             managers: strs(&t["managers"]),
             activity: t["activity"].as_i64().unwrap(),
             declared: false,
+            start: false,
         })
         .collect();
     let cases = fixture["cases"].as_array().unwrap();

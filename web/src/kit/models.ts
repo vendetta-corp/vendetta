@@ -136,6 +136,8 @@ export interface Topic {
   machine?: AgentMachine;
   /** The project file that declares the agent: it always runs, a stop pauses it. */
   declared?: Declared;
+  /** A new agent's start, until it is ready (`Wire.Start`). */
+  start?: Wire.Start;
   /** Another person shares this chat: whose, with what role, and whether their Vendetta answers. */
   shared?: SharedFrom;
   /** Who this person shares the chat's project with. */
