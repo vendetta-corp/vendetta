@@ -539,6 +539,32 @@ final class AppModel {
     }
 
     /// How many rows a chat's messages from `index` on draw.
+    /// Vendetta holds older messages of the chat than this device does.
+    func hasOlder(_ topic: String?) -> Bool { chat.hasOlder(topic) }
+
+    /// The chat's older messages are on their way.
+    func loadingOlder(_ topic: String?) -> Bool { chat.loadingOlder(topic) }
+
+    /// Asks for the chat's messages before the oldest held, as the owner
+    /// scrolls up to it; nothing while some are on their way.
+    func loadOlder(_ topic: String?) {
+        var effects: [Effect] = []
+        change { state in
+            let asked = state.loadOlder(topic)
+            effects = asked.effects
+            return asked.changes
+        }
+        for case .older(let topic, let before) in effects { askOlder(topic, before: before) }
+    }
+
+    /// Its `older_result` answers on this connection; a new one asks again for a gap.
+    private func askOlder(_ topic: String?, before: String) {
+        send([
+            "type": "older", "request": .string("older-\(UUID().uuidString.prefix(8))"),
+            "topic": topic.map(JSON.string) ?? .null, "before": .string(before), "limit": 50,
+        ])
+    }
+
     func rowCount(_ topic: String?, from index: Int, _ options: RowsOptions) -> Int {
         chat.rowCount(topic, from: index, options)
     }
@@ -959,6 +985,8 @@ final class AppModel {
             case .getMessage(let topic, let id):
                 // Its `message_copy` answers on this connection; a new one replays what was missed.
                 send(["type": "get_message", "topic": topic.map(JSON.string) ?? .null, "id": .string(id)])
+            case .older(let topic, let before):
+                askOlder(topic, before: before)
             }
         }
         if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {

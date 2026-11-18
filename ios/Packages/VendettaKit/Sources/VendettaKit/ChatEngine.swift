@@ -149,6 +149,7 @@ extension ChatState {
             case "alerted":
                 if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.alerted(message)) }
             case "get_message": effects.append(.getMessage(topic: effect.topic, id: effect.id ?? ""))
+            case "older": effects.append(.older(topic: effect.topic, before: effect.id ?? ""))
             case "unshared":
                 effects.append(.unshared(topic: effect.topic ?? "", project: effect.project ?? "", by: effect.by ?? ""))
             default: break

@@ -192,6 +192,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var copies: [String: JSON] = [:]
     /// The `get_message` requests the app sent, in order.
     nonisolated(unsafe) static var copyRequests: [String] = []
+    /// Older messages of a chat the server holds past its snapshot's, oldest
+    /// first, which `older` reads; a snapshot lists their chats as `older`.
+    nonisolated(unsafe) static var olderHeld: [String: [JSON]] = [:]
+    /// A chat's messages as the snapshot sends them in place of the world's.
+    nonisolated(unsafe) static var windowed: [String: [JSON]] = [:]
+    nonisolated(unsafe) static var olderRequests: [JSON] = []
     /// The newest connection, for tests that have the mock's agents act.
     nonisolated(unsafe) static weak var live: MockSocket?
     /// As the worker does, a hello resuming this server's epoch gets a
@@ -1027,6 +1033,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             var copy: [String: JSON] = ["type": "message_copy", "topic": frame["topic"], "id": .string(id)]
             if let message = Self.copies[id] { copy["message"] = message }
             push(.object(copy))
+        case "older":
+            // As the server: up to `limit` held messages ordered before `before`, oldest first.
+            Self.olderRequests.append(frame)
+            let before = UInt64(frame["before"].string ?? "") ?? 0
+            let limit = frame["limit"].int ?? 50
+            let held = (Self.olderHeld[frame["topic"].string ?? ""] ?? []).filter {
+                (UInt64($0["id"].string ?? "") ?? 0) < before
+            }
+            push([
+                "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
+                "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
+            ])
         case "ping":
             push(["type": "pong"])
         case "read":

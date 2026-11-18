@@ -240,6 +240,9 @@ struct ChatView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .padding(.vertical, 8)
+                    } else if model.hasOlder(topic) {
+                        // Vendetta holds older ones: they load as the reader reaches the top.
+                        OlderRow(loading: model.loadingOlder(topic))
                     }
                     if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
                         ProgressView("Loading history")
@@ -332,6 +335,19 @@ struct ChatView: View {
                 grow()
             }
             .onChange(of: model.referenceTarget?.id, initial: true) { _, _ in reveal(proxy) }
+            .onChange(of: puller.nearTop) { _, near in
+                if near { loadOlder() }
+            }
+            .onChange(of: model.loadingOlder(topic)) { was, loading in
+                guard was, !loading else { return }
+                // Laid out above what shows, they leave it in place; a short page
+                // still at the top asks for the next.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    if !growing { puller.growingAbove = false }
+                    if puller.nearTop { loadOlder() }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .modifier(PullUpToRefresh(trigger: refreshes, tracker: puller) { await model.refreshAll() })
             .onChange(of: found) { _, found in
@@ -782,6 +798,20 @@ extension ChatView {
         }
     }
 
+    /// Asks Vendetta for the chat's messages before the oldest held, once
+    /// every row held shows: the window grows to show them as they arrive
+    /// above, and what shows stays where it is.
+    func loadOlder() {
+        guard model.hasOlder(topic), !model.loadingOlder(topic) else { return }
+        let total = model.rowCount(topic, from: 0, options(rows: shown))
+        guard total <= shown else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { shown = total + Self.page }
+        puller.growingAbove = true
+        model.loadOlder(topic)
+    }
+
     /// Lays out the rest of the first page a few messages at a time once the
     /// chat has opened, so no frame waits on all of them.
     func grow() {
@@ -1064,6 +1094,9 @@ final class PullTracker {
     private(set) var attached = false
     /// Within a short scroll of the newest message.
     private(set) var nearEnd = true
+    /// Within half a screen of the oldest message shown, as the reader
+    /// scrolled there, or in a chat that fits on the screen.
+    private(set) var nearTop = false
     /// While a chat lays out earlier messages above what shows, what shows
     /// stays put: the end, or wherever the reader scrolled to meanwhile.
     @ObservationIgnored var growingAbove = false
@@ -1308,6 +1341,27 @@ final class PullTracker {
         if pulled != pull { pull = pulled }
         let near = beyond > -48
         if near != nearEnd { nearEnd = near }
+        let inset = scroll.adjustedContentInset
+        let fits = scroll.contentSize.height <= scroll.bounds.height - inset.top - inset.bottom
+        let top = scroll.contentOffset.y + inset.top < scroll.bounds.height / 2 && (!following || fits)
+        if top != nearTop { nearTop = top }
+    }
+}
+
+/// Above a chat's oldest message while Vendetta holds older ones: a spinner
+/// while they load, the same height either way so nothing shifts.
+private struct OlderRow: View {
+    let loading: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Loading earlier messages").font(.footnote).foregroundStyle(Quiet.muted)
+        }
+        .opacity(loading ? 1 : 0)
+        .frame(maxWidth: .infinity, minHeight: 36)
+        .accessibilityHidden(!loading)
+        .accessibilityIdentifier("older-messages")
     }
 }
 

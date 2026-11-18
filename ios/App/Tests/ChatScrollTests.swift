@@ -210,4 +210,27 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertTrue(chat.tracker.following)
         XCTAssertNil(chat.tracker.anchor)
     }
+
+    /// Scrolled up to the top, older messages Vendetta sends lay out above, with
+    /// the reader's finger still on the chat or not, and what shows stays put.
+    func testOlderMessagesLoadedAtTheTopLeaveWhatShowsInPlace() {
+        for touching in [false, true] {
+            for sizeFirst in [true, false] {
+                let chat = Chat(rows: 20)
+                XCTAssertFalse(chat.tracker.nearTop, "a chat following its end is not near its top")
+                chat.scrollUp(to: 120.4)
+                XCTAssertTrue(chat.tracker.nearTop)
+                let id = chat.middle, before = chat.onScreen(id)
+                chat.scroll.touching = touching
+                chat.tracker.growingAbove = true
+                chat.rows.insert(contentsOf: (0..<50).map { ("older\($0)", 96.3 + CGFloat($0 % 3) * 40.1) }, at: 0)
+                chat.layOut(sizeFirst: sizeFirst)
+                chat.scroll.touching = false
+                chat.tracker.growingAbove = false
+                XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "touching: \(touching), size first: \(sizeFirst)")
+                XCTAssertFalse(chat.tracker.nearTop, "touching: \(touching), size first: \(sizeFirst)")
+                XCTAssertFalse(chat.tracker.following)
+            }
+        }
+    }
 }

@@ -393,6 +393,73 @@ final class AppModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(list.count, 1)
     }
 
+    /// Messages of the pantry chat at `minutes` from the mock's base, `count` of them a minute apart.
+    func pantry(from minutes: Double, count: Int) -> [JSON] {
+        (0..<count).map { n in
+            let ts = MockSocket.base + (minutes + Double(n)) * 60_000
+            return [
+                "id": .string(String(UInt64(ts) * 1000)), "topic": "t-pantry", "from": "agent", "ts": .number(ts),
+                "kind": "text", "format": "plain", "text": .string("Pantry note \(n)"),
+            ]
+        }
+    }
+
+    func testScrollingUpLoadsOlderMessagesAPageAtATime() async throws {
+        defer {
+            MockSocket.olderHeld = [:]
+            MockSocket.olderRequests = []
+        }
+        MockSocket.olderHeld["t-pantry"] = pantry(from: -700, count: 70)
+        MockSocket.olderRequests = []
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let held = model.state.messages["t-pantry"]?.count ?? 0
+        XCTAssertTrue(model.hasOlder("t-pantry"))
+        model.loadOlder("t-pantry")
+        XCTAssertTrue(model.loadingOlder("t-pantry"))
+        model.loadOlder("t-pantry")
+        let first = await wait { model.state.messages["t-pantry"]?.count == held + 50 }
+        XCTAssertTrue(first, "a page of 50 older messages joined the chat")
+        XCTAssertEqual(MockSocket.olderRequests.count, 1, "one request while one is on its way")
+        XCTAssertFalse(model.loadingOlder("t-pantry"))
+        XCTAssertTrue(model.hasOlder("t-pantry"))
+        XCTAssertEqual(model.feed("t-pantry").messages, model.state.messages["t-pantry"])
+        model.loadOlder("t-pantry")
+        let rest = await wait { model.state.messages["t-pantry"]?.count == held + 70 }
+        XCTAssertTrue(rest)
+        XCTAssertEqual(MockSocket.olderRequests.last?["before"].string, model.state.messages["t-pantry"]?[20].id)
+        XCTAssertFalse(model.hasOlder("t-pantry"), "the server holds no more")
+        let ids = model.state.messages["t-pantry"]!.map { UInt64($0.id) ?? 0 }
+        XCTAssertEqual(ids, ids.sorted())
+    }
+
+    func testAReconnectFillsTheGapASnapshotLeft() async throws {
+        defer {
+            MockSocket.olderHeld = [:]
+            MockSocket.windowed = [:]
+            MockSocket.olderRequests = []
+        }
+        MockSocket.olderRequests = []
+        let paths = FakePaths()
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let held = model.state.messages["t-pantry"]?.count ?? 0
+        // While away, 80 more came; the restarted server's snapshot carries its 20 newest.
+        let away = pantry(from: -500, count: 80)
+        MockSocket.olderHeld["t-pantry"] = Array(away.prefix(60))
+        MockSocket.windowed["t-pantry"] = Array(away.suffix(20))
+        let first = try XCTUnwrap(MockSocket.live)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        _ = await wait { MockSocket.live !== first && model.isOnline }
+        let filled = await wait { model.state.messages["t-pantry"]?.count == held + 80 }
+        XCTAssertTrue(filled, "every message between what was held and the snapshot")
+        XCTAssertEqual(MockSocket.olderRequests.count, 2, "two pages, asked without scrolling")
+        XCTAssertFalse(model.loadingOlder("t-pantry"))
+    }
+
     func testOfflineSendsFailAndAreNeverRetriedAutomatically() async throws {
         let model = model()
         model.send(text: "while offline", topic: "t-running")
