@@ -10,7 +10,8 @@ plugin's name whose table runs another `command`, as an agent editing
 the audit or policy, sets or confirms policy, or reveals or searches the
 owner's way; the role is Vendetta's messaging binaries' alone; and a shipped
 plugin's table whose `command` changes reads its confirmed reference only
-after the owner confirms again.
+after the owner confirms again; and no agent or plugin reads the Secrets
+settings page or presses its YOLO switch.
 
 Usage: tests/secrets_roles.py
 """
@@ -110,6 +111,31 @@ def main():
             assert telegram.call('secret_decide', {'request': request['id'], 'allow': True}).get('error')
         world.check("a shipped plugin's name running another command needs the owner's confirmation "
                     'for its token and never holds approves_secrets', telegram_with_another_command)
+
+        def settings_page():
+            world.reset()
+            page = world.control.receive(world.control.send('ui_page', {'plugin': 'vendetta', 'page': 'secrets'}))
+            if 'ui_page_unknown' in (page.get('error') or '') or secrets_world.missing(page.get('error')):
+                raise secrets_world.Pending('the Secrets settings page')
+            assert page.get('error') is None, page
+            node = page['result']['nodes']['yolo']
+            choices = [choice for choice in ((node.get('ask') or {}).get('choices') or [])]
+            press = {'plugin': 'vendetta', 'page': 'secrets', 'node': 'yolo'}
+            if choices:
+                press['choice'] = choices[0].get('id', choices[0]) if isinstance(choices[0], dict) else choices[0]
+            assert a1.call('ui_page', {'plugin': 'vendetta', 'page': 'secrets'}, error=True).startswith('owner_only')
+            for caller in (plain, approver):
+                frame = caller.call('ui_page', {'plugin': 'vendetta', 'page': 'secrets'})
+                assert (frame.get('error') or '').startswith('owner_only'), f'{caller.name} read the Secrets page'
+                assert caller.call('ui_call', press).get('error'), f'{caller.name} pressed YOLO'
+            assert a1.call('ui_call', press, error=True)
+            assert world.owner('secret_policy')['effective']['yolo'] is False, 'YOLO went on'
+            # The same press from the owner's terminal turns it on, so the refusals above meant something.
+            world.owner('ui_call', press)
+            wait(lambda: world.owner('secret_policy')['effective']['yolo'], 'the owner\'s press did nothing',
+                 timeout=10)
+            world.policy()
+        world.check('the Secrets page: no agent or plugin reads it or presses YOLO', settings_page)
 
         def nothing_kept():
             assert world.leaks() == [], world.leaks()
