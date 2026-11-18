@@ -1447,12 +1447,16 @@ struct UiToggleRowView: View {
     var body: some View {
         let row = UiToggleRow(node)
         let busy = flipped != nil || acting != nil || row.busy
+        // A row with no value and no switch is a plain line (a settings page's
+        // provider, grant, or entry), read as written; one with a value it
+        // cannot switch is muted.
+        let plain = !row.switchable && node["value"].isNull
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(row.title)
                         .font(Quiet.Fonts.rowTitle)
-                        .foregroundStyle(row.switchable ? Quiet.ink : Quiet.muted)
+                        .foregroundStyle(row.switchable || plain ? Quiet.ink : Quiet.muted)
                         .lineLimit(1)
                     if let status = row.status {
                         Text(status)
