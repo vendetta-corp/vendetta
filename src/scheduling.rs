@@ -49,7 +49,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(Provider::ALL.map(Provider::as_str)))]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]
@@ -100,7 +100,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = ["codex", "omp", "claude", "opencode", "gemini", "aider"])]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(Provider::ALL.map(Provider::as_str)))]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]

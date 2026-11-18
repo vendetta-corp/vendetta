@@ -2,7 +2,7 @@
 //! and profiles, the durable launch journal that lets an exited conversation
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
-use crate::agents::providers::{resume_arguments, safe_session_id, session_metadata};
+use crate::agents::providers::{registry, resume_arguments, safe_session_id, session_metadata};
 use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::Provider;
+use vendetta_provider::ResumeTarget;
 
 #[derive(Deserialize, Serialize)]
 struct SavedLaunch {
@@ -467,17 +468,12 @@ pub(crate) fn validate_idle_restore(
         safe_session_id(&entry.session_id),
         "missing durable session identity"
     );
-    if entry.provider == Provider::Claude {
-        let (_, cwd) = session_metadata(
-            Path::new(&entry.session_file),
-            Provider::Claude,
-            &entry.session_id,
-        )
-        .context("missing exact root Claude transcript")?;
-        ensure!(
-            cwd == entry.cwd,
-            "Claude transcript working directory changed"
-        );
+    if let Some(provider) = Provider::parse(&entry.provider) {
+        registry::plugin(provider).verify_resume(&ResumeTarget {
+            session_id: &entry.session_id,
+            session_file: &entry.session_file,
+            cwd: &entry.cwd,
+        })?;
     }
     let original = process_launch_path(&entry.server, pane_pid, pane_start)?;
     let mut saved = read_private_json::<SavedLaunch>(&original)?
@@ -689,11 +685,15 @@ pub(crate) fn declared<H: Host + ?Sized>(
     let file = crate::agents::providers::resolve_session_file(provider, session_id, None)?
         .context("Its conversation's transcript is gone")?;
     let file = file.to_str().context("Non-UTF8 session file")?;
-    let resume = match provider {
-        Provider::Omp | Provider::Claude => ["--resume", file],
-        Provider::Codex => ["resume", session_id],
-        _ => anyhow::bail!("{provider} cannot be resumed"),
-    };
+    // The transcript's own working directory: a declared agent resumes
+    // wherever its conversation began.
+    let (_, saved_cwd) = session_metadata(Path::new(file), provider, session_id)
+        .context("Its conversation's transcript changed")?;
+    let resume = registry::plugin(provider).resume_arguments(&ResumeTarget {
+        session_id,
+        session_file: file,
+        cwd: &saved_cwd,
+    })?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;

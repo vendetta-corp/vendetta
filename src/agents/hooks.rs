@@ -112,7 +112,8 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             }
             continue;
         }
-        if hook.provider == vendetta_protocol::Provider::Claude {
+        // A provider with the Mod reports only through its native bridge.
+        if vendetta_protocol::Provider::parse(&hook.provider).is_some_and(|p| p.has_mod()) {
             continue;
         }
         hooks.entry(hook.pid).or_default().push(hook);

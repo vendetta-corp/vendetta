@@ -1,4 +1,4 @@
-//! Terminal titles and Codex conversation names.
+//! Terminal titles and conversation names from title indexes.
 
 use serde::Deserialize;
 use std::{
@@ -19,33 +19,6 @@ pub(crate) struct Titles {
 struct Entry {
     id: String,
     thread_name: String,
-}
-
-pub(crate) fn choose(
-    terminal: &str,
-    conversation: Option<&str>,
-    project: &str,
-    cwd: &str,
-) -> String {
-    let terminal = terminal
-        .trim_start_matches(|c: char| c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c))
-        .trim();
-    let directory = Path::new(cwd)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    let generic = terminal.is_empty()
-        || [project, directory, "codex", "omp"]
-            .iter()
-            .any(|name| terminal.eq_ignore_ascii_case(name));
-    if generic {
-        conversation
-            .filter(|s| !s.is_empty())
-            .unwrap_or(terminal)
-            .into()
-    } else {
-        terminal.into()
-    }
 }
 
 pub(crate) use vendetta_protocol::omp_title as omp;
@@ -94,13 +67,28 @@ pub(super) fn conversation(
         return None;
     }
     crate::agents::providers::session_metadata_file(&mut file, provider, id)?;
-    let title = match provider {
-        Provider::Omp => vendetta_provider_omp::conversation_title(&mut file, id)?,
-        Provider::Codex => crate::agents::providers::codex::conversation_title(path, id, indexes)?,
-        _ => return None,
+    let plugin = crate::agents::providers::registry::plugin(provider);
+    let title = match plugin.title_index(Some(path)) {
+        Some(index) => indexed(index, id, indexes)?,
+        None => plugin.conversation_title(&mut file, id)?,
     };
     (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
         .then_some(title)
+}
+
+/// Conversation `id`'s title in the title index `index`.
+fn indexed(
+    index: std::path::PathBuf,
+    id: &str,
+    indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
+) -> Option<String> {
+    // This map belongs to one history refresh, never to a global or
+    // persistent cache. Failed reads are shared within that refresh too.
+    let titles = indexes.entry(index).or_insert_with_key(|index| {
+        let mut titles = Titles::default();
+        titles.refresh(index).ok().map(|()| titles)
+    });
+    Some(titles.as_ref()?.get(id)?.trim().to_owned())
 }
 
 impl Titles {
@@ -355,31 +343,6 @@ mod tests {
         assert_eq!(
             vendetta_protocol::claude_title("Fix ✳ glyphs"),
             "Fix ✳ glyphs"
-        );
-    }
-    #[test]
-    fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
-        assert_eq!(
-            choose(
-                "⠏ project",
-                Some("Fix authentication"),
-                "project",
-                "/work/project"
-            ),
-            "Fix authentication"
-        );
-        assert_eq!(
-            choose(
-                "Deploying staging",
-                Some("Fix authentication"),
-                "project",
-                "/work/project"
-            ),
-            "Deploying staging"
-        );
-        assert_eq!(
-            choose("⠏ project", None, "project", "/work/project"),
-            "project"
         );
     }
     #[test]

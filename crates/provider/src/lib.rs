@@ -59,6 +59,20 @@ pub struct Capabilities {
     pub rewrites_transcripts: bool,
     /// Moves a running agent to another model or effort with its own commands.
     pub changes_model_live: bool,
+    /// Its conversations' titles come from their own metadata, never the pane's.
+    pub conversation_titles: bool,
+    /// Those titles are kept in a title index, apart from the transcript.
+    pub index_titles: bool,
+    /// It titles its pane with the conversation's name; until it does, tmux's
+    /// is the host's name, which is no title.
+    pub titles_pane: bool,
+    /// The transcript header holds the working directory a conversation
+    /// resumes in, and a conversation whose transcript is gone is gone.
+    pub transcript_cwd: bool,
+    /// It may write a final answer again; the record's identity dedupes it.
+    pub repeats_finals: bool,
+    /// Idle, it appends untimed bookkeeping records that are not activity.
+    pub idle_bookkeeping: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -92,6 +106,12 @@ impl Capabilities {
             defers_baseline: matches!(provider, Provider::Omp | Provider::Claude),
             rewrites_transcripts: matches!(provider, Provider::Omp),
             changes_model_live: provider.changes_model_live(),
+            conversation_titles: matches!(provider, Provider::Omp | Provider::Codex),
+            index_titles: matches!(provider, Provider::Codex),
+            titles_pane: matches!(provider, Provider::Claude),
+            transcript_cwd: matches!(provider, Provider::Claude),
+            repeats_finals: matches!(provider, Provider::Claude),
+            idle_bookkeeping: matches!(provider, Provider::Claude),
         }
     }
 }
@@ -104,6 +124,41 @@ pub trait ProviderPlugin: Send + Sync {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::of(self.id())
+    }
+
+    /// Its name as the owner reads it in notifications.
+    fn name(&self) -> &'static str {
+        self.id().as_str()
+    }
+
+    /// Where its agent's status comes from when not its transcript.
+    fn status_source(&self) -> &'static str {
+        "hook"
+    }
+
+    // Titles.
+
+    /// An agent's title from its pane's `terminal` title, the conversation's
+    /// own title, and the pane's project and working directory.
+    fn pane_title(
+        &self,
+        terminal: &str,
+        _conversation: Option<&str>,
+        _project: &str,
+        _cwd: &str,
+    ) -> String {
+        terminal.trim().to_owned()
+    }
+
+    /// The index of conversation titles beside `transcript`, or with none,
+    /// the default one; read as JSON lines of `id` and `thread_name`.
+    fn title_index(&self, _transcript: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
+
+    /// The title conversation `id` holds in its own transcript `file`.
+    fn conversation_title(&self, _file: &mut File, _id: &str) -> Option<String> {
+        None
     }
 
     // Sessions.
@@ -139,6 +194,12 @@ pub trait ProviderPlugin: Send + Sync {
     /// the conversation exited and its working directory exists.
     fn resume_arguments<'a>(&self, _target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
         bail!("Cannot restore provider: {}", self.id())
+    }
+
+    /// Check the saved transcript still holds this conversation, in its saved
+    /// working directory, before a resume.
+    fn verify_resume(&self, _target: &ResumeTarget<'_>) -> Result<()> {
+        Ok(())
     }
 
     /// The efforts a launch takes, lowest first.
@@ -214,7 +275,27 @@ pub trait ProviderPlugin: Send + Sync {
         Vec::new()
     }
 
+    /// Session capability profile flags for its launches.
+    fn profile_arguments(
+        &self,
+        _skills: Option<&[String]>,
+        _tools: Option<&[String]>,
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     // Processes.
+
+    /// A process of its own executable that is a service, not an agent.
+    fn is_service(&self, _command_line: &[u8]) -> bool {
+        false
+    }
+
+    /// How its live transcript is named among an agent's open files, when it
+    /// is found there.
+    fn open_transcript_prefix(&self) -> Option<&'static str> {
+        None
+    }
 
     /// A process named `name` with NUL-separated `command_line` is one of its agents.
     fn identifies(&self, name: &str, _command_line: &[u8]) -> bool {
@@ -271,6 +352,21 @@ pub trait ProviderPlugin: Send + Sync {
     /// The content blocks of a final answer and the type of its text blocks.
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
         (&value["payload"]["content"], "output_text")
+    }
+
+    /// The text the owner typed, from a user-input record.
+    fn user_text(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
+    /// The record of a prompt it logs, when it logs each in several.
+    fn is_logged_prompt(&self, _value: &Value) -> bool {
+        true
+    }
+
+    /// A tool call's input as an object, where it sends one as JSON text.
+    fn call_input<'v>(&self, input: &'v Value) -> std::borrow::Cow<'v, Value> {
+        std::borrow::Cow::Borrowed(input)
     }
 
     /// A user input record that appeared after a deferred baseline.

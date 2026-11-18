@@ -82,18 +82,22 @@ pub(crate) fn build(
                 .filter(|project| !project.is_empty())
                 .or(entry["tmux_session"].as_str())
                 .unwrap_or_default();
-            // Untitled, as history names it: by its tab. A Claude title
-            // recorded with Claude's status glyph reads without it.
+            // Untitled, as history names it: by its tab.
             let title = entry["title"]
                 .as_str()
                 .filter(|title| !title.is_empty())
                 .or(entry["tab"].as_str())
                 .unwrap_or_default();
-            let title = if entry["provider"] == "claude" {
-                vendetta_protocol::claude_title(title)
-            } else {
-                title.to_owned()
-            };
+            // A pane title's own glyphs read without them.
+            let title = entry["provider"]
+                .as_str()
+                .and_then(vendetta_protocol::Provider::parse)
+                .map(crate::agents::providers::registry::plugin)
+                .filter(|plugin| plugin.capabilities().titles_pane)
+                .map_or_else(
+                    || title.to_owned(),
+                    |plugin| plugin.pane_title(title, None, "", ""),
+                );
             let mut ended = json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],

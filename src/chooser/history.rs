@@ -54,9 +54,11 @@ impl Recorded for Entry {
             return true;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
-        // A Codex title comes from its session index, which changes apart
-        // from the transcript; the others' only from the transcript itself.
-        let cached = (provider != Provider::Codex)
+        // A title from a title index changes apart from the transcript;
+        // the others' only from the transcript itself.
+        let plugin = crate::agents::providers::registry::plugin(provider);
+        let capabilities = plugin.capabilities();
+        let cached = (!capabilities.index_titles)
             .then(|| hint.and_then(|hint| Recovered::key(provider, &self.session_id, hint)))
             .flatten();
         if let Some((key, stamp)) = &cached
@@ -77,11 +79,11 @@ impl Recorded for Entry {
             hint,
         ) {
             Ok(Some(path)) => path,
-            Ok(None) => return provider != Provider::Claude,
+            Ok(None) => return !capabilities.transcript_cwd,
             Err(_) => return true,
         };
         let mut cwd = None;
-        if provider == Provider::Claude {
+        if capabilities.transcript_cwd {
             let Some((_, found)) = fs::File::open(&path).ok().and_then(|mut file| {
                 crate::agents::providers::session_metadata_file(
                     &mut file,
@@ -1092,6 +1094,8 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             .has_session_profiles()
             .then(|| crate::agents::session_profiles::process_marker(agent.pid, &process_start))
             .flatten();
+        let capabilities =
+            crate::agents::providers::registry::plugin(agent.provider).capabilities();
         Some(Entry {
             boot: boot_id().to_owned(),
             server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),
@@ -1114,9 +1118,9 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             updated_ms: agent.updated_ms,
             // For supported transcripts, only exact conversation metadata
             // or previously saved metadata may supply a history title.
-            title: if matches!(agent.provider, Provider::Omp | Provider::Codex) {
+            title: if capabilities.conversation_titles {
                 String::new()
-            } else if let (Provider::Claude, Some(pane)) = (agent.provider, pane) {
+            } else if let (true, Some(pane)) = (capabilities.titles_pane, pane) {
                 // Until Claude titles its pane, tmux's is the host's name: no
                 // title, so the conversation keeps the one it had.
                 crate::chooser::titles::terminal(&pane.title).to_owned()
