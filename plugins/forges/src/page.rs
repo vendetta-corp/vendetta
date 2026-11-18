@@ -6,6 +6,8 @@ use vendetta_forge::{Item, ItemKind, ItemState, RepoId};
 
 pub const PAGE: &str = "forges";
 pub const ITEM_PREFIX: &str = "item-";
+/// At most this many rows, open items first: a page holds at most 4,000 nodes.
+pub const MAX_ROWS: usize = 1500;
 
 /// What the page is built from.
 pub struct View<'a> {
@@ -96,8 +98,13 @@ pub fn build(view: &View) -> (Value, usize) {
     let mut items = view.items.clone();
     items.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then(a.key().cmp(&b.key())));
     let mut projects: Vec<&String> = Vec::new();
+    // Open first, so a cut drops the oldest closed items.
+    items.sort_by_key(|item| item.state != ItemState::Open);
     for item in &items {
         let key = node_key(item);
+        if nodes.len() >= MAX_ROWS {
+            break;
+        }
         if nodes.contains_key(&key) {
             continue;
         }
