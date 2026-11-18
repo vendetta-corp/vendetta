@@ -56,7 +56,7 @@ closed or merged since `query.closed_since_ms` (30 days), newest first, at most
 `query.limit` (100) of each kind, following pages until then. Per forge:
 
 - GitHub: `GET /repos/P/issues?sort=updated&direction=desc&per_page=100` with
-  `state=open`, and `state=closed&since=…` (issues and pulls together; pulls carry
+  `state=open`, and `state=closed&since` (the window's first day; issues and pulls together; pulls carry
   `pull_request`, `pull_request.merged_at` makes `merged`, `draft`); `limit` of each kind
   from the two.
 - GitLab: `GET /projects/URLENCODED_P/issues` (`state=opened`; `state=closed&updated_after`)
@@ -95,7 +95,8 @@ epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFo
 
 ## Projects and repos
 
-Projects are `list_tmux_sessions`' `{tmux_session_name, cwd}`, the list New agent offers, so the item's
+Projects are `list_tmux_sessions`' `{tmux_session_name, cwd}`, asked on a new connection each
+time (and every 15 s while none has a repo), the list New agent offers, so the item's
 project is a name `new_agent` takes. Each folder's remotes (`git config --get-regexp
 '^remote\..*\.url$'`, 5 s, `origin` first) go through `parse_remote` (https, `ssh://`,
 `git@HOST:PATH`, ports and credentials dropped, GitLab subgroups kept). A repo two
