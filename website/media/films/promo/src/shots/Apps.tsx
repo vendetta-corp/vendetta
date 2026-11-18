@@ -4,7 +4,7 @@
 // asymmetric in-out curve, the hero's lift after the rail lands, speed blur on the near layers.
 import React from "react";
 import { AbsoluteFill, Easing, useCurrentFrame } from "remotion";
-import { C, EASE, SANS, Vignette, clamp01, mix, ramp } from "../lib/look";
+import { C, EASE, SANS, Stage, Vignette, clamp01, mix, ramp } from "../lib/look";
 import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from "../lib/Devices";
 import { FPS, TEXT, localBeat, textSpan, type TextName } from "../timeline";
 
@@ -163,7 +163,7 @@ export const Apps: React.FC = () => {
   return (
     <AbsoluteFill style={{ background: C.stage, overflow: "hidden" }}>
       {/* The stage: neutral light behind the hero's place, a faint floor under the rail. */}
-      <AbsoluteFill style={{ background: "radial-gradient(ellipse 58% 72% at 63% 44%, rgba(255,255,255,0.065), rgba(255,255,255,0) 72%)" }} />
+      <Stage cx={0.63} cy={0.44} />
       <div style={{ position: "absolute", left: 0, right: 0, top: 800, height: 280, background: "linear-gradient(180deg, rgba(255,255,255,0), rgba(255,255,255,0.028) 45%, rgba(255,255,255,0.008))" }} />
 
       {/* Far, 0.25x: small, out of focus, dim. */}
@@ -174,7 +174,7 @@ export const Apps: React.FC = () => {
           const cx = it.x - drive * FAR + 260;
           if (!onScreen(cx, w + 40)) return null;
           return (
-            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - w / 2).toFixed(2)}px)`, filter: "blur(5px) brightness(0.8) saturate(0.75)" }}>
+            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - w / 2).toFixed(2)}px)`, filter: "blur(5px) brightness(0.92) saturate(0.8)" }}>
               <Slab hero={hero} w={w} at={it.at} shadow="0 20px 40px -12px rgba(0,0,0,0.6)" />
             </div>
           );
@@ -191,7 +191,7 @@ export const Apps: React.FC = () => {
           const cx = it.x - drive * MID;
           if (!onScreen(cx, w + 40)) return null;
           return (
-            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - w / 2).toFixed(2)}px)`, filter: "blur(2.4px) brightness(0.82) saturate(0.9)" }}>
+            <div key={i} style={{ position: "absolute", left: 0, top: it.top, transform: `translateX(${(cx - w / 2).toFixed(2)}px)`, filter: "blur(2.4px) brightness(0.94) saturate(0.9)" }}>
               <Slab hero={hero} w={w} at={it.at} shadow="0 30px 70px -18px rgba(0,0,0,0.75)" />
             </div>
           );
@@ -199,7 +199,7 @@ export const Apps: React.FC = () => {
       </SpeedBlur>
 
       {/* A scrim for the type's column, under the near layer. */}
-      <AbsoluteFill style={{ background: "linear-gradient(90deg, rgba(11,11,13,0.8) 0%, rgba(11,11,13,0.66) 24%, rgba(11,11,13,0.26) 40%, rgba(11,11,13,0) 52%)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(90deg, rgba(11,11,13,0.62) 0%, rgba(11,11,13,0.5) 24%, rgba(11,11,13,0.2) 40%, rgba(11,11,13,0) 52%)" }} />
 
       {/* Near, 1x: the heroes. */}
       <SpeedBlur vx={v} amount={0.11} max={20}>
@@ -215,14 +215,14 @@ export const Apps: React.FC = () => {
           const blur = 3 * (1 - up);
           const shadow = `0 ${mix(18, 64, up).toFixed(1)}px ${mix(40, 150, up).toFixed(1)}px ${mix(-14, -30, up).toFixed(1)}px rgba(0,0,0,${mix(0.7, 0.88, up).toFixed(3)})`;
           return (
-            <div key={k} style={{ position: "absolute", left: 0, top: 0, transform: `translate(${(cx - w / 2).toFixed(2)}px, ${top.toFixed(2)}px)`, filter: up < 0.995 ? `blur(${blur.toFixed(2)}px) brightness(${mix(0.6, 1, up).toFixed(3)})` : undefined }}>
+            <div key={k} style={{ position: "absolute", left: 0, top: 0, transform: `translate(${(cx - w / 2).toFixed(2)}px, ${top.toFixed(2)}px)`, filter: up < 0.995 ? `blur(${blur.toFixed(2)}px) brightness(${mix(0.8, 1, up).toFixed(3)})` : undefined }}>
               <Slab hero={hero} w={Math.round(w)} at={at} shadow={shadow} ring={up} />
             </div>
           );
         })}
       </SpeedBlur>
 
-      <Vignette strength={0.42} />
+      <Vignette strength={0.24} />
 
       {/* The frame's own layer: the type stays while the world moves. */}
       <div style={{ position: "absolute", left: 72, top: 84, width: 520, fontFamily: SANS, fontWeight: 500, fontSize: 60, lineHeight: 1.12, letterSpacing: "-0.02em", color: C.ink2, textShadow: "0 2px 20px rgba(11,11,13,0.9)" }}>

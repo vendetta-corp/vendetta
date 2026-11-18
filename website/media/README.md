@@ -12,6 +12,7 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
+| Promo | `cd media/films && bun install && bun promo/render.ts` |
 
 A rehearsal at 1x, to look before recording: `bun media/capture/web/try.ts WORLD ROUTE desk|phone|WxH OUT.png 'await page…'`.
 
@@ -80,3 +81,19 @@ renders every film in `src/films.ts`, and writes `site/public/media/<slug>.mp4`,
   `question-arrives` (iPhone), and `question-elsewhere` (web, world `dev-hero`) say the same words.
 - Rendering runs at `nice 15`, two frames at a time (`FILMS_CONCURRENCY`), and waits while the
   load is above 24 (`FILMS_MAX_LOAD`).
+
+## Promo
+
+`media/films/promo` is the launch promo, a second entry point of the same Remotion project.
+`bun promo/render.ts` stages its captures, textures, and audio, renders two masters from one
+timeline, and writes `site/public/media/promo.mp4` (with music), `promo-nomusic.mp4` (sounds
+only), `promo.jpg`, `promo.onscreen.srt`, and `media/manifest/promo.json`. `--draft` renders
+half size into `out/`; `--prepare` only stages.
+
+- `brief.md`, `spec.md`, `storyboard.md`: what it must show, the look, the shots on the beat grid.
+- `capture.ts`: the web textures, card cutouts, backplate, and `layout.json` (`bun media/films/promo/capture.ts`; same mock and ports as the web captures).
+- `analysis/`: the music's beat grid and, after a render, how far each cut is from its beat.
+- `audio/SOURCES.md`: every sound's source and licence. The music is downloaded at render time.
+- `src/timeline.ts` holds the beats, shots, and every on-screen text; `src/shots/` one file per shot; `src/sound.tsx` the sounds, pinned to the shots' cues.
+- `node promo/qa.mjs shot-NAME 0-200:8` renders frames of one shot and a contact sheet.
+- Rendering runs at `nice 15`, one frame at a time (`FILMS_CONCURRENCY`).
