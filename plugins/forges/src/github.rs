@@ -141,11 +141,11 @@ impl Issue {
                     Label::Named { name } | Label::Text(name) => name,
                 })
                 .collect(),
-            url: self
-                .html_url
-                .starts_with("https://")
-                .then_some(self.html_url)
-                .unwrap_or_else(|| format!("{}/{segment}/{}", repo.web_url(), self.number)),
+            url: if self.html_url.starts_with("https://") {
+                self.html_url
+            } else {
+                format!("{}/{segment}/{}", repo.web_url(), self.number)
+            },
             updated_ms: http::parse_time(&self.updated_at)?,
         })
     }

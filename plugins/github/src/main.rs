@@ -447,6 +447,25 @@ fn end_flow(shared: &Shared) {
     }
 }
 
+/// The `github` service: the token for the forges plugin alone, which
+/// lists the person's issues and pull requests with it and keeps it in
+/// memory (docs/dev/forges.md).
+fn serve_token(shared: &Shared, method: &str, caller: &Value) -> Result<Value> {
+    anyhow::ensure!(method == "token", "GitHub serves no {method}");
+    anyhow::ensure!(
+        caller["kind"] == "plugin" && caller["plugin"] == "forges",
+        "Only the forges plugin may take the GitHub token"
+    );
+    let token = shared.token().context("GitHub is not connected")?;
+    let account = shared
+        .stored
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|stored| stored.login.clone());
+    Ok(json!({"token": token.as_str(), "host": shared.host, "account": account}))
+}
+
 /// One call from a device or the CLI.
 fn handle(shared: &Arc<Shared>, action: &str, args: &Value) -> Result<Value> {
     match action {
