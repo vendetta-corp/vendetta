@@ -123,6 +123,7 @@ export function secretsPage(): J {
       kind: "button",
       label: "Confirm",
       style: "primary",
+      on: { action: "confirm", args: { hash: "h-1" } },
       ask: { title: "Confirm config.toml?", text: "Agents see the Vendetta vault, and the Telegram plugin reads pass://Vendetta/Telegram bot from its next start.", choices: [{ label: "Confirm", style: "primary", on: { action: "confirm", args: { hash: "h-1" } } }] },
     };
     top.push("confirm");
@@ -146,7 +147,7 @@ export function secretsPage(): J {
       const config = world.configVaults.has(v.id);
       const on = config || world.agentVaults.has(v.id);
       nodes.vaults.children.push(key);
-      nodes[key] = { kind: "toggle_row", title: v.name, detail: v.writable ? "Proton Pass" : "Proton Pass · read only", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "agents_see", args: { scheme: SCHEME, vault: v.id, on: !on } } };
+      nodes[key] = { kind: "toggle_row", title: v.name, detail: v.writable ? "Proton Pass" : "Proton Pass · read only", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "agents_see", args: { scheme: SCHEME, vault: v.id, name: v.name, on: !on } } };
     }
     top.push("vaults");
 
@@ -158,7 +159,7 @@ export function secretsPage(): J {
         const config = world.configSaves.has(v.id);
         const on = config || world.saveVaults.has(v.id);
         nodes.saves.children.push(key);
-        nodes[key] = { kind: "toggle_row", title: v.name, detail: "New items agents save here", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "save_vault", args: { scheme: SCHEME, vault: v.id, on: !on } } };
+        nodes[key] = { kind: "toggle_row", title: v.name, detail: "New items agents save here", value: on, ...(config ? { locked: true, status: "in config" } : {}), on: { action: "save_vault", args: { scheme: SCHEME, vault: v.id, name: v.name, on: !on } } };
       }
       top.push("saves");
     }

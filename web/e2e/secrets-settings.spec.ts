@@ -52,7 +52,7 @@ test.describe("the settings slot", () => {
     await expect(personal).not.toBeChecked();
     await personal.click();
     await expect(personal).toBeChecked();
-    expect(await actions()).toContainEqual({ action: "agents_see", args: { scheme: "pass", vault: "v-personal", on: true } });
+    expect(await actions()).toContainEqual({ action: "agents_see", args: { scheme: "pass", vault: "v-personal", name: "Personal", on: true } });
     const config = vaults.getByRole("listitem", { name: "Vendetta" });
     await expect(config.getByText("in config")).toBeVisible();
     await expect(config.getByRole("switch")).toBeDisabled();
