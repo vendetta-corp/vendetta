@@ -33,13 +33,8 @@ worker rewords each minute.
 
 ## In the chooser
 
-The overview's last tab, Settings, is the chooser's own page: a row per contribution, its
-badge beside it, opening its page; its tab's badge is their sum. A `toggle_row` is a line
-with its status and spans, its actions as `[Label]`, and its switch (`● On`, `○ Off`, `…`
-while its call is on its way), its detail beneath. Enter flips a switch (a locked one says
-why), runs a plain row's one action, or opens the actions menu for several; `ask` and
-`confirm_off` open a dialog whose choices go by number or Enter, Esc cancelling
-(`apps/tui/src/plugin_page/controls.rs`).
+The overview's last tab, Settings, is the chooser's own page listing the contributions;
+how it draws them and their controls: [Chooser: secrets and Settings](chooser-secrets.md).
 
 ## The worker's settings pages
 
