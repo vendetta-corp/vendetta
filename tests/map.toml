@@ -122,17 +122,17 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/providers/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
+paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "src/agents/hooks.rs", "src/listing.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "src/agents/hooks.rs", "src/listing.rs"]
 before = ["itest"]
 
 [[test]]

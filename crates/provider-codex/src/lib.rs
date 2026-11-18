@@ -1,0 +1,251 @@
+//! Codex: session roots and headers, resume arguments, transcript records,
+//! progress, models, and slash commands.
+
+mod commands;
+mod models;
+
+pub use models::listed as listed_models;
+
+use anyhow::Result;
+use serde_json::Value;
+use std::{
+    io::BufRead,
+    path::{Path, PathBuf},
+};
+use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, Provider};
+use vendetta_provider::{
+    Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
+    SessionLayout, TurnEvent, complete_line, fallback_id, header_identity, safe_session_id,
+};
+
+pub struct Codex;
+
+impl ProviderPlugin for Codex {
+    fn id(&self) -> Provider {
+        Provider::Codex
+    }
+
+    fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|home| home.join(".codex")))
+            .into_iter()
+            .flat_map(|root| [root.join("sessions"), root.join("archived_sessions")])
+            .collect()
+    }
+
+    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
+        Some(SessionLayout {
+            suffix: format!("-{id}.jsonl"),
+            exact_name: false,
+            max_depth: 3,
+            skip_directory: None,
+        })
+    }
+
+    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
+        let header: Value = serde_json::from_str(&complete_line(&mut reader)?).ok()?;
+        if header["type"] != "session_meta" {
+            return None;
+        }
+        let metadata = &header["payload"];
+        header_identity(
+            metadata["id"].as_str()?,
+            metadata["cwd"].as_str()?,
+            id,
+            safe_session_id,
+        )
+    }
+
+    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
+        Ok(vec!["resume", target.session_id])
+    }
+
+    fn efforts(&self) -> &'static [&'static str] {
+        &["minimal", "low", "medium", "high", "xhigh"]
+    }
+
+    fn effort_argument(&self, effort: &str) -> Option<String> {
+        Some(format!("--config=model_reasoning_effort=\"{effort}\""))
+    }
+
+    fn models(&self, environment: &[String]) -> Vec<String> {
+        vendetta_provider::config_folder(environment, "CODEX_HOME", ".codex")
+            .map(|home| models::listed(&home))
+            .unwrap_or_default()
+    }
+
+    /// Codex has no live list; its built-ins are typed into its terminal.
+    fn commands(
+        &self,
+        _reported: Option<Vec<Reported>>,
+        terminal: bool,
+        _cwd: &str,
+    ) -> (bool, Vec<Command>) {
+        (
+            false,
+            if terminal {
+                commands::list()
+            } else {
+                Vec::new()
+            },
+        )
+    }
+
+    fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        value["payload"]["id"]
+            .as_str()
+            .or_else(|| value["id"].as_str())
+    }
+
+    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
+        if value["type"] == "response_item"
+            && value["payload"]["type"] == "message"
+            && value["payload"]["role"] == "user"
+        {
+            Some(&value["payload"]["content"])
+        } else if value["type"] == "event_msg" && value["payload"]["type"] == "user_message" {
+            Some(&value["payload"]["message"])
+        } else {
+            None
+        }
+    }
+
+    fn is_final_record(&self, value: &Value) -> bool {
+        value["payload"]["role"] == "assistant" && value["payload"]["phase"] == "final_answer"
+    }
+
+    fn turn_event(&self, value: &Value, _offset: u64) -> TurnEvent {
+        let payload = &value["payload"];
+        if value["type"] == "turn_context"
+            || (value["type"] == "event_msg"
+                && matches!(
+                    payload["type"].as_str(),
+                    Some("task_started" | "turn_started")
+                ))
+        {
+            payload["turn_id"]
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+                .map_or(TurnEvent::None, |id| TurnEvent::Opened(id.to_owned()))
+        } else if (value["type"] == "event_msg"
+            && matches!(
+                payload["type"].as_str(),
+                Some("task_complete" | "task_completed" | "turn_completed" | "turn_aborted")
+            ))
+            || (value["type"] == "response_item"
+                && payload["type"] == "message"
+                && payload["role"] == "assistant"
+                && payload["phase"] == "final_answer")
+        {
+            TurnEvent::Closed
+        } else {
+            TurnEvent::None
+        }
+    }
+
+    /// Readable reasoning summaries and commentary messages; encrypted reasoning is never eligible.
+    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
+        if value["type"] != "response_item" {
+            return None;
+        }
+        let message = &value["payload"];
+        if message["type"] == "reasoning" {
+            Some(ProgressBlocks {
+                blocks: message["summary"].as_array()?,
+                text_type: "",
+                thinking_type: "summary_text",
+                thinking_field: "text",
+                commentary: false,
+            })
+        } else if message["type"] == "message"
+            && message["role"] == "assistant"
+            && message["phase"] == "commentary"
+        {
+            Some(ProgressBlocks {
+                blocks: message["content"].as_array()?,
+                text_type: "output_text",
+                thinking_type: "",
+                thinking_field: "text",
+                commentary: true,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// A record that is itself a tool call: function, custom tool, or local shell.
+    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
+        let call = &value["payload"];
+        if value["type"] != "response_item" {
+            return Vec::new();
+        }
+        let id = call["call_id"].as_str();
+        match call["type"].as_str() {
+            Some("function_call") => call["name"]
+                .as_str()
+                .map(|name| (id, name, &call["arguments"])),
+            Some("custom_tool_call") => {
+                call["name"].as_str().map(|name| (id, name, &call["input"]))
+            }
+            Some("local_shell_call") => Some((id, "shell", &call["action"]["command"])),
+            _ => None,
+        }
+        .into_iter()
+        .collect()
+    }
+
+    /// The tool call a tool-output record answers.
+    fn answered<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        let output = &value["payload"];
+        if value["type"] != "response_item"
+            || !matches!(
+                output["type"].as_str(),
+                Some("function_call_output" | "custom_tool_call_output")
+            )
+        {
+            return Vec::new();
+        }
+        output["call_id"].as_str().into_iter().collect()
+    }
+
+    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
+        Ok(parse_final(value, context.line_start, context.line_hash))
+    }
+}
+
+fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message> {
+    if value["type"] != "response_item" {
+        return None;
+    }
+    let payload = &value["payload"];
+    if payload["type"] != "message"
+        || payload["role"] != "assistant"
+        || payload["phase"] != "final_answer"
+    {
+        return None;
+    }
+    let text = payload["content"]
+        .as_array()?
+        .iter()
+        .filter(|block| block["type"] == "output_text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<String>();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let id = payload["id"]
+        .as_str()
+        .or_else(|| value["id"].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
+        .map(str::to_owned)
+        .unwrap_or_else(|| fallback_id(Provider::Codex, line_start, line_hash));
+    Some(Message {
+        id,
+        text,
+        images: Vec::new(),
+        image_refs: Vec::new(),
+        final_reference: None,
+        schedule_run: None,
+    })
+}

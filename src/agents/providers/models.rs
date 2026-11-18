@@ -2,12 +2,8 @@
 
 use super::{claude, info};
 use serde_json::Value;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
-const CODEX_CACHE_BYTES: u64 = 4 * 1024 * 1024;
 const CATALOG_BYTES: u64 = 1024 * 1024;
 
 /// Claude Code's aliases are built into its binary, and only the account's
@@ -89,40 +85,9 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<(String, Stri
     (!main.is_empty()).then_some(main)
 }
 
-/// What Codex's `/model` picker lists for its home `home`: the cached models
-/// it shows, by priority.
-pub(crate) fn codex(home: &Path) -> Vec<String> {
-    let Some(cache) = info::read_json(&home.join("models_cache.json"), CODEX_CACHE_BYTES) else {
-        return Vec::new();
-    };
-    let mut listed: Vec<_> = cache["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|model| model["visibility"] == "list")
-        .filter_map(|model| {
-            Some((
-                model["priority"].as_i64().unwrap_or(i64::MAX),
-                info::label(&model["slug"])?,
-            ))
-        })
-        .collect();
-    listed.sort_by_key(|(priority, _)| *priority);
-    listed.into_iter().map(|(_, slug)| slug).collect()
-}
-
-/// A provider's folder: its variable as a launch sets it (`environment`, then
-/// this process's), else `default` under the home folder.
-pub(crate) fn folder(environment: &[String], variable: &str, default: &str) -> Option<PathBuf> {
-    environment
-        .iter()
-        .rev()
-        .find_map(|assignment| assignment.strip_prefix(variable)?.strip_prefix('='))
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os(variable).map(PathBuf::from))
-        .filter(|path| !path.as_os_str().is_empty())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(default)))
-}
+pub(crate) use vendetta_provider::config_folder as folder;
+/// `harnesses` reads Codex's picker here until it asks the registry.
+pub(crate) use vendetta_provider_codex::listed_models as codex;
 
 #[cfg(test)]
 mod tests {
@@ -231,43 +196,6 @@ mod tests {
         assert_eq!(
             claude(config),
             ["opus", "sonnet", "haiku", "claude-fable-5-2[1m]"]
-        );
-    }
-
-    #[test]
-    fn codex_offers_its_listed_models_by_priority() {
-        let home = tempfile::tempdir().unwrap();
-        let home = home.path();
-        assert!(codex(home).is_empty());
-        fs::write(home.join("models_cache.json"), "[").unwrap();
-        assert!(codex(home).is_empty());
-        write(&home.join("models_cache.json"), &json!({"models": []}));
-        assert!(codex(home).is_empty());
-        write(
-            &home.join("models_cache.json"),
-            &json!({"models": [
-                {"slug": "gpt-luna", "visibility": "list", "priority": 9},
-                {"slug": "gpt-reserve", "visibility": "hide", "priority": 4},
-                {"slug": "gpt-astra", "visibility": "list", "priority": 2},
-                {"visibility": "list", "priority": 1},
-            ]}),
-        );
-        assert_eq!(codex(home), ["gpt-astra", "gpt-luna"]);
-    }
-
-    #[test]
-    fn a_launchs_folder_variable_wins() {
-        let launch = ["CLAUDE_CONFIG_DIR=/launch".to_owned()];
-        assert_eq!(
-            folder(&launch, "CLAUDE_CONFIG_DIR", ".claude"),
-            Some(PathBuf::from("/launch"))
-        );
-        assert_eq!(
-            folder(&[], "VENDETTA_UNSET_FOLDER", ".x")
-                .unwrap()
-                .file_name()
-                .unwrap(),
-            ".x"
         );
     }
 }

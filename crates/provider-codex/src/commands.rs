@@ -6,7 +6,14 @@
 //! The tables are read from Codex 0.153.4 (tag `rust-v0.153.4`); its newer
 //! built-ins are missing until they are updated.
 
-use super::{Builtin, Command, builtin};
+use vendetta_provider::Command;
+
+/// A built-in of the vendored table.
+struct Builtin {
+    name: &'static str,
+    description: &'static str,
+    hint: Option<&'static str>,
+}
 
 /// Built-ins that run from a message. Where the bare command opens a dialog,
 /// its hint marks the argument that avoids it as required.
@@ -160,25 +167,29 @@ const HIDDEN: &[&str] = &[
     "vim",
 ];
 
-pub(super) fn list() -> Vec<Command> {
-    BUILTINS.iter().map(builtin).collect()
+pub(crate) fn list() -> Vec<Command> {
+    BUILTINS
+        .iter()
+        .map(|entry| Command {
+            name: entry.name.into(),
+            description: entry.description.into(),
+            hint: entry.hint.map(str::to_owned),
+            source: "builtin",
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Agent, Provider, list as build, tests::names};
     use super::*;
+    use crate::Codex;
+    use vendetta_provider::ProviderPlugin;
 
     #[test]
     fn a_terminal_agent_gets_the_runnable_builtins() {
-        let commands = build(Agent {
-            provider: Provider::Codex,
-            reported: None,
-            terminal: true,
-            cwd: "/",
-        });
-        assert!(!commands.live);
-        let names = names(&commands);
+        let (live, commands) = Codex.commands(None, true, "/");
+        assert!(!live);
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names.len(), BUILTINS.len());
         for name in ["compact", "review", "new", "goal"] {
             assert!(names.contains(&name), "{name}");
@@ -186,12 +197,21 @@ mod tests {
         for name in HIDDEN {
             assert!(!names.contains(name), "{name}");
         }
-        let review = commands
-            .commands
-            .iter()
-            .find(|c| c.name == "review")
-            .unwrap();
+        let review = commands.iter().find(|c| c.name == "review").unwrap();
         assert_eq!(review.hint.as_deref(), Some("<instructions>"));
+    }
+
+    #[test]
+    fn a_terminal_less_agent_gets_none() {
+        let reported = vendetta_provider::Reported {
+            name: "extension-command".into(),
+            description: String::new(),
+            source: "extension".into(),
+        };
+        assert_eq!(
+            Codex.commands(Some(vec![reported]), false, "/"),
+            (false, Vec::new())
+        );
     }
 
     #[test]

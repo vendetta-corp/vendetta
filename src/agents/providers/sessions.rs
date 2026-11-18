@@ -1,5 +1,5 @@
 //! Finding a conversation's saved session file and the provider executable.
-use super::{session_layout, session_metadata, session_roots};
+use super::{registry, session_layout, session_metadata, session_roots};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs,
@@ -14,7 +14,7 @@ pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Re
         return super::claude::recover_metadata(entry);
     }
     let Some(provider) =
-        provider.filter(|provider| matches!(provider, Provider::Omp | Provider::Codex))
+        provider.filter(|provider| registry::plugin(*provider).capabilities().transcripts)
     else {
         return Ok(());
     };

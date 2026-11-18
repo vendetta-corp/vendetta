@@ -3843,6 +3843,7 @@ dependencies = [
  "vendetta-media",
  "vendetta-protocol",
  "vendetta-provider",
+ "vendetta-provider-codex",
  "vendetta-schedule",
  "vendetta-tmux",
  "vendetta-ui-common",
@@ -4256,6 +4257,17 @@ dependencies = [
  "serde",
  "serde_json",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-provider-codex"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+ "vendetta-provider",
 ]
 
 [[package]]

@@ -100,12 +100,8 @@ fn header_identity(
 pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
-    let provider = Provider::parse(&entry.provider).filter(|provider| {
-        matches!(
-            provider,
-            Provider::Codex | Provider::Omp | Provider::Claude | Provider::OpenCode
-        )
-    });
+    let provider =
+        Provider::parse(&entry.provider).filter(|provider| LAUNCHABLE.contains(provider));
     let Some(provider) = provider else {
         bail!("Cannot restore unknown provider: {}", entry.provider);
     };
@@ -128,10 +124,13 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         claude::validate_resume(entry)?;
     }
     match provider {
-        Provider::Codex => Ok(codex::resume_arguments(id)),
         Provider::Omp => omp::resume_arguments(entry),
         Provider::Claude => resume_session_file(entry),
-        _ => Ok(opencode::resume_arguments(id)),
+        _ => registry::plugin(provider).resume_arguments(&vendetta_provider::ResumeTarget {
+            session_id: id,
+            session_file: &entry.session_file,
+            cwd: &entry.cwd,
+        }),
     }
 }
 
@@ -200,11 +199,8 @@ pub(super) fn validate_record(
 /// The transcript's own identifier for a record, when it has one.
 pub(super) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
     match provider {
-        Provider::Codex => value["payload"]["id"]
-            .as_str()
-            .or_else(|| value["id"].as_str()),
         Provider::Claude => value["uuid"].as_str(),
-        _ => value["id"].as_str(),
+        _ => registry::plugin(provider).record_id(value),
     }
 }
 
@@ -251,8 +247,7 @@ pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Val
     match provider {
         Provider::Claude => claude::reminder_content(value),
         Provider::Omp => omp::reminder_content(value),
-        Provider::Codex => codex::reminder_content(value),
-        _ => None,
+        _ => registry::plugin(provider).reminder_content(value),
     }
 }
 
@@ -261,7 +256,7 @@ pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
     match provider {
         Provider::Omp => omp::is_final(value),
         Provider::Claude => claude::is_final(value),
-        _ => codex::is_final(value),
+        _ => registry::plugin(provider).is_final_record(value),
     }
 }
 
@@ -269,8 +264,7 @@ pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> Turn
     match provider {
         Provider::Claude => claude::turn_event(value),
         Provider::Omp => omp::turn_event(value, offset),
-        Provider::Codex => codex::turn_event(value),
-        _ => TurnEvent::None,
+        _ => registry::plugin(provider).turn_event(value, offset),
     }
 }
 
@@ -278,8 +272,7 @@ pub(super) fn progress_blocks(provider: Provider, value: &Value) -> Option<Progr
     match provider {
         Provider::Claude => claude::progress_blocks(value),
         Provider::Omp => omp::progress_blocks(value),
-        Provider::Codex => codex::progress_blocks(value),
-        _ => None,
+        _ => registry::plugin(provider).progress_blocks(value),
     }
 }
 
@@ -297,17 +290,13 @@ pub(super) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &st
     match provider {
         Provider::Claude => claude::calls(value),
         Provider::Omp => omp::calls(value),
-        Provider::Codex => codex::calls(value),
-        _ => Vec::new(),
+        _ => registry::plugin(provider).calls(value),
     }
 }
 
 /// The IDs of the tool calls a record answers.
 pub(super) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
-    match provider {
-        Provider::Codex => codex::answered(value),
-        _ => result_ids(provider, value),
-    }
+    registry::plugin(provider).answered(value)
 }
 
 /// The tool-call IDs a tool-result record answers.
@@ -432,13 +421,8 @@ pub(super) fn parse_final(
             context.blob_root,
             context.text_end,
         ),
-        Provider::Codex => Ok(codex::parse_final(
-            value,
-            context.line_start,
-            context.line_hash,
-        )),
         Provider::Claude => claude::parse_final(value, context.text_end),
-        _ => Ok(None),
+        _ => registry::plugin(provider).parse_final(value, context),
     }
 }
 
