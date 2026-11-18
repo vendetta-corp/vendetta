@@ -37,13 +37,13 @@ Only she can end a share
 trail-maps, shared with Tom and Rui
 
 10
-00:00:28,151 --> 00:00:33,229
+00:00:28,151 --> 00:00:31,367
 Vendetta
 
 11
-00:00:29,075 --> 00:00:33,229
+00:00:29,075 --> 00:00:31,367
 Free and open source. Runs on your computer.
 
 12
-00:00:29,998 --> 00:00:33,229
+00:00:29,998 --> 00:00:31,367
 vendetta.sh
