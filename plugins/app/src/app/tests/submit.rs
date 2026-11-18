@@ -13,8 +13,8 @@ fn presses_require_a_currently_offered_choice() {
         )
         .unwrap();
     let topic = destination.thread.clone();
-    assert!(hub.press(1, topic.clone(), &id, "x:1:no").is_err());
-    hub.press(1, topic.clone(), &id, "x:1:yes").unwrap();
+    assert!(hub.press(1, topic.clone(), &id, "x:1:no", None).is_err());
+    hub.press(1, topic.clone(), &id, "x:1:yes", None).unwrap();
     let update = hub.lock().incoming.pop_front().unwrap();
     let callback = update.callback.unwrap();
     assert_eq!(
@@ -22,7 +22,7 @@ fn presses_require_a_currently_offered_choice() {
         ("x:1:yes", id.as_str())
     );
     app.clear_keyboard(&destination, &id).unwrap();
-    assert!(hub.press(1, topic, &id, "x:1:yes").is_err());
+    assert!(hub.press(1, topic, &id, "x:1:yes", None).is_err());
     // The toast goes only to the pressing connection.
     app.answer_callback(&callback.id, "Deleted").unwrap();
     let direct = hub.lock().direct.pop().unwrap();

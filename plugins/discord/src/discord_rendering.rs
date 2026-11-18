@@ -70,22 +70,35 @@ fn message(content: String) -> Rendered {
 }
 
 fn literal(text: &str, prefix: &str) -> Vec<Rendered> {
+    literal_quoting(text, prefix, &[])
+}
+
+/// [`literal`], with `quoted` UTF-16 ranges of someone else's words whose
+/// mentions and links are escaped too, so none is live.
+fn literal_quoting(text: &str, prefix: &str, quoted: &[(usize, usize)]) -> Vec<Rendered> {
     let prefix = escaped(prefix);
     let prefix_units = units(&prefix);
     let mut content = prefix.clone();
     let mut count = prefix_units;
     let mut result = Vec::new();
     let mut characters = text.chars().peekable();
+    let mut offset = 0;
     while let Some(character) = characters.next() {
         let next = characters.peek().copied();
-        let mut escape = needs_escape(&content, character, next);
+        // `@everyone`, and a link's `://`, are live unless escaped.
+        let quoting = matches!(character, '@' | ':')
+            && quoted
+                .iter()
+                .any(|&(start, end)| start <= offset && offset < end);
+        offset += character.len_utf16();
+        let mut escape = quoting || needs_escape(&content, character, next);
         let mut size = escaped_units(character, escape);
         if count + size > MAX_UNITS {
             result.push(message(content));
             content = prefix.clone();
             count = prefix_units;
             // A chunk boundary can turn an ordinary hyphen/hash into a block marker.
-            escape = needs_escape(&content, character, next);
+            escape = quoting || needs_escape(&content, character, next);
             size = escaped_units(character, escape);
         }
         escape_character(&mut content, character, escape);
@@ -413,15 +426,13 @@ fn markdown(text: &str) -> Vec<Rendered> {
     out.messages
 }
 
-pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
-    let (messages, question) = match format {
-        Format::Markdown => return markdown(text),
-        Format::Plain => (
-            literal(text, ""),
-            text.starts_with(super::super::QUESTION_REPLY_PREFIX),
-        ),
-        Format::Question => (literal(text, super::super::QUESTION_PREFIX), true),
-    };
+/// Literal text whose `code` ranges are someone else's words, in plain
+/// messages' containers.
+pub(super) fn render_styled(text: &super::super::StyledText) -> Vec<Rendered> {
+    contained(literal_quoting(&text.text, "", &text.code), false)
+}
+
+fn contained(messages: Vec<Rendered>, question: bool) -> Vec<Rendered> {
     messages
         .into_iter()
         .map(|mut message| {
@@ -438,6 +449,18 @@ pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
             message
         })
         .collect()
+}
+
+pub(super) fn render(text: &str, format: Format) -> Vec<Rendered> {
+    let (messages, question) = match format {
+        Format::Markdown => return markdown(text),
+        Format::Plain => (
+            literal(text, ""),
+            text.starts_with(super::super::QUESTION_REPLY_PREFIX),
+        ),
+        Format::Question => (literal(text, super::super::QUESTION_PREFIX), true),
+    };
+    contained(messages, question)
 }
 
 pub(super) fn render_progress(text: &str) -> Rendered {

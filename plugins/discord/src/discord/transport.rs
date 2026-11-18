@@ -386,6 +386,13 @@ impl Transport for Discord {
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>> {
         Ok(rendering::render(text, format))
     }
+    fn render_styled(&self, text: &crate::StyledText) -> Result<Vec<Rendered>> {
+        Ok(rendering::render_styled(text))
+    }
+    /// The control channel.
+    fn root_chat(&self) -> Option<Destination> {
+        self.status_root()
+    }
     fn render_progress(&self, text: &str) -> Result<Rendered> {
         Ok(rendering::render_progress(text))
     }

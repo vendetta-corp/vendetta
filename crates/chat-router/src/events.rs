@@ -136,8 +136,10 @@ impl Router {
                         self.person_notes.reread_all();
                     }
                     self.receipts.due |= event == Event::Resync;
+                    self.secrets.due |= event == Event::Resync;
                 }
                 Event::Alerts => self.alerts.due = true,
+                Event::Secrets { changed } => self.secrets.changed(&changed),
                 Event::Live => self.live.due = true,
                 Event::Notes => self.notes.due = true,
                 Event::Prompts => self.receipts.due = true,
@@ -181,7 +183,6 @@ impl Router {
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
-                | Event::Secrets { .. }
                 | Event::Choosers => {}
             }
         }

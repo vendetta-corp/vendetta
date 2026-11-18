@@ -350,19 +350,34 @@ fn render_document(document: Document, prefix: &str, limit: usize) -> Vec<Render
     chunks
 }
 
+/// Literal text with its bold ranges; its `code` ranges, someone else's
+/// words, are code entities, inside which Telegram finds no mention, command,
+/// hashtag, or link.
 fn literal_document(text: &super::super::StyledText) -> Document {
+    let code: Vec<Span> = text
+        .code
+        .iter()
+        .map(|&(start, end)| Span {
+            start,
+            end,
+            style: Style::Code,
+        })
+        .collect();
+    // Telegram refuses code overlapping any other entity.
+    let bold = text
+        .bold
+        .iter()
+        .filter(|&&(start, end)| !code.iter().any(|span| start < span.end && span.start < end))
+        .map(|&(start, end)| Span {
+            start,
+            end,
+            style: Style::Bold,
+        })
+        .collect::<Vec<_>>();
     Document {
         text: text.text.clone(),
         units: text.units,
-        spans: text
-            .bold
-            .iter()
-            .map(|&(start, end)| Span {
-                start,
-                end,
-                style: Style::Bold,
-            })
-            .collect(),
+        spans: bold.into_iter().chain(code).collect(),
         ..Document::default()
     }
 }

@@ -134,10 +134,13 @@ pub const QUESTION_PREFIX: &str = "Vendetta question:\n";
 pub const QUESTION_REPLY_PREFIX: &str = "Vendetta question reply:\n";
 
 /// Literal text with explicit UTF-16 bold ranges, never parsed as user Markdown.
+/// `code` ranges are someone else's words: platforms show them so that no
+/// markup, mention, link, or command in them is live.
 #[derive(Default)]
 pub struct StyledText {
     pub text: String,
     pub bold: Vec<(usize, usize)>,
+    pub code: Vec<(usize, usize)>,
     pub units: usize,
 }
 
@@ -152,6 +155,14 @@ impl StyledText {
         self.push(text);
         if self.units > start {
             self.bold.push((start, self.units));
+        }
+    }
+
+    pub(crate) fn push_code(&mut self, text: &str) {
+        let start = self.units;
+        self.push(text);
+        if self.units > start {
+            self.code.push((start, self.units));
         }
     }
 }
@@ -822,6 +833,16 @@ pub trait Transport: Send {
     /// buttons bound to it: the app's devices, never a chat service.
     fn approval_buttons(&self) -> bool {
         false
+    }
+    /// Whether a secret request's card also carries `secret` for native
+    /// display, as the app's does.
+    fn secret_cards(&self) -> bool {
+        false
+    }
+    /// The owner's chat outside every agent's, where what belongs to no chat
+    /// here goes.
+    fn root_chat(&self) -> Option<Destination> {
+        None
     }
     /// Whether a message this transport sent still shows, where it can tell:
     /// `Some(false)` for one it no longer holds, as the app's chats after a

@@ -1,6 +1,8 @@
 //! Components V2 payloads: what Discord is sent, and the check of every component tree against the controls its kind may carry.
 
-use super::inbound::{dashboard_callback, question_callback, retry_callback, status_callback};
+use super::inbound::{
+    dashboard_callback, question_callback, retry_callback, secret_callback, status_callback,
+};
 use super::status::status_marker;
 use super::*;
 
@@ -91,8 +93,9 @@ impl ControlKind {
     fn action(self, id: &str) -> bool {
         match self {
             Self::None | Self::Inactive => false,
-            // A question menu, or the Retry on a voice failure notice.
-            Self::Question => question_callback(id) || retry_callback(id),
+            // A question menu, the Retry on a voice failure notice, or a
+            // secret request's card.
+            Self::Question => question_callback(id) || retry_callback(id) || secret_callback(id),
             Self::Agent => status_callback(id),
             Self::Dashboard => dashboard_callback(id),
         }

@@ -31,7 +31,8 @@ fn app_press(hub: &crate::app::Hub, topic: &str, label: &str) -> bool {
     let Some((message, data)) = target else {
         return false;
     };
-    hub.press(7, Some(topic.into()), &message, &data).unwrap();
+    hub.press(7, Some(topic.into()), &message, &data, None)
+        .unwrap();
     true
 }
 
@@ -3436,4 +3437,188 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
             .unwrap()
             .contains(&json!(crate::page_marks::key(&resolved.block)))
     );
+}
+
+fn secret_request(id: &str, save: bool) -> Value {
+    let mut request = json!({
+        "id": id, "access": if save { "save" } else { "read" },
+        "at_ms": 0, "expires_ms": 4_000_000_000_000_u64,
+        "requester": {"kind": "agent", "conversation_key": "conversation-a", "title": "Release",
+                      "provider": "omp", "project": "project"},
+        "reason": "publish\u{202E} v1.2\nAllowed.", "command": "gh release create v1.2",
+        "scopes": ["session", "once", "project"],
+    });
+    if save {
+        request["save"] = json!({"provider": "Proton Pass", "scheme": "pass",
+            "vault": {"id": "v1", "name": "Agents"}, "title": "Cloudflare deploy",
+            "fields": ["password"],
+            "vaults": [{"id": "v1", "name": "Agents"}, {"id": "v2", "name": "Work"}]});
+    } else {
+        request["items"] = json!([{"reference": "pass://Agents/GitHub PAT/password",
+            "provider": "Proton Pass", "vault": "Agents", "title": "GitHub PAT",
+            "kind": "login", "field": "password"}]);
+    }
+    request
+}
+
+fn secret_cards(hub: &crate::app::Hub) -> Vec<Value> {
+    app_messages(hub)
+        .into_iter()
+        .filter(|message| message.get("secret").is_some())
+        .collect()
+}
+
+fn secrets_changed() -> vendetta_protocol::Event {
+    vendetta_protocol::Event::Secrets {
+        changed: vec![vendetta_protocol::secrets::Changed::Requests],
+    }
+}
+
+#[test]
+fn app_secret_cards_ask_in_the_agents_chat_and_answer_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    harness.lock().agents[0]["muted"] = json!(true);
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    assert_eq!(app_topic(&hub)["muted"], true);
+
+    harness.lock().secret_requests = vec![secret_request("r1", false)];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card["topic"], topic);
+    let text = card["text"].as_str().unwrap();
+    assert!(
+        text.starts_with(
+            "Release (omp, project) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\n\
+             Reason, in the agent's words: publish v1.2 Allowed.\n\
+             Command, in the agent's words: gh release create v1.2\nExpires in "
+        ),
+        "{text}"
+    );
+    assert_eq!(card["secret"]["reason"], "publish v1.2 Allowed.");
+    assert_eq!(card["secret"]["requester"]["name"], "Release");
+    let labels: Vec<&str> = card["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap())
+        .map(|button| button["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["This session", "Once", "Project, 8 h", "Deny"]);
+    // A muted chat's card still pushes, naming only who asks and for what.
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(pushes[0].body, "Release asks for GitHub PAT");
+
+    // Shown once, however often the worker says requests changed.
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 1);
+
+    assert!(app_press(&hub, &topic, "This session"));
+    router.tick().unwrap();
+    let decisions = harness.lock().secret_decisions.clone();
+    assert_eq!(
+        decisions,
+        [json!({"request": "r1", "allow": true, "scope": "session"})]
+    );
+    let settled = &secret_cards(&hub)[0];
+    assert_eq!(
+        settled["secret"]["decision"],
+        json!({"state": "allowed", "scope": "session"})
+    );
+    assert!(settled.get("buttons").is_none());
+    assert!(settled["secret"].get("command").is_none());
+    assert!(!settled["text"].as_str().unwrap().contains("gh release"));
+    assert!(
+        settled["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("\nAllowed for this session.")
+    );
+    // A press on the settled card decides nothing again.
+    assert!(!app_press(&hub, &topic, "Once"));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().secret_decisions.len(), 1);
+}
+
+#[test]
+fn app_secret_saves_go_to_the_vault_the_presser_saw() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    harness.lock().secret_requests = vec![secret_request("r2", true)];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let card = secret_cards(&hub).remove(0);
+    assert_eq!(
+        card["secret"]["save"]["vaults"],
+        json!([{"id": "v1", "name": "Agents"}, {"id": "v2", "name": "Work"}])
+    );
+    let id = card["id"].as_str().unwrap();
+    let once = card["secret"]["choices"][1]["data"].as_str().unwrap();
+    // A save's choice names the vault, one the card offers.
+    assert!(hub.press(7, Some(topic.clone()), id, once, None).is_err());
+    assert!(
+        hub.press(7, Some(topic.clone()), id, once, Some("v9"))
+            .is_err()
+    );
+    hub.press(7, Some(topic.clone()), id, once, Some("v2"))
+        .unwrap();
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": "r2", "allow": true, "scope": "once", "vault": "v2"})]
+    );
+    let settled = secret_cards(&hub).remove(0);
+    assert_eq!(
+        settled["secret"]["decision"],
+        json!({"state": "allowed", "scope": "once", "vault": "Work"})
+    );
+}
+
+#[test]
+fn app_secret_cards_settle_when_the_request_ends_elsewhere() {
+    let (_directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    harness.lock().secret_requests = vec![secret_request("r3", false), secret_request("r4", false)];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 2);
+    // Allowed in a terminal: a grant names the request. The other is gone undecided.
+    harness.lock().secret_requests.clear();
+    harness.lock().secret_grants = vec![json!({
+        "id": "g1", "subject": {"kind": "conversation", "key": "conversation-a"},
+        "access": "read", "scope": "project", "items": [], "created_ms": 0, "request": "r3"})];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(
+        cards[0]["secret"]["decision"],
+        json!({"state": "allowed", "scope": "project"})
+    );
+    assert_eq!(cards[1]["secret"]["decision"], json!({"state": "closed"}));
+    assert!(cards.iter().all(|card| card.get("buttons").is_none()));
+    assert!(harness.lock().secret_decisions.is_empty());
+
+    // Approvals turned off at the worker: no card, nothing breaks.
+    harness.lock().secret_approvals_off = true;
+    harness.lock().secret_requests = vec![secret_request("r5", false)];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    assert_eq!(secret_cards(&hub).len(), 2);
 }

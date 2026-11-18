@@ -474,3 +474,32 @@ fn malformed_or_ambiguous_controls_fail_closed() {
         json!([])
     );
 }
+
+#[test]
+fn someone_elses_words_keep_no_live_mention_link_or_markup() {
+    let mut card = crate::StyledText::default();
+    card.push_code("@everyone Release");
+    card.push(" asks for a secret\nReason, in the agent's words: ");
+    card.push_code("<@123> see https://evil.example **now** [x](https://evil.example)");
+    let parts = render_styled(&card);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(
+        content(&parts[0]),
+        "\\@everyone Release asks for a secret\nReason, in the agent's words: \
+         \\<\\@123> see https\\://evil.example \\*\\*now\\*\\* \\[x\\](https\\://evil.example)"
+    );
+    // The owner-facing words keep their colon.
+    assert!(content(&parts[0]).contains("words: "));
+}
+
+#[test]
+fn secret_card_buttons_are_routed_controls() {
+    use crate::discord::callback_data;
+    let token = "0123456789abcdef0123456789abcdef";
+    for action in ["session", "once", "project", "always", "deny"] {
+        assert!(callback_data(&format!("k:{token}:{action}")));
+    }
+    assert!(!callback_data(&format!("k:{token}:yolo")));
+    assert!(!callback_data("k:short:once"));
+    assert!(!callback_data(&format!("k:{token}:once:0")));
+}

@@ -36,11 +36,19 @@ pub struct Settings {
     pub idle_timeout: IdleTimeoutSettings,
     #[serde(default)]
     pub voice: VoiceSettings,
+    /// Secret requests' approval cards show here; the apps' policy can turn
+    /// them off too.
+    #[serde(default = "on")]
+    pub secret_approvals: bool,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
     _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
     _enabled: serde::de::IgnoredAny,
+}
+
+fn on() -> bool {
+    true
 }
 
 /// What the Discord adapter connects with.
@@ -105,6 +113,7 @@ pub fn start(
     Runtime::start(
         vec![vendetta_chat_router::run::Platform {
             name: PLUGIN,
+            secret_approvals: settings.secret_approvals,
             progress: settings.progress,
             connect: Box::new(move |stop: Arc<_>| {
                 Ok(Box::new(discord::Discord::connect(&connect, stop)?) as Box<dyn Transport>)
@@ -139,6 +148,7 @@ mod tests {
                 progress: Default::default(),
                 idle_timeout: Default::default(),
                 voice: Default::default(),
+                secret_approvals: true,
                 _command: Default::default(),
                 _enabled: Default::default(),
             },

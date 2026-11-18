@@ -195,6 +195,18 @@ that its team's updates start go the same way, reply and progress, unless it fla
 one for you; their questions and approvals still notify. `/mute` and `/unmute` in
 an agent's topic change it, as do `vendetta agent mute` and the chooser.
 
+**Secret requests**: when an agent asks for a password or token
+([`vendetta secret`](protocol.md#secrets)), its topic gets a card naming the agent, the
+item, and the agent's reason and command, with **This session**, **Once**, **Project,
+8 h**, **Always**, and **Deny**. It sounds even in a muted topic and expires after 10
+minutes; once decided here or anywhere else, it says how it ended. A save goes to the
+vault the agent named; pick another in the app. To show no cards here:
+
+```toml
+[plugins.telegram]   # or [plugins.discord]
+secret_approvals = false
+```
+
 Input is refused while the agent has a pending question or approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
 replayed later; send it again.

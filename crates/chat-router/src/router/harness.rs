@@ -51,6 +51,15 @@ pub struct Harness {
     pub person_notes: Vec<Value>,
     /// The worker's tracked prompts, as `prompts` lists them.
     pub prompts: Vec<Value>,
+    /// Open secret requests, as `secret_requests` lists them; a decision
+    /// ends one.
+    pub secret_requests: Vec<Value>,
+    /// Each `secret_decide`'s arguments, in order.
+    pub secret_decisions: Vec<Value>,
+    /// The grants `secret_grants` lists.
+    pub secret_grants: Vec<Value>,
+    /// This platform's approvals are off at the worker.
+    pub secret_approvals_off: bool,
     pub idle_activity: Option<String>,
     pub idle_eligible: bool,
     pub idle_state_path: Option<PathBuf>,
@@ -1037,6 +1046,26 @@ pub fn open_with(
                 Ok(json!({"notes":harness.person_notes}))
             }
             "prompts" => Ok(json!({"prompts":harness.prompts})),
+            "secret_requests" => {
+                ensure!(
+                    !harness.secret_approvals_off,
+                    "owner_only: this platform's secret approvals are off"
+                );
+                Ok(json!({"requests": harness.secret_requests}))
+            }
+            "secret_decide" => {
+                harness.secret_decisions.push(args.clone());
+                let before = harness.secret_requests.len();
+                harness
+                    .secret_requests
+                    .retain(|request| request["id"] != args["request"]);
+                ensure!(
+                    harness.secret_requests.len() < before,
+                    "secrets_expired: That request expired"
+                );
+                Ok(json!({}))
+            }
+            "secret_grants" => Ok(json!({"grants": harness.secret_grants})),
             "deletions_list" => Ok(json!({"requests":harness.deletions})),
             "deletions_transition" => {
                 let expected: DeletionState = serde_json::from_value(args["expected"].clone())?;

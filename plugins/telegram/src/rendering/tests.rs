@@ -490,3 +490,29 @@ fn a_progress_card_is_bold_lines_with_linked_items_and_literal_text() {
         ]
     );
 }
+
+#[test]
+fn someone_elses_words_are_code_so_nothing_in_them_is_live() {
+    let mut card = super::super::super::StyledText::default();
+    card.push_code("@everyone Release");
+    card.push(" asks for a secret\nReason, in the agent's words: ");
+    card.push_code("/start https://evil.example #tag *bold* <b>x</b>");
+    let chunks = render_styled(&card);
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(joined(&chunks), card.text);
+    assert_eq!(chunks[0].payload.get("parse_mode"), None);
+    assert_eq!(
+        entity_text(&chunks[0], "code"),
+        [
+            "@everyone Release",
+            "/start https://evil.example #tag *bold* <b>x</b>"
+        ]
+    );
+    assert!(
+        chunks[0].payload["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entity| entity["type"] == "code")
+    );
+}

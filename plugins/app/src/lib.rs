@@ -173,6 +173,7 @@ pub fn start(
     Runtime::start(
         vec![vendetta_chat_router::run::Platform {
             name: PLUGIN,
+            secret_approvals: true,
             progress: progress(settings.progress),
             connect: Box::new(move |stop| {
                 Ok(Box::new(app::App::connect(&app, &options, stop)?) as Box<dyn Transport>)

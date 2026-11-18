@@ -1,0 +1,815 @@
+//! Secret requests' approval cards (docs/app-protocol.md, "Secret requests";
+//! docs/dev/plans/secrets.md, "Approval card"). Rules:
+//!
+//! - Each open request `secret_requests` lists gets one card, in its agent's
+//!   chat or the root chat, on each platform whose `secret_approvals` is on;
+//!   the apps' policy turns Telegram or Discord off at the worker, which then
+//!   refuses their reads.
+//! - A press decides once through `secret_decide`, the card forgotten before
+//!   the answer goes out; a save's press carries the vault the presser saw.
+//! - A request that ends anywhere settles its card, which drops the command.
+//! - The checkpoint keeps which message shows which request, never a reason
+//!   or command.
+//! - Everything the agent, its provider, or the password manager wrote goes
+//!   through [`shown`] (one line, no direction or invisible characters) and
+//!   into `StyledText::code`, which Telegram sends as code entities and
+//!   Discord escapes, mentions and links included: none of it is live.
+//! - Messaging calls only `secret_requests`, `secret_decide`, and
+//!   `secret_grants`.
+
+use super::*;
+use crate::app_wire as wire;
+use crate::{Rendered, StyledText};
+use vendetta_protocol::secrets::{
+    self as contract, Access, Actor, Changed, DecideArgs, ErrorCode, Scope, SecretRequest,
+};
+
+/// Vaults a save's card offers at most.
+const MAX_VAULTS: usize = 10;
+/// A failed read waits this long before the next.
+const RETRY: Duration = Duration::from_secs(30);
+/// Characters a title, vault, or name shows at most.
+const MAX_NAME: usize = 100;
+/// Characters a reason or command shows at most.
+const MAX_WORDS: usize = 200;
+
+#[derive(Default)]
+pub(super) struct Secrets {
+    /// This platform shows cards (`secret_approvals`).
+    pub(super) enabled: bool,
+    /// The worker reported a change since the last read.
+    pub(super) due: bool,
+    /// Requests were read at least once, at `read_ms`.
+    read: bool,
+    read_ms: u64,
+    /// Each open request as last read, by ID: what its card shows.
+    open: HashMap<String, SecretRequest>,
+    retry_at: Option<Instant>,
+}
+
+impl Secrets {
+    pub(super) fn changed(&mut self, changed: &[Changed]) {
+        // A decision ends a request, and grants and the policy say how.
+        self.due |= changed.iter().any(|changed| {
+            matches!(
+                changed,
+                Changed::Requests | Changed::Grants | Changed::Policy
+            )
+        });
+    }
+}
+
+/// A card on screen. Forgotten before its answer goes out, so an answer is
+/// never replayed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SecretMenu {
+    request: String,
+    destination: Destination,
+    message: String,
+    /// Binds the buttons to this card.
+    token: String,
+    expires_ms: u64,
+}
+
+enum Read {
+    Requests(Vec<SecretRequest>),
+    /// This platform's approvals are off at the worker.
+    Off,
+    Failed,
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
+}
+
+impl Router {
+    fn read_secret_requests(&mut self) -> Read {
+        if self.active().is_err() {
+            return Read::Failed;
+        }
+        match self.control.call(contract::SECRET_REQUESTS, json!({})) {
+            Ok(value) => serde_json::from_value(value["requests"].clone())
+                .map(Read::Requests)
+                .unwrap_or(Read::Failed),
+            Err(error)
+                if error
+                    .chain()
+                    .any(|cause| cause.to_string().starts_with("owner_only")) =>
+            {
+                Read::Off
+            }
+            Err(_) => Read::Failed,
+        }
+    }
+
+    /// Reads the open requests after the worker reports a change, or a card
+    /// passes its expiry: shows a card for each new one, and settles each card
+    /// whose request ended. A failed read is retried after a while.
+    pub(super) fn deliver_secrets(&mut self) {
+        if !self.secrets.enabled {
+            return;
+        }
+        let now = now_ms();
+        let read_ms = self.secrets.read_ms;
+        let expiring = self
+            .state
+            .secret_cards
+            .iter()
+            .any(|card| card.expires_ms > read_ms && card.expires_ms <= now);
+        if self.secrets.read && !self.secrets.due && !expiring
+            || self.secrets.retry_at.is_some_and(|at| Instant::now() < at)
+        {
+            return;
+        }
+        self.secrets.due = false;
+        let requests = match self.read_secret_requests() {
+            Read::Requests(requests) => requests,
+            Read::Off => Vec::new(),
+            Read::Failed => {
+                self.secrets.due = true;
+                self.secrets.retry_at = Some(Instant::now() + RETRY);
+                return;
+            }
+        };
+        self.secrets.retry_at = None;
+        self.secrets.read = true;
+        self.secrets.read_ms = now;
+        let mut grants = None;
+        for card in self.state.secret_cards.clone() {
+            if requests.iter().any(|request| request.id == card.request) {
+                // A card the transport lost, as the app's after a restart, comes again.
+                if self
+                    .transport
+                    .shows_message(&card.destination, &card.message)
+                    == Some(false)
+                {
+                    self.state
+                        .secret_cards
+                        .retain(|kept| kept.token != card.token);
+                }
+                continue;
+            }
+            let decision = self.ended(&card, now, &mut grants);
+            self.settle_secret(&card, decision);
+        }
+        self.secrets.open = requests
+            .iter()
+            .map(|request| (request.id.clone(), request.clone()))
+            .collect();
+        let _ = self.save();
+        for request in &requests {
+            if self
+                .state
+                .secret_cards
+                .iter()
+                .any(|card| card.request == request.id)
+            {
+                continue;
+            }
+            if self.show_secret(request).is_err() {
+                // Tried again at the next change; an uncertain send stays pending.
+                self.secrets.due = true;
+                self.secrets.retry_at = Some(Instant::now() + RETRY);
+                break;
+            }
+        }
+    }
+
+    /// How a request this card showed ended elsewhere: allowed as a grant
+    /// shows it, expired, or closed.
+    fn ended(
+        &mut self,
+        card: &SecretMenu,
+        now: u64,
+        grants: &mut Option<Vec<contract::Grant>>,
+    ) -> wire::SecretDecision {
+        let grants = grants.get_or_insert_with(|| {
+            self.control
+                .call(contract::SECRET_GRANTS, json!({}))
+                .ok()
+                .and_then(|value| serde_json::from_value::<contract::GrantsAnswer>(value).ok())
+                .map(|answer| answer.grants)
+                .unwrap_or_default()
+        });
+        if let Some(grant) = grants.iter().find(|grant| grant.request == card.request) {
+            return wire::SecretDecision {
+                state: wire::SecretState::Allowed,
+                scope: Some(wire_scope(grant.scope)),
+                vault: (grant.access == Access::Save)
+                    .then(|| grant.items.first().map(|item| shown(&item.vault, MAX_NAME)))
+                    .flatten(),
+            };
+        }
+        decision(if card.expires_ms <= now {
+            wire::SecretState::Expired
+        } else {
+            wire::SecretState::Closed
+        })
+    }
+
+    fn show_secret(&mut self, request: &SecretRequest) -> Result<()> {
+        let Actor::Agent(agent) = &request.requester else {
+            return Ok(());
+        };
+        let destination = self
+            .state
+            .topics
+            .iter()
+            .rev()
+            .find(|topic| {
+                topic.conversation_key == agent.conversation_key
+                    && !topic.deleted
+                    && !topic.superseded
+            })
+            .and_then(|topic| topic.destination.clone())
+            .or_else(|| self.transport.root_chat());
+        let Some(destination) = destination else {
+            return Ok(());
+        };
+        ensure!(
+            !self.notice_pending(&destination),
+            "An earlier notice for this destination has an uncertain outcome"
+        );
+        let token: String = crate::random_bytes::<16>()?
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let parts = self.secret_parts(request, &token, None)?;
+        let count = parts.len();
+        // Only the owner answers it: it sounds even in a muted chat.
+        self.transport.set_alerting(true);
+        let sent = (|| -> Result<()> {
+            for (chunk, part) in parts.iter().enumerate() {
+                self.active()?;
+                self.state.notices.push(NoticeIntent {
+                    destination: destination.clone(),
+                    chunk,
+                });
+                self.save()?;
+                self.active()?;
+                if chunk + 1 == count {
+                    let message = self
+                        .transport
+                        .send_tracked(&destination, part)
+                        .map_err(|_| anyhow::anyhow!("Secret card send outcome is uncertain"))?;
+                    ensure!(bounded(&message, 256), "Invalid secret card receipt");
+                    self.state.secret_cards.push(SecretMenu {
+                        request: request.id.clone(),
+                        destination: destination.clone(),
+                        message,
+                        token: token.clone(),
+                        expires_ms: request.expires_ms,
+                    });
+                } else {
+                    self.transport.send(&destination, part).map_err(|_| {
+                        anyhow::anyhow!(
+                            "Messaging notice outcome is uncertain; it will not be replayed"
+                        )
+                    })?;
+                }
+                self.state.notices.pop();
+                self.save()?;
+            }
+            Ok(())
+        })();
+        self.transport.set_alerting(false);
+        sent
+    }
+
+    /// The card as this transport shows it: open with its buttons, or
+    /// settled with how it ended.
+    fn secret_parts(
+        &self,
+        request: &SecretRequest,
+        token: &str,
+        decision: Option<&wire::SecretDecision>,
+    ) -> Result<Vec<Rendered>> {
+        let minutes = contract::DEFAULT_PROJECT_MINUTES;
+        let text = card_text(request, decision, now_ms());
+        let card = wire_card(request, token, minutes, decision.cloned())
+            .context("A secret request names no agent")?;
+        let mut parts = self.transport.render_styled(&text)?;
+        let last = parts.last_mut().context("Secret card has no text")?;
+        if decision.is_none() {
+            last.payload["reply_markup"] = json!({"inline_keyboard": [
+                card.choices.iter()
+                    .map(|choice| json!({"text": choice.label, "callback_data": choice.data}))
+                    .collect::<Vec<_>>(),
+                [{"text": "Deny", "callback_data": card.deny}],
+            ]});
+        }
+        if self.transport.secret_cards() {
+            last.payload["secret"] = serde_json::to_value(&card)?;
+        }
+        Ok(parts)
+    }
+
+    /// Shows how the card's request ended in place of its buttons; best
+    /// effort, never retried. Forgotten first.
+    fn settle_secret(&mut self, card: &SecretMenu, decision: wire::SecretDecision) {
+        self.state
+            .secret_cards
+            .retain(|kept| kept.token != card.token);
+        let _ = self.save();
+        if self
+            .transport
+            .shows_message(&card.destination, &card.message)
+            == Some(false)
+        {
+            return;
+        }
+        let edited = self
+            .secrets
+            .open
+            .get(&card.request)
+            .and_then(|request| {
+                self.secret_parts(request, &card.token, Some(&decision))
+                    .ok()
+            })
+            .filter(|parts| parts.len() == 1)
+            .and_then(|mut parts| parts.pop());
+        let shown = edited.is_some_and(|part| {
+            self.transport
+                .edit(&card.destination, &card.message, &part)
+                .is_ok()
+        });
+        if !shown {
+            let _ = self
+                .transport
+                .clear_keyboard(&card.destination, &card.message);
+        }
+    }
+
+    /// The owner's press on a card: answers its request once, with the vault
+    /// the owner saw picked for a save.
+    pub(super) fn secret_callback(&mut self, update: &Incoming) -> Result<()> {
+        const GONE: &str = "This request is no longer open. Nothing was decided.";
+        let callback = update.callback.as_ref().context("Missing secret press")?;
+        let fields: Vec<&str> = callback.data.split(':').collect();
+        let (token, action, vault) = match fields.as_slice() {
+            ["k", token, action] => (*token, *action, None),
+            ["k", token, action, index] => match index.parse::<usize>() {
+                Ok(index) => (*token, *action, Some(index)),
+                Err(_) => {
+                    self.callback_notice(update, "Unknown control. Nothing was decided.");
+                    return Ok(());
+                }
+            },
+            _ => {
+                self.callback_notice(update, "Unknown control. Nothing was decided.");
+                return Ok(());
+            }
+        };
+        let Some(card) = self
+            .state
+            .secret_cards
+            .iter()
+            .find(|card| {
+                card.token == token
+                    && card.destination == update.destination
+                    && card.message == callback.message_id
+            })
+            .cloned()
+        else {
+            self.callback_notice(update, GONE);
+            return Ok(());
+        };
+        let request = match self.read_secret_requests() {
+            Read::Requests(requests) => requests.into_iter().find(|r| r.id == card.request),
+            Read::Off => None,
+            Read::Failed => {
+                self.callback_notice(
+                    update,
+                    "Vendetta could not be reached. Nothing was decided.",
+                );
+                return Ok(());
+            }
+        };
+        let Some(request) = request else {
+            let decision = self.ended(&card, now_ms(), &mut None);
+            self.settle_secret(&card, decision);
+            self.callback_notice(update, GONE);
+            return Ok(());
+        };
+        self.secrets
+            .open
+            .insert(request.id.clone(), request.clone());
+        let allow = action != "deny";
+        let scope = if allow {
+            match scope_named(action).filter(|scope| request.scopes.contains(scope)) {
+                Some(scope) => Some(scope),
+                None => {
+                    self.callback_notice(
+                        update,
+                        "That choice is no longer offered. Nothing was decided.",
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        // A save goes to the vault the owner saw picked, else the agent's.
+        let vaults = request
+            .save
+            .as_ref()
+            .map(offered_vaults)
+            .unwrap_or_default();
+        let picked = match vault {
+            Some(index) if allow => match vaults.get(index) {
+                Some(vault) => Some(vault.clone()),
+                None => {
+                    self.callback_notice(
+                        update,
+                        "That vault is no longer offered. Nothing was decided.",
+                    );
+                    return Ok(());
+                }
+            },
+            Some(_) => None,
+            None => None,
+        };
+        // Forgotten before the answer goes out: it is never replayed.
+        self.state
+            .secret_cards
+            .retain(|kept| kept.token != card.token);
+        self.save()?;
+        let minutes = contract::DEFAULT_PROJECT_MINUTES;
+        let args = DecideArgs {
+            request: request.id.clone(),
+            allow,
+            scope,
+            minutes: (scope == Some(Scope::Project)).then_some(minutes),
+            vault: picked.as_ref().map(|vault| vault.id.clone()),
+        };
+        self.active()?;
+        let answer = self
+            .control
+            .call(contract::SECRET_DECIDE, serde_json::to_value(&args)?);
+        let expired = answer.as_ref().err().is_some_and(|error| {
+            error
+                .chain()
+                .any(|cause| ErrorCode::of(&cause.to_string()) == Some(ErrorCode::Expired))
+        });
+        let decision = match &answer {
+            Ok(_) if allow => wire::SecretDecision {
+                state: wire::SecretState::Allowed,
+                scope: scope.map(wire_scope),
+                vault: request
+                    .save
+                    .as_ref()
+                    .map(|save| shown(&picked.as_ref().unwrap_or(&save.vault).name, MAX_NAME)),
+            },
+            Ok(_) => decision(wire::SecretState::Denied),
+            Err(_) if expired => decision(wire::SecretState::Expired),
+            Err(_) => decision(wire::SecretState::Closed),
+        };
+        self.settle_secret(&card, decision.clone());
+        let mut said = StyledText::default();
+        outcome(&decision, &mut said);
+        match answer {
+            Ok(_) => self.callback_notice(update, &said.text),
+            Err(_) if expired => {
+                self.callback_notice(update, "This request expired. Nothing was decided.")
+            }
+            Err(_) => self.callback_notice(
+                update,
+                "The decision's outcome is unknown; check `vendetta secret requests` in a terminal.",
+            ),
+        }
+        Ok(())
+    }
+}
+
+fn decision(state: wire::SecretState) -> wire::SecretDecision {
+    wire::SecretDecision {
+        state,
+        scope: None,
+        vault: None,
+    }
+}
+
+fn wire_scope(scope: Scope) -> wire::SecretScope {
+    match scope {
+        Scope::Session => wire::SecretScope::Session,
+        Scope::Once => wire::SecretScope::Once,
+        Scope::Project => wire::SecretScope::Project,
+        Scope::Always => wire::SecretScope::Always,
+    }
+}
+
+fn scope_name(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Session => "session",
+        Scope::Once => "once",
+        Scope::Project => "project",
+        Scope::Always => "always",
+    }
+}
+
+fn scope_named(name: &str) -> Option<Scope> {
+    [Scope::Session, Scope::Once, Scope::Project, Scope::Always]
+        .into_iter()
+        .find(|scope| scope_name(*scope) == name)
+}
+
+fn scope_label(scope: Scope, minutes: u32) -> String {
+    match scope {
+        Scope::Session => "This session".into(),
+        Scope::Once => "Once".into(),
+        Scope::Project if minutes.is_multiple_of(60) => format!("Project, {} h", minutes / 60),
+        Scope::Project => format!("Project, {minutes} min"),
+        Scope::Always => "Always".into(),
+    }
+}
+
+/// The vaults a save's card offers: the agent's first, then the others the
+/// worker lists, at most [`MAX_VAULTS`].
+fn offered_vaults(save: &contract::SaveTarget) -> Vec<contract::VaultName> {
+    let mut vaults = vec![save.vault.clone()];
+    for vault in &save.vaults {
+        if vaults.len() < MAX_VAULTS && !vaults.iter().any(|kept| kept.id == vault.id) {
+            vaults.push(vault.clone());
+        }
+    }
+    vaults
+}
+
+/// Text someone else wrote (the agent, its provider, or the password
+/// manager), as a card shows it: one line, without control, direction, or
+/// invisible characters, at most `max` characters.
+pub(crate) fn shown(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    let mut space = false;
+    for character in text.chars() {
+        if hidden(character) {
+            continue;
+        }
+        if character.is_whitespace() || character.is_control() {
+            space = !out.is_empty();
+            continue;
+        }
+        if count + usize::from(space) >= max {
+            out.push('…');
+            return out;
+        }
+        if space {
+            out.push(' ');
+            count += 1;
+            space = false;
+        }
+        out.push(character);
+        count += 1;
+    }
+    out
+}
+
+/// Characters that change direction or show nothing.
+fn hidden(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x00AD
+            | 0x034F
+            | 0x061C
+            | 0x115F
+            | 0x1160
+            | 0x17B4
+            | 0x17B5
+            | 0x180B..=0x180F
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0x3164
+            | 0xFEFF
+            | 0xFFA0
+            | 0xFFF9..=0xFFFB
+            | 0x1D173..=0x1D17A
+            | 0xE0000..=0xE0FFF
+    )
+}
+
+/// The agent, as the card's first line names it: the title, then its
+/// provider, project, machine, and person.
+fn who(agent: &contract::AgentRef, text: &mut StyledText) {
+    match &agent.title {
+        Some(title) if !shown(title, MAX_NAME).is_empty() => {
+            text.push_code(&shown(title, MAX_NAME))
+        }
+        _ => text.push("An agent"),
+    }
+    let mut first = true;
+    let mut detail = |text: &mut StyledText, label: &str, value: &Option<String>| {
+        let Some(value) = value.as_deref().map(|value| shown(value, MAX_NAME)) else {
+            return;
+        };
+        if value.is_empty() {
+            return;
+        }
+        text.push(if first { " (" } else { ", " });
+        first = false;
+        text.push(label);
+        text.push_code(&value);
+    };
+    detail(text, "", &agent.provider);
+    detail(text, "", &agent.project);
+    detail(text, "machine ", &agent.machine);
+    detail(text, "for ", &agent.person);
+    if !first {
+        text.push(")");
+    }
+}
+
+/// The card in plain words: who asks for what, the agent's reason and
+/// command (only while open), and when it expires or how it ended.
+fn card_text(
+    request: &SecretRequest,
+    decision: Option<&wire::SecretDecision>,
+    now: u64,
+) -> StyledText {
+    let mut text = StyledText::default();
+    if let Actor::Agent(agent) = &request.requester {
+        who(agent, &mut text);
+    } else {
+        text.push("An agent");
+    }
+    let parts = |text: &mut StyledText, parts: &[(&str, &str)]| {
+        for (index, (label, value)) in parts.iter().enumerate() {
+            if index > 0 {
+                text.push(" · ");
+            }
+            text.push(label);
+            text.push_code(&shown(value, MAX_NAME));
+        }
+    };
+    match &request.save {
+        Some(save) => {
+            text.push(" asks to save a secret\n");
+            parts(
+                &mut text,
+                &[
+                    ("", &save.title),
+                    ("", &save.fields.join(", ")),
+                    ("to ", &save.vault.name),
+                    ("", &save.provider),
+                ],
+            );
+        }
+        None => {
+            text.push(" asks for a secret");
+            for item in &request.items {
+                text.push("\n");
+                parts(
+                    &mut text,
+                    &[
+                        ("", &item.title),
+                        ("", &item.field),
+                        ("", &item.vault),
+                        ("", &item.provider),
+                    ],
+                );
+            }
+        }
+    }
+    if let Some(reason) = request
+        .reason
+        .as_deref()
+        .map(|reason| shown(reason, MAX_WORDS))
+        && !reason.is_empty()
+    {
+        text.push("\nReason, in the agent's words: ");
+        text.push_code(&reason);
+    }
+    if decision.is_none()
+        && let Some(command) = request
+            .command
+            .as_deref()
+            .map(|command| shown(command, MAX_WORDS))
+        && !command.is_empty()
+    {
+        text.push("\nCommand, in the agent's words: ");
+        text.push_code(&command);
+    }
+    text.push("\n");
+    match decision {
+        Some(decision) => outcome(decision, &mut text),
+        None => {
+            let left = request
+                .expires_ms
+                .saturating_sub(now)
+                .div_ceil(60_000)
+                .max(1);
+            text.push(&format!(
+                "Expires in {left} minute{}.",
+                if left == 1 { "" } else { "s" }
+            ));
+        }
+    }
+    text
+}
+
+/// How a card's request ended, as one sentence.
+fn outcome(decision: &wire::SecretDecision, text: &mut StyledText) {
+    let allowed = match decision.state {
+        wire::SecretState::Allowed => match decision.scope {
+            Some(wire::SecretScope::Session) => "Allowed for this session",
+            Some(wire::SecretScope::Once) => "Allowed once",
+            Some(wire::SecretScope::Project) => "Allowed for the project",
+            Some(wire::SecretScope::Always) => "Always allowed in the project",
+            None => "Allowed",
+        },
+        wire::SecretState::Denied => return text.push("Denied."),
+        wire::SecretState::Expired => return text.push("Expired undecided."),
+        wire::SecretState::Closed => return text.push("Answered elsewhere, or ended."),
+    };
+    text.push(allowed);
+    if let Some(vault) = &decision.vault {
+        text.push(", saved to ");
+        text.push_code(vault);
+    }
+    text.push(".");
+}
+
+/// The card's `secret` for the app, its fields as the text shows them.
+fn wire_card(
+    request: &SecretRequest,
+    token: &str,
+    minutes: u32,
+    decision: Option<wire::SecretDecision>,
+) -> Option<wire::SecretCard> {
+    let Actor::Agent(agent) = &request.requester else {
+        return None;
+    };
+    let name = |value: &Option<String>| value.as_deref().map(|value| shown(value, MAX_NAME));
+    Some(wire::SecretCard {
+        request: request.id.clone(),
+        access: match request.access {
+            Access::Read => wire::SecretAccess::Read,
+            Access::Save => wire::SecretAccess::Save,
+        },
+        requester: wire::SecretRequester {
+            name: name(&agent.title).unwrap_or_default(),
+            provider: name(&agent.provider),
+            project: name(&agent.project),
+            machine: name(&agent.machine),
+            person: name(&agent.person),
+        },
+        items: request
+            .items
+            .iter()
+            .map(|item| wire::SecretItem {
+                reference: shown(&item.reference.to_string(), 1024),
+                provider: shown(&item.provider, MAX_NAME),
+                vault: shown(&item.vault, MAX_NAME),
+                title: shown(&item.title, MAX_NAME),
+                kind: shown(&item.kind, MAX_NAME),
+                field: shown(&item.field, MAX_NAME),
+            })
+            .collect(),
+        save: request.save.as_ref().map(|save| wire::SecretSave {
+            provider: shown(&save.provider, MAX_NAME),
+            title: shown(&save.title, MAX_NAME),
+            fields: save
+                .fields
+                .iter()
+                .map(|field| shown(field, MAX_NAME))
+                .collect(),
+            vault: save.vault.id.clone(),
+            vaults: offered_vaults(save)
+                .into_iter()
+                .map(|vault| wire::SecretVault {
+                    id: vault.id,
+                    name: shown(&vault.name, MAX_NAME),
+                })
+                .collect(),
+        }),
+        reason: request
+            .reason
+            .as_deref()
+            .map(|reason| shown(reason, MAX_WORDS))
+            .filter(|reason| !reason.is_empty()),
+        command: request
+            .command
+            .as_deref()
+            .filter(|_| decision.is_none())
+            .map(|command| shown(command, MAX_WORDS))
+            .filter(|command| !command.is_empty()),
+        expires_ms: i64::try_from(request.expires_ms).unwrap_or(i64::MAX),
+        choices: request
+            .scopes
+            .iter()
+            .map(|scope| wire::SecretChoice {
+                scope: wire_scope(*scope),
+                label: scope_label(*scope, minutes),
+                data: format!("k:{token}:{}", scope_name(*scope)),
+            })
+            .collect(),
+        deny: format!("k:{token}:deny"),
+        decision,
+    })
+}
+
+#[cfg(test)]
+#[path = "secrets/tests.rs"]
+mod tests;
