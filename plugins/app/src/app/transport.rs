@@ -147,6 +147,7 @@ pub(super) struct Content {
     question: Option<wire::Question>,
     answered: Option<wire::Answered>,
     approval: Option<wire::Approval>,
+    secret: Option<wire::SecretCard>,
 }
 
 impl Content {
@@ -164,6 +165,7 @@ impl Content {
         message.question = self.question;
         message.answered = self.answered;
         message.approval = self.approval;
+        message.secret = self.secret;
     }
 }
 
@@ -247,6 +249,10 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
             .map(serde_json::from_value)
             .transpose()
             .context("Invalid approval card")?,
+        secret: parse("secret")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("Invalid secret card")?,
     })
 }
 
@@ -395,6 +401,14 @@ impl Transport for App {
     /// The owner's own paired devices answer permission dialogs.
     fn approval_buttons(&self) -> bool {
         true
+    }
+
+    fn secret_cards(&self) -> bool {
+        true
+    }
+
+    fn root_chat(&self) -> Option<Destination> {
+        self.hub.lock().destination(None)
     }
 
     /// Chats keep their messages in memory: after a restart the hub holds none
@@ -751,6 +765,15 @@ impl Transport for App {
                 approval
                     .decision
                     .get_or_insert(wire::ApprovalDecision::Closed);
+            }
+            // A secret request's card that loses its buttons ended.
+            if let Some(secret) = current.secret.as_mut() {
+                secret.command = None;
+                secret.decision.get_or_insert(wire::SecretDecision {
+                    state: wire::SecretState::Closed,
+                    scope: None,
+                    vault: None,
+                });
             }
             state.emit(json!({"type": "buttons_cleared", "topic": topic, "id": message_id}));
             // Answered: its notice is stale on every device.

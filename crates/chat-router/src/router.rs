@@ -97,6 +97,8 @@ pub mod recovery;
 mod reset;
 #[path = "running.rs"]
 mod running;
+#[path = "secrets.rs"]
+mod secrets;
 #[path = "session_wizard.rs"]
 mod session_wizard;
 #[path = "shared.rs"]
@@ -718,6 +720,10 @@ pub struct State {
     spoken: Vec<SpokenReceipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     idle_observations: BTreeMap<String, idle_timeout::Observation>,
+    /// Secret requests' cards on screen: which message shows which request,
+    /// never its reason or command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    secret_cards: Vec<secrets::SecretMenu>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -1434,6 +1440,7 @@ pub struct Router {
     /// When each uncertain fence or notice intent was first seen.
     fence_seen: HashMap<String, Instant>,
     alerts: alerts::Alerts,
+    secrets: secrets::Secrets,
     live: live::Live,
     notes: notes::Notes,
     person_notes: person_notes::PersonNotes,
@@ -1484,6 +1491,7 @@ impl Router {
             held_inputs: Vec::new(),
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
+            secret_cards: Vec::new(),
         });
         state.validate(transport.as_ref())?;
         let mut state = state;
@@ -1567,6 +1575,7 @@ impl Router {
             fence_seen: HashMap::new(),
             held_prompts: HashMap::new(),
             alerts: alerts::Alerts::default(),
+            secrets: secrets::Secrets::default(),
             live: live::Live::default(),
             notes: notes::Notes::default(),
             person_notes: person_notes::PersonNotes::default(),
@@ -1623,6 +1632,11 @@ impl Router {
 
     pub(crate) fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         self.progress_content = content;
+    }
+
+    /// Whether secret requests' approval cards show here.
+    pub fn configure_secret_approvals(&mut self, on: bool) {
+        self.secrets.enabled = on;
     }
 
     /// Whether a plugin serves the `tasks` service, as `services` said at
@@ -1969,6 +1983,7 @@ impl Router {
         self.transport.new_tick();
         self.apply_events();
         self.deliver_alerts();
+        self.deliver_secrets();
         self.deliver_live();
         self.deliver_overview();
         self.deliver_notes();

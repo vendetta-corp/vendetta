@@ -159,9 +159,10 @@ pub(super) fn handle(
             "press" => {
                 let message = value["message"].as_str().context("Missing message")?;
                 let data = value["data"].as_str().context("Missing choice")?;
+                let vault = value.get("vault").and_then(Value::as_str);
                 shared
                     .hub
-                    .press(connection, topic_arg(value)?, message, data)?;
+                    .press(connection, topic_arg(value)?, message, data, vault)?;
                 Ok(None)
             }
             "read" => {

@@ -36,6 +36,8 @@ pub(crate) type Connect = Box<dyn Fn(Arc<AtomicBool>) -> Result<Box<dyn Transpor
 pub struct Platform {
     pub name: &'static str,
     pub progress: vendetta_protocol::ProgressContent,
+    /// Whether secret requests' approval cards show here (`secret_approvals`).
+    pub secret_approvals: bool,
     pub connect: Connect,
 }
 
@@ -76,6 +78,7 @@ impl Runtime {
             let directory = directory.clone();
             let control = control.clone();
             let progress = platform.progress;
+            let secret_approvals = platform.secret_approvals;
             let master = master.clone();
             let public_url = public_url.clone();
             let name = platform.name;
@@ -101,9 +104,13 @@ impl Runtime {
                                 vendetta_protocol::Client::connect(&control, plugin)?
                             );
                             // Subscribe before the first full read so no change is missed.
-                            client.subscribe(&[Topic::Agents, Topic::Transcripts,
+                            let mut topics = vec![Topic::Agents, Topic::Transcripts,
                                 Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
-                                Topic::Shares, Topic::Notes, Topic::People])?;
+                                Topic::Shares, Topic::Notes, Topic::People];
+                            if secret_approvals {
+                                topics.push(Topic::Secrets);
+                            }
+                            client.subscribe(&topics)?;
                             let backend = Backend::Client(client.clone());
                             let transcriber = vendetta_transcription::Worker::offered(&client, control.clone(), plugin)?
                                 .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
@@ -115,6 +122,7 @@ impl Runtime {
                             router.configure_master_start(options["master_start"] == true);
                             router.configure_launch_providers(launch_providers(&options));
                             router.configure_progress(progress);
+                            router.configure_secret_approvals(secret_approvals);
                             router.configure_sessions(master.sessions.clone());
                             router.configure_idle_timeout(idle_timeout);
                             router.configure_voice(voice);

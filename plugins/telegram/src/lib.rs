@@ -35,11 +35,19 @@ pub struct Settings {
     pub idle_timeout: IdleTimeoutSettings,
     #[serde(default)]
     pub voice: VoiceSettings,
+    /// Secret requests' approval cards show here; the apps' policy can turn
+    /// them off too.
+    #[serde(default = "on")]
+    pub secret_approvals: bool,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
     _command: serde::de::IgnoredAny,
     #[serde(default, rename = "enabled")]
     _enabled: serde::de::IgnoredAny,
+}
+
+fn on() -> bool {
+    true
 }
 
 /// What the Telegram adapter connects with.
@@ -79,6 +87,7 @@ pub fn start(
     Runtime::start(
         vec![vendetta_chat_router::run::Platform {
             name: PLUGIN,
+            secret_approvals: settings.secret_approvals,
             progress: settings.progress,
             connect: Box::new(move |stop: Arc<_>| {
                 Ok(Box::new(telegram::Telegram::connect(&connect, stop)?) as Box<dyn Transport>)
@@ -155,6 +164,19 @@ default = "omp"
             assert!(voice(seconds).is_err(), "{seconds}");
         }
         assert!(load("[plugins.telegram.voice]\nseconds = 900\n").is_err());
+    }
+
+    #[test]
+    fn secret_approvals_are_on_unless_the_table_turns_them_off() {
+        let load = |extra: &str| {
+            parse::<Settings>(&format!("{TABLE}{extra}"), PLUGIN)
+                .unwrap()
+                .settings
+                .unwrap()
+                .secret_approvals
+        };
+        assert!(load(""));
+        assert!(!load("secret_approvals = false\n"));
     }
 
     #[test]

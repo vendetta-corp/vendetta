@@ -48,6 +48,13 @@ impl Router {
         if update
             .callback
             .as_ref()
+            .is_some_and(|callback| callback.data.starts_with("k:"))
+        {
+            return done(self.secret_callback(update));
+        }
+        if update
+            .callback
+            .as_ref()
             .is_some_and(|callback| callback.data.starts_with("vr:"))
         {
             return done(self.voice_retry_callback(update));

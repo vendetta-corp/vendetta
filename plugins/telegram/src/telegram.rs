@@ -618,6 +618,15 @@ impl Transport for Telegram {
         &self.owner
     }
 
+    /// The private chat outside its topics.
+    fn root_chat(&self) -> Option<Destination> {
+        Some(Destination {
+            channel: self.owner.clone(),
+            thread: None,
+            group: None,
+        })
+    }
+
     fn poll(
         &mut self,
         offset: Option<i64>,

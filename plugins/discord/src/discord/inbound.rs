@@ -226,7 +226,9 @@ impl Discord {
             if !has_control(&message, custom_id, selected)
                 || ((status_callback(selected) || dashboard_callback(selected))
                     && canonical_status(&message, &self.guild).is_err())
-                || ((question_callback(selected) || retry_callback(selected))
+                || ((question_callback(selected)
+                    || retry_callback(selected)
+                    || secret_callback(selected))
                     && message["flags"].as_u64().unwrap_or(0) & components::FLAG != 0
                     && native_payload(&message, ControlKind::Question, &self.guild).is_err())
                 || (dashboard_callback(selected) && destination.thread.is_some())
@@ -625,6 +627,7 @@ impl Discord {
 pub(crate) fn callback_data(value: &str) -> bool {
     status_callback(value)
         || question_callback(value)
+        || secret_callback(value)
         || retry_callback(value)
         || dashboard_callback(value)
 }
@@ -647,6 +650,21 @@ pub(super) fn status_callback(value: &str) -> bool {
             .next()
             .is_some_and(|token| token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()))
         && matches!(parts.next(), Some("refresh" | "stop"))
+        && parts.next().is_none()
+}
+
+/// A secret request card's button: `k:`, its 32-hex token, and a scope or
+/// `deny`.
+pub(super) fn secret_callback(value: &str) -> bool {
+    let mut parts = value.split(':');
+    parts.next() == Some("k")
+        && parts
+            .next()
+            .is_some_and(|token| token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        && matches!(
+            parts.next(),
+            Some("session" | "once" | "project" | "always" | "deny")
+        )
         && parts.next().is_none()
 }
 

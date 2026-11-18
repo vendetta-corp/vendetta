@@ -170,6 +170,7 @@ impl DraftTesting for Draft {
 pub trait StyledTextTesting {
     fn push(&mut self, text: &str);
     fn push_bold(&mut self, text: &str);
+    fn push_code(&mut self, text: &str);
 }
 
 impl StyledTextTesting for StyledText {
@@ -178,6 +179,9 @@ impl StyledTextTesting for StyledText {
     }
     fn push_bold(&mut self, text: &str) {
         StyledText::push_bold(self, text)
+    }
+    fn push_code(&mut self, text: &str) {
+        StyledText::push_code(self, text)
     }
 }
 

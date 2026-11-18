@@ -145,6 +145,8 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     };
     let (title, subtitle) = titled(state, topic.as_deref());
     let body = match message.kind {
+        // Only who asks and for what: never the agent's reason or command.
+        _ if message.secret.is_some() => secret_notice(message.secret.as_ref().unwrap()),
         Kind::Image => "Image".to_owned(),
         Kind::Speech => "Voice reply".to_owned(),
         Kind::Audio => match message
@@ -178,6 +180,22 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     };
     for push in &state.push {
         let _ = push.try_send(notice.clone());
+    }
+}
+
+/// A secret request card's notice: "Release asks for GitHub PAT".
+fn secret_notice(card: &wire::SecretCard) -> String {
+    let who = if card.requester.name.is_empty() {
+        "An agent"
+    } else {
+        card.requester.name.as_str()
+    };
+    match &card.save {
+        Some(save) => format!("{who} asks to save {}", save.title),
+        None => {
+            let titles: Vec<&str> = card.items.iter().map(|item| item.title.as_str()).collect();
+            format!("{who} asks for {}", titles.join(", "))
+        }
     }
 }
 

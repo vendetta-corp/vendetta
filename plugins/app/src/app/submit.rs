@@ -732,13 +732,15 @@ impl Hub {
         Ok(message_id)
     }
 
-    /// Queue an authenticated button press on an exact agent message.
+    /// Queue an authenticated button press on an exact agent message. A
+    /// secret request's save names the vault the owner saw picked.
     pub(crate) fn press(
         &self,
         connection: u64,
         topic: Option<String>,
         message: &str,
         data: &str,
+        vault: Option<&str>,
     ) -> Result<()> {
         let mut state = self.lock();
         let destination = state
@@ -748,6 +750,26 @@ impl Hub {
             .message(&topic, message)
             .context("The message is no longer available")?;
         ensure!(target.offers(data), "That choice is no longer offered");
+        let data = match target.secret.as_ref().and_then(|secret| {
+            let save = secret.save.as_ref()?;
+            secret
+                .choices
+                .iter()
+                .any(|choice| choice.data == data)
+                .then_some(save)
+        }) {
+            Some(save) => {
+                let picked = vault.context("Pick the vault to save it to")?;
+                let index = save
+                    .vaults
+                    .iter()
+                    .position(|offered| offered.id == picked)
+                    .context("That vault is no longer offered")?;
+                format!("{data}:{index}")
+            }
+            None => data.to_owned(),
+        };
+        let data = data.as_str();
         let id = state.register_callback(connection);
         let mut update = incoming(destination);
         update.sequence = state.next_id() as i64;

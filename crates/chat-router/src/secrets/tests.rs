@@ -1,0 +1,89 @@
+use super::*;
+
+pub(crate) fn request(id: &str, title: &str, reason: &str, command: &str) -> SecretRequest {
+    serde_json::from_value(json!({
+        "id": id, "access": "read", "at_ms": 0, "expires_ms": 600_000,
+        "requester": {"kind": "agent", "conversation_key": "conversation-a", "title": title,
+                      "provider": "claude", "project": "vendetta"},
+        "items": [{"reference": "pass://Agents/GitHub PAT/password", "provider": "Proton Pass",
+                   "vault": "Agents", "title": "GitHub PAT", "kind": "login", "field": "password"}],
+        "reason": reason, "command": command,
+        "scopes": ["session", "once", "project", "always"],
+    }))
+    .unwrap()
+}
+
+fn coded(text: &StyledText) -> Vec<String> {
+    let units: Vec<u16> = text.text.encode_utf16().collect();
+    text.code
+        .iter()
+        .map(|&(start, end)| String::from_utf16(&units[start..end]).unwrap())
+        .collect()
+}
+
+#[test]
+fn shown_text_drops_direction_and_invisible_characters_and_stays_one_line() {
+    assert_eq!(
+        shown("pub\u{202E}lish\u{2066} v1\u{200B}.2\u{FEFF}", 200),
+        "publish v1.2"
+    );
+    assert_eq!(
+        shown("line one\n\nAllowed for this session.\r\tok", 200),
+        "line one Allowed for this session. ok"
+    );
+    assert_eq!(
+        shown("  \u{2028}spaced\u{0085} out\u{00AD} ", 200),
+        "spaced out"
+    );
+    assert_eq!(shown("tag\u{E0041}\u{E007F}s", 200), "tags");
+    assert_eq!(shown("abcdef", 4), "abcd…");
+    assert_eq!(shown("ab cd", 2), "ab…");
+}
+
+#[test]
+fn a_card_marks_every_outside_word_and_drops_the_command_once_settled() {
+    let request = request(
+        "r1",
+        "@everyone Release",
+        "see https://evil.example /start <@123>",
+        "gh release create v1.2 \u{202E}x",
+    );
+    let open = card_text(&request, None, 0);
+    assert_eq!(
+        open.text,
+        "@everyone Release (claude, vendetta) asks for a secret\n\
+         GitHub PAT · password · Agents · Proton Pass\n\
+         Reason, in the agent's words: see https://evil.example /start <@123>\n\
+         Command, in the agent's words: gh release create v1.2 x\n\
+         Expires in 10 minutes."
+    );
+    assert_eq!(
+        coded(&open),
+        [
+            "@everyone Release",
+            "claude",
+            "vendetta",
+            "GitHub PAT",
+            "password",
+            "Agents",
+            "Proton Pass",
+            "see https://evil.example /start <@123>",
+            "gh release create v1.2 x",
+        ]
+    );
+    let allowed = wire::SecretDecision {
+        state: wire::SecretState::Allowed,
+        scope: Some(wire::SecretScope::Session),
+        vault: None,
+    };
+    let settled = card_text(&request, Some(&allowed), 0);
+    assert!(!settled.text.contains("gh release"));
+    assert!(settled.text.ends_with("\nAllowed for this session."));
+    let card = wire_card(&request, "t", 480, Some(allowed)).unwrap();
+    assert_eq!(card.command, None);
+    assert_eq!(card.requester.name, "@everyone Release");
+    let labels: Vec<_> = card.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["This session", "Once", "Project, 8 h", "Always"]);
+    assert_eq!(card.choices[2].data, "k:t:project");
+    assert_eq!(card.deny, "k:t:deny");
+}
