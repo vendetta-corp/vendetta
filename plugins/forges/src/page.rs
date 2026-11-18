@@ -26,6 +26,8 @@ pub enum Shown<'a> {
     Failed(&'a str),
     Detail(&'a Detail),
 }
+/// At most this many bytes of rows, with their actions' drafts: a page is at most 2 MiB.
+pub const MAX_ROW_BYTES: usize = 1536 * 1024;
 
 /// What the page is built from.
 pub struct View<'a> {
@@ -151,6 +153,7 @@ pub fn build(view: &View) -> (Value, usize) {
     let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
     // Open first, so a cut drops the oldest closed items.
     items.sort_by_key(|item| item.state != ItemState::Open);
+    let mut bytes = 0;
     for item in &items {
         let key = node_key(item);
         if nodes.len() >= MAX_ROWS {
@@ -160,6 +163,12 @@ pub fn build(view: &View) -> (Value, usize) {
             continue;
         }
         let project = view.projects.get(&item.repo);
+        let account = view.accounts.get(&item.repo.host).map(String::as_str);
+        let node = row(item, project, account);
+        bytes += key.len() + node.to_string().len();
+        if bytes > MAX_ROW_BYTES {
+            break;
+        }
         if let Some(project) = project
             && !projects.contains(&project)
         {
@@ -168,7 +177,6 @@ pub fn build(view: &View) -> (Value, usize) {
         for label in &item.labels {
             *labels.entry(label.as_str()).or_default() += 1;
         }
-        let account = view.accounts.get(&item.repo.host).map(String::as_str);
         if item.state == ItemState::Open {
             if !item.mine(account).is_empty() {
                 mine += 1;
@@ -177,7 +185,7 @@ pub fn build(view: &View) -> (Value, usize) {
         } else {
             closed.push(key.clone());
         }
-        nodes.insert(key, row(item, project, account));
+        nodes.insert(key, node);
     }
     projects.sort();
     let mut labels: Vec<(&str, usize)> = labels.into_iter().collect();
@@ -568,6 +576,38 @@ mod tests {
             json!(["review"])
         );
         assert_eq!(mine, 3, "authored #1, assigned #3, review on #6");
+    }
+
+    #[test]
+    fn long_titles_and_links_keep_the_page_under_its_limit() {
+        let fake = Fake::sample(ForgeKind::Github, "github.com", "me", &["me/app"], 0);
+        let items: Vec<Item> = (0..MAX_ROWS as u64)
+            .map(|number| Item {
+                number,
+                title: "t".repeat(256),
+                url: format!(
+                    "https://github.com/me/app/issues/{number}?{}",
+                    "q".repeat(400)
+                ),
+                ..fake.items[0].clone()
+            })
+            .collect();
+        let (projects, accounts) = (BTreeMap::new(), BTreeMap::new());
+        let view = View {
+            items: items.iter().collect(),
+            projects: &projects,
+            accounts: &accounts,
+            problems: Vec::new(),
+        };
+        let (page, _) = build(&view);
+        assert!(page.to_string().len() < 2 * 1024 * 1024);
+        let rows = page["nodes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| k.starts_with("item:"))
+            .count();
+        assert!(rows > 100 && rows < MAX_ROWS, "{rows}");
     }
 
     #[test]

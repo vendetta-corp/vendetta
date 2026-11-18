@@ -758,6 +758,14 @@ impl Screen {
         self.view.as_ref().and_then(|view| view.focus.clone())
     }
 
+    /// Whether `key` is a node with its own `actions`, such as a list's row.
+    fn has_actions(&self, key: &str) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.node(key))
+            .is_some_and(|node| node["actions"].as_array().is_some_and(|a| !a.is_empty()))
+    }
+
     fn answered_keys(&self) -> HashSet<String> {
         self.answered.keys().cloned().collect()
     }
@@ -1728,7 +1736,7 @@ impl Screen {
 
     fn open_menu(&mut self, at: Option<(u16, u16)>) {
         let Some(key) = self.focus() else {
-            self.status = Some(("Select an agent for its actions.".into(), true));
+            self.status = Some(("Select an agent or a row for its actions.".into(), true));
             return;
         };
         let agent = self.chosen();
@@ -1774,7 +1782,7 @@ impl Screen {
             items.splice(at..at, chats);
         }
         if items.is_empty() {
-            self.status = Some(("Select an agent for its actions.".into(), true));
+            self.status = Some(("Select an agent or a row for its actions.".into(), true));
             return;
         }
         let selected = items
@@ -2080,7 +2088,7 @@ impl Screen {
                 };
                 let is_card = view.agent(&hit).is_some();
                 if button == MouseButton::Right {
-                    if is_card {
+                    if is_card || self.has_actions(&hit) {
                         self.open_menu(Some((mouse.column, mouse.row)));
                     }
                     return Outcome::Stay;
@@ -2185,10 +2193,14 @@ impl Screen {
                 .or_else(|| {
                     let view = self.view.as_ref()?;
                     let node = view.node(&menu.key)?;
-                    Some(match text(&node["path"]) {
-                        "" => text(&node["label"]).to_owned(),
-                        path => path.to_owned(),
-                    })
+                    Some(
+                        [&node["path"], &node["title"], &node["label"]]
+                            .into_iter()
+                            .map(text)
+                            .find(|t| !t.is_empty())
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
                 })
                 .unwrap_or_default();
             self.menu_area.set(draw_menu(frame, keys, menu, &title));
@@ -2244,6 +2256,8 @@ impl Screen {
         }
         if self.chosen().is_some() {
             hints.extend([(Action::Prompt, "message"), (Action::Actions, "actions")]);
+        } else if self.focus().is_some_and(|key| self.has_actions(&key)) {
+            hints.push((Action::Actions, "actions"));
         }
         if self.navs.len() > 1 {
             hints.push((Action::NextProject, "next page"));
