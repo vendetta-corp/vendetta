@@ -15,6 +15,7 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
 | Promo | `cd media/films && bun install && bun promo/render.ts` |
+| Use-case films | `cd media/films && bun promo/render.ts --film film-developers` (also `film-founders`, `film-friends`, `film-families`, `film-video`) |
 
 A rehearsal at 1x, to look before recording: `bun media/capture/web/try.ts WORLD ROUTE desk|phone|WxH OUT.png 'await page…'`.
 
@@ -96,18 +97,25 @@ renders every film in `src/films.ts`, and writes `site/public/media/<slug>.mp4`,
 - Rendering runs at `nice 15`, two frames at a time (`FILMS_CONCURRENCY`), and waits while the
   load is above 24 (`FILMS_MAX_LOAD`).
 
-## Promo
+## Promo and use-case films
 
-`media/films/promo` is the launch promo, a second entry point of the same Remotion project.
-`bun promo/render.ts` stages its captures, textures, and audio, renders two masters from one
-timeline, and writes `site/public/media/promo.mp4` (with music), `promo-nomusic.mp4` (sounds
-only), `promo.jpg`, `promo.onscreen.srt`, and `media/manifest/promo.json`. `--draft` renders
-half size into `out/`; `--prepare` only stages.
+`media/films/promo` holds the launch promo and the five use-case films, a second entry point of
+the same Remotion project. Every shot frames itself for the wide frame (1920×1080) and the tall
+one (1080×1920), so the portrait cuts are re-framed, never cropped.
 
-- `brief.md`, `spec.md`, `storyboard.md`: what it must show, the look, the shots on the beat grid.
-- `capture.ts`: the web textures, card cutouts, backplate, and `layout.json` (`bun media/films/promo/capture.ts`; same mock and ports as the web captures).
-- `analysis/`: the music's beat grid and, after a render, how far each cut is from its beat.
+- `bun promo/render.ts` renders the promo's two wide masters from one timeline and writes
+  `site/public/media/promo.mp4` (with music), `promo-nomusic.mp4` (sounds only), `promo.jpg`,
+  `promo.onscreen.srt`, and `media/manifest/promo.json` (its hand-set `phone` field is kept).
+  The portrait cut is the `PromoVertical` composition, published as `promo-vertical.mp4`.
+- `bun promo/render.ts --film SLUG` renders a use-case film: wide with music, wide without,
+  portrait, posters, cues, and both manifests. These replace the films of the same slugs that
+  `bun run render` used to write; don't render those five slugs with the old command.
+- `--draft` renders half size into `out/`; `--prepare` only stages; `--only NAME` renders one take again.
+- `brief.md`, `spec.md`, `storyboard.md`: what the promo must show, the look, the shots on the beat grid.
+- `src/shots/` the promo's six shots; `src/kit/` the same grammars as reusable shots; `src/films/`
+  one file per use-case film (`src/films/README.md` says how one is put together).
+- `capture.ts`: the web textures, card cutouts, backplate, and `layout.json` (`bun media/films/promo/capture.ts`; same mock and ports as the web captures; world `media/worlds/promo.ts`).
+- `analysis/`: the music's beat grid; after a render, `sync.py` measures how far each cut is from its beat and `hangs.py` lists every stretch where the picture is nearly still.
 - `audio/SOURCES.md`: every sound's source and licence. The music is downloaded at render time.
-- `src/timeline.ts` holds the beats, shots, and every on-screen text; `src/shots/` one file per shot; `src/sound.tsx` the sounds, pinned to the shots' cues.
-- `node promo/qa.mjs shot-NAME 0-200:8` renders frames of one shot and a contact sheet.
-- Rendering runs at `nice 15`, one frame at a time (`FILMS_CONCURRENCY`).
+- `node promo/qa.mjs COMPOSITION 0-200:8` renders frames of one composition and a contact sheet.
+- Renders run at `nice 15`, one frame at a time, one render at a time on the machine (a lock), and wait while less than 8 GB of memory is free.
