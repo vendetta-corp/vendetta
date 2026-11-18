@@ -20,9 +20,9 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Found, Grant,
-        GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES, MAX_SEARCH,
-        MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
+        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode,
+        Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES,
+        MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
         ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
         RevealedValue, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
         StatusAnswer, Subject,
@@ -578,7 +578,12 @@ impl Secrets {
                 {
                     continue;
                 }
-                if let Ok(reference) = SecretRef::new(&served, &item.vault.name, &item.title, None)
+                // The default field when the item has it, else its main one
+                // (a note's `note`, an SSH key's `private_key`).
+                let field = (!item.fields.iter().any(|field| field == DEFAULT_FIELD))
+                    .then(|| item.fields.first().map(String::as_str))
+                    .flatten();
+                if let Ok(reference) = SecretRef::new(&served, &item.vault.name, &item.title, field)
                 {
                     found.push(Found { reference, item });
                 }
@@ -1283,7 +1288,10 @@ impl Secrets {
     /// Appends an audit entry (its `seq` and, when zero, `at_ms` assigned)
     /// and tells subscribers: for callers outside this module, such as a
     /// person's use of the admin's vaults.
-    #[allow(dead_code, reason = "for a person's use of the admin's vaults (phase 4)")]
+    #[allow(
+        dead_code,
+        reason = "for a person's use of the admin's vaults (phase 4)"
+    )]
     pub(crate) fn record(&self, mut entry: AuditEntry) -> Result<u64> {
         if entry.at_ms == 0 {
             entry.at_ms = now_ms();
