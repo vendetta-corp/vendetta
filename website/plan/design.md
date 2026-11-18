@@ -33,7 +33,7 @@ Dark is the default, light follows the system; both use the web client's ramps.
 | Hairline | `--color-rule` | Every border and divider, 1px |
 | Terminal | `--color-terminal` | Terminal and code film frames |
 | State | `--tone-live`, `--tone-ready`, `--tone-ask`, `--tone-alarm` | State glyphs only |
-| Cursor | the logo's red | The logo, and one cursor block after the hero headline |
+| Cursor | the logo's red | The logo |
 
 - The primary button is ink on paper inverted (`--color-accent` is ink), as in the app.
   It is never red: red means "needs approval" in the product.
@@ -50,31 +50,29 @@ Cyrillic.
 
 | Role | Size desktop / phone | Weight | Line | Tracking |
 | --- | --- | --- | --- | --- |
-| Hero headline | 64 / 38 px | 500 | 1.05 | -0.02em |
-| Section headline | 40 / 28 px | 500 | 1.15 | -0.015em |
-| Card or docs h2 | 24 / 22 px | 500 | 1.25 | -0.01em |
+| Page headline | 44 / 32 px | 500 | 1.08 | -0.02em |
+| Section headline | 26 / 22 px | 500 | 1.15 | -0.015em |
+| Docs h2 | 24 / 22 px | 500 | 1.25 | -0.01em |
 | Docs h3 | 18 px | 500 | 1.35 | 0 |
-| Lead | 20 / 18 px | 400 | 1.5 | 0 |
+| Lead | 18 / 17 px | 400 | 1.55 | 0 |
 | Body | 17 / 16 px (docs 16) | 400 | 1.6 | 0 |
 | Small, captions | 14 px | 400 | 1.5 | 0 |
 | Mono inline and blocks | 14 px | 400 | 1.6 | 0 |
-| Section label | 14 px | 500 | 1 | 0 |
 
 - Sentence case everywhere. No uppercase labels, no italics for emphasis, no weight
   above 500. Hierarchy comes from size and from ink against muted.
-- Headlines align left and break by hand at desktop width so no line ends on one word.
-- Measure: body 64 characters, docs 72.
+- Headlines align left.
+- Measure: the 640 column on the site, 72 characters in the docs.
 - Numbers are tabular.
 
 ## Space and grid
 
-- 4px base. Section rhythm on desktop: 128 between sections, 48 between a headline and
-  its content, 24 inside groups. On a phone: 72, 32, 16.
-- Page width 1200 with 32 gutters (16 on a phone), 12 columns, 24 gaps. Films may break
-  out to 1360.
+- 4px base. Section rhythm on desktop: 64 between sections, 24 between a section's
+  sentence and its capture. On a phone: 56 and 20.
+- One column 640 wide inside a page width of 1200, with 32 gutters (16 on a phone).
 - Radii from the product: tags 4, controls 6, cards and film frames 8. Nothing rounder.
   No pills.
-- Hairlines separate sections that share a background. No alternating section colours.
+- No alternating section colours.
 
 ## Components
 
@@ -83,16 +81,14 @@ Cyrillic.
 | Nav | 64 tall, page background, hairline below once scrolled. Logo left; Use cases, Features, Docs, GitHub with star count in mono; one primary button. Not floating. On a phone: logo, Install, a menu button. |
 | Button, primary | 40 tall, 16 side padding, radius 6, ink fill, paper text, 15 px 500. Hover: 90% ink. |
 | Button, secondary | Same size, hairline border, ink text. Hover: `--color-hover`. |
-| Text link | Ink with a 1px underline in the hairline colour; underline turns ink on hover. |
-| Section label | State glyph 10 px + 14 px label in muted, 16 above the headline. Each section uses the glyph that fits what it shows; sections about no state use none. |
+| Text link | Ink with a 1px underline in the hairline colour; underline turns ink on hover. A section's one link is 500 weight with an arrow after it. |
 | Film frame | Radius 8, hairline, the product's own window chrome drawn in neutrals (browser bar, terminal title, phone bezel). No brand marks, no reflections, no tilt. Poster first, plays when in view, pauses out of view, a small Play control when motion is reduced. |
 | Phone frame | Flat front view, 2px hairline bezel, radius matching the device. Never floating at an angle. |
 | Code block | `--color-code`, radius 8, hairline, 16 padding, mono 14, a Copy button top right that reads "Copied" for two seconds. Shell prompts aren't selectable. |
 | Keycap | Mono 13 in a paper-3 box, radius 4, hairline: `Alt` `s`. |
-| Path (sequences) | A vertical 1px line with 8 px dots; each dot has a verb-led label and one sentence, and a clip beside it. No numerals. |
-| Table | No outer border, hairline between rows, muted 14 px header, 12 vertical padding. Scrolls sideways inside its own box on a phone. |
-| Card | Paper-2, hairline, radius 8, 24 padding. Used only in the capability grid and pricing. |
-| Tabs (audience switch) | Text tabs on a hairline; the active one has ink text and a 2px ink underline. |
+| Path (sequences) | A vertical 1px line with 8 px dots; each dot has a verb-led label and one sentence, and a clip under it. No numerals. |
+| Table | No outer border, hairline between rows, muted 14 px header, 12 vertical padding. On a phone each row is a block. |
+| Tabs (the tour's filter) | Text tabs on a hairline; the active one has ink text and a 2px ink underline. They wrap. |
 | Form field | 40 tall, hairline, radius 6; focus ring 2px ink with 2px offset. |
 | Footer | Four link columns in muted 14 px, the logo, the licence line. |
 
@@ -103,106 +99,56 @@ Focus is visible on everything: a 2px ink ring. Hover never moves anything.
 - One entrance on load: the hero text and film fade and rise 8px over 360ms, 60ms apart.
 - Nothing animates on scroll. Films are the motion.
 - Hover and press: colour or surface change in 150ms.
-- The cursor block after the hero headline blinks at the terminal's rate and stops
-  after five seconds. With reduced motion it doesn't blink.
 
-## Landing page layout
+## Page layout
 
-Desktop, 1440 wide. Each block is one section.
+Every marketing page is one column on the page's canvas, with hairline-bordered boxes.
 
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ VT▁   Use cases  Features  Docs  GitHub 1.2k                  [Install]      │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Remote control for        ┌───────────────────────────────────────────────┐ │
-│  the agents on your        │ terminal: chooser, one agent turns ◆          │ │
-│  computer▁                 │                                   ┌─────────┐ │ │
-│                            │                                   │ phone:  │ │ │
-│  Vendetta finds every …    │                                   │ question│ │ │
-│                            │                                   │ card    │ │ │
-│  [Install Vendetta]  Watch │                                   │ [ ][ ]  │ │ │
-│  the tour, 90 seconds      │                                   └─────────┘ │ │
-│  Free and open source …    └───────────────────────────────────────────────┘ │
-│  ───────────────────────────────────────────────────────────────────────     │
-│  Developers   Founders   Friends   Families        Eight agents across …  →  │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
+- **Column:** 640 wide, text left-aligned inside it. The nav and footer keep the page
+  width, 1200. Only a film or a grid of tiles takes the page width.
+- **Section:** one heading sentence, one grey sentence under it, one bordered capture at
+  the column's width, and at most one link with an arrow. 64 between sections on a
+  desktop, 56 on a phone. Sections don't alternate sides, and carry no label above the
+  heading and no hairline between them.
+- **Ruled row:** short names or links side by side in one hairline box. It wraps to more
+  rows when narrow.
+- **Tiles:** a ruled grid at page width, each tile a part of a capture with a short label;
+  with text, a sentence and a link. Four or three columns, two on a tablet, and one on
+  a phone when the tiles carry text.
+- **Closing band:** a bordered box in the column: one statement, the command to copy,
+  one button.
 
-- Hero: text in columns 1–5, film in 6–12, the film taller than the text and running
-  48px past the section's bottom edge. The phone sits inside the film frame, flat, on
-  the right. The first screen fills the viewport height with no empty band.
-- The audience tabs sit on the hero's bottom hairline. Choosing one swaps the film and
-  the line beside the tabs.
+## Landing page
 
-```
-◆ Needs you
-The agent that needs you is in         ┌────────────────────────────────────┐
-a pane you aren't looking at           │ overview board, four lanes,        │
-                                       │ one card in "needs you"            │
-You start five agents …                └────────────────────────────────────┘
+In order: the logo mark, the headline, one button and one text link, the proof line, and
+the hero film in one frame at page width, running past the first screen. Then the six
+agents as a ruled row; the four selling points, one section each; what goes with a
+shared project; one conversation on every screen, its three-screen capture at page
+width; the use cases as a ruled row of links; three changelog cards once there are
+releases; the closing band with the install commands.
 
-┌─────────────────────┐   ◆ Question
-│ phone clip:         │   Its question arrives as buttons
-│ card, tap, continue │   When Claude Code, omp, or OpenCode asks …
-└─────────────────────┘
+It stays under 6500 px tall at 1440 wide, with the first capture in the first screen.
 
-● Running
-Your agents stay where they are
-┌──────────────────────────────┐ ┌──────────────────────────────┐
-│ the agent's own terminal     │ │ the same turn as a chat      │
-└──────────────────────────────┘ └──────────────────────────────┘
-```
+## On a phone
 
-- Sections alternate which side the visual is on, and the visual always takes seven
-  columns or more.
-- "One conversation" is the one full-width row: terminal, phone, and browser side by
-  side showing the same turn, joined by a hairline. "Your agents stay where they are"
-  follows as a split with the agent's terminal alone.
-- "Plugins" is a split: a code block with a short plugin on the left, the page it adds
-  in the app on the right, the same height.
-
-```
-On every screen you own
-┌────────┬────────┬────────┬────────┬────────┬────────┐
-│terminal│browser │iPhone  │lock    │Telegram│desktop │   six stills in one row, equal
-└────────┴────────┴────────┴────────┴────────┴────────┘   height, unequal width; play on hover
-
-What else it does
-┌──────────────────────────┬─────────────┬─────────────┐
-│ Point at the problem     │ Talk to it  │ Pages       │   uneven grid: one wide card,
-│ (wide, the marks clip)   │             │             │   then smaller ones; widths
-├─────────────┬────────────┴──┬──────────┴─────────────┤   differ per row
-│ Read the    │ Schedules     │ Restore                │
-│ diff        │               │                        │
-├─────────────┴───────┬───────┴────────────────────────┤
-│ Dictate             │ Containers                     │
-└─────────────────────┴────────────────────────────────┘
-```
-
-- Then, in order: the team tree (full width, the overview's own drawing), People (two
-  phones flat, side by side, one shared chat), Yours (the architecture diagram redrawn
-  with hairlines and the site's type, text left), the provider table, the waitlist (one
-  line of text, one field, on a hairline-bordered band), the install block (code block
-  seven columns wide, text beside it), the FAQ (two columns of questions that open in
-  place), the footer.
-
-Phone, 390 wide: one column in reading order. The hero is headline, subhead, buttons,
-then the film cropped to the phone's question card with the terminal as a strip above
-it. Audience tabs scroll sideways. The screens row becomes a sideways scroller. The
-capability grid is one column of cards with a clip each. Nothing in a film frame is
-scaled below 11 px text; dense frames are re-shot at phone size instead.
+- Nothing scrolls sideways, in the page or in any box, at 360 to 430 wide.
+- A window capture too wide to read gives way to a take made for a phone, or shows one
+  part of itself larger. The hero film has a portrait cut. Under 760 the three-screen
+  capture becomes its three screens, one above the other, each with a label.
+- A phone capture stands whole in a box the width of the column.
+- Tables become one block per row, commands wrap inside their box, tabs wrap.
 
 ## Other marketing pages
 
 | Page | Layout |
 | --- | --- |
-| Use case | Headline and subhead left, the use case film right. Below, the path: line and dots down column 1, label and sentence in 2–5, a clip in 6–12 beside each dot. Then the config or command block, "What it needs" as a three-row table, the guide link, the install block. |
-| Features | A sticky left list of groups (At your desk, Away from it, With other people, On a schedule). Right: each feature is a clip, a title, two sentences, and a docs link, in rows of two. |
-| Tour | The launch film at full width, then the clips as a grid that filters by group. |
-| Install | A narrow page, 720 wide: prerequisites table, the path of install, pair, first agent, each with its code block. |
-| Pricing | Three columns of unequal width, the first twice as wide, hairlines between, no cards and no "popular" badge. |
-| Security | A text page, 720 wide, with the outbound-connections table. |
+| Use case | Headline, subhead, and buttons in the column; the film under them at page width. Then the path in the column, a capture under each dot; "What it needs" as a table; the closing band with the page's command or file. Friends and Families add the section on what goes with a shared project. |
+| Use cases | The five as a ruled list in the column, then the smaller jobs as tiles. |
+| Features | The groups as a ruled row of links, then each group as a section with its features as tiles. Features with no capture follow as a ruled list. |
+| Tour | The film at page width, then every clip as tiles that filter by group. |
+| Install | In the column: prerequisites table, the path from clone to first agent with its code blocks, where to go next. |
+| Pricing | The three plans as ruled rows in the column, each with its action. No "popular" badge. |
+| Security | A text page in the column, with the outbound-connections table. |
 | Invited | 560 wide, large type, three short paragraphs and two screenshots. No nav links other than the logo. |
 
 ## Docs layout
