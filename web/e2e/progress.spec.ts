@@ -42,9 +42,13 @@ test("the strip sums up the plan, whatever the agent's state, and goes when it i
   await step("t4", 4);
   await expect(strip.locator(".working__count")).toHaveText("5/5");
   await expect(strip.locator(".working__step")).toHaveText("Ship to the phone build");
-  // An older revision of the plan changes nothing.
+  // An older revision of the plan changes nothing on the strip.
   await step("t4", 1);
   await expect(strip.locator(".working__count")).toHaveText("5/5");
+  // The steps' messages have all arrived: the card, and the updates of steps 1
+  // and 2 and of step 1 played again.
+  await expect(chat.getByRole("group", { name: "Progress", exact: true })).toHaveCount(1);
+  await expect(chat.getByRole("group", { name: "Progress update" })).toHaveCount(3);
   // Cleared: the strip goes, and the chat posts nothing.
   const count = await chat.locator(".message").count();
   await step("t4", 6);
