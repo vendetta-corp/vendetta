@@ -74,7 +74,8 @@ rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimi
 - A failure backs off from 1 min, doubling to 1 h; a rate limit waits for its reset.
   `Unauthorized` asks for the account (and GitHub's token) again. `NotFound` empties it.
 - Refresh (the page's button) reads every repo not read in the last 30 s and not backing
-  off, and reads the projects' remotes again (else every 10 min).
+  off, and reads the projects' remotes again (else every 10 min, every 15 s while no project
+  has a repo).
 - At most 64 repos, and 1,500 rows on the page (open items first). The cache is memory only; a restart reads everything once.
 
 ## Projects and repos

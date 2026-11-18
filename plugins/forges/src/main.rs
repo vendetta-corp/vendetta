@@ -29,6 +29,9 @@ const ID: &str = "forges";
 const CALL_TIME: Duration = Duration::from_secs(30);
 /// Projects' remotes are read again this often, and on Refresh.
 const REMAP: Duration = Duration::from_secs(10 * 60);
+/// While no project has a repo, as when the plugin starts before the terminal
+/// host lists any, they are read again this often.
+const REMAP_EMPTY: Duration = Duration::from_secs(15);
 /// At most this many item pages are kept; the least recently wanted goes.
 const MAX_ITEM_PAGES: usize = 32;
 /// A host whose login failed is asked again this often.
@@ -417,7 +420,8 @@ fn run() -> Result<()> {
     while !terminating() {
         heartbeat.beat();
         ensure!(!client.closed(), "Control connection closed");
-        let mut remap_now = last_remap.elapsed() >= REMAP;
+        let empty = state.lock().unwrap().projects.is_empty();
+        let mut remap_now = last_remap.elapsed() >= if empty { REMAP_EMPTY } else { REMAP };
         let built = {
             let mut state = state.lock().unwrap();
             std::mem::take(&mut state.changed).then(|| {
