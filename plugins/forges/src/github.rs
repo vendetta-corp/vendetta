@@ -158,7 +158,7 @@ pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
         "/repos/{}/issues?sort=updated&direction=desc&per_page={PER_PAGE}",
         path.join("/")
     );
-    let since = http::format_time(query.closed_since_ms);
+    let since = http::format_time(http::day_start(query.closed_since_ms));
     vec![
         Chain {
             path: format!("{base}&state=open"),

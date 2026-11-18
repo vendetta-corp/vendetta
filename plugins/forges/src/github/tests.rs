@@ -151,7 +151,7 @@ fn issues_and_pulls_are_read_and_unchanged_ones_cost_a_304() {
     assert!(seen.iter().all(|line| !line.contains("NOAUTH")), "{seen:?}");
     assert!(seen[1].ends_with("state=open&page=1"), "{seen:?}");
     assert!(
-        seen[2].contains("state=closed&since=2023-11-14T22:13:20Z&page=1"),
+        seen[2].contains("state=closed&since=2023-11-14T00:00:00Z&page=1"),
         "{seen:?}"
     );
     assert!(seen[3].ends_with("if-none-match=\"o1\""), "{seen:?}");
