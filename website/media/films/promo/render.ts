@@ -1,6 +1,7 @@
 // Renders the promo: cd media/films && bun promo/render.ts
 //   --prepare   only stage fonts, captures, textures, and audio under public/ (for stills and the studio)
 //   --draft     half size into out/, nothing published
+//   --only promo-nomusic   render one of the two takes again
 // Two masters from one timeline: with the music bed, and without it but with the sounds.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -38,11 +39,20 @@ const stamp = (seconds: number) => {
   const p = (n: number, w = 2) => String(n).padStart(w, "0");
   return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
-const remotion = (args: string[]) => execFileSync("nice", ["-n", "15", "bunx", "remotion", ...args, "--concurrency", process.env.FILMS_CONCURRENCY ?? "1", "--log", "error", "--public-dir", PUBLIC], { cwd: FILMS, stdio: "inherit" });
+/** One render at a time on this machine (the same lock as qa.mjs), and none while memory is short. */
+const available = () => Number(/MemAvailable:\s+(\d+)/.exec(readFileSync("/proc/meminfo", "utf8"))![1]) / 1048576;
+const remotion = (args: string[]) => {
+  while (available() < 8) execFileSync("sleep", ["20"]);
+  return run(args);
+};
+const run = (args: string[]) => execFileSync("flock", [join(OUT, ".render.lock"), "nice", "-n", "15", "bunx", "remotion", ...args, "--concurrency", process.env.FILMS_CONCURRENCY ?? "1", "--log", "error", "--timeout", "180000", "--public-dir", PUBLIC], { cwd: FILMS, stdio: "inherit" });
 
 function render() {
   const takes: [string, object][] = [["promo", { bgm: true, sfx: true }], ["promo-nomusic", { bgm: false, sfx: true }]];
+  // --only NAME renders one of the two again (after a failed run).
+  const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1] : undefined;
   for (const [name, props] of takes) {
+    if (only && only !== name) continue;
     const propsFile = join(OUT, `${name}.props.json`);
     writeFileSync(propsFile, JSON.stringify(props));
     if (process.argv.includes("--draft")) {
