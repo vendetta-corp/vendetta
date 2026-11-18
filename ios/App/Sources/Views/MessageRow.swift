@@ -75,12 +75,14 @@ struct MessageRow: View, Equatable {
                     ProgressCard(message: message, progress: progress).turnRule()
                 } else if message.format == .progressUpdate, let update = message.progressUpdate {
                     ProgressUpdateLine(update: update).turnRule()
+                } else if let secret = message.secret {
+                    SecretCardView(card: secret, message: message)
                 } else if let card = Approvals.card(message) {
                     ApprovalCardView(card: card, message: message, place: place == .none ? .alone : place)
                 } else if !cardOnly {
                     bubble
                 }
-                if !message.buttons.isEmpty && message.approval == nil {
+                if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
                         QuestionCardView(card: card, message: message)
                     } else {

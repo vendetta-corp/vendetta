@@ -23,6 +23,7 @@
 		143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501EA88741B3CE4CC419D329 /* AppModel.swift */; };
 		1529AE4D8575B1A9D57A3B46 /* NoticeConsistencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A5EAC755E18E9526B18F2B3 /* NoticeConsistencyTests.swift */; };
 		159A9592934CA4099EB5FF62 /* PluginPageModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C2B2E44CF70D9BFABB203E3 /* PluginPageModelTests.swift */; };
+		7ECB5C608054DD928BA3C88C /* SecretCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28A7CCD49D368A27CA51706C /* SecretCardTests.swift */; };
 		1650870CEE0B307310EE69DC /* MessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF13CEA12F9642022B693B8C /* MessageRow.swift */; };
 		175179C3C60540C53C04F5EA /* Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46AFF7C462168BABA2843C9E /* Media.swift */; };
 		17C7004D483F8AEDE94035C6 /* RepeaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2656BCC8B915A18FA3382A21 /* RepeaterTests.swift */; };
@@ -44,6 +45,7 @@
 		3ABAB9D0C58C47AB280D9281 /* ProjectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B296681346AA7BA5A7560838 /* ProjectView.swift */; };
 		3C16062496A77D3609B6B771 /* Shares.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1995938FBFD5653E13027930 /* Shares.swift */; };
 		3DD3AC2E1716E8091200701D /* ApprovalCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C3DE4115AC4C2AE7BD12D4 /* ApprovalCardView.swift */; };
+		CCE3202B2958DBC73EFC0FE2 /* SecretCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E56C42267A462760FF2EB79 /* SecretCardView.swift */; };
 		41CBE85846CB287CF7F16E9B /* MediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C8EA2646A56C73E8C6969C5 /* MediaTests.swift */; };
 		444EDC4610AA1D2D2900127F /* HomeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0231F6BEC21BF94DA4D8434 /* HomeViews.swift */; };
 		459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EE59086ED1CC3104401589 /* PinnedPages.swift */; };
@@ -223,6 +225,7 @@
 		2DB647CFACF8C0D210DB7E1F /* MentionLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionLinkTests.swift; sourceTree = "<group>"; };
 		2E9CED464B0861762DB1C07F /* VendettaWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VendettaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34C3DE4115AC4C2AE7BD12D4 /* ApprovalCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApprovalCardView.swift; sourceTree = "<group>"; };
+		4E56C42267A462760FF2EB79 /* SecretCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretCardView.swift; sourceTree = "<group>"; };
 		35D994238681559C060158C6 /* PasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteTests.swift; sourceTree = "<group>"; };
 		364C84EB9E24ECCAB429F3EA /* MockPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockPlanner.swift; sourceTree = "<group>"; };
 		35D819A6F4B2049729ADCD4E /* MockProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockProgress.swift; sourceTree = "<group>"; };
@@ -272,6 +275,7 @@
 		8B75EC410671125548228844 /* DraftAttachmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftAttachmentTests.swift; sourceTree = "<group>"; };
 		8BB234EE78110DE86A8B0099 /* SchedulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchedulesView.swift; sourceTree = "<group>"; };
 		8C2B2E44CF70D9BFABB203E3 /* PluginPageModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginPageModelTests.swift; sourceTree = "<group>"; };
+		28A7CCD49D368A27CA51706C /* SecretCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretCardTests.swift; sourceTree = "<group>"; };
 		8D00547046B8ED7E12A7F0F9 /* PageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViews.swift; sourceTree = "<group>"; };
 		8D704B742D4E1E97131F0046 /* MarkedFrameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkedFrameTests.swift; sourceTree = "<group>"; };
 		8DC60D1CFB7B6BBD756AED99 /* ChatScrollTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScrollTests.swift; sourceTree = "<group>"; };
@@ -433,6 +437,7 @@
 				27B4D1D6C737F5C16114043C /* AgentCardView.swift */,
 				7D4F47FD6EE4003A43FADCF9 /* AlertViews.swift */,
 				34C3DE4115AC4C2AE7BD12D4 /* ApprovalCardView.swift */,
+				4E56C42267A462760FF2EB79 /* SecretCardView.swift */,
 				07DA5A796A5398430F004D60 /* ChatView.swift */,
 				B5E51705F9DE86B6C1FFCC0E /* Composer.swift */,
 				F3511D130FD94FEAC9411E59 /* DiffViews.swift */,
@@ -553,6 +558,7 @@
 				6A26CEB7075F5617664B63E0 /* PlayerLifetimeTests.swift */,
 				DE5765FF4FD8D85D45C7BFED /* PlayerMarksTests.swift */,
 				8C2B2E44CF70D9BFABB203E3 /* PluginPageModelTests.swift */,
+				28A7CCD49D368A27CA51706C /* SecretCardTests.swift */,
 				2656BCC8B915A18FA3382A21 /* RepeaterTests.swift */,
 				A7B571565301ECD1DDF4DA32 /* ShareTests.swift */,
 				96272992091E86AB9D7EFA43 /* StatePersistenceTests.swift */,
@@ -833,6 +839,7 @@
 				733DB3AD85050742B81A0681 /* Alerts.swift in Sources */,
 				143B8722C295D6DDB59A3B60 /* AppModel.swift in Sources */,
 				3DD3AC2E1716E8091200701D /* ApprovalCardView.swift in Sources */,
+				CCE3202B2958DBC73EFC0FE2 /* SecretCardView.swift in Sources */,
 				296A855FD57D4640C591C3CD /* ChatView.swift in Sources */,
 				265E789F377AFA10B201426F /* Composer.swift in Sources */,
 				5617F740FFF845683055B663 /* DeliveredNotices.swift in Sources */,
@@ -937,6 +944,7 @@
 				4AF6D77F1B0BC3CDF050F037 /* PlayerLifetimeTests.swift in Sources */,
 				A6C9314A7D3E11F3887870E5 /* PlayerMarksTests.swift in Sources */,
 				159A9592934CA4099EB5FF62 /* PluginPageModelTests.swift in Sources */,
+				7ECB5C608054DD928BA3C88C /* SecretCardTests.swift in Sources */,
 				17C7004D483F8AEDE94035C6 /* RepeaterTests.swift in Sources */,
 				CB7968D9AADFAF0F4D87F028 /* ShareTests.swift in Sources */,
 				BD6226EDF957CAACD63A27D7 /* StatePersistenceTests.swift in Sources */,
