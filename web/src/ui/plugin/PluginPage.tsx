@@ -712,7 +712,7 @@ const rowActionsOf = (node: UiNode): RowAction[] =>
 /**
  * A row with a switch showing `value` (none without `on`): flipping it runs `on` (after `ask`, whose choice runs instead;
  * flipping it off after `confirm_off`), busy while its call runs or while the plugin says it is still applying it
- * (`busy`); the page's next patch shows the result. `locked` disables the switch.
+ * (`busy`); the page's next patch shows the result. `locked` disables the switch. `spans` follow `status` on its line.
  */
 function ToggleRow({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
@@ -747,12 +747,21 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
   };
   const busy = working || !!asked || node.busy === true;
   const status = text(node.status);
+  // After its status on its line, such as when a grant ends: times the app words and keeps current.
+  const spans = spansOf(node);
   return (
     <div className={cx("entry", node.locked === true && "is-locked")} role="listitem" aria-label={title}>
       <div className="entry__text">
         <span className="entry__top">
           <strong>{title}</strong>
           {status && <span className={cx("small", toneClass(node.tone) ?? "muted")}>{status}</span>}
+          {spans.length > 0 && (
+            <span className={cx("small entry__spans", toneClass(node.tone) ?? "muted")}>
+              {spans.map((span, i) => (
+                <Span key={i} span={span} strip={false} />
+              ))}
+            </span>
+          )}
         </span>
         {text(node.detail) && <span className="small muted">{text(node.detail)}</span>}
       </div>

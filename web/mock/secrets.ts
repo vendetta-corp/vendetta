@@ -26,11 +26,12 @@ interface World {
   saveVaults: Set<string>;
   configSaves: Set<string>;
   yolo: boolean;
-  allow: { item: string; title: string; projects: string[]; config: boolean }[];
-  grants: { id: string; items: string; who: string; expires?: number }[];
-  approvals: { plugin: string; label: string; on: boolean }[];
+  allow: { item: string; title: string; field?: string; projects: string[]; config: boolean }[];
+  grants: { id: string; items: string; who: string; once?: boolean; expires?: number }[];
+  approvals: { platform: string; label: string; on: boolean }[];
   pending: boolean;
-  audit: { seq: number; at: number; title: string; project?: string; how?: string; program?: string; reason?: string; outcome: string }[];
+  /** `who`: an agent's title (its words, quoted), "You", "You · Telegram", or a config read's "telegram · token". */
+  audit: { seq: number; at: number; title: string; who: string; agent?: boolean; project?: string; how?: string; program?: string; reason?: string; outcome: string }[];
 }
 
 function initial(): World {
@@ -49,27 +50,28 @@ function initial(): World {
     configSaves: new Set(),
     yolo: false,
     allow: [
-      { item: "pass://Agents/npm token", title: "npm token", projects: ["vendetta"], config: false },
+      { item: "pass://Agents/npm token", title: "npm token", field: "token", projects: ["vendetta"], config: false },
       { item: "pass://Vendetta/Telegram bot", title: "Telegram bot", projects: [], config: true },
     ],
     grants: [
       { id: "g-1", items: "GitHub PAT · password", who: "Release · this session" },
       { id: "g-2", items: "Cloudflare deploy · password", who: "vendetta · project", expires: now + 6 * HOUR },
       { id: "g-3", items: "Saves to Agents", who: "Deploy bot · this session" },
+      { id: "g-4", items: "Postgres admin · password", who: "Migrate · once", once: true },
     ],
     approvals: [
-      { plugin: "telegram", label: "Telegram", on: true },
-      { plugin: "discord", label: "Discord", on: false },
+      { platform: "telegram", label: "Telegram", on: true },
+      { platform: "discord", label: "Discord", on: false },
     ],
     pending: true,
     audit: [
-      { seq: 7, at: now - 3 * 60_000, title: "Release read GitHub PAT", project: "vendetta", how: "session", program: "gh", reason: "publish v1.2", outcome: "ok" },
-      { seq: 6, at: now - 40 * 60_000, title: "You allowed Release GitHub PAT", project: "vendetta", how: "session", outcome: "ok" },
-      { seq: 5, at: now - 55 * 60_000, title: "You denied Scraper Personal email", project: "web", reason: "log in to check the inbox", outcome: "secrets_denied" },
-      { seq: 4, at: now - 2 * HOUR, title: "Deploy bot saved Cloudflare deploy", project: "vendetta", how: "allowed", outcome: "ok" },
-      { seq: 3, at: now - 5 * HOUR, title: "telegram read Telegram bot", how: "config", outcome: "ok" },
-      { seq: 2, at: now - 7 * HOUR, title: "Migrate read Postgres admin", project: "infra", how: "once", program: "psql", outcome: "secrets_locked" },
-      { seq: 1, at: now - 26 * HOUR, title: "You confirmed config", how: "you", outcome: "ok" },
+      { seq: 7, at: now - 3 * 60_000, title: "Read GitHub PAT", who: "Release notes", agent: true, project: "vendetta", how: "session", program: "gh", reason: "publish v1.2", outcome: "ok" },
+      { seq: 6, at: now - 40 * 60_000, title: "Allowed GitHub PAT", who: "You · Telegram", how: "session", outcome: "ok" },
+      { seq: 5, at: now - 55 * 60_000, title: "Denied Personal email", who: "You", project: "web", outcome: "secrets_denied" },
+      { seq: 4, at: now - 2 * HOUR, title: "Saved Cloudflare deploy", who: "Deploy bot", agent: true, project: "vendetta", how: "allowed", outcome: "ok" },
+      { seq: 3, at: now - 5 * HOUR, title: "Read Telegram bot", who: "telegram · token", how: "config", outcome: "ok" },
+      { seq: 2, at: now - 7 * HOUR, title: "Read Postgres admin", who: "Migrate", agent: true, project: "infra", how: "once", program: "psql", outcome: "secrets_locked" },
+      { seq: 1, at: now - 26 * HOUR, title: "Changed what agents may use", who: "You", how: "you", outcome: "ok" },
     ],
   };
 }
@@ -91,7 +93,6 @@ const STATUS: Record<string, { text: string; tone: string }> = {
   error: { text: "Error", tone: "alarm" },
 };
 
-const left = (ms: number) => `${Math.max(1, Math.round((ms - Date.now()) / HOUR))} h left`;
 /** The switches' and rows' keys hash their identity, as the worker's do. */
 const keyOf = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16);
 
@@ -111,14 +112,16 @@ export function secretsPage(): J {
   const running = world.provider.state !== "none";
   const ready = world.provider.state === "ready";
   const providerState = running ? `Proton Pass ${(STATUS[world.provider.state]?.text ?? world.provider.state).toLowerCase()}` : "No password manager running";
-  nodes.head = { kind: "header", title: "Secrets", subtitle: world.pending ? "Config changes wait for you" : `${providerState} · ${world.grants.length} ${world.grants.length === 1 ? "grant" : "grants"}` };
+  const grants = `${world.grants.length} ${world.grants.length === 1 ? "grant" : "grants"}`;
+  nodes.head = { kind: "header", title: "Secrets", subtitle: world.pending ? "Config changes wait for you" : [providerState, world.yolo ? "YOLO on" : "", grants].filter(Boolean).join(" · ") };
 
   if (world.pending) {
-    const rows = ["confirm:0", "confirm:1"];
+    const rows = ["confirm:0", "confirm:1", "confirm:2"];
     nodes.confirm = { kind: "section", title: "Waiting for you", children: ["confirm:note", ...rows, "confirm:button"] };
     nodes["confirm:note"] = { kind: "text", style: "caption", text: "config.toml changed what agents and plugins may read. It applies once you confirm." };
     nodes["confirm:0"] = { kind: "toggle_row", title: "Agents see Vendetta", detail: "pass://Vendetta" };
     nodes["confirm:1"] = { kind: "toggle_row", title: "telegram · token", detail: "pass://Vendetta/Telegram bot" };
+    nodes["confirm:2"] = { kind: "toggle_row", title: "proton-pass serves pass://", detail: "vendetta-proton-pass" };
     nodes["confirm:button"] = {
       kind: "button",
       label: "Confirm",
@@ -180,7 +183,7 @@ export function secretsPage(): J {
     nodes[key] = {
       kind: "toggle_row",
       title: a.title,
-      detail: `${a.item} · ${a.projects.length ? a.projects.join(", ") : "every project"}`,
+      detail: [a.item, a.field ?? "every field", a.projects.length ? a.projects.join(", ") : "every project"].join(" · "),
       ...(a.config
         ? { status: "in config" }
         : { actions: [{ label: "Remove", aria: `Remove ${a.title}`, on: { action: "allow_remove", args: { item: a.item, projects: a.projects } }, ask: { title: `Remove ${a.title}?`, text: "Agents ask for it again.", choices: [{ label: "Remove", style: "destructive", on: { action: "allow_remove", args: { item: a.item, projects: a.projects } } }] } }] }),
@@ -197,7 +200,7 @@ export function secretsPage(): J {
         kind: "toggle_row",
         title: g.items,
         detail: g.who,
-        status: g.expires ? left(g.expires) : "until revoked",
+        ...(g.expires ? { spans: [{ text: "until" }, { time: g.expires, style: "run" }] } : { status: g.once ? "this call" : "until revoked" }),
         actions: [{ label: "Revoke", aria: `Revoke ${g.items}`, on: { action: "revoke", args: { grant: g.id } }, ask: { title: "Revoke this grant?", text: `${g.who.split(" · ")[0]} asks again next time.`, choices: [{ label: "Revoke", style: "destructive", on: { action: "revoke", args: { grant: g.id } } }] } }],
       };
     }
@@ -206,9 +209,9 @@ export function secretsPage(): J {
 
   nodes.approvals = { kind: "section", title: "Approve from", children: [] };
   for (const a of world.approvals) {
-    const key = `approval:${a.plugin}`;
+    const key = `approval:${a.platform}`;
     nodes.approvals.children.push(key);
-    nodes[key] = { kind: "toggle_row", title: a.label, detail: "Approval cards in the agent's topic", value: a.on, on: { action: "approvals", args: { plugin: a.plugin, on: !a.on } } };
+    nodes[key] = { kind: "toggle_row", title: a.label, detail: "Approval cards in the agent's topic", value: a.on, on: { action: "approvals", args: { platform: a.platform, on: !a.on } } };
   }
   top.push("approvals");
 
@@ -223,9 +226,10 @@ export function secretsPage(): J {
       ...(e.project ? { project: { name: e.project } } : {}),
       ...(e.outcome !== "ok" ? { tone: "alarm" } : {}),
       spans: [
+        { text: e.agent ? `“${e.who}”` : e.who },
         ...(e.how ? [{ text: e.how }] : []),
         ...(e.program ? [{ text: e.program, mono: true }] : []),
-        ...(e.reason ? [{ text: e.reason, faint: true }] : []),
+        ...(e.reason ? [{ text: `“${e.reason}”`, faint: true }] : []),
         ...(e.outcome !== "ok" ? [{ text: e.outcome, mono: true, tone: "alarm" }] : []),
         { time: e.at, style: "age" },
       ],
@@ -264,7 +268,7 @@ export function secretsAct(action: string, args: J): J {
       world.grants = world.grants.filter((g) => g.id !== args.grant);
       break;
     case "approvals": {
-      const found = world.approvals.find((a) => a.plugin === args.plugin);
+      const found = world.approvals.find((a) => a.platform === args.platform);
       if (found) found.on = args.on === true;
       break;
     }

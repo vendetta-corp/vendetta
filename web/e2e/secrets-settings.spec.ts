@@ -41,7 +41,11 @@ test.describe("the settings slot", () => {
       await expect(secrets(page).getByRole("region", { name: title, exact: true })).toBeVisible();
     }
     await expect(entry(page, "Proton Pass").getByText("Ready")).toBeVisible();
-    await expect(secrets(page).getByText("Release read GitHub PAT")).toBeVisible();
+    // Activity in the page's words, who first, an agent's title and reason quoted as its words.
+    const read = secrets(page).getByRole("region", { name: "Activity" }).locator(".ui-row").first();
+    await expect(read).toContainText("Read GitHub PAT");
+    await expect(read).toContainText("“Release notes”");
+    await expect(read).toContainText("“publish v1.2”");
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/secrets-page-1600x1000.png`, fullPage: true });
   });
 
@@ -80,6 +84,14 @@ test.describe("the settings slot", () => {
     ]);
   });
 
+  test("a grant says when it ends: a time the app words, this call, or until revoked", async ({ page }) => {
+    await open(page, "#/p/vendetta/secrets");
+    // Six hours on: a clock time, today or tomorrow, as the app words a run.
+    await expect(entry(page, "Cloudflare deploy · password").locator(".entry__spans")).toHaveText(/^until\s?.*\d/);
+    await expect(entry(page, "Postgres admin · password").getByText("this call")).toBeVisible();
+    await expect(entry(page, "GitHub PAT · password").getByText("until revoked")).toBeVisible();
+  });
+
   test("Revoke and Remove ask, then call with the row's arguments; config's entries have no Remove", async ({ page }) => {
     await open(page, "#/p/vendetta/secrets");
     await entry(page, "GitHub PAT · password").getByRole("button", { name: "Revoke GitHub PAT · password" }).click();
@@ -113,7 +125,7 @@ test.describe("the settings slot", () => {
     const discord = entry(page, "Discord").getByRole("switch");
     await discord.click();
     await expect(discord).toBeChecked();
-    expect(await actions()).toEqual([{ action: "approvals", args: { plugin: "discord", on: true } }]);
+    expect(await actions()).toEqual([{ action: "approvals", args: { platform: "discord", on: true } }]);
   });
 
   test("no password manager: the section says so", async ({ page }) => {
