@@ -50,7 +50,9 @@ An agent asking for a password manager's item (`vendetta secret exec`) shows it
 on its card: the item, field, vault, and provider, and selected, the agent's
 reason and command and the answers: This session, Deny, Once, Project (8 h), and
 Always, which asks first. A save names its vault; Other vault… picks another. The agent's other
-requests follow once this one is answered. With the mouse, click to
+requests follow once this one is answered. While any request is open, a tab
+after the others says how many; it lists every asking agent's request, also one
+the overview shows no card for, answered the same way. Settings lists it too. With the mouse, click to
 select, click a selected card to open it, and right-click a card for its actions.
 
 ## In the apps

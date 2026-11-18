@@ -156,8 +156,9 @@ fn settings_nav(entries: &[Nav]) -> Nav {
     }
 }
 
-/// The Settings page: a row per contribution, its badge beside it.
-fn settings_page(entries: &[Nav]) -> Page {
+/// The Settings page: the open secret requests, when any wait, then a row
+/// per contribution, its badge beside it.
+fn settings_page(entries: &[Nav], requests: usize) -> Page {
     let mut nodes = serde_json::Map::new();
     nodes.insert(
         "top".into(),
@@ -170,9 +171,19 @@ fn settings_page(entries: &[Nav]) -> Page {
     let keys: Vec<String> = (0..entries.len())
         .map(|at| format!("settings:{at}"))
         .collect();
+    let mut children = keys.clone();
+    if requests > 0 {
+        children.insert(0, "requests".into());
+        nodes.insert(
+            "requests".into(),
+            json!({"kind": "row", "label": "Secret requests", "spans": [
+                {"text": "Secret requests"}, {"text": requests.to_string(), "tone": "ask"}],
+                "on": {"page": "requests"}}),
+        );
+    }
     nodes.insert(
         "entries".into(),
-        json!({"kind": "list", "children": keys, "empty": "No plugin offers settings"}),
+        json!({"kind": "list", "children": children, "empty": "No plugin offers settings"}),
     );
     for (key, entry) in keys.iter().zip(entries) {
         // The label leads, as a document's row puts its first part; the
@@ -208,6 +219,69 @@ type Call = (
     Option<String>,
     mpsc::Receiver<Result<Value, String>>,
 );
+
+/// The notice that secret requests wait, as a tab after the others.
+fn requests_nav(count: usize) -> Nav {
+    let plural = if count == 1 { "" } else { "s" };
+    Nav {
+        plugin: SETTINGS.into(),
+        id: "requests".into(),
+        label: format!("{count} secret request{plural}"),
+        badge: None,
+        home: false,
+        on: json!({"page": "requests"}),
+    }
+}
+
+/// Every open secret request, a card per asking agent as the overview draws
+/// it, whether or not the overview shows that agent.
+fn requests_page(requests: &[SecretRequest]) -> Page {
+    let mut nodes = serde_json::Map::new();
+    let mut keys: Vec<String> = Vec::new();
+    for request in requests {
+        let vendetta_protocol::secrets::Actor::Agent(agent) = &request.requester else {
+            continue;
+        };
+        let key = format!("request:{}", agent.conversation_key);
+        if keys.contains(&key) {
+            continue;
+        }
+        nodes.insert(
+            key.clone(),
+            json!({"kind": "agent", "agent": {
+                "title": agent.title, "project": agent.project, "provider": agent.provider,
+                "state": "running", "conversation_key": agent.conversation_key,
+                "updated_ms": request.at_ms}}),
+        );
+        keys.push(key);
+    }
+    // One lane, so its cards draw and answer as the overview's do.
+    nodes.insert(
+        "top".into(),
+        json!({"kind": "stack", "children": ["head", "lanes"]}),
+    );
+    nodes.insert(
+        "head".into(),
+        json!({"kind": "header", "title": "Secret requests",
+            "subtitle": "Each agent's oldest; answer by number as on its card"}),
+    );
+    nodes.insert(
+        "lanes".into(),
+        json!({"kind": "lanes", "open": "requests", "children": ["requests"]}),
+    );
+    nodes.insert(
+        "requests".into(),
+        json!({"kind": "lane", "id": "requests", "title": "Asking for a secret",
+            "state": "question", "tone": "ask", "count": "visible",
+            "empty": "No agent asks for a secret", "children": keys}),
+    );
+    Page {
+        rev: 0,
+        title: "Secret requests".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(Value::Object(nodes)).unwrap_or_default(),
+    }
+}
 
 /// An `ask` waiting for the owner: on which node and action, and the
 /// choice selected.
@@ -508,6 +582,8 @@ pub(crate) struct Screen {
     calls: Vec<Call>,
     /// The `settings` contributions, the Settings tab's rows.
     settings: Vec<Nav>,
+    /// The plugins' `nav` entries, before the chooser's own tabs.
+    plugin_navs: Vec<Nav>,
     asking: Option<Asking>,
     /// The open secrets requests, each asking agent's oldest on its card.
     secrets: Vec<SecretRequest>,
@@ -607,6 +683,7 @@ impl Screen {
             answered: HashMap::new(),
             calls: Vec::new(),
             settings: Vec::new(),
+            plugin_navs: Vec::new(),
             asking: None,
             secrets: Vec::new(),
             asks: HashMap::new(),
@@ -644,16 +721,9 @@ impl Screen {
             self.read = true;
             self.error = read.error;
             if let Some(listed) = read.contributions {
-                self.navs = navs(&listed);
+                self.plugin_navs = navs(&listed);
                 self.settings = settings(&listed);
-                if !self.settings.is_empty() {
-                    self.navs.push(settings_nav(&self.settings));
-                }
-                if self.shows_settings()
-                    && let Some(view) = &mut self.view
-                {
-                    view.set_page(settings_page(&self.settings));
-                }
+                self.renav();
                 self.chat_items = chat_items(&listed);
                 if self.shown.is_none() || self.gone {
                     self.open_home();
@@ -904,11 +974,61 @@ impl Screen {
         self.answered.clear();
         if shown.plugin == SETTINGS {
             *self.wanted.lock().unwrap() = None;
-            self.view = Some(View::new(settings_page(&self.settings), Filter::default()));
+            self.view = Some(View::new(self.local_page(&shown.page), Filter::default()));
             return;
         }
         *self.wanted.lock().unwrap() = Some(shown);
         let _ = self.refresh.try_send(());
+    }
+
+    /// The tabs: the plugins' pages, then Settings, then the notice of open
+    /// secret requests; a page of the chooser's own shown is built again.
+    fn renav(&mut self) {
+        self.navs = self.plugin_navs.clone();
+        if !self.settings.is_empty() {
+            self.navs.push(settings_nav(&self.settings));
+        }
+        let asking = self.requests_open();
+        if asking > 0 {
+            self.navs.push(requests_nav(asking));
+        }
+        if let Some(shown) = self.shown.clone().filter(|shown| shown.plugin == SETTINGS) {
+            let page = self.local_page(&shown.page);
+            if let Some(view) = &mut self.view {
+                view.set_page(page);
+            }
+        }
+    }
+
+    /// The open requests not answered here.
+    fn requests_open(&self) -> usize {
+        self.secrets
+            .iter()
+            .filter(|request| !self.decided.contains_key(&request.id))
+            .count()
+    }
+
+    /// A page of the chooser's own: Settings, or the secret requests.
+    fn local_page(&self, page: &str) -> Page {
+        match page {
+            "requests" => {
+                let open: Vec<SecretRequest> = self
+                    .secrets
+                    .iter()
+                    .filter(|request| !self.decided.contains_key(&request.id))
+                    .cloned()
+                    .collect();
+                requests_page(&open)
+            }
+            _ => settings_page(&self.settings, self.requests_open()),
+        }
+    }
+
+    /// Whether the chooser's list of secret requests shows.
+    fn shows_requests(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.plugin == SETTINGS && shown.page == "requests")
     }
 
     /// Whether the chooser's own Settings page shows.
@@ -1123,6 +1243,7 @@ impl Screen {
         }
         self.changed
             .retain(|_, (id, at)| id.is_some() || at.elapsed() < HOLD);
+        self.renav();
     }
 
     /// Whether the card of `conversation` changed too lately to answer.
@@ -1660,6 +1781,10 @@ impl Screen {
     /// filter.
     fn follow(&mut self, plugin: &str, on: On, node: &str, item: Option<usize>) -> Outcome {
         match on {
+            On::Page(page) if plugin == SETTINGS && page == "requests" => {
+                self.open_page(SETTINGS, "requests");
+                Outcome::Stay
+            }
             On::Page(page) if plugin == SETTINGS => {
                 let entry = node
                     .strip_prefix("settings:")
@@ -1786,8 +1911,9 @@ impl Screen {
         self.composer = None;
         if shown.plugin == SETTINGS {
             *self.wanted.lock().unwrap() = None;
+            let page = self.local_page(&shown.page);
             if let Some(view) = &mut self.view {
-                view.set_page(settings_page(&self.settings));
+                view.set_page(page);
             }
             return true;
         }
@@ -2224,6 +2350,13 @@ impl Screen {
     }
 
     fn open_menu(&mut self, at: Option<(u16, u16)>) {
+        if self.shows_requests() {
+            self.status = Some((
+                "Answer it here by number; its agent is on the Overview.".into(),
+                true,
+            ));
+            return;
+        }
         let Some(key) = self.focus() else {
             self.status = Some(("Select an agent for its actions.".into(), true));
             return;
@@ -2367,6 +2500,13 @@ impl Screen {
     /// What a card's keys do: open, message, interrupt, the project's
     /// colour, and the tree's stop, close, rename, schedule, and mute.
     fn act(&mut self, action: Action) -> Outcome {
+        if self.shows_requests() {
+            self.status = Some((
+                "Answer it here by number; its agent is on the Overview.".into(),
+                true,
+            ));
+            return Outcome::Stay;
+        }
         let Some(agent) = self.chosen() else {
             self.status = Some(("Select an agent first.".into(), true));
             return Outcome::Stay;
@@ -2801,6 +2941,9 @@ impl Screen {
                 .unwrap_or_default();
             let style = if current {
                 Style::default().fg(BLUE).bold().underlined()
+            } else if nav.plugin == SETTINGS && nav.id == "requests" {
+                // A notice: something waits for the owner.
+                Style::default().fg(dialog::YELLOW).bold()
             } else {
                 Style::default().fg(MUTED)
             };

@@ -1156,3 +1156,65 @@ fn a_tenth_vault_is_picked_with_the_arrows() {
         json!({"request": "r2", "allow": true, "scope": "session", "vault": "v10"})
     );
 }
+
+#[test]
+fn every_request_is_listed_behind_a_notice_even_without_a_card() {
+    let (mut screen, sender, log) = screen();
+    // A machine's agent the overview shows no card for.
+    let mut hidden = request_from("c:machine");
+    hidden.id = "r9".into();
+    if let vendetta_protocol::secrets::Actor::Agent(agent) = &mut hidden.requester {
+        agent.title = Some("Machine builder".into());
+    }
+    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
+    requests.push(hidden);
+    sender
+        .send(Read {
+            secrets: Some(requests),
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "vendetta", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "on": {"page": "secrets"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    let shown = draw(&screen, 140, 40);
+    assert!(shown.contains("4 secret requests"), "{shown}");
+    assert!(!shown.contains("Machine builder"), "{shown}");
+    // The notice is the last tab: it lists every asking agent's request.
+    press(&mut screen, KeyCode::BackTab);
+    assert!(screen.shows_requests());
+    assert_eq!(*screen.wanted.lock().unwrap(), None);
+    let shown = draw(&screen, 140, 40);
+    for words in [
+        "Secret requests",
+        "First worker",
+        "Second worker",
+        "Machine builder",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    screen.view.as_mut().unwrap().focus = Some("request:c:machine".into());
+    assert!(draw(&screen, 140, 40).contains("2 Deny"));
+    press(&mut screen, KeyCode::Char('2'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r9", "allow": false})
+    );
+    // Its cards stand for agents: their pane and actions are the Overview's.
+    press(&mut screen, KeyCode::Char('a'));
+    assert!(screen.menu.is_none());
+    // Settings lists them first too.
+    until(&mut screen, |screen| !screen.decided.is_empty());
+    press(&mut screen, KeyCode::BackTab);
+    assert!(screen.shows_settings() && !screen.shows_requests());
+    let shown = draw(&screen, 140, 40);
+    assert!(
+        shown.contains("Secret requests 3") && shown.contains("Secrets"),
+        "{shown}"
+    );
+}
