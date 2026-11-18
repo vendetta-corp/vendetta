@@ -1,0 +1,14 @@
+{
+  "slug": "film-founders-vertical",
+  "kind": "film",
+  "surface": "film",
+  "seconds": 35.1,
+  "alt": "A small company's agents: the overview of a chief of staff, leads, and members, the chief's team opening as a tree, a webhook from the support inbox starting a triage run, Monday's report read aloud, a page of pricing options, a member's refund question opened from the tree, and the overview again with a new agent on the ticket and the refund waiting for the owner",
+  "frame": "none",
+  "src": "/media/film-founders-vertical.mp4",
+  "poster": "/media/film-founders-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "captions": "/media/film-founders.onscreen.srt",
+  "phone": "film-founders-vertical"
+}
