@@ -200,6 +200,34 @@ fn both_allow(a: &AllowEntry, b: &AllowEntry) -> Option<AllowEntry> {
     Some(AllowEntry { item, projects })
 }
 
+/// `policy` with its vault lists sorted and every list without repeats:
+/// what comparing two policies needs, as order and repeats change nothing.
+pub(crate) fn normalized(policy: &Policy) -> Policy {
+    let vaults = |selectors: &[VaultSelector]| {
+        let mut selectors = selectors.to_vec();
+        selectors.sort();
+        selectors.dedup();
+        selectors
+    };
+    let mut allow: Vec<AllowEntry> = Vec::new();
+    for entry in &policy.allow {
+        let mut entry = entry.clone();
+        entry.projects.sort();
+        entry.projects.dedup();
+        if !allow.contains(&entry) {
+            allow.push(entry);
+        }
+    }
+    allow.sort_by_key(|entry| (entry.item.to_string(), entry.projects.clone()));
+    Policy {
+        yolo: policy.yolo,
+        agent_vaults: vaults(&policy.agent_vaults),
+        save_vaults: vaults(&policy.save_vaults),
+        allow,
+        approvals: policy.approvals.clone(),
+    }
+}
+
 /// Whether a provider is trusted: Vendetta's own Proton Pass plugin run as
 /// shipped, or one the owner confirmed with the command it runs.
 pub(crate) fn provider_trusted(claim: &ProviderClaim, confirmed: &[ProviderClaim]) -> bool {
@@ -230,7 +258,8 @@ pub(crate) fn pending(
             ..reference.clone()
         })
         .collect();
-    let loosens = tightened(&current.policy, &confirmed.policy) != current.policy;
+    let loosens =
+        normalized(&tightened(&current.policy, &confirmed.policy)) != normalized(&current.policy);
     if !loosens && providers.is_empty() && references.iter().all(|reference| !reference.new) {
         return None;
     }
@@ -592,5 +621,27 @@ projects = ["other"]
         assert_eq!(waiting.providers, std::slice::from_ref(&impostor));
         assert!(!provider_trusted(&impostor, &confirmed.providers));
         assert!(provider_trusted(&impostor, std::slice::from_ref(&impostor)));
+    }
+
+    #[test]
+    fn order_and_repeats_never_keep_a_confirmed_config_pending() {
+        let found = parse_config(
+            r#"
+[secrets]
+agent_vaults = ["pass://Personal", "pass://Agents", "pass://Agents"]
+[[secrets.allow]]
+item = "pass://Agents/b"
+projects = ["y", "x"]
+[[secrets.allow]]
+item = "pass://Agents/a"
+"#,
+        )
+        .unwrap();
+        let confirmed = Confirmed {
+            policy: found.policy.clone(),
+            references: Vec::new(),
+            providers: Vec::new(),
+        };
+        assert!(super::pending(&found, &confirmed, &[]).is_none());
     }
 }

@@ -117,6 +117,8 @@ pub(crate) struct Secrets {
     alerted: Mutex<Option<String>>,
     /// Sends an agent, by conversation key, a one-line notice.
     notify: Mutex<Option<Notify>>,
+    /// Held while a decision is made.
+    deciding: Mutex<()>,
 }
 
 /// The worker's.
@@ -167,8 +169,11 @@ pub(crate) fn start(alert: Alert, tmux_socket: std::path::PathBuf) -> Result<()>
     std::thread::Builder::new()
         .name("vendetta-secrets".into())
         .spawn(|| {
+            let heartbeat =
+                vendetta_protocol::Heartbeat::new("Secrets upkeep", Duration::from_secs(120));
             let mut last_prune = Instant::now() - Duration::from_secs(120);
             loop {
+                heartbeat.beat();
                 if last_prune.elapsed() >= Duration::from_secs(60) {
                     worker().upkeep(now_ms());
                     last_prune = Instant::now();
@@ -298,6 +303,7 @@ impl Secrets {
             alert: Mutex::new(None),
             alerted: Mutex::new(None),
             notify: Mutex::new(None),
+            deciding: Mutex::new(()),
         }
     }
 
@@ -819,7 +825,8 @@ impl Secrets {
         let until = Instant::now() + wait;
         if let Some(id) = &ask.request {
             let open = self.own_request(id, |requester| requester_is(requester, agent))?;
-            return Ok(self.await_decision(open, until, stop));
+            let asked = self.await_decision(open, until, stop);
+            return self.still_granted(agent, asked);
         }
         let effective = self.effective()?;
         let items = self.resolve(&ask.references, Some(&effective), stop)?;
@@ -845,7 +852,8 @@ impl Secrets {
             scopes,
             agent.title.as_deref().unwrap_or("An agent"),
         )?;
-        Ok(self.await_decision(open, until, stop))
+        let asked = self.await_decision(open, until, stop);
+        self.still_granted(agent, asked)
     }
 
     /// Opens an approval request for the owner, audited and alerted.
@@ -925,6 +933,7 @@ impl Secrets {
             held,
             vault: None,
             waiting: 0,
+            used: false,
         };
         self.requests.add(open.clone());
         self.changed(&[Changed::Requests, Changed::Audit]);
@@ -956,6 +965,27 @@ impl Secrets {
         }
     }
 
+    /// A decision as it stands now: the grant or allow entry it gave must
+    /// still exist and cover the items (a once grant used, or one revoked,
+    /// no longer reads), else it is expired.
+    fn still_granted(&self, agent: &AgentRef, mut asked: Asked) -> Result<Asked> {
+        if asked.state != RequestState::Granted {
+            return Ok(asked);
+        }
+        let effective = self.effective()?;
+        let now = now_ms();
+        let covered =
+            self.with_store(|store| Ok(self.covered(store, &effective, agent, &asked.items, now)))?;
+        match covered {
+            Some(granted) => asked.granted = Some(granted),
+            None => {
+                asked.state = RequestState::Expired;
+                asked.granted = None;
+            }
+        }
+        Ok(asked)
+    }
+
     fn await_decision(&self, open: Open, until: Instant, stop: &AtomicBool) -> Asked {
         let decision = self.requests.wait(&open.request.id, until, stop);
         let (state, granted) = match decision {
@@ -978,7 +1008,7 @@ impl Secrets {
     fn owner_grant(&self, ask: &Ask, stop: &AtomicBool) -> Result<(Vec<Resolved>, GrantedBy)> {
         let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
         let until = Instant::now() + wait;
-        let asked = if let Some(id) = &ask.request {
+        let mut asked = if let Some(id) = &ask.request {
             let open = self.own_request(id, |requester| *requester == Actor::Owner)?;
             self.await_decision(open, until, stop)
         } else {
@@ -1001,6 +1031,15 @@ impl Secrets {
                 self.open_request(Actor::Owner, items, ask, vec![Scope::Once], "Your terminal")?;
             self.await_decision(open, until, stop)
         };
+        // The owner's card allows one read.
+        if asked.state == RequestState::Granted
+            && !asked
+                .request
+                .as_deref()
+                .is_some_and(|id| self.requests.use_once(id))
+        {
+            asked.state = RequestState::Expired;
+        }
         match asked.state {
             RequestState::Granted => Ok((asked.items, GrantedBy::Owner)),
             RequestState::Pending => Err(error(
@@ -1315,7 +1354,44 @@ impl Secrets {
         })?;
         self.changed(&[Changed::Audit, Changed::Grants]);
         let item = outcome?;
-        let reference = SecretRef::new(&scheme, &vault.name, &title, None)?;
+        // Names when they are unique, else the provider's ids, so the
+        // reference a save answers is never ambiguous.
+        let vault_part = match self.providers.status(&scheme, stop) {
+            Ok(status)
+                if status
+                    .vaults
+                    .iter()
+                    .filter(|found| found.name == vault.name)
+                    .count()
+                    == 1 =>
+            {
+                vault.name.clone()
+            }
+            _ => vault.id.clone(),
+        };
+        let alike = self.providers.search(
+            &scheme,
+            &SearchArgs {
+                query: title.clone(),
+                vaults: Some(vec![vault.id.clone()]),
+                limit: MAX_SEARCH,
+            },
+            stop,
+        );
+        let title_part = match alike {
+            Ok(found)
+                if found
+                    .items
+                    .iter()
+                    .filter(|found| found.title == title)
+                    .count()
+                    <= 1 =>
+            {
+                title.clone()
+            }
+            _ => item.id.clone(),
+        };
+        let reference = SecretRef::new(&scheme, &vault_part, &title_part, None)?;
         Ok((reference, item, granted))
     }
 
@@ -1362,6 +1438,9 @@ impl Secrets {
 
     /// `secret_decide`: the owner's decision on an open request.
     pub(crate) fn decide(&self, who: &Who, args: &DecideArgs) -> Result<Option<String>> {
+        // One decision at a time: two surfaces deciding one card never both
+        // write a grant; the second finds it decided.
+        let _deciding = self.deciding.lock().unwrap();
         let open = self
             .requests
             .get(&args.request)
@@ -1382,7 +1461,8 @@ impl Secrets {
         };
         let now = now_ms();
         if !args.allow {
-            self.requests
+            let settled = self
+                .requests
                 .settle(&args.request, Decision::Denied, now)
                 .ok_or_else(|| error(ErrorCode::Expired, ""))?;
             self.with_store(|store| {
@@ -1395,12 +1475,12 @@ impl Secrets {
                 Ok(())
             })?;
             self.changed(&[Changed::Requests, Changed::Audit]);
-            self.notice(&args.request, false);
+            self.notice(&settled, false);
             return Ok(None);
         }
         if open.request.access == Access::Save {
-            let grant = self.decide_save(agent, &open, args, decider)?;
-            self.notice(&args.request, true);
+            let (grant, settled) = self.decide_save(agent, &open, args, decider)?;
+            self.notice(&settled, true);
             return Ok(Some(grant));
         }
         let scope = args.scope.unwrap_or(open.request.scopes[0]);
@@ -1499,11 +1579,21 @@ impl Secrets {
             self.audit(store, entry);
             Ok((grant, granted, changed))
         })?;
-        self.requests
+        let Some(settled) = self
+            .requests
             .settle(&args.request, Decision::Allowed(granted), now)
-            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        else {
+            // It expired meanwhile: no grant stays behind.
+            if let Some(id) = &grant {
+                self.with_store(|store| {
+                    store.grants.retain(|found| found.id != *id);
+                    store.save_grants()
+                })?;
+            }
+            return Err(error(ErrorCode::Expired, ""));
+        };
         self.changed(&[Changed::Requests, Changed::Audit, changed]);
-        self.notice(&args.request, true);
+        self.notice(&settled, true);
         Ok(grant)
     }
 
@@ -1515,7 +1605,7 @@ impl Secrets {
         open: &Open,
         args: &DecideArgs,
         decider: Actor,
-    ) -> Result<String> {
+    ) -> Result<(String, Open)> {
         let save = open
             .request
             .save
@@ -1569,24 +1659,27 @@ impl Secrets {
             self.audit(store, entry);
             Ok(())
         })?;
-        self.requests
-            .settle_save(
-                &args.request,
-                Decision::Allowed(GrantedBy::Grant { grant: id.clone() }),
-                now,
-                Some(vault),
-            )
-            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        let Some(settled) = self.requests.settle_save(
+            &args.request,
+            Decision::Allowed(GrantedBy::Grant { grant: id.clone() }),
+            now,
+            Some(vault),
+        ) else {
+            self.with_store(|store| {
+                store.grants.retain(|found| found.id != id);
+                store.save_grants()
+            })?;
+            return Err(error(ErrorCode::Expired, ""));
+        };
         self.changed(&[Changed::Requests, Changed::Audit, Changed::Grants]);
-        Ok(id)
+        Ok((id, settled))
     }
 
     /// Tells an agent of the owner's decision on its request when no call of
     /// its waits for it, through `send_message`'s guards, so it need not poll.
-    fn notice(&self, id: &str, allowed: bool) {
-        let Some(open) = self.requests.get(id) else {
-            return;
-        };
+    /// `open` is as settled, its `waiting` counted under the requests' lock.
+    fn notice(&self, open: &Open, allowed: bool) {
+        let id = &open.request.id;
         let Actor::Agent(agent) = &open.request.requester else {
             return;
         };
