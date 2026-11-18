@@ -61,7 +61,7 @@ for (const size of [
       await expect(chatOf(page).locator(".chat__head .chat__state")).not.toHaveText(/Starting/);
     });
 
-    test(`needs you in the terminal, with its reason, until the owner answers there (${size.name})`, async ({ page }) => {
+    test(`needs you in the terminal, with its reason and its terminal a click away (${size.name})`, async ({ page }) => {
       await open(page);
       await script({ scenario: "ready", step: 300, hold: "needs_you" });
       await create(page);
@@ -71,6 +71,9 @@ for (const size of [
       await expect(card(page)).toHaveClass(/tone-ask/);
       await expect(card(page).locator(".start-mark .spin")).toBeVisible();
       await shot(page, `start-needs-you-${size.name}`);
+      // Its terminal, read while it starts.
+      await card(page).getByRole("button", { name: "Open terminal" }).click();
+      await expect(page.getByRole("dialog", { name: "Terminal" }).or(page.locator(".inspector")).first().getByLabel("Terminal snapshot")).toContainText("bun test");
     });
 
     test(`says when a start takes longer than usual (${size.name})`, async ({ page }) => {
