@@ -59,25 +59,24 @@ struct StartBar: View {
                 }
             }
             Spacer(minLength: 0)
+            // The prompt it waits on is in its terminal: its read-only view, as View Terminal opens it.
+            if view.phase == "needs_you" {
+                Button {
+                    Haptics.select()
+                    model.inspect(topic: topic.id)
+                } label: {
+                    chip("Open terminal")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows what its terminal shows now")
+                .accessibilityIdentifier("start-terminal")
+            }
             if view.retry {
                 Button {
                     Haptics.select()
                     Task { await model.retryStart(topic: topic.id) }
                 } label: {
-                    HStack(spacing: 6) {
-                        if retrying {
-                            Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 12, height: 12)
-                        }
-                        Text("Retry").font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(Quiet.ink)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius)
-                            .strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
-                    .contentShape(Rectangle())
+                    chip("Retry", busy: retrying)
                 }
                 .buttonStyle(.plain)
                 .disabled(retrying)
@@ -90,6 +89,22 @@ struct StartBar: View {
         .frame(minHeight: 52)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("start-bar")
+    }
+
+    /// A quiet bordered button, as the composer's To Master.
+    private func chip(_ title: String, busy: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            if busy { Spinner(color: Quiet.muted, lineWidth: 1.5).frame(width: 12, height: 12) }
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(Quiet.ink)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius)
+                .strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+        .contentShape(Rectangle())
     }
 }
 

@@ -25,6 +25,8 @@ public enum ChatAction: String, CaseIterable, Sendable {
     case stopManaging
     /// Starts a declared agent that is paused or failed (`start_declared`).
     case start
+    /// Runs a new agent's failed start again in its chat (`agents retry`).
+    case retry
     /// A declared agent's stop: it pauses, not restarted until started.
     case pause
     case stop, delete
@@ -98,6 +100,7 @@ public enum ChatAction: String, CaseIterable, Sendable {
             rest += topic.managers.isEmpty && !declared ? [.teamChoices, .stopManaging] : [.teamChoices]
         }
         if topic.declared?.startable == true { rest.append(.start) }
+        if topic.start?.phase == .failed && topic.start?.retry == true { rest.append(.retry) }
         if topic.state != .exited { rest.append(declared ? .pause : .stop) }
         if !topic.master { rest.append(.delete) }
         if !open && voice { rest.insert(.voiceNote, at: 0) }
