@@ -854,10 +854,6 @@ final class AppModel {
         }
         // Voice notes Vendetta accepted or transcribed need not be kept.
         for id in KeptVoice.settled(by: events, in: state) { blobs.unkeep(id) }
-        // Sends the server refused because their chat's agent is still starting: queued instead.
-        let startingRefusals = Set(events.compactMap { event in
-            event["type"] == "send_failed" && event["reason"] == "starting" ? event["client_id"].string : nil
-        })
         for effect in effects {
             switch effect {
             case .paired(let device, let token):
@@ -869,10 +865,11 @@ final class AppModel {
                 if code != "unauthorized" && code != "pairing" { toast = Toast(text: message, isError: true) }
             case .toast(let text):
                 toast = Toast(text: text)
-            case .sendFailed(let client, _) where startingRefusals.contains(client) && queueStarting(client):
+            // Refused because its chat's agent is still starting: queued instead.
+            case .sendFailed(let client, _, "starting") where queueStarting(client):
                 letSleep(client)
                 settleSend(client, .accepted(client))
-            case .sendFailed(let client, let message):
+            case .sendFailed(let client, let message, _):
                 toast = Toast(text: message, isError: true)
                 Haptics.error()
                 letSleep(client)

@@ -5,7 +5,8 @@ public enum Effect: Equatable, Sendable {
     case paired(device: String, token: String)
     case rejected(code: String, message: String)
     case toast(String)
-    case sendFailed(clientId: String, message: String)
+    /// `reason` is the refusal's code, such as `starting`: the chat's agent is still starting.
+    case sendFailed(clientId: String, message: String, reason: String? = nil)
     case sent(clientId: String, id: String)
     case incoming(Message)
     /// A live `message` or `edit` first brought an agent's alert, such as a
