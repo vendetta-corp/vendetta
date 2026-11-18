@@ -13,7 +13,9 @@ items on 304; a 429 shows a notice, keeps the items, and is not asked again
 while it backs off; an item page's buttons carry its draft, project, and
 link; open pulls show their CI and review (GitHub's and GitLab's GraphQL,
 Forgejo's statuses and reviews), a requested review is the owner's, and the
-labels make a facet; no token reaches the log. Never a real forge or token.
+labels make a facet; no token reaches the log; after the stand-ins stop and
+the plugin is killed, its restart shows every item, with its CI and review,
+from its cache on disk (0600, no token). Never a real forge or token.
 
 A forge's stand-in is a `StandIn` subclass with `KIND`, its config lines,
 its `route` (path → items), `graphql` (a query's data, or None), `META` (paths
@@ -62,6 +64,7 @@ class StandIn(http.server.BaseHTTPRequestHandler):
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), cls)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cls.port = server.server_address[1]
+        cls.server = server
         return server
 
     def log_message(self, *_):
@@ -355,10 +358,11 @@ def main():
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', PROJECT,
                         '-x', '120', '-y', '40', '-c', str(project)], env=env, check=True)
         with contextlib.ExitStack() as stack:
-            stack.enter_context(owned_worker.worker(BINARY, tmux_socket, config, env, log))
+            worker = stack.enter_context(owned_worker.worker(BINARY, tmux_socket, config, env, log))
             control = owned_worker.Control(env, 'forges-test')
             stack.callback(control.close)
             check(control, log)
+            restart_from_cache(control, worker, stateroot, log)
             text = log.read_text()
             for forge in FORGES:
                 assert forge.TOKEN not in text, f'{forge.KIND} token in the log'
@@ -409,16 +413,7 @@ def check(control, log):
         assert sum(1 for s in seen if s['path'] == forge.USER) == 1, (forge.KIND, seen)
     print('PASS every forge\'s items are on page forges, with the token and the User-Agent')
 
-    def statuses():
-        shown = page(control)
-        for forge in FORGES:
-            for key, (mine, spans) in forge.SPANS.items():
-                row = shown['nodes'].get(f'item:{key}') or {}
-                texts = [(span.get('text'), span.get('tone')) for span in row.get('spans', []) if 'text' in span]
-                if not all(span in texts for span in spans) or row.get('facets', {}).get('mine') != mine:
-                    return None
-        return shown
-    shown = wait(statuses, lambda: 'No CI or review on the open pulls:\n' + json.dumps(
+    shown = wait(lambda: statuses(page(control)), lambda: 'No CI or review on the open pulls:\n' + json.dumps(
         {key: page(control)['nodes'].get(f'item:{key}') for forge in FORGES for key in forge.SPANS}, indent=1)
         + '\n' + log.read_text()[-2000:], timeout=30)
     nodes = shown['nodes']
@@ -486,6 +481,70 @@ def check(control, log):
     time.sleep(4)
     assert len(Gitlab.lists()) == count, Gitlab.lists(count)
     print('PASS a 429 shows a notice, keeps the items, and backs off')
+
+
+def descendants(pid):
+    """The owned worker's processes, never the owner's."""
+    found, queue = [], [pid]
+    while queue:
+        parent = queue.pop()
+        for task in Path(f'/proc/{parent}/task').iterdir():
+            with contextlib.suppress(OSError):
+                children = [int(c) for c in (task / 'children').read_text().split()]
+                found += children
+                queue += children
+    return found
+
+
+def plugin_pid(worker):
+    for pid in descendants(worker.pid):
+        with contextlib.suppress(OSError):
+            if Path(f'/proc/{pid}/exe').resolve().name == PLUGIN.name:
+                return pid
+    return None
+
+
+def statuses(shown):
+    """The page, when its open pulls show the CI, review, and `mine` each forge expects."""
+    for forge in FORGES:
+        for key, (mine, spans) in forge.SPANS.items():
+            row = (shown or {}).get('nodes', {}).get(f'item:{key}') or {}
+            texts = [(span.get('text'), span.get('tone')) for span in row.get('spans', []) if 'text' in span]
+            if not all(span in texts for span in spans) or row.get('facets', {}).get('mine') != mine:
+                return None
+    return shown
+
+
+def restart_from_cache(control, worker, stateroot, log):
+    keys = {key for forge in FORGES for key in forge.KEYS}
+    cache = stateroot / 'vendetta' / 'forges' / 'cache.json'
+    # Written within 30 s of a change; the last reads were longer ago.
+    wait(lambda: cache.exists(), 'No cache on disk', timeout=40)
+    assert cache.stat().st_mode & 0o777 == 0o600, oct(cache.stat().st_mode)
+    text = cache.read_text()
+    assert all(forge.TOKEN not in text for forge in FORGES), 'a token in the cache'
+    for forge in FORGES:
+        forge.server.shutdown()
+        forge.server.server_close()
+    old = wait(lambda: plugin_pid(worker), 'No forges plugin among the owned worker\'s processes')
+    # Killed, not stopped: what it wrote on its way is not what this checks.
+    os.kill(old, 9)
+    wait(lambda: (pid := plugin_pid(worker)) and pid != old and pid, 'The forges plugin did not restart',
+         timeout=30)
+
+    def from_cache():
+        shown = page(control)
+        if not shown:
+            return None
+        rows = {key[len('item:'):] for key in shown['nodes'] if key.startswith('item:')}
+        notices = json.dumps([n for k, n in shown['nodes'].items() if k.startswith('notice:')])
+        # The notices are the new process's: no stand-in answers its login.
+        if keys <= rows and all(f.HOST in notices for f in FORGES):
+            return statuses(shown)
+        return None
+    wait(from_cache, lambda: f'The restart lost the cached items:\n{page(control)}\n{log.read_text()[-3000:]}',
+         timeout=30)
+    print('PASS a restart with the forges down shows every item, with its CI and review, from the cache')
 
 
 def refresh(control):

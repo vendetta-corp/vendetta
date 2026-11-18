@@ -1,7 +1,7 @@
 //! When each repo is read again: every [`REFRESH`] while the page has an
 //! audience, with the last validator so an unchanged repo costs a 304, and
 //! backing off on rate limits and failures. The plugin keeps one [`Repo`]
-//! per repo, in memory only.
+//! per repo, in memory and in the plugin's cache on disk.
 
 use crate::{ForgeError, Item, ItemKind, ItemState, Listing, PullStatus};
 use std::collections::BTreeMap;
@@ -38,6 +38,29 @@ pub struct Repo {
 }
 
 impl Repo {
+    /// A repo as a cache on disk kept it: read again when a read at
+    /// `read_ms` would next be due, with its validator; the open pulls' CI
+    /// and review as the items carry them, until read again.
+    pub fn restored(items: Vec<Item>, etag: Option<String>, read_ms: Option<u64>) -> Self {
+        let mut repo = Self {
+            items,
+            etag,
+            read_ms,
+            next_ms: read_ms.map_or(0, |read| read.saturating_add(REFRESH_MS)),
+            ..Self::default()
+        };
+        repo.statuses = repo
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Pull && item.state == ItemState::Open)
+            .filter_map(|item| Some((item.number, item.status.clone()?)))
+            .collect();
+        let mut items = std::mem::take(&mut repo.items);
+        repo.apply(&mut items);
+        repo.items = items;
+        repo
+    }
+
     pub fn due(&self, now_ms: u64) -> bool {
         now_ms >= self.next_ms
     }

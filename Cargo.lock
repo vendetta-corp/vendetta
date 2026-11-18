@@ -4062,9 +4062,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "percent-encoding",
  "serde",
  "serde_json",
+ "tempfile",
  "ureq",
  "vendetta-credentials",
  "vendetta-forge",
