@@ -34,8 +34,8 @@ fn each_asking_agent_shows_its_oldest_request() {
     let asks = asks(&requests, &HashMap::new(), &HashSet::new());
     let one = &asks["c:one"];
     assert_eq!(one.request, "r1");
-    assert_eq!(one.headline, "Asks for GitHub PAT · password");
-    assert_eq!(one.place, "Agents · Proton Pass");
+    assert_eq!(one.headline, "Asks for GitHub PAT");
+    assert_eq!(one.place, "password · Agents · Proton Pass");
     assert_eq!(one.reason.as_deref(), Some("publish v1.2"));
     assert_eq!(one.command.as_deref(), Some("gh release create v1.2"));
     assert_eq!(
@@ -44,8 +44,8 @@ fn each_asking_agent_shows_its_oldest_request() {
     );
     assert_eq!(one.more, 1);
     let two = &asks["c:two"];
-    assert_eq!(two.headline, "Asks to save Cloudflare deploy · password");
-    assert_eq!(two.place, "to Agents · Proton Pass");
+    assert_eq!(two.headline, "Asks to save Cloudflare deploy");
+    assert_eq!(two.place, "password · to Agents · Proton Pass");
     assert_eq!(
         two.answers,
         [
@@ -60,7 +60,7 @@ fn each_asking_agent_shows_its_oldest_request() {
     let picked = HashMap::from([("r2".to_owned(), "v2".to_owned())]);
     let answered = HashSet::from(["r1".to_owned()]);
     let asks = super::asks(&requests, &picked, &answered);
-    assert_eq!(asks["c:two"].place, "to Deploys · Proton Pass");
+    assert_eq!(asks["c:two"].place, "password · to Deploys · Proton Pass");
     assert_eq!(asks["c:one"].request, "r3");
     assert_eq!(asks["c:one"].more, 0);
 }

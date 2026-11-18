@@ -95,9 +95,9 @@ fn what(request: &SecretRequest, picked: Option<&String>) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
     pub request: String,
-    /// "Asks for GitHub PAT · password".
+    /// "Asks for GitHub PAT".
     pub headline: String,
-    /// "Agents · Proton Pass".
+    /// "password · Agents · Proton Pass".
     pub place: String,
     pub expires_ms: u64,
     /// The agent's words.
@@ -143,11 +143,14 @@ fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 }
 
 fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
+    // Short lines, since a lane's card is narrow: what, then its fields and
+    // where.
     let (headline, place) = match &request.save {
         Some(save) if request.access == Access::Save => (
-            format!("Asks to save {} · {}", save.title, save.fields.join(", ")),
+            format!("Asks to save {}", save.title),
             format!(
-                "to {} · {}",
+                "{} · to {} · {}",
+                save.fields.join(", "),
                 save_vault(request, picked).map_or("", |vault| vault.name.as_str()),
                 save.provider
             ),
@@ -158,12 +161,13 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                 request
                     .items
                     .iter()
-                    .map(|item| format!("{} · {}", item.title, item.field))
+                    .map(|item| item.title.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            unique(request.items.iter().map(|item| item.vault.as_str()))
+            unique(request.items.iter().map(|item| item.field.as_str()))
                 .into_iter()
+                .chain(unique(request.items.iter().map(|item| item.vault.as_str())))
                 .chain(unique(
                     request.items.iter().map(|item| item.provider.as_str()),
                 ))

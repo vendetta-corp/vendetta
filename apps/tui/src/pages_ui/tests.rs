@@ -699,13 +699,14 @@ fn a_secrets_request_shows_on_its_agents_card_and_is_answered_by_number() {
     let (mut screen, _sender, log) = with_secrets();
     // Unfocused, the card says what its agent asks for, in place of what it does.
     let shown = draw(&screen, 140, 30);
-    assert!(shown.contains("Asks for GitHub PAT · password"), "{shown}");
+    assert!(shown.contains("Asks for GitHub PAT"), "{shown}");
     assert!(!shown.contains("First worker detail"), "{shown}");
     assert!(!shown.contains("This session"), "{shown}");
     screen.view.as_mut().unwrap().focus = Some("agent:one".into());
     let shown = draw(&screen, 140, 30);
     for words in [
-        "Agents · Proton Pass",
+        "password · Agents · Proton Pass",
+        "expiring",
         "“publish v1.2”",
         "$ gh release create v1.2",
         "1 This session",
@@ -729,7 +730,7 @@ fn a_secrets_request_shows_on_its_agents_card_and_is_answered_by_number() {
         shown.contains("Allowed GitHub PAT for this session."),
         "{shown}"
     );
-    assert!(shown.contains("Asks for npm · token"), "{shown}");
+    assert!(shown.contains("Asks for npm"), "{shown}");
     assert!(!shown.contains("more request"), "{shown}");
 }
 
@@ -740,8 +741,8 @@ fn a_save_goes_to_the_vault_picked_on_its_card() {
     screen.view.as_mut().unwrap().focus = Some("agent:two".into());
     let shown = draw(&screen, 140, 30);
     assert!(
-        shown.contains("Asks to save Cloudflare deploy · password")
-            && shown.contains("to Agents · Proton Pass")
+        shown.contains("Asks to save Cloudflare deploy")
+            && shown.contains("password · to Agents · Proton Pass")
             && shown.contains("5 Other vault…"),
         "{shown}"
     );
