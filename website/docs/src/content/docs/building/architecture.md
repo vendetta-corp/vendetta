@@ -123,6 +123,8 @@ A person you add gets a Vendetta of their own on your computer: their own worker
 | `src/` | The `vendetta` binary: worker, scheduler, and CLI |
 | `apps/tui` | The chooser |
 | `crates/protocol` | Wire types and the blocking client |
+| `crates/provider`, `crates/provider-*` | The contract each agent provider implements, and one crate per provider |
+| `crates/secret-exec` | What `vendetta secret exec` runs: a value in a command's environment, stdin, or a private file, redacted from its output |
 | `crates/host`, `crates/tmux` | What a host provides, and tmux as one |
 | `plugins/` | One binary per plugin |
 | `integrations/` | What runs inside providers, and the agent skills |

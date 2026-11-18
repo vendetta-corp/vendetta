@@ -35,6 +35,7 @@ plugin can ask but never decide.
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](/using/overview/#in-the-apps) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](/using/changes/) |
+| `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](/building/protocol/#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
 
@@ -218,7 +219,8 @@ GitHub's code and address. The token, with scope `repo`, stays in your state fol
 (`github/account.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
 Vendetta. While connected, `https://github.com/`, `ssh://git@github.com/`, and
 `git@github.com:` remotes go through your token for your git and your machines' (the
-worker includes the plugin's `gitconfig`), New project lists your repositories, and a new
+worker includes the plugin's `gitconfig`), New project lists your repositories, the [forges](#forges)
+plugin lists your github.com issues and pull requests with it, and a new
 machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
 With `host` set, the same holds for that server: its web and git at `https://HOST`, its API
@@ -276,6 +278,30 @@ create`, then `pass-cli pat access grant`) works too, without that log. Before i
 - A save makes a login item: `password` is its password, any other field a hidden field,
   and the note is set after, in pass-cli's arguments, where any program of yours can see
   it: keep notes free of secrets.
+
+### Forges
+
+```toml
+[plugins.forges]
+
+[[plugins.forges.hosts]]
+kind = "github"                # github.com, through the github plugin's connection
+
+[[plugins.forges.hosts]]
+kind = "forgejo"               # or "gitlab" (host defaults to gitlab.com)
+host = "git.example.dev"
+token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
+# token = { secret = "pass://Vault/Forgejo token" }      # once the worker reads secrets (not yet)
+# repos = ["me/notes"]         # besides those your projects' folders name
+```
+
+The Issues page lists the open issues and pull requests, and those closed in the last 30
+days, of every repository a project's folder has as a git remote on a listed host. Filter
+by project, kind, state, and what is assigned to you or opened by you; search. An item
+opens with New agent (in its project, its link in the first message), Send to agent,
+Copy link, and Open. Repositories are read every 5 minutes and on Refresh; an unchanged one
+costs no rate limit. Tokens stay in the plugin's memory. `fake = true` shows sample items
+without any host.
 
 ### Providers
 
@@ -399,6 +425,10 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](/building/protocol/#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](/building/protocol/#claude-proxy)) |
 | `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](/running/people/)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+
+`approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
+call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others
+[Secrets](/building/protocol/#secrets) lists) for a paired device. No table grants it.
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed

@@ -180,7 +180,7 @@ spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a 
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
-`progress_item` (see [Progress](#progress)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
+`progress_item` (see [Progress](#progress)), `secret` (see [Secret requests](#secret-requests)), and `rev`. `alert` (`ping`, `chime`, `bell`, or `alarm`)
 marks an agent's alert:
 clients play that sound when a live `message` or `edit` event first brings it,
 no more than a minute after the alert was due (`timer.ends_ms`, else `ts`),
@@ -360,7 +360,7 @@ with each step's strip and an item reply's prompt.
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
-| `press {topic, message, data}` | later `toast {text}` and router output |
+| `press {topic, message, data, vault?}` | later `toast {text}` and router output; `vault` with a [secret request](#secret-requests)'s choice |
 | `read {topic, upto}`, or `read {reads:[{topic, upto}]}` for up to 2000 chats at once (a project's or a team's Mark as Read), saved once | a `read` event per chat that moved |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
@@ -466,6 +466,47 @@ agent makes it again, which runs once; denied, it is refused. When the dialog cl
 the terminal or changes, the buttons go with `decision: closed`; a `buttons_cleared`
 event for an approval a client holds means the same. Other dialogs appear only as
 topic state and a notice.
+
+### Secret requests
+
+When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
+`save`; see [Secrets](/building/protocol/#secrets)), its chat gets a card: a message with
+`secret` and buttons. One from an agent with no chat here goes to the root chat. It
+pushes as an approval does, in a muted chat too; the push says only who asks and for
+which item ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
+Cloudflare deploy"), the agent's title quoted as its own words,
+never the reason or command. `secret`:
+
+- `request`, the worker's ID; `access` `read` or `save`; `expires_ms`, when it expires
+  undecided, 10 minutes after it was made.
+- `requester` `{name, provider?, project?, machine?, person?}`: the agent, `name` its
+  title.
+- `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
+  password manager as the owner knows it ("Proton Pass").
+- `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
+  item's title and field names, `vault` the ID the agent named, and `vaults` those the
+  owner may pick instead, the agent's first.
+- `reason` and `command`: the agent's words and the command it will run, cut to 200
+  characters, only while the card is open. Clients show them as plain text, marked as
+  the agent's.
+- `choices` `[{scope, label, data}]`, the ways to allow, the first the default: `session`,
+  `once`, `project`, and `always`, `label` as the server words it ("This session",
+  "Project, 8 h"). `deny` is Deny's button.
+- `decision` `{state, scope?, vault?}`, once it ended: `state` `allowed` (with its
+  `scope`, and a save's `vault` by name), `denied`, `expired`, or `closed` (decided
+  elsewhere in a way the card cannot tell, or the worker restarted).
+
+The message's `buttons` are the choices, then Deny. A save's vault is picked on the
+device: the picker shows `save.vaults` with `save.vault` first chosen, and a choice's
+`press` carries `vault`, the ID the owner saw picked; a choice's press on a save without
+one of `save.vaults` is refused. A `press` of a choice or of Deny answers the request once
+(`secret_decide`), then a `toast` says how, and an `edit` sets `decision`, takes the
+buttons away, and drops `command`, from `text` too. When the request ends anywhere else
+(the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an
+`edit` settles the card the same way, `allowed` with its scope when a grant shows it,
+else `closed`; a `buttons_cleared` event for a card a client holds means `closed`. A
+request still open whose card the plugin lost to a restart comes again as a new card.
+The message's `text` is the card in plain words.
 
 ### Photos, videos, and audio
 
@@ -997,6 +1038,9 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   page that goes sends `ui_page {plugin, page, gone: true}`. `ui_close {plugin, page}`
   ends its patches.
 - `agent` nodes carry an `OverviewAgent`, its `topic` and `todo` filled in here.
+- A node's `on` may be `{copy: TEXT}` (the clipboard), and a `navigate` may carry a
+  `draft` for the composer (`new_agent`, `forward`): the app follows them itself, with no
+  `ui_action`.
 - `ui_action {request, plugin, page?, node, item?, choice?, context?}` replies
   `ui_action_result {request, ok, notice?, on?, items?, cursor?, message?}`. `context`
   is `{topic}` from a chat's menu, a chat of this person's (the plugin gets its
@@ -1366,7 +1410,7 @@ usage strip reads it; a change to it alone is sent only when a provider crosses 
 ## Web Push
 
 What pushes, on APNs and Web Push alike, and what clients notify of themselves: a
-turn's final reply, a question, an approval, an alert or a timer that rings, and the
+turn's final reply, a question, an approval, a secret request, an alert or a timer that rings, and the
 pictures, audio, and video an agent sends. A turn's in-between responses (its
 `progress` copy and the responses it carries) never do. A muted chat pushes only
 its agent's alerts; the Overview, the status Live Activity, and the home screen's

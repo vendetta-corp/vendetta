@@ -24,6 +24,8 @@ owner_id = 123456789
 token = { env = "VENDETTA_TELEGRAM_TOKEN" }
 # or a command that prints only the token:
 # token = { command = ["op", "read", "op://Vault/Item/password"] }
+# or an item in your password manager, once you confirm it (see Secrets):
+# token = { secret = "pass://Vendetta/Telegram bot" }
 ```
 
 A token command runs as a literal argv, with no shell, and must finish within
@@ -102,6 +104,11 @@ send labelled terminal snapshots.
 permission dialog at the terminal, or for Claude Code in the iPhone or web app. Bot
 chats are not end-to-end encrypted.
 :::
+
+An agent's request for a password or token is different: its card shows in the
+agent's topic or channel with **This session**, **Once**, **Project, 8 h**, **Always**,
+and **Deny**, and sounds even in a muted topic. `secret_approvals = false` in the
+plugin's table shows no cards there. [Secrets](/using/secrets/) has the rest.
 
 ## Stop, restore, delete
 

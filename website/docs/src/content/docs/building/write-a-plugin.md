@@ -224,7 +224,7 @@ Plugins put UI into the apps as data. The apps and the chooser draw it with thei
 
 The Clear button's `on` is `{"action": "clear"}`. A press reaches the plugin as a `ui_call {call, plugin}` event on the `ui_calls` topic. `ui_take` gives `{call, page, node, action, args, context, caller}`, with `action` and `args` exactly as the plugin published them, so a device can name a node and nothing more. `ui_reply` answers, here with a `notice` the app shows. `confirm` is a sentence the app asks before it calls.
 
-[Plugin UI](/building/plugin-ui/) lists every slot, layout, and element.
+[Plugin UI](/building/plugin-ui/) lists every slot, layout, and element. Beyond `nav`, a plugin can put a row in the apps' Settings that opens a settings page of switches, give a row its own actions menu, copy text to the clipboard with `{copy}`, and hand New agent or a running agent a `draft` to send. The forges and secrets pages are built from these.
 
 ## Reacting to events
 

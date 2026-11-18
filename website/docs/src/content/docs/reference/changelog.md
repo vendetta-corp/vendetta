@@ -67,7 +67,7 @@ The first public release. It contains:
 
 ### Plugins
 
-- These plugins ship: `messaging`, `hud`, `hud-kitty`, `host-tmux`, `host-kitty`, `shortcuts`, `speech`, `dictation`, `ntfy`, `webhooks`, `claude-proxy`, `github`, `personal-hub`, `dashboard`, `diff`, `tui`, and `tailscale`.
+- These plugins ship: `telegram`, `discord`, `app`, `forges`, `proton-pass`, `hud`, `hud-kitty`, `host-tmux`, `host-kitty`, `shortcuts`, `speech`, `dictation`, `ntfy`, `webhooks`, `claude-proxy`, `github`, `personal-hub`, `dashboard`, `diff`, `tui`, and `tailscale`.
 - The control protocol, version 1: agent tools, events, services a plugin serves, plugin schedules, and commands a plugin adds to `vendetta`.
 - Plugin UI, version 1: contributions to slots and pages of nodes, drawn natively by the web client, the iPhone app, and the chooser.
 - Changes: an agent's committed work by revision, with diffs and the owner's line comments.

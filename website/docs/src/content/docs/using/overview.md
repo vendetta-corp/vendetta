@@ -2,7 +2,7 @@
 title: "Overview"
 description: "The overview shows your agents as a dashboard of four lanes: Needs you (a question or an approval, the longest waiting first), Working, Ready, and Ended today."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/overview.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -24,8 +24,11 @@ team, and notices list schedules that failed and project files that wait on
 you. Along the bottom, the strip shows the next scheduled runs and today's
 tasks. Below 100 columns, one lane shows at a time under tabs with their counts.
 
-Other plugins' pages sit beside the overview as tabs along the top. A page opens on
-its first card, else its first notice. A page without lanes, such as
+Other plugins' pages sit beside the overview as tabs along the top, then Settings: a
+row per page of settings a plugin offers, such as Secrets, its count what waits for you
+there. On a settings page Enter flips the selected switch or runs the row's action
+(Revoke, Remove); one that asks first, such as YOLO, takes its answer by number. A page
+opens on its first card, else its first notice. A page without lanes, such as
 [Changes](/using/changes/), scrolls as one column: the arrows move through its rows and,
 in a diff, line by line. Esc goes back through the pages opened from others.
 
@@ -35,7 +38,7 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | ←/→, h/l | The card at the same place in the next lane that has cards; narrow, the next lane |
 | Home / End, PageUp / PageDown | The lane's first or last card / five cards on; on a page without lanes, its top or bottom / a screenful |
 | Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part; fold or open a diff's file |
-| 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies |
+| 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies; a request for a secret the same way: 1 this session, 2 denies, 3 once, 4 the project for 8 h, 5 always (asks first). A card that just changed takes no number for a second |
 | / | Search the page; Enter keeps the search, Esc clears it |
 | f | The filters: Enter or Space picks an option, Ctrl+u clears them all |
 | i | Message the agent, with the same guards as the apps |
@@ -51,7 +54,15 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | Esc, q, w | Clear the search, then back to the page this one opened from, or close the popup |
 
 A question with one pick and no more steps, or an approval, shows its answers on
-its card when selected; anything else opens in its pane. With the mouse, click to
+its card when selected; anything else opens in its pane.
+
+An agent asking for a password manager's item (`vendetta secret exec`) shows it
+on its card: the item, field, vault, and provider, and selected, the agent's
+reason and command and the answers: This session, Deny, Once, Project (8 h), and
+Always, which asks first. A save names its vault; Other vault… picks another. The agent's other
+requests follow once this one is answered. While any request is open, a tab
+after the others says how many; it lists every asking agent's request, also one
+the overview shows no card for, answered the same way. Settings lists it too. With the mouse, click to
 select, click a selected card to open it, and right-click a card for its actions.
 
 ## In the apps
