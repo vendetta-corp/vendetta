@@ -96,8 +96,8 @@ They have no strip. The same rules, their way:
 - The card: its own message, `Progress 0/7` in bold, then each phase's name in bold and
   its items, one `mark text` line each, a linked item's text a link (Discord: the chat's
   channel or the reply's message; Telegram: the web link when `public_url` is set, else
-  plain), a change as a trailing `changes` link when the web link exists (the web
-  client has no link to a change page yet, so none shows). Sent silently.
+  plain), a change as a trailing `changes` link when the web link exists
+  (`<web base>#/p/diff/change-ID`, as the web client opens it). Sent silently.
 - An update: one silent message, the plain update line; the newest update is edited in
   place as in the app.
 - The running turn's progress message no longer holds the list (no todo footer).
