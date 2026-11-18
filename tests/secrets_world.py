@@ -37,7 +37,9 @@ MISSING_CLI = ("unrecognized subcommand 'secret'", "unrecognized subcommand 'exe
                "unrecognized subcommand 'confirm'", "unrecognized subcommand 'decide'",
                "unrecognized subcommand 'requests'", "unrecognized subcommand 'grants'",
                "unrecognized subcommand 'revoke'", "unrecognized subcommand 'audit'",
-               "unrecognized subcommand 'search'", "unrecognized subcommand 'status'")
+               "unrecognized subcommand 'search'", "unrecognized subcommand 'status'",
+               # A method the worker declares but does not serve yet, as the CLI reports it.
+               'is not served yet')
 
 
 class Pending(Exception):
@@ -50,7 +52,7 @@ def sha(text):
 
 def missing(error):
     """The worker does not serve the method yet."""
-    return isinstance(error, str) and error.startswith('Unknown tool:')
+    return isinstance(error, str) and (error.startswith('Unknown tool:') or 'is not served yet' in error)
 
 
 def wait(predicate, message, timeout=30, every=.05):
@@ -267,16 +269,38 @@ def descendants(root):
 def owned(root, text, state):
     """The processes below `root` whose command line holds `text` and whose
     environment names XDG_STATE_HOME `state`: only what this test started,
-    never the owner's own processes, which a test must never signal."""
+    never the owner's own processes, which a test must never signal. A process
+    whose environment cannot be read (not dumpable, as `vendetta secret exec`
+    makes itself) goes by its nearest ancestor below `root` whose can."""
+    below = set(descendants(root)) | {root}
+    wanted = f'XDG_STATE_HOME={state}'.encode()
+
+    def ours(pid):
+        while pid in below:
+            try:
+                return wanted in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+            except PermissionError:
+                pid = parent(pid)
+            except OSError:
+                return False
+        return False
+
     found = []
-    for pid in descendants(root):
+    for pid in below - {root}:
         try:
-            if text.encode() in Path(f'/proc/{pid}/cmdline').read_bytes() and \
-                    f'XDG_STATE_HOME={state}'.encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'):
+            if text.encode() in Path(f'/proc/{pid}/cmdline').read_bytes() and ours(pid):
                 found.append(pid)
         except OSError:
             pass
     return found
+
+
+def parent(pid):
+    """A process's parent, or 0 once it is gone."""
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return 0
 
 
 # A plugin the test drives: for each `ask-NAME.json` ({method, params}) in its
@@ -509,9 +533,12 @@ class World:
             raise Pending(f'vendetta secret {arguments[0]}')
         return done
 
-    def require(self, subcommand):
-        """`Pending` unless the CLI has `vendetta secret SUBCOMMAND`."""
+    def require(self, subcommand, method=None):
+        """`Pending` unless the CLI has `vendetta secret SUBCOMMAND` and the worker serves
+        `method`, probed with no arguments (refused, so nothing happens)."""
         self.cli(subcommand, '--help')
+        if method:
+            self.owner(method, {}, error=True)
 
     def policy(self, **policy):
         """Replaces the apps' part of the policy (`secret_policy_set`)."""
