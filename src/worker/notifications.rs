@@ -531,6 +531,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     crate::agents::auto_delete::start(config.tmux_socket())?;
+    // Private folders `vendetta secret exec` left when killed.
+    crate::secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
         crate::projects::reconcile::start(

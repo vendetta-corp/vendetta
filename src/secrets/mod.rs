@@ -4,10 +4,12 @@
 //! in a call's answer: never into a file, an event, a log, or an error.
 
 pub(crate) mod cli;
+pub(crate) mod exec;
 pub(crate) mod policy;
 pub(crate) mod providers;
 pub(crate) mod requests;
 pub(crate) mod store;
+pub(crate) mod sweep;
 
 use anyhow::{Result, bail, ensure};
 use requests::{Decision, Held, Open, Requests, Resolved};
