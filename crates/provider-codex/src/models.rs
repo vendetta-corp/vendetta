@@ -7,7 +7,7 @@ const CACHE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// What Codex's `/model` picker lists for its home `home`: the cached models
 /// it shows, by priority.
-pub fn listed(home: &Path) -> Vec<String> {
+pub(crate) fn listed(home: &Path) -> Vec<String> {
     let Some(cache) = read_json(&home.join("models_cache.json"), CACHE_BYTES) else {
         return Vec::new();
     };
