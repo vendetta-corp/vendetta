@@ -1,68 +1,47 @@
 {
  "render": "promo.mp4",
+ "measured_on": "2026-11-18",
+ "pipeline": {
+  "remotion": "4.0.544",
+  "audio": "AAC, 48 kHz, stereo",
+  "container": "mp4, re-encoded by ffmpeg libx264 + aac for publishing",
+  "method": "normalised cross-correlation of the bed and of sharp effects against the published file"
+ },
  "fps": 30,
  "probes": [
   {
    "what": "the plunge lands in the terminal",
    "file": "promo/audio/sfx/fs-671375.mp3",
-   "offset_ms": 0.0,
-   "offset_frames": 0.0,
-   "score": 0.8679091334342957
+   "offset_ms": -0.02083333333313675,
+   "offset_frames": -0.0006249999999941025,
+   "score": 0.7702165842056274
   },
   {
-   "what": "Redis is tapped",
-   "file": "promo/audio/sfx/fs-623624.mp3",
-   "offset_ms": -69.02083333333309,
-   "offset_frames": -2.0706249999999926,
-   "score": 0.4478028416633606
-  },
-  {
-   "what": "card 0 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
+   "what": "the question reaches the phone",
+   "file": "promo/audio/sfx/fs-476836.mp3",
    "offset_ms": 0.0,
    "offset_frames": 0.0,
-   "score": 0.1072370633482933
+   "score": 0.6867355704307556
   },
   {
-   "what": "card 1 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
-   "offset_ms": 0.0,
-   "offset_frames": 0.0,
-   "score": 0.09859878569841385
+   "what": "the crash zoom lands on the options",
+   "file": "promo/audio/sfx/fs-671375.mp3",
+   "offset_ms": -0.083333333332547,
+   "offset_frames": -0.00249999999997641,
+   "score": 0.6499173641204834
   },
   {
-   "what": "card 2 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
+   "what": "rise through the gather, the mark lands",
+   "file": "promo/audio/sfx/fs-757581.mp3",
    "offset_ms": 0.0,
    "offset_frames": 0.0,
-   "score": 0.09442298114299774
-  },
-  {
-   "what": "card 3 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
-   "offset_ms": 0.0,
-   "offset_frames": 0.0,
-   "score": 0.09394055604934692
-  },
-  {
-   "what": "card 4 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
-   "offset_ms": 0.0,
-   "offset_frames": 0.0,
-   "score": 0.09956897050142288
-  },
-  {
-   "what": "card 5 lands in its lane",
-   "file": "promo/audio/sfx/fs-571577.mp3",
-   "offset_ms": 0.0,
-   "offset_frames": 0.0,
-   "score": 0.08246316015720367
+   "score": 0.41575655341148376
   }
  ],
  "bed": {
   "offset_ms": 0.0,
   "offset_frames": 0.0,
-  "score": 0.9940049052238464
+  "score": 0.9876342415809631
  },
  "grid": {
   "designed": {
@@ -70,11 +49,11 @@
    "beat0": -0.0033
   },
   "measured": {
-   "T": 0.4614737409099608,
-   "beat0": 0.0049879979645362695,
-   "bpm": 130.01823220035988,
-   "kicks_used": 55,
-   "mean_residual_ms": 6.493743153735087
+   "T": 0.46149807974118967,
+   "beat0": 0.005610717918513157,
+   "bpm": 130.01137520149226,
+   "kicks_used": 52,
+   "mean_residual_ms": 6.393753919471709
   }
  },
  "cuts": [
@@ -82,99 +61,99 @@
    "what": "cut to left",
    "frame": 221,
    "beat": 16,
-   "error_frames_vs_grid": -0.657035575717293
+   "error_frames_vs_grid": -0.6873998133264436
   },
   {
    "what": "cut to adds",
-   "frame": 498,
-   "beat": 36,
-   "error_frames_vs_grid": -0.5412801216937879
+   "frame": 554,
+   "beat": 40,
+   "error_frames_vs_grid": 0.03398277301691621
   },
   {
    "what": "cut to harness",
    "frame": 831,
    "beat": 60,
-   "error_frames_vs_grid": 0.19762642313441603
+   "error_frames_vs_grid": 0.1351349283030956
   },
   {
    "what": "cut to apps",
    "frame": 1163,
    "beat": 84,
-   "error_frames_vs_grid": -0.06346703203732318
+   "error_frames_vs_grid": -0.14348248535348773
   },
   {
    "what": "cut to outro",
    "frame": 1551,
    "beat": 112,
-   "error_frames_vs_grid": 0.2985906035957697
+   "error_frames_vs_grid": 0.19813053204742914
   },
   {
    "what": "crash zoom lands",
    "frame": 665,
    "beat": 48,
-   "error_frames_vs_grid": 0.3281731507203389
+   "error_frames_vs_grid": 0.27444363513144054
   },
   {
    "what": "first card leaves",
    "frame": 969,
    "beat": 70,
-   "error_frames_vs_grid": -0.24449584985376305
+   "error_frames_vs_grid": -0.3142889940538396
   },
   {
    "what": "last card lands",
    "frame": 1108,
    "beat": 80,
-   "error_frames_vs_grid": 0.31338187715789445
+   "error_frames_vs_grid": 0.23628708358927497
   },
   {
    "what": "mark lands",
    "frame": 1606,
    "beat": 116,
-   "error_frames_vs_grid": -0.07825830559966107
+   "error_frames_vs_grid": -0.18163903689554672
   },
   {
    "what": "apps stop 1 lands",
    "frame": 1218,
    "beat": 88,
-   "error_frames_vs_grid": -0.4403159412325408
+   "error_frames_vs_grid": -0.5232520542960373
   },
   {
    "what": "apps stop 2 lands",
    "frame": 1274,
    "beat": 92,
-   "error_frames_vs_grid": 0.18283514957218472
+   "error_frames_vs_grid": 0.09697837676114318
   },
   {
    "what": "apps stop 3 lands",
    "frame": 1329,
    "beat": 96,
-   "error_frames_vs_grid": -0.19401375962324607
+   "error_frames_vs_grid": -0.2827911921818327
   },
   {
    "what": "apps stop 4 lands",
    "frame": 1385,
    "beat": 100,
-   "error_frames_vs_grid": 0.42913733118147945
+   "error_frames_vs_grid": 0.33743923887556093
   },
   {
    "what": "apps stop 5 lands",
    "frame": 1440,
    "beat": 104,
-   "error_frames_vs_grid": 0.052288421986261824
+   "error_frames_vs_grid": -0.04233033006720177
   },
   {
    "what": "apps stop 6 lands",
    "frame": 1495,
    "beat": 108,
-   "error_frames_vs_grid": -0.3245604872089558
+   "error_frames_vs_grid": -0.4220998990099645
   }
  ],
  "summary": {
-  "max_abs_cut_error_frames": 0.657035575717293,
-  "mean_abs_cut_error_frames": 0.28969733535432773
+  "max_abs_cut_error_frames": 0.6873998133264436,
+  "mean_abs_cut_error_frames": 0.26064535819394763
  },
  "level": {
-  "sample_peak_dbfs": -0.9324343189321864,
-  "rms_dbfs": -16.188032150268555
+  "sample_peak_dbfs": 1.4548469654225054,
+  "rms_dbfs": -15.867803573608398
  }
 }

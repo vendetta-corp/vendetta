@@ -7,15 +7,15 @@ Remote control for the agents on your computer
 Your agents are where you left them
 
 3
-00:00:12,920 --> 00:00:16,382
+00:00:12,920 --> 00:00:18,228
 On your computer, in the terminal you started them in
 
 4
-00:00:17,074 --> 00:00:21,459
+00:00:18,920 --> 00:00:21,967
 Vendetta adds to your workflow. Nothing is wrapped or replaced.
 
 5
-00:00:22,613 --> 00:00:27,459
+00:00:22,290 --> 00:00:27,459
 The question it asked is on your phone. Answer it there.
 
 6
