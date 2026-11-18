@@ -1149,6 +1149,65 @@ fn a_request_id_reads_only_while_its_grant_stands() {
 }
 
 #[test]
+fn a_request_id_reads_only_the_references_it_was_for() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let both = |first: &str, second: &str| Ask {
+        references: vec![
+            SecretRef::parse(first).unwrap(),
+            SecretRef::parse(second).unwrap(),
+        ],
+        ..ask(first)
+    };
+    let (gh, key) = (
+        "test://Agents/GitHub PAT",
+        "test://Agents/Deploy key/private_key",
+    );
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &both(gh, key), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, None);
+    let with = |ask: Ask| Ask {
+        request: Some(id.clone()),
+        ..ask
+    };
+    // Another reference, or one more or fewer: refused, nothing read.
+    for other in [
+        with(both(gh, "test://Private/Bank")),
+        with(ask(gh)),
+        with(both("test://Agents/GitHub PAT/username", key)),
+    ] {
+        assert_eq!(
+            code(setup.secrets.reveal(&me, &other, &stop())),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            code(setup.secrets.ask(&agent("c1"), &other, &stop())),
+            Some(ErrorCode::NotFound)
+        );
+    }
+    assert_eq!(setup.calls.lock().unwrap().reveal, 0);
+    // The same ones in another order, or the default field written out: read, each
+    // answered under its own reference.
+    let (values, _) = setup
+        .secrets
+        .reveal(
+            &me,
+            &with(both(key, "test://Agents/GitHub PAT/password")),
+            &stop(),
+        )
+        .unwrap();
+    let answered: Vec<String> = values
+        .iter()
+        .map(|value| value.reference.to_string())
+        .collect();
+    assert_eq!(answered, [gh, key]);
+}
+
+#[test]
 fn two_surfaces_deciding_one_card_leave_one_outcome() {
     let setup = Arc::new(setup());
     for _ in 0..20 {
