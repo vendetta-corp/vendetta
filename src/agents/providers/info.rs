@@ -24,36 +24,7 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const CACHED: usize = 64;
 
 use vendetta_provider::UsageRecords;
-pub(crate) use vendetta_provider::usage::{
-    ContextUse, Info, Limit, Model, Tokens, count, label, timestamp_ms,
-};
-
-/// A reading of transcript records still in core (omp's), until its provider
-/// crate implements `UsageRecords` itself.
-pub(super) trait Records: Default + Send + 'static {
-    /// Only records containing one of these are parsed; the rest are skipped.
-    const MARKERS: &'static [&'static str];
-    /// Take in one record of the exact conversation, oldest first.
-    fn observe(&mut self, record: &Value, session_id: &str);
-    /// What the records say. `complete` when every record since the start was taken in.
-    fn info(&self, complete: bool, transcript: &Path) -> Info;
-}
-
-/// A core `Records` as the contract's `UsageRecords`.
-#[derive(Default)]
-pub(super) struct Core<R>(R);
-
-impl<R: Records> UsageRecords for Core<R> {
-    fn markers(&self) -> &'static [&'static str] {
-        R::MARKERS
-    }
-    fn observe(&mut self, record: &Value, session_id: &str) {
-        self.0.observe(record, session_id);
-    }
-    fn info(&self, complete: bool, transcript: &Path) -> Info {
-        self.0.info(complete, transcript)
-    }
-}
+pub(crate) use vendetta_provider::usage::{Info, Limit};
 
 /// What `provider` records about one exact conversation, and the transcript
 /// read, if any. A provider without readable records, or a conversation
@@ -86,12 +57,7 @@ pub(crate) fn read(
         "Transcript header does not match this conversation"
     );
     let plugin = super::registry::plugin(parsed);
-    // omp's reader stays in core until vendetta-provider-omp implements `usage`.
-    let fresh = || match parsed {
-        Provider::Omp => Some(Box::<Core<super::omp::Usage>>::default() as Box<dyn UsageRecords>),
-        _ => plugin.usage(),
-    };
-    let Some(mut found) = scan(&file, &path, session_id, parsed, fresh)? else {
+    let Some(mut found) = scan(&file, &path, session_id, parsed, || plugin.usage())? else {
         return Ok((info, None));
     };
     found.provider = info.provider;
@@ -297,7 +263,7 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::{fs, io::Write};
-    use vendetta_provider::usage::{Credits, Session};
+    use vendetta_provider::usage::{ContextUse, Credits, Model, Session};
 
     /// Records as one compact JSON line each, the way providers write them.
     pub(crate) fn lines(records: &[Value]) -> String {

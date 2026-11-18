@@ -3,6 +3,7 @@
 
 mod commands;
 mod records;
+mod usage;
 
 pub use records::{conversation_title, read_blob, read_image};
 
@@ -44,6 +45,10 @@ impl ProviderPlugin for Omp {
             resume_from_file(self.id().as_str(), target.session_file)
         }
     }
+    fn usage(&self) -> Option<Box<dyn vendetta_provider::UsageRecords>> {
+        Some(Box::<usage::Usage>::default())
+    }
+
     fn efforts(&self) -> &'static [&'static str] {
         EFFORTS
     }

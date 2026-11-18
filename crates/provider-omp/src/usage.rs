@@ -1,13 +1,15 @@
-//! omp's model, context, and usage, read for the info view. The rest of the
-//! provider is `vendetta-provider-omp`.
+//! What an omp session says about the model, context, and usage.
 
-use super::info::{self, ContextUse, Info, Model, Records, Tokens};
 use serde_json::Value;
 use std::path::Path;
+use vendetta_provider::{
+    UsageRecords,
+    usage::{self as info, ContextUse, Info, Model, Tokens},
+};
 
 /// What an OMP session says about the model, context, and usage.
 #[derive(Default)]
-pub(super) struct Usage {
+pub(crate) struct Usage {
     provider: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -19,13 +21,15 @@ pub(super) struct Usage {
     responses: u64,
 }
 
-impl Records for Usage {
-    const MARKERS: &'static [&'static str] = &[
-        "\"role\":\"assistant\"",
-        "\"type\":\"model_change\"",
-        "\"type\":\"thinking_level_change\"",
-        "\"type\":\"model_usage\"",
-    ];
+impl UsageRecords for Usage {
+    fn markers(&self) -> &'static [&'static str] {
+        &[
+            "\"role\":\"assistant\"",
+            "\"type\":\"model_change\"",
+            "\"type\":\"thinking_level_change\"",
+            "\"type\":\"model_usage\"",
+        ]
+    }
 
     fn observe(&mut self, record: &Value, _: &str) {
         match record["type"].as_str() {
