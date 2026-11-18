@@ -29,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,7 +99,8 @@ class StandIn(http.server.BaseHTTPRequestHandler):
         if self.limited.is_set():
             seen['status'] = 429
             return self.answer(429, {'message': 'slow down'}, [('Retry-After', '3600')])
-        tag = '"%s-%s"' % (self.KIND, abs(hash(self.path)) % 10_000)
+        # As a forge's: the body's, so a moving `since` with the same items still 304s.
+        tag = '"%s-%s"' % (self.KIND, zlib.crc32(json.dumps(items, sort_keys=True).encode()))
         if seen['etag'] == tag:
             seen['status'] = 304
             return self.answer(304, headers=[('ETag', tag)])
@@ -323,7 +325,8 @@ def check(control, log):
             return None
         rows = {key[len('item:'):] for key in shown['nodes'] if key.startswith('item:')}
         return shown if set(keys) <= rows else None
-    shown = wait(listed, lambda: f'Not every item on the page:\n{page(control)}\n{log.read_text()[-3000:]}',
+    shown = wait(listed, lambda: f'Not every item on the page:\n{page(control)}\n'
+                 f'sessions: {control.call("list_tmux_sessions", {})}\n{log.read_text()[-3000:]}',
                  timeout=60)
     first_read = time.monotonic()
     nodes = shown['nodes']
