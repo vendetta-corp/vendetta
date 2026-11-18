@@ -23,11 +23,22 @@ pub(crate) enum Choice {
     Vault,
 }
 
-/// A request's answers in the card's order: its scopes, the default first,
-/// then Deny, then, for a save with a choice, the vault.
+/// A request's answers in the card's order, the keys as on an approval:
+/// 1 its default scope, 2 Deny, then its other scopes with Always last (it
+/// asks first), then, for a save with a choice, the vault.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
-    let mut choices: Vec<Choice> = request.scopes.iter().copied().map(Choice::Allow).collect();
+    let mut scopes = request.scopes.iter().copied();
+    let mut choices: Vec<Choice> = scopes.next().map(Choice::Allow).into_iter().collect();
     choices.push(Choice::Deny);
+    let rest: Vec<Scope> = scopes.collect();
+    choices.extend(
+        rest.iter()
+            .filter(|scope| **scope != Scope::Always)
+            .map(|scope| Choice::Allow(*scope)),
+    );
+    if rest.contains(&Scope::Always) {
+        choices.push(Choice::Allow(Scope::Always));
+    }
     if request
         .save
         .as_ref()
@@ -36,6 +47,25 @@ pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
         choices.push(Choice::Vault);
     }
     choices
+}
+
+/// What asking before Always says: an allow entry outlives the request.
+pub(crate) fn always_question(request: &SecretRequest) -> (String, String) {
+    let project = match &request.requester {
+        Actor::Agent(agent) => agent.project.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
+    let project = if project.is_empty() {
+        "its project".to_owned()
+    } else {
+        project
+    };
+    (
+        format!("Always allow {}?", what(request, None)),
+        format!(
+            "Every agent of {project} reads it without asking until you remove it on the Secrets page."
+        ),
+    )
 }
 
 fn hours(minutes: u32) -> String {
@@ -50,7 +80,7 @@ pub(crate) fn label(choice: Choice) -> String {
         Choice::Allow(Scope::Session) => "This session".into(),
         Choice::Allow(Scope::Once) => "Once".into(),
         Choice::Allow(Scope::Project) => format!("Project, {}", hours(DEFAULT_PROJECT_MINUTES)),
-        Choice::Allow(Scope::Always) => "Always".into(),
+        Choice::Allow(Scope::Always) => "Always…".into(),
         Choice::Deny => "Deny".into(),
         Choice::Vault => "Other vault…".into(),
     }
