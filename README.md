@@ -5,7 +5,7 @@
 <h1 align="center">Vendetta</h1>
 
 <p align="center">
-  <strong>See every coding agent you run. Answer the one that needs you, from anywhere.</strong>
+  <strong>Remote control for the agents on your computer</strong>
 </p>
 
 <p align="center">
@@ -16,26 +16,38 @@
 </p>
 
 <p align="center">
+  <a href="https://vendetta.sh"><strong>Website</strong></a> ·
+  <a href="https://vendetta.sh/tour"><strong>Tour, 90 seconds</strong></a> ·
+  <a href="https://docs.vendetta.sh"><strong>Docs</strong></a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#what-you-get"><strong>What you get</strong></a> ·
-  <a href="#how-it-works"><strong>How it works</strong></a> ·
   <a href="#safety"><strong>Safety</strong></a> ·
-  <a href="#documentation"><strong>Docs</strong></a> ·
   <a href="#faq"><strong>FAQ</strong></a>
 </p>
 
-![The overview dashboard in the web client: agents in lanes by what they need, with questions and approvals answered on their cards](docs/images/web-dashboard.png)
+[![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh/tour)
 
 Vendetta finds the Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider sessions on
-your machine, whether they run in tmux or a plain terminal. It shows which are working
-and which are waiting, and jumps to any of them with one key. From there you can restore
-ended conversations, schedule prompts, and take the whole thing with you: every agent
-is also a chat in a browser, on your iPhone, or in Telegram and Discord.
+your machine, whether they run in tmux or a plain terminal, and gives each one a chat on
+your phone. Answer its question, approve a command, or start new work from wherever you
+are. At your desk, one key shows which agents are working and which are waiting, and
+jumps to any of them.
 
 Your agents keep running on your machine, in their own terminals, with their own UIs.
-Vendetta never replaces them.
+Vendetta never replaces them. Add the people you live or work with, and share a project
+with them.
 
 The command is `vendetta`, or `vt` for short.
+
+## Use cases
+
+| | |
+| --- | --- |
+| [Developers](https://vendetta.sh/developers) | Eight agents across four projects. See which one is waiting and answer it from the train. [Guide](https://docs.vendetta.sh/guides/several-agents/) |
+| [Founders](https://vendetta.sh/founders) | Give each part of the company a lead agent with a team under it, and get one report on Monday. [Guide](https://docs.vendetta.sh/guides/leads-and-teams/) |
+| [Friends](https://vendetta.sh/friends) | Share a project with two friends. Each of you prompts the same agents from your own phone. [Guide](https://docs.vendetta.sh/guides/share-with-a-friend/) |
+| [Families](https://vendetta.sh/families) | A grocery list that an agent keeps, on both your phones. [Guide](https://docs.vendetta.sh/guides/family-list/) |
+| [Video review](https://vendetta.sh/video) | An agent edits the video. You mark the frame that's wrong from your phone. [Guide](https://docs.vendetta.sh/guides/review-video/) |
 
 ## Why
 
@@ -60,138 +72,162 @@ The command is `vendetta`, or `vt` for short.
 
 ## What you get
 
+Every feature, with clips: [vendetta.sh/features](https://vendetta.sh/features).
+
+### Agents by what they need from you
+
+Open the overview in the terminal or the apps. Your agents show in lanes: what needs
+you, what works, what is ready, and what ended today, with the next scheduled runs and
+today's tasks along the bottom. Answer a question or an approval on its card, or press
+Enter to go to its pane.
+
+![The overview in the web client: agents in lanes by what they need, with a question answered on its card](docs/images/readme/overview.png)
+
+[The overview](https://docs.vendetta.sh/using/overview/)
+
+### Questions and approvals as cards
+
+When Claude Code, omp, or OpenCode asks you something, the question shows on your phone
+as a card with its options. Tap one or type your own answer. It goes to that exact
+process. Claude Code's permission prompts arrive the same way: you see the command and
+why Claude wants to run it, then choose Allow once or Deny.
+
+<p align="center">
+  <img src="docs/images/readme/iphone-screen-iphone.png" width="240" alt="iPhone chat list: projects, agent states, and the question an agent is waiting on">
+  <img src="docs/images/readme/iphone-question-buttons.png" width="240" alt="iPhone question card with a recommended option">
+  <img src="docs/images/readme/iphone-approval.png" width="240" alt="iPhone approval card with the command, Allow once, and Deny">
+</p>
+
+The web client and the iPhone app talk to one private WebSocket that you publish
+yourself, for example on your tailnet, and pair each device once. A prompt the agent got
+anywhere else shows there too. [The apps](https://docs.vendetta.sh/using/apps/)
+
+### Talk, listen, and mark the frame
+
+Hold the mic and say what you want; the transcript sits under your voice note. Tap
+Listen on any reply to hear it read aloud, or use voice mode for a hands-free
+conversation. When an agent sends a video, a photo, or an audio file, mark the frame,
+the region, or the moment that's wrong, with a typed or spoken note, and change a line
+of a video's narration to your exact words. Above the message box, a line shows the
+command the agent is running and the step it's on.
+
+<p align="center">
+  <img src="docs/images/readme/iphone-voice-note.png" width="240" alt="iPhone chat with a voice note and its transcript">
+  <img src="docs/images/readme/iphone-marks-video.png" width="240" alt="Marks on a video: a boxed frame and a marked segment, each with a note">
+  <img src="docs/images/readme/iphone-working-line.png" width="240" alt="The working line above the message box, with the agent's current step">
+</p>
+
+[Voice](https://docs.vendetta.sh/using/voice/) · [Marks](https://docs.vendetta.sh/using/marks/) · [Progress](https://docs.vendetta.sh/using/progress/)
+
 ### A chooser in your terminal
 
-Press Alt+s in tmux, or run `vendetta tui` anywhere. Your projects are on the left with how
-many agents each has waiting, working, ready, and exited, and the selected project's
-agents, tabs, and panes beneath them; Enter goes into them. On the right are activity
-history, with exited conversations ready to restore, and a preview of the selected
-agent's terminal, which you can also type into. The panels can go anywhere, or keep
-every project in one tree. Every row has a jump hint and every key can be rebound.
+Run `vendetta tui` anywhere, or bind a key to it in tmux, such as Alt+s. Your projects are
+on the left with how many agents each has waiting, working, ready, and exited, and the
+selected project's agents, tabs, and panes beneath them; Enter goes into them. On the
+right are activity history, with exited conversations ready to restore, and a preview of
+the selected agent's terminal, which you can also type into. Every row has a jump hint
+and every key can be rebound.
 
-![The chooser: projects on the left with the selected project's agents beneath them, activity history top right, and a live preview below it](docs/images/chooser.png)
+![The chooser: projects on the left with the selected project's agents beneath them, activity history top right, and a live preview below it](docs/images/readme/chooser.png)
 
-<img align="right" width="300" src="docs/images/compact.png" alt="The chooser in compact mode at phone size: one project's agents with history below">
+<img align="right" width="300" src="docs/images/readme/chooser-compact.jpg" alt="The chooser in compact mode at phone size: one project's agents with history below">
 
 Below 100 columns it drops to a compact layout that works over SSH from a phone, down to
 20×6.
 
-[Keys and details](docs/chooser.md)
+[Keys and details](https://docs.vendetta.sh/using/chooser/)
 
 <br clear="right">
 
-### Everything running, by what it needs from you
+### Agents that lead agents
 
-Press Alt+w. Your agents show in lanes: what needs you, what works, what is ready, and
-what ended today, with the next scheduled runs and today's tasks along the bottom.
-Answer a question or an approval on its card, or press Enter to go to its pane. The web
-and iPhone apps show the same dashboard.
+The Master is an agent you trust to list the others, read their replies, give them work,
+and answer their questions, through `vendetta agent`. It has no shell and never answers
+an approval. A manager does the same for one project, with its team beneath it. A
+`vendetta.toml` in a project declares always-running agents, teams, and schedules, and
+nothing in it runs until you trust it.
 
-![The overview dashboard in the web client](docs/images/web-dashboard.png)
+![The overview of a company project: a chief of staff, three leads, and their agents](docs/images/readme/teams.png)
 
-[The overview](docs/overview.md)
+[Master and agent control](https://docs.vendetta.sh/using/master/) · [Project file](https://docs.vendetta.sh/running/project-file/)
 
-### Your agents as chats, on the web and iPhone
+### People and shared projects
 
-Each agent is a chat with its live state and replies as they stream. You get questions as
-cards, voice notes, the agent's photos, videos, and audio files (mark places and moments on them
-with notes the agent gets, typed or spoken, and suggest changes to a video's narration and
-on-screen text tracks), read-aloud, a queue for after the agent's turn, your tasks, and your schedules. A prompt the agent got anywhere else shows there too. Agents can
-answer with interactive pages that open inside the chat, sound alerts and timers on
-your devices, and show what they are doing on the iPhone's lock screen as Live Activities.
-
-![The web client: a transcript of a running agent with its working line and the chat list](docs/images/web-chat.png)
+Someone you live or work with can have a Vendetta of their own on your computer, with
+their own chats and Master, and their agents in containers: `vendetta instance add NAME`.
+Share a project and you both prompt its agents, each from your own phone. Every message
+says who sent it. Stopping and deleting stay with you. Their app starts in Simple mode:
+their chats by project, and one switch in Settings for the rest.
 
 <p align="center">
-  <img src="docs/images/ios-list.png" width="240" alt="iPhone chat list with Master, projects, and agent states">
-  <img src="docs/images/ios-chat.png" width="240" alt="iPhone chat with an agent's responses and its working bar">
-  <img src="docs/images/ios-question.png" width="240" alt="iPhone question card with a recommended option">
+  <img src="docs/images/readme/iphone-share-project.png" width="240" alt="Sharing a project with a person from the iPhone app">
+  <img src="docs/images/readme/iphone-simple-mode.png" width="240" alt="The chat list in Simple mode">
 </p>
 
-Both talk to one private WebSocket that you publish yourself, for example on your
-tailnet, and pair each device once. [The apps](docs/apps.md)
+[People](https://docs.vendetta.sh/running/people/) · [Simple and Advanced](https://docs.vendetta.sh/using/simple-advanced/) · [Machines](https://docs.vendetta.sh/running/machines/)
 
-Someone else in the house can have their own, Master included, their agents in
-containers: `vendetta instance add NAME`. [People](docs/instances.md)
+### Schedules, webhooks, and changes
+
+Send a prompt on a cron schedule, once at a set time, or when a
+[webhook](https://docs.vendetta.sh/using/webhooks/) calls, to a new agent, the same agent each time, or an
+existing conversation. Every run is recorded, and a failed one stops until you look.
+Committed work shows as a change you read as a diff; mark a line and the agent gets your
+comment. [Scheduling](https://docs.vendetta.sh/using/scheduling/) · [Changes](https://docs.vendetta.sh/using/changes/) · [Tasks](https://docs.vendetta.sh/using/tasks/)
+
+![The web client's schedules: a schedule's timing, agent, prompt, and run history](docs/images/readme/schedules.png)
 
 ### Telegram and Discord
 
 Each conversation gets its own topic or channel. Replies arrive formatted, with progress
 edited into one message, questions as buttons, and photos and voice notes as prompts. An
 exited conversation's topic stays, and your next message there restores it. Only the
-configured owner can send input. [Messaging](docs/messaging.md)
+configured owner can send input. [Messaging](https://docs.vendetta.sh/using/messaging/)
 
-### A desktop HUD and agents in your tmux tabs
+### A desktop HUD, tmux tabs, dictation, and alerts
 
 Cards over your windows list agents, notifications, your to-dos, and anything a program
 of yours prints, without ever taking the keyboard. It runs on Hyprland, and the macOS app
 draws it there. Tab labels put each agent's status in the tmux status bar, over SSH too.
+Press a shortcut and talk, and the words go to the agent in the window you were in.
+Agents can sound alerts and timers on your devices, and you hear when one finishes,
+asks, or fails, on your desktop or through [ntfy](https://ntfy.sh).
 
 <p align="center">
-  <img src="docs/images/hud.png" width="360" alt="The desktop HUD: agent and notification cards">
+  <img src="docs/images/readme/hud.png" width="360" alt="The desktop HUD: agents, to-dos, and notification cards">
 </p>
 
-![A tmux status bar with agent titles and status icons in its tabs](docs/images/tabs.png)
+![A tmux status bar with agent titles and status icons in its tabs](docs/images/readme/tab-labels.jpg)
 
-[Panels and tabs](docs/hud.md)
+[HUD and tabs](https://docs.vendetta.sh/using/hud/) · [Voice and dictation](https://docs.vendetta.sh/using/voice/) · [Notifications](https://docs.vendetta.sh/using/notifications/)
 
-### Schedules and tasks
+### Plugins
 
-Send a prompt on a cron schedule, once at a set time, or when a [webhook](docs/webhooks.md)
-calls, to a new agent, the same agent each time, or an existing conversation, with no
-crontab involved. Personal tasks live in the same screens when a plugin serves them,
-such as the optional Personal Hub. [Scheduling](docs/scheduling.md) · [Tasks](docs/tasks.md)
-
-![The web client's schedules: a schedule's timing, agent, prompt, and run history](docs/images/web-schedules.png)
-
-### A Master agent
-
-`vendetta agent` lets one trusted agent list the others, read them, assign them work,
-answer their questions, start and resume them, and, with `vendetta schedule`, manage
-schedules. It has no shell, keystroke, or approval command. Talk to the Master from any
-client, by voice too. A **manager** is a Master for one project: select agents in the
-chooser, the web client, or the app and start one over them, and they show beneath it.
-[Master and agent control](docs/master.md)
-
-### Dictation
-
-Press a shortcut and talk, and the transcript goes to the agent in the window you were
-in, or gets pasted where there is none. A dictation that fails is kept to send again.
-It ships with a Hyprland frontend and [a macOS app](plugins/dictation-macos/README.md).
-[Voice](docs/voice.md)
-
-### Notifications
-
-Alerts when an agent finishes, asks, needs approval, or fails, in the HUD, on your
-desktop, or on your phone through [ntfy](https://ntfy.sh).
-[Notifications](docs/notifications.md)
-
-### Project machines
-
-Run a project's agents in a Docker or Podman container on a private clone, with every
-surface above unchanged. [Machines](docs/machines.md)
+Telegram and Discord, the HUD, dictation, tmux and Kitty, webhooks, and the overview are
+each a separate program that Vendetta starts and keeps running. A plugin of yours uses
+the same socket, in any language, and can add a page or a button to the apps.
+[Write a plugin](https://docs.vendetta.sh/building/write-a-plugin/)
 
 ## Is it for you?
 
-**Vendetta fits if** you run several coding agents at once, you live in a terminal, you
-want to answer them away from your desk, and you want it all on your own machine.
+**Vendetta fits if** you run several coding agents at once, you want to answer them away
+from your desk, and you want it all on your own machine.
 
 **It isn't:**
 
 - **A coding agent.** It brings none of its own. You bring the providers and their logins.
 - **A hosted service.** There is no account or cloud. What leaves your machine is what you
-  turn on: a messaging bot, a transcription provider, a push service.
+  turn on: a messaging bot, a transcription provider, a push service. A hosted version is
+  planned; today you run it yourself.
 - **A sandbox.** Agents run with your privileges. See [Safety](#safety).
-- **A replacement for your agents' UIs.** Their terminals stay as they are, and tool
-  approvals stay in them.
+- **A replacement for your agents' UIs.** Their terminals stay as they are.
 
 ## Quickstart
 
 You need Linux or macOS and a [Rust toolchain](https://rustup.rs). tmux is optional, and
-the Linux build needs a few [development libraries](docs/install.md).
+the Linux build needs a few [development libraries](https://docs.vendetta.sh/start/install/).
 
 ```sh
-git clone https://github.com/vendetta-corp/vendetta.git
+git clone https://github.com/vendetta-sh/vendetta.git
 cd vendetta
 bash install.sh
 vendetta notify start   # the worker everything talks to
@@ -201,8 +237,8 @@ vendetta notify start   # the worker everything talks to
 `vt` as a short name for `vendetta`, and hooks up each provider it finds without touching
 your other settings. Restart any agents that are already running.
 
-**Open the chooser** by running `vendetta tui`, or with Alt+s in tmux, which the worker binds
-for you. For the other shortcuts, Kitty, or both together, see [Terminals](docs/terminals.md).
+**Open the chooser** by running `vendetta tui`. To open it with a key in tmux or Kitty,
+see [Terminals](https://docs.vendetta.sh/running/terminals/).
 
 **Connect your phone or browser** by publishing the app port privately and pairing a
 device:
@@ -219,14 +255,12 @@ tailscale serve --bg --https=8743 http://127.0.0.1:8743
 vendetta app pair
 ```
 
-Then open `https://workstation.your-tailnet.ts.net:8743/` and enter the server and code.
-`[plugins.tailscale]` serves it for you, and at `https://vendetta.your-tailnet.ts.net/`
-once that name is approved ([plugins](docs/plugins.md#tailscale)).
-There is no App Store build of the iPhone app yet;
-[build it yourself](docs/apps.md#ios-app) on a Mac.
+Scan the QR code in the iPhone app, or open `https://workstation.your-tailnet.ts.net:8743/`
+and enter the server and code. The iPhone app is on TestFlight:
+[get it from the install page](https://vendetta.sh/install). [Connect](https://docs.vendetta.sh/start/connect/)
 
 **Telegram and Discord** take a bot token and your user ID.
-[Set them up](docs/messaging.md#telegram-setup).
+[Set them up](https://docs.vendetta.sh/using/messaging/).
 
 ## How it works
 
@@ -254,7 +288,7 @@ There is no App Store build of the iPhone app yet;
   project, on your normal server, and your own windows are left alone.
 - Every client uses the same worker methods, so the terminal, the apps, and the bots
   follow the same rules. Plugins are separate programs on that same socket, so you can
-  [write your own](docs/plugins.md) in any language.
+  [write your own](https://docs.vendetta.sh/building/write-a-plugin/) in any language.
 
 ## Safety
 
@@ -262,9 +296,9 @@ There is no App Store build of the iPhone app yet;
   once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
   Telegram, Discord, agents, the Master, and schedules never answer one.
 - **Agents Vendetta starts ask for approval.** Each provider uses its own approval
-  mode, and Codex keeps its sandbox. Agents in a [machine](docs/machines.md) run without
+  mode, and Codex keeps its sandbox. Agents in a [machine](https://docs.vendetta.sh/running/machines/) run without
   prompts, inside their container. To run host agents without asking (YOLO), set
-  [their arguments](docs/agents.md#launch-arguments). Agents you start by hand keep
+  [their arguments](https://docs.vendetta.sh/using/agents/#launch-arguments). Agents you start by hand keep
   their own settings.
 - **Nothing uncertain is repeated.** If a prompt, launch, or deletion may or may not have
   happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.
@@ -278,25 +312,15 @@ There is no App Store build of the iPhone app yet;
 
 ## Documentation
 
+Everything is at [docs.vendetta.sh](https://docs.vendetta.sh).
+
 | | |
 | --- | --- |
-| [Install](docs/install.md) | Requirements, provider integrations, upgrading, macOS, tmux setup |
-| [The chooser](docs/chooser.md) | Status icons, keys, preview, compact layout, agents outside tmux, history, auto-delete |
-| [Overview](docs/overview.md) | The dashboard of lanes, its keys, and the plugins' pages |
-| [Managed agents](docs/agents.md) | The Agents tab, launch arguments, the idle timeout |
-| [iOS and web apps](docs/apps.md) | Pages, alerts and timers, connecting, the protocol |
-| [Telegram and Discord](docs/messaging.md) | Setup, commands, stopping and deleting, uncertain operations |
-| [Panels and tabs](docs/hud.md) | Desktop HUD, Kitty HUD, tmux tab labels, [custom sections](docs/hud-sections.md) |
-| [Notifications](docs/notifications.md) | HUD, desktop, and ntfy alerts, running the worker |
-| [Scheduling](docs/scheduling.md) | Cron and one-time prompts, targets, failures |
-| [Project file](docs/project-file.md) | `vendetta.toml`: always-running agents, teams, and schedules per project |
-| [Webhooks](docs/webhooks.md) | URLs that run a schedule, their secrets, exposing them |
-| [Master and agent control](docs/master.md) | `vendetta agent` and running a Master |
-| [Transcription and dictation](docs/voice.md) | Speech providers and desktop dictation |
-| [Tasks](docs/tasks.md) | Personal Hub and the task screens |
-| [Configuration](docs/configuration.md) | Settings, shortcuts, how status is detected |
-| [Plugins](docs/plugins.md) | The plugins that ship, turning one on, writing your own |
-| [Plugin protocol](docs/protocol.md) · [App protocol](docs/app-protocol.md) | Building on the worker and the app endpoint |
+| [Start](https://docs.vendetta.sh/start/what-it-is/) | What it is, [install](https://docs.vendetta.sh/start/install/), [connect a phone](https://docs.vendetta.sh/start/connect/), [your first agent](https://docs.vendetta.sh/start/first-agent/) |
+| [Guides](https://docs.vendetta.sh/guides/several-agents/) | Several agents from your phone, leads and teams, sharing with a friend, a family list, reviewing a video |
+| [Using it](https://docs.vendetta.sh/using/chooser/) | The chooser, overview, apps, voice, marks, schedules, changes, messaging, the HUD |
+| [Running it](https://docs.vendetta.sh/running/configuration/) | Configuration, [plugins](https://docs.vendetta.sh/running/plugins/), people, machines, [security](https://docs.vendetta.sh/running/security/), [troubleshooting](https://docs.vendetta.sh/running/troubleshooting/) |
+| [Building on it](https://docs.vendetta.sh/building/architecture/) | [Write a plugin](https://docs.vendetta.sh/building/write-a-plugin/), [plugin pages](https://docs.vendetta.sh/building/plugin-ui/), the [plugin](https://docs.vendetta.sh/building/protocol/) and [app](https://docs.vendetta.sh/building/app-protocol/) protocols |
 
 ## FAQ
 
@@ -304,7 +328,7 @@ There is no App Store build of the iPhone app yet;
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and
 Claude Code, omp, and OpenCode take prompts natively. tmux adds pane navigation, live
 terminal previews, and managed agents, and Codex, Gemini, and Aider need it for remote
-prompts. [Without a host](docs/chooser.md#without-a-host)
+prompts. [Without a host](https://docs.vendetta.sh/using/chooser/#without-a-host)
 
 **What leaves my machine?**
 Nothing, until you turn something on. Telegram and Discord see what those chats show, a
@@ -313,7 +337,7 @@ connect to your own machine.
 
 **An agent shows as unknown. Why?**
 Its integration isn't loaded. Install it, and restart the agent or trust its hooks.
-[Provider integrations](docs/install.md#provider-integrations)
+[Provider integrations](https://docs.vendetta.sh/start/install/#provider-integrations)
 
 **Can I approve a tool call from my phone?**
 For Claude Code, yes, in the iPhone or web app: the chat shows a card with the command
@@ -327,37 +351,11 @@ No. It is optional, and nothing else depends on it.
 It gets your message as a normal prompt, the same as typing it. Vendetta doesn't interrupt
 the turn, and a refused message is never replayed later.
 
-## Development
+## Contributing
 
-See [AGENTS.md](AGENTS.md) for the map and the rules every change keeps; it points to each
-area's rules and tests. `python3 tests/run.py --changed` lists the checks a change needs.
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-bun install --frozen-lockfile --ignore-scripts
-bun test tests/omp.test.ts tests/opencode.test.ts
-cargo build --profile itest --locked   # what the integration tests run
-python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
-python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
-python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
-(cd web && bun install && bun run check && bun run test && bun run e2e)
-ios/scripts/kit-test.sh           # VendettaKit on Linux
-UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types    # regenerate client types
-UPDATE_WIRE=1 cargo test -p vendetta-app fixtures     # and fixtures
-```
-
-The terminal tests run on isolated tmux servers and state directories with synthetic
-model and Bot API endpoints, so they never touch your sessions or agents. For the web
-client, `bun mock/server.ts` and `bunx vite` run it against a scripted endpoint;
-`MOCK_DEMO=1 MOCK_QUIET=1` gives the demo world in these screenshots.
-
-Integration references: [Codex hooks](https://learn.chatgpt.com/docs/hooks),
-[omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md),
-[Claude Code](https://code.claude.com/docs),
-[OpenCode plugins](https://opencode.ai/docs/plugins/),
-[tmux](https://man.openbsd.org/tmux).
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, and [AGENTS.md](AGENTS.md) the map and
+the rules every change keeps. Report a bug or ask a question in the
+[issues](https://github.com/vendetta-sh/vendetta/issues).
 
 ## License
 
