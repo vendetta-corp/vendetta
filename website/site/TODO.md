@@ -28,15 +28,28 @@ Markers are from `plan/copy.md`.
 
 ## Media
 
-- The landing hero shows the `promo` film once `media/manifest/promo.json` exists, with
-  `promo-vertical` on a phone; until then `hero` and `hero-vertical`.
-- `one-conversation` has no portrait cut: on a phone the three screens are scaled to the
-  column and too small to read.
-- The share sheet has no capture, so the landing page's grid of what the apps do shows
-  eight tiles without it.
+Not captured, so its place shows text only. `bun run check:media` lists the pages.
+
+| Slug | Asked for by | Why it is missing |
+| --- | --- | --- |
+| `share-sheet` | Landing grid of what the apps do (it shows the other eight), /features, /tour | Needs the native iPhone app in the simulator |
+| `live-activity` | /features, /tour | Needs the native iPhone lock screen in the simulator |
+| `telegram` | /features, /tour, /use-cases | Needs a real Telegram account and bot; never drawn |
+| `dictation` | /features, /tour, /use-cases | The dictation card shows on the desktop HUD; there is no capture method for the HUD here (`hud` is the product README's own picture) |
+| `hud-section` | /features, /tour | The same: a custom HUD section needs a HUD running on a lit desktop with a demo section |
+
+Other open items:
+
+- The five use case films (`film-developers`, `film-founders`, `film-friends`,
+  `film-families`, `film-video`) have no portrait cut, so a phone shows the wide film with
+  "Desktop view". `tall(...)` in `media/films/src/films.ts` makes one.
+- `promo.json` is written by `media/films/promo/render.ts`, which does not keep the
+  hand-set `phone` field: after a promo render, put `"phone": "question-arrives"` back.
+- The terminal's phone takes wrap the fixture agent's long lines at the pane's edge, in
+  the middle of a word, where a real agent would wrap at a space.
+- The WebKit check runs Playwright's Linux WebKit with an iPhone profile, not Safari on a phone.
 - Link preview images in `public/og/` are the logo and the page headline. plan/design.md
   also wants the page's main visual cropped on the right, from the Remotion template.
-- While `tour` is missing, /tour is headed "Vendetta in short clips" and the hero link reads "Watch the clips"; both switch to the ninety-second wording when the film exists. `scripts/og.mjs` picks the /tour headline the same way; run `bun run og` when the film arrives.
 
 ## Not built
 

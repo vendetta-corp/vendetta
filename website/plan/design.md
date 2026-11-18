@@ -212,17 +212,23 @@ It stays under 6500 px tall at 1440 wide, with the first capture in the first sc
 
 ## How the design gets made and checked
 
-- Tokens first: a page that shows every colour, size, and component in both themes. The
-  owner approves it before any page is laid out.
-- Then three hero options built in code against the real hero film or its storyboard
-  stills: the split above; the film full width with the headline over a calm area of
-  it; and the terminal alone filling the hero with the phone rising from the bottom
-  edge. The owner picks from the running pages.
-- Then the landing page section by section, one use case page, and the docs shell with
-  one real page of each kind (tutorial, guide, reference).
-- Every section is reviewed by a separate agent with the unslop skill's audit list and
-  checklist, at 390, 1280, 1920, and 5120 wide, in both themes. It reports what it
-  finds with the place; the builder fixes; at most three renders per section.
+- The owner picks a page whose structure he likes; the site takes its structure and
+  density, never its type, colour, copy, or name. The landing page is built first, and
+  every other page is set in its column with the shared `Section`, `Tiles`, and `Close`.
+- A capture comes from a manifest. A desktop capture names its phone take there, and a
+  slug with no manifest shows nothing, never a drawing in its place.
+- Each change is built, then looked at: full-page screenshots of the landing page at 390,
+  1024, 1440, 1920, and 2560 wide, light and dark, and the page it touched at 390.
+- Checked by script before a deploy:
+  - `bun run check:overflow`: nothing scrolls sideways on any page at 360, 390, and 430.
+  - The enlarged view at 390 and 1440: opens a still and a clip, pinch, pan, double tap,
+    Close, Esc, Back, focus back on its control, the page locked behind it, reduced motion.
+  - The same in Chromium, Firefox, and WebKit with an iPhone profile.
+  - A phone fetches no desktop media before the enlarged view opens.
+  - Lighthouse mobile on the landing page, performance 95 or more.
+  - `bun run check:media`: what is still missing, with the pages that ask for it.
+- CI (`.forgejo/workflows/site.yml`) builds the site and the docs on every push and runs
+  the overflow, media, and link checks. It deploys nothing.
 - The last check on each page is the swap test: with another product's name and
   screenshots, would this page still fit? If it would, the direction is pushed harder
   through the footage, the glyphs, and the copy.
