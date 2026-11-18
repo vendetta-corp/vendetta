@@ -281,6 +281,24 @@ impl State {
         self.push_message(message);
     }
 
+    /// A read-only command the owner sent a starting chat, shown as theirs
+    /// and taken; its ID.
+    pub(crate) fn owner_command(&mut self, topic: &str, client_id: &str, text: &str) -> String {
+        let id = self.next_id().to_string();
+        let mut message = wire::Message::new(
+            id.clone(),
+            Some(topic.to_owned()),
+            Sender::Owner,
+            crate::app_devices::now_ms(),
+            Kind::Text,
+            text.into(),
+        );
+        message.client_id = Some(client_id.to_owned());
+        message.outcome = Some(wire::Outcome::Accepted);
+        self.push_message(message);
+        id
+    }
+
     /// Deletes a starting chat at once, as a deleted topic goes.
     pub(crate) fn delete_starting(&mut self, topic: &str) -> Result<()> {
         let meta = self

@@ -1077,6 +1077,11 @@ sent twice: a send whose outcome is unknown is `dropped` too.
 
 While `start` is present, a `send` to the chat is refused (`reason: "starting"`); clients
 put the composer in queue mode, and the [queue](#queue) goes on after the agent's first turn.
+Commands that only read are answered all the same, until the router binds the chat: `/read`
+shows the agent's terminal as its snapshot reply does elsewhere ("Terminal snapshot …") as
+soon as the start has a process, `waiting` and `needs_you` above all, and says it has no
+terminal yet while `launching`; `/status` says where the start is. Nothing reaches the
+agent's input.
 
 `retry {topic}` runs a failed start again in the same chat and replies `RetriedStart`
 `{topic}`; it is refused unless `start` is `failed` with `retry`. The server picks what
