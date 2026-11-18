@@ -20,8 +20,8 @@ draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs
 "Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
 live agents searchable, and the chat picked opens with the draft after its own
 (`AppModel.forward`, `UiOn.forwarded`). A row's `actions` (VendettaKit's `UiNodeAction`) are
-its context menu (long press) and, on a phone, its trailing swipe. The web draws them as a
-trailing ⋯ button on the row, also opened by right-click.
+a trailing `⋯` menu and the same menu on a long press (`UiRow`); without an icon each takes
+one for its `on`. The web draws them as a trailing ⋯ button on the row, also opened by right-click.
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the

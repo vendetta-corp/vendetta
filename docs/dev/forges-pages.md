@@ -69,6 +69,7 @@ what it has.
   agent sheet's first message, project preselected; `forward`: a sheet of live agents (the
   chat list's, searchable), the chosen chat opens with `draft` in its composer after any draft.
   Item pages draw as documents (buttons in a row, wrapping on a phone).
+  A list row's actions: a trailing `⋯` menu, the same menu on a long press.
 - **Web**: the same, `navigator.clipboard`; `forward` as a dialog of live chats. A row's
   `actions`: a trailing ⋯ menu, also on right-click.
 - **Chooser**: `{copy}` through OSC 52 plus a status line; `new_agent.draft` prefills the
