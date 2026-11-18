@@ -154,3 +154,34 @@ export async function startNewChat(page: Page, { project, provider, text = "Hell
   await screen.getByRole("textbox", { name: /^(First message|Request)$/ }).fill(text);
   await screen.getByRole("button", { name: /^Start in / }).click();
 }
+
+/**
+ * Records, from before the page loads and across navigations, the text of each
+ * element matching `selectors` as it appears: a highlight or toast that lasts a
+ * moment is seen even when the page shows it before a slow test looks.
+ */
+export async function recordShown(page: Page, selectors: string[]) {
+  await page.addInitScript((selectors: string[]) => {
+    const shown: Record<string, string[]> = Object.fromEntries(selectors.map((s) => [s, []]));
+    (window as unknown as { shown: typeof shown }).shown = shown;
+    const look = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      for (const selector of selectors) {
+        for (const el of [node, ...node.querySelectorAll(selector)]) {
+          if (el.matches(selector)) shown[selector].push((el as HTMLElement).innerText || el.textContent || "");
+        }
+      }
+    };
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        if (change.type === "attributes") look(change.target);
+        else change.addedNodes.forEach(look);
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  }, selectors);
+}
+
+/** What `recordShown` saw of `selector` on the current page. */
+export async function shown(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate((selector) => (window as unknown as { shown?: Record<string, string[]> }).shown?.[selector] ?? [], selector);
+}
