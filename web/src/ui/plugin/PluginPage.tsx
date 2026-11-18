@@ -2,16 +2,16 @@
 // server sends (docs/dev/plugin-ui.md): layouts, elements, and agent cards,
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
-import { ArrowLeft, Check, ChevronDown, ListFilter } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ListFilter, MoreHorizontal } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, pickerOptions, segmentOptions, showsAt, visible } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pickerOptions, segmentOptions, showsAt, visible } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
 import { routePath, store, useApp } from "../../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, SkeletonRows, StateGlyph, Spinner, Switch, cx } from "../common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, ProjectBar, SkeletonRows, StateGlyph, Spinner, Switch, cx, useMenu } from "../common";
 import { NewChat } from "../NewChat";
 import { AgentCard, type CardAction } from "./AgentCard";
 import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf } from "./filters";
@@ -963,6 +963,22 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
   return <RowView k={k} node={node} rows={place.rows} plugin={c.plugin} follow={c.follow} />;
 }
 
+/** A row with its own `actions`: the row opens what it opens; a trailing button, or a right-click, opens the menu of its actions. */
+function RowWithActions({ k, node, actions, follow, children }: { k: string; node: UiNode; actions: NodeAction[]; follow: PageContext["follow"]; children: React.ReactElement }) {
+  const menu = useMenu();
+  const title = text(node.title) || text(node.kicker);
+  const items: MenuItem[] = actions.map((a) => ({ label: a.label, icon: a.icon ? <UiIcon icon={a.icon} size={15} /> : undefined, onSelect: () => follow(a.on, k, a.item) }));
+  return (
+    <div className="ui-row ui-row--actions" onContextMenu={menu.fromContext}>
+      {children}
+      <button type="button" className="icon-button ui-row__more" onClick={menu.fromButton} aria-label={title ? `Actions for ${title}` : "Actions"} aria-haspopup="menu" title="Actions">
+        <MoreHorizontal size={16} />
+      </button>
+      {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} title={title || undefined} />}
+    </div>
+  );
+}
+
 /** A row draws again only when its node or where it is changes: a long list's patch redraws only what it touched. */
 const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: string; node: UiNode; rows?: "strip" | "list" | "notices"; plugin: string; follow: PageContext["follow"] }) {
   const on = knownOn(node.on);
@@ -1036,19 +1052,26 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
       </span>
     </>
   );
-  if (on && "url" in on) {
-    return (
-      <a className="ui-row" href={on.url} target="_blank" rel="noopener noreferrer">
+  const actions = nodeActions(node);
+  const cls = actions.length ? "ui-row__main" : "ui-row";
+  const main =
+    on && "url" in on ? (
+      <a className={cls} href={on.url} target="_blank" rel="noopener noreferrer">
         {inner}
       </a>
+    ) : click ? (
+      <button type="button" className={cls} onClick={click}>
+        {inner}
+      </button>
+    ) : (
+      <div className={cls}>{inner}</div>
     );
-  }
-  return click ? (
-    <button type="button" className="ui-row" onClick={click}>
-      {inner}
-    </button>
+  return actions.length ? (
+    <RowWithActions k={k} node={node} actions={actions} follow={follow}>
+      {main}
+    </RowWithActions>
   ) : (
-    <div className="ui-row">{inner}</div>
+    main
   );
 });
 

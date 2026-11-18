@@ -94,8 +94,18 @@ function row(i: Item): J {
     facets: { kind: [i.kind], state: [i.state], mine: mine(i), ...(project ? { project: [project] } : {}) },
     ...(project ? { project: { name: project } } : {}),
     ...(i.state !== "open" ? { tone: "muted" } : {}),
+    actions: [
+      { label: "New agent", icon: { symbol: "plus" }, on: newAgentOn(i), aria: `New agent for ${kindWord(i)} ${reference(i)}` },
+      { label: "Send to agent", on: { navigate: { forward: { draft: draftOf(i) } } }, aria: `Send ${kindWord(i)} ${reference(i)} to an agent` },
+      { label: "Copy link", on: { copy: url(i) }, aria: `Copy the link to ${kindWord(i)} ${reference(i)}` },
+    ],
   };
 }
+
+const newAgentOn = (i: Item): J => {
+  const project = PROJECTS[i.path];
+  return { navigate: { new_agent: { draft: draftOf(i), ...(project ? { project } : {}) } } };
+};
 
 /** The open items that are the owner's: the nav's badge. */
 export function forgesBadge(): number {
@@ -153,7 +163,7 @@ function itemPageOf(i: Item): { title: string; root: string; nodes: Record<strin
       head: { kind: "header", title: i.title, subtitle: `${kindWord(i)} ${reference(i)} in ${i.path} · ${stateLabel(i.state)}` },
       meta: { kind: "text", style: "caption", text: meta.join(" · ") },
       actions: { kind: "stack", axis: "row", children: ["new", "forward", "copy", "open"] },
-      new: { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", on: { navigate: { new_agent: { draft, ...(project ? { project } : {}) } } } },
+      new: { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", on: newAgentOn(i) },
       forward: { kind: "button", label: "Send to agent", style: "secondary", on: { navigate: { forward: { draft } } } },
       copy: { kind: "button", label: "Copy link", style: "ghost", on: { copy: url(i) } },
       open: { kind: "button", label: "Open", style: "ghost", on: { url: url(i) } },

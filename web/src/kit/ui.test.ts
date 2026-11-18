@@ -276,6 +276,26 @@ describe("plugin UI", () => {
     expect(nodeActions(undefined)).toEqual([]);
   });
 
+  it("reads a row's actions with their icon and accessible name, keeping their places", () => {
+    const row = {
+      kind: "row",
+      title: "Fix the build",
+      actions: [
+        { label: "New agent", icon: { symbol: "plus" }, on: { navigate: { new_agent: { draft: "Fix it", project: "app" } } } },
+        { label: "", on: { copy: "x" } },
+        { label: "Copy link", aria: "Copy the link to PR #4", on: { copy: "https://git.example/me/app/pulls/4" } },
+      ],
+    };
+    const actions = nodeActions(row);
+    expect(actions.map((a) => [a.label, a.item])).toEqual([
+      ["New agent", 0],
+      ["Copy link", 2],
+    ]);
+    expect(actions[0].icon).toEqual({ symbol: "plus" });
+    expect(actions[1].aria).toBe("Copy the link to PR #4");
+    expect(actions[1].on).toEqual({ copy: "https://git.example/me/app/pulls/4" });
+  });
+
   it("reads a page's chat and page links", () => {
     expect(chatOf(page({ top: { kind: "stack", chat: "42" } }))).toBe("42");
     expect(chatOf(page({ top: { kind: "stack" } }))).toBeUndefined();
