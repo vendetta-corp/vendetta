@@ -1,0 +1,463 @@
+//! Issues and pull requests from the owner's forges as a plugin page
+//! (docs/dev/forges.md): the repos their projects' folders name as remotes,
+//! read by a fetch thread on `vendetta_forge::poll`'s schedule, kept in
+//! memory, and published as page `forges` beside the Overview, with a page
+//! per item built on request.
+use anyhow::{Context, Result, ensure};
+use clap::Parser;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use vendetta_credentials::TokenSource;
+use vendetta_forge::{
+    Forge, ForgeError, ForgeKind, Item, ListQuery, RepoId, fake::Fake, parse_remote, poll,
+};
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+
+mod page;
+mod projects;
+
+const ID: &str = "forges";
+const CALL_TIME: Duration = Duration::from_secs(30);
+/// Projects' remotes are read again this often, and on Refresh.
+const REMAP: Duration = Duration::from_secs(10 * 60);
+/// At most this many item pages are kept; the least recently wanted goes.
+const MAX_ITEM_PAGES: usize = 32;
+
+#[derive(Parser)]
+#[command(
+    name = "vendetta-forges",
+    version,
+    about = "Issues and pull requests from your forges; started by the notification worker"
+)]
+struct Cli {
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// `[plugins.forges]`.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "enabled")]
+    _enabled: Option<bool>,
+    #[serde(rename = "command")]
+    _command: Option<Vec<String>>,
+    /// Sample items on a made-up host, for trying the page and for tests.
+    fake: bool,
+    hosts: Vec<HostSettings>,
+}
+
+/// `[[plugins.forges.hosts]]`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostSettings {
+    kind: ForgeKind,
+    /// Default: `github.com` for GitHub; required for the others.
+    host: Option<String>,
+    /// The API's base, when not the kind's default for the host.
+    api: Option<String>,
+    /// Default for GitHub: the `github` plugin's connection.
+    token: Option<TokenSource>,
+    /// Repos (`OWNER/REPO`) to list besides the projects' remotes.
+    #[serde(default)]
+    repos: Vec<String>,
+}
+
+impl HostSettings {
+    fn host(&self) -> Result<String> {
+        match (&self.host, self.kind) {
+            (Some(host), _) => Ok(host.to_ascii_lowercase()),
+            (None, ForgeKind::Github) => Ok("github.com".into()),
+            (None, kind) => anyhow::bail!("A {} host needs `host`", kind.as_str()),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Config {
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    forges: Option<Settings>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64)
+}
+
+/// What the fetch thread and the main loop share.
+#[derive(Default)]
+struct State {
+    /// Each repo some project names, to that project.
+    projects: BTreeMap<RepoId, String>,
+    /// Configured repos, besides those.
+    extra: Vec<RepoId>,
+    repos: BTreeMap<RepoId, poll::Repo>,
+    /// The login on each host.
+    accounts: BTreeMap<String, String>,
+    /// A host that cannot be read at all, and why.
+    host_problems: BTreeMap<String, String>,
+    changed: bool,
+    hurry: bool,
+}
+
+impl State {
+    /// The repos to read: mapped and configured, at most `poll::MAX_REPOS`.
+    fn wanted(&self) -> Vec<RepoId> {
+        let mut wanted: Vec<RepoId> = self.projects.keys().cloned().collect();
+        for repo in &self.extra {
+            if !wanted.contains(repo) {
+                wanted.push(repo.clone());
+            }
+        }
+        if wanted.len() > poll::MAX_REPOS {
+            eprintln!(
+                "vendetta-forges: {} repos; reading the first {}",
+                wanted.len(),
+                poll::MAX_REPOS
+            );
+            wanted.truncate(poll::MAX_REPOS);
+        }
+        wanted
+    }
+
+    fn item(&self, page: &str) -> Option<&Item> {
+        self.repos
+            .values()
+            .flat_map(|repo| &repo.items)
+            .find(|item| page::item_page(item) == page)
+    }
+
+    fn view(&self) -> page::View<'_> {
+        let mut problems: Vec<(String, String)> = self
+            .host_problems
+            .iter()
+            .map(|(host, why)| (host.clone(), why.clone()))
+            .collect();
+        for (repo, cache) in &self.repos {
+            if let Some(error) = &cache.error
+                && !self.host_problems.contains_key(&repo.host)
+            {
+                problems.push((repo.to_string(), sentence(error)));
+            }
+        }
+        page::View {
+            items: self.repos.values().flat_map(|repo| &repo.items).collect(),
+            projects: &self.projects,
+            accounts: &self.accounts,
+            problems,
+        }
+    }
+}
+
+fn sentence(error: &ForgeError) -> String {
+    match error {
+        ForgeError::Unauthorized => "The token was refused: connect again or check it".into(),
+        ForgeError::RateLimited { .. } => "Rate limited: trying again later".into(),
+        ForgeError::NotFound => "Not found, or this account cannot see it".into(),
+        ForgeError::Other(_) => "Couldn't read it: trying again later".into(),
+    }
+}
+
+/// The forge for a configured host. Each provider's client is its own
+/// module (`github.rs`, `gitlab.rs`, `forgejo.rs`), added by its agent.
+fn make(settings: &HostSettings, host: &str) -> Result<Box<dyn Forge>> {
+    let _ = (&settings.api, &settings.token);
+    anyhow::bail!(
+        "{} on {host} is not supported yet",
+        match settings.kind {
+            ForgeKind::Github => "GitHub",
+            ForgeKind::Gitlab => "GitLab",
+            ForgeKind::Forgejo => "Forgejo",
+        }
+    )
+}
+
+/// Reads each forge's due repos, forever, one at a time.
+fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
+    let heartbeat = Heartbeat::new("forges fetch", Duration::from_secs(120));
+    loop {
+        heartbeat.beat();
+        let now = now_ms();
+        let query = ListQuery {
+            closed_since_ms: now.saturating_sub(poll::CLOSED_DAYS * 24 * 3_600_000),
+            limit: poll::LIMIT,
+        };
+        let wanted = {
+            let mut state = state.lock().unwrap();
+            let wanted = state.wanted();
+            let hurry = std::mem::take(&mut state.hurry);
+            state.repos.retain(|repo, _| wanted.contains(repo));
+            for repo in &wanted {
+                let cache = state.repos.entry(repo.clone()).or_default();
+                if hurry {
+                    cache.hurry(now);
+                }
+            }
+            wanted
+        };
+        for forge in &mut forges {
+            let host = forge.host().to_owned();
+            let known = state.lock().unwrap().accounts.contains_key(&host);
+            if !known {
+                match forge.account() {
+                    Ok(account) => {
+                        let mut state = state.lock().unwrap();
+                        state.accounts.insert(host.clone(), account);
+                        state.host_problems.remove(&host);
+                        state.changed = true;
+                    }
+                    Err(error) => {
+                        eprintln!("vendetta-forges: {host}: {error}");
+                        let mut state = state.lock().unwrap();
+                        state.host_problems.insert(host.clone(), sentence(&error));
+                        state.changed = true;
+                    }
+                }
+            }
+            for repo in wanted.iter().filter(|repo| repo.host == host) {
+                let etag = {
+                    let state = state.lock().unwrap();
+                    let cache = &state.repos[repo];
+                    if !cache.due(now) {
+                        continue;
+                    }
+                    cache.etag.clone()
+                };
+                let outcome = forge.list(repo, &query, etag.as_deref());
+                if let Err(error) = &outcome {
+                    eprintln!("vendetta-forges: {repo}: {error}");
+                }
+                let mut state = state.lock().unwrap();
+                let unauthorized = outcome == Err(ForgeError::Unauthorized);
+                let cache = state.repos.get_mut(repo).expect("wanted");
+                let had_error = cache.error.is_some();
+                let changed = cache.record(now_ms(), outcome);
+                let has_error = cache.error.is_some();
+                if unauthorized {
+                    // Asked again with the next token.
+                    state.accounts.remove(&host);
+                }
+                state.changed |= changed || had_error != has_error;
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The projects as `list_tmux_sessions` names them, `(name, cwd)`.
+fn sessions(client: &Client) -> Result<Vec<(String, String)>> {
+    let listed = client.call_timeout("list_tmux_sessions", json!({}), CALL_TIME)?;
+    Ok(listed["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|session| {
+            Some((
+                session["name"].as_str()?.to_owned(),
+                session["cwd"].as_str()?.to_owned(),
+            ))
+        })
+        .collect())
+}
+
+/// The fake's repos: one per project (`me/NAME`), else `me/app`.
+fn fake_projects(sessions: &[(String, String)]) -> BTreeMap<RepoId, String> {
+    sessions
+        .iter()
+        .take(4)
+        .map(|(name, _)| {
+            let path = name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect::<String>();
+            (
+                RepoId {
+                    host: "git.example.dev".into(),
+                    path: format!("me/{path}"),
+                },
+                name.clone(),
+            )
+        })
+        .collect()
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("vendetta-forges: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    vendetta_protocol::exit_on_panic();
+    watch_termination()?;
+    let config: Config = load_config(cli.config.as_deref())?;
+    let settings = config
+        .plugins
+        .forges
+        .context("Configure [plugins.forges]")?;
+    let client = Arc::new(Client::from_env(ID)?);
+    client.subscribe(&[Topic::UiCalls, Topic::Resync])?;
+
+    let state = Arc::new(Mutex::new(State {
+        changed: true,
+        ..State::default()
+    }));
+    let mut forges: Vec<Box<dyn Forge>> = Vec::new();
+    for host_settings in &settings.hosts {
+        let host = host_settings.host()?;
+        for path in &host_settings.repos {
+            let repo = parse_remote(&format!("https://{host}/{path}"))
+                .with_context(|| format!("{host}: {path} is not OWNER/REPO"))?;
+            state.lock().unwrap().extra.push(repo);
+        }
+        match make(host_settings, &host) {
+            Ok(forge) => forges.push(forge),
+            Err(error) => {
+                eprintln!("vendetta-forges: {error:#}");
+                let mut state = state.lock().unwrap();
+                state.host_problems.insert(host, format!("{error:#}"));
+            }
+        }
+    }
+    if settings.fake {
+        let projects = fake_projects(&sessions(&client)?);
+        let mut repos: Vec<&str> = projects.keys().map(|repo| repo.path.as_str()).collect();
+        if repos.is_empty() {
+            repos.push("me/app");
+            state.lock().unwrap().extra.push(RepoId {
+                host: "git.example.dev".into(),
+                path: "me/app".into(),
+            });
+        }
+        forges.push(Box::new(Fake::sample(
+            ForgeKind::Forgejo,
+            "git.example.dev",
+            "me",
+            &repos,
+            now_ms(),
+        )));
+    }
+    let remap = |state: &Mutex<State>| -> Result<()> {
+        let sessions = sessions(&client)?;
+        let projects = if settings.fake {
+            fake_projects(&sessions)
+        } else {
+            projects::map(&sessions)
+        };
+        let mut state = state.lock().unwrap();
+        if state.projects != projects {
+            state.projects = projects;
+            state.changed = true;
+        }
+        Ok(())
+    };
+    remap(&state)?;
+    {
+        let state = state.clone();
+        thread::Builder::new()
+            .name("forges-fetch".into())
+            .spawn(move || fetch(state, forges))?;
+    }
+    let mut last_remap = Instant::now();
+
+    client.call("report_health", json!({"state": "running"}))?;
+    let heartbeat = Heartbeat::new("forges", Duration::from_secs(120));
+    let mut badge = None;
+    let mut item_pages: VecDeque<String> = VecDeque::new();
+    while !terminating() {
+        heartbeat.beat();
+        ensure!(!client.closed(), "Control connection closed");
+        let mut remap_now = last_remap.elapsed() >= REMAP;
+        let built = {
+            let mut state = state.lock().unwrap();
+            std::mem::take(&mut state.changed).then(|| {
+                let (page, mine) = page::build(&state.view());
+                let items: Vec<(String, Value)> = item_pages
+                    .iter()
+                    .filter_map(|id| {
+                        let item = state.item(id)?;
+                        Some((id.clone(), page::item(item, state.projects.get(&item.repo))))
+                    })
+                    .collect();
+                (page, mine, items)
+            })
+        };
+        if let Some((page, mine, items)) = built {
+            client.call_timeout("ui_set_page", page, CALL_TIME)?;
+            for (_, item) in items {
+                client.call_timeout("ui_set_page", item, CALL_TIME)?;
+            }
+            if badge != Some(mine) {
+                client.call_timeout(
+                    "ui_set_contributions",
+                    json!({"contributions": page::contributions(mine),
+                        "on_demand": [page::ITEM_PREFIX]}),
+                    CALL_TIME,
+                )?;
+                badge = Some(mine);
+            }
+        }
+        match client.next_event(Duration::from_millis(250))? {
+            Some(Event::UiCall { call, plugin }) if plugin == ID => {
+                let taken = client.call_timeout("ui_take", json!({"call": call}), CALL_TIME)?;
+                let reply = match taken["action"].as_str() {
+                    Some("refresh") => {
+                        state.lock().unwrap().hurry = true;
+                        remap_now = true;
+                        json!({"call": call, "result": {"notice": "Refreshing"}})
+                    }
+                    _ => json!({"call": call, "error": "Unknown action"}),
+                };
+                client.call_timeout("ui_reply", reply, CALL_TIME)?;
+            }
+            Some(Event::UiWanted { plugin, page }) if plugin == ID => {
+                let built = {
+                    let state = state.lock().unwrap();
+                    state
+                        .item(&page)
+                        .map(|item| page::item(item, state.projects.get(&item.repo)))
+                };
+                if let Some(built) = built {
+                    item_pages.retain(|id| *id != page);
+                    item_pages.push_back(page);
+                    if item_pages.len() > MAX_ITEM_PAGES
+                        && let Some(old) = item_pages.pop_front()
+                    {
+                        client.call_timeout("ui_remove_page", json!({"page": old}), CALL_TIME)?;
+                    }
+                    client.call_timeout("ui_set_page", built, CALL_TIME)?;
+                }
+            }
+            Some(Event::Resync) => state.lock().unwrap().changed = true,
+            _ => {}
+        }
+        if remap_now {
+            last_remap = Instant::now();
+            remap(&state)?;
+        }
+    }
+    Ok(())
+}

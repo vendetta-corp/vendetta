@@ -1,0 +1,20 @@
+[package]
+name = "vendetta-forges"
+version = "0.1.0"
+edition = "2024"
+description = "Issues and pull requests from GitHub, GitLab, and Forgejo, as a plugin page"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-forges"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-credentials = { path = "../../crates/credentials" }
+vendetta-forge = { path = "../../crates/forge" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }

@@ -101,7 +101,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 20] = [
+const SHIPPED: [(&str, Manifest); 21] = [
     (
         APP,
         Manifest {
@@ -161,6 +161,7 @@ const SHIPPED: [(&str, Manifest); 20] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
+    ("forges", NONE),
     (
         "diff",
         Manifest {

@@ -27,6 +27,7 @@ plugin can ask but never decide.
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](changes.md) |
+| `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](protocol.md#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
 
@@ -268,6 +269,29 @@ create`, then `pass-cli pat access grant`) works too, without that log. Before i
 - A save makes a login item: `password` is its password, any other field a hidden field,
   and the note is set after, in pass-cli's arguments, where any program of yours can see
   it: keep notes free of secrets.
+
+### Forges
+
+```toml
+[plugins.forges]
+
+[[plugins.forges.hosts]]
+kind = "github"                # github.com, through the github plugin's connection
+
+[[plugins.forges.hosts]]
+kind = "forgejo"               # or "gitlab"
+host = "git.example.dev"
+token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
+# repos = ["me/notes"]         # besides those your projects' folders name
+```
+
+The Issues page lists the open issues and pull requests, and those closed in the last 30
+days, of every repository a project's folder has as a git remote on a listed host. Filter
+by project, kind, state, and what is assigned to you or opened by you; search. An item
+opens with New agent (in its project, its link in the first message), Send to agent,
+Copy link, and Open. Repositories are read every 5 minutes and on Refresh; an unchanged one
+costs no rate limit. Tokens stay in the plugin's memory. `fake = true` shows sample items
+without any host.
 
 ### Providers
 

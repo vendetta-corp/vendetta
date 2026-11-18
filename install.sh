@@ -185,6 +185,7 @@ main() {
     install_binary target/release/vendetta-dashboard "$HOME/.local/bin/vendetta-dashboard"
     install_binary target/release/vendetta-diff "$HOME/.local/bin/vendetta-diff"
     install_binary target/release/vendetta-proton-pass "$HOME/.local/bin/vendetta-proton-pass"
+    install_binary target/release/vendetta-forges "$HOME/.local/bin/vendetta-forges"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud

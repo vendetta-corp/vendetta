@@ -1,0 +1,139 @@
+# Forges
+
+Issues and pull requests from GitHub, GitLab, and Forgejo as a [plugin page](plugin-ui.md)
+beside the Overview: filtered by project, kind, state, and whether they are the owner's;
+copied, sent to an agent, or made into a new agent's first message.
+
+## Pieces
+
+| Where | What |
+|---|---|
+| `crates/forge` (`vendetta-forge`) | `Item` and its words (`key`, `reference`, `kind_word`, `mine`, `draft`), the `Forge` trait, `parse_remote`, the refresh policy (`poll`), and `fake::Fake`. No HTTP. |
+| `plugins/forges` (`vendetta-forges`) | Config, projects ↔ repos (`projects.rs`), the fetch thread, the pages (`page.rs`), Refresh, item pages on request. One provider module per forge: `github.rs`, `gitlab.rs`, `forgejo.rs`, each `impl Forge`, made in `main.rs`'s `make`. |
+| `plugins/github` | Keeps the github.com connection (device flow, `github/account.json`). Serves service `github`, method `token` (callers `plugin`; it refuses any caller but plugin `forges`): `{token, host, account}`. |
+
+Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
+`token` (a `vendetta_credentials::TokenSource`: `{command}`, `{env}`, and `{secret}` once the
+secrets work lands) and kept in its memory. A GitHub host without `token` asks the github
+plugin's `token` service on start, after a `401`, and when the github plugin's provider state
+changes; it never stores it. No token, header, or response body reaches a log, the page, or
+state. Each person's worker runs its own copy with their own connections.
+
+## Config
+
+```toml
+[plugins.forges]
+# fake = true                  # sample items on git.example.dev, one repo per project
+
+[[plugins.forges.hosts]]
+kind = "github"                # github.com through the github plugin's connection
+
+[[plugins.forges.hosts]]
+kind = "forgejo"               # or "gitlab"
+host = "git.example.com"
+token = { command = ["/home/you/bin/forge-token"] }   # or { env = "NAME" }
+# api = "https://git.example.com/api/v1"           # default by kind, below
+# repos = ["me/notes"]         # besides those the projects' remotes name
+```
+
+API defaults: GitHub `https://api.github.com` (`https://HOST/api/v3` for another host),
+GitLab `https://HOST/api/v4`, Forgejo `https://HOST/api/v1`. Only `https` (`http` on
+loopback, for tests).
+
+## Items
+
+`Item {forge, repo {host, path}, number, kind (issue|pull), state (open|closed|merged), title,
+author, assignees, labels, url, updated_ms, draft}`. Its key is `HOST/PATH:KIND:NUMBER`.
+`mine(account)` is `assigned` and/or `authored`, logins compared without case.
+
+`Forge`: `kind()`, `host()`, `account()` (the token's login), and `list(repo, query, etag)`
+→ `Listing::Items {items, etag}` or `NotModified`, or a `ForgeError` (`Unauthorized`,
+`RateLimited {retry_at_ms}`, `NotFound`, `Other`). A list returns every open item and those
+closed or merged since `query.closed_since_ms` (30 days), newest first, at most
+`query.limit` (100) of each kind, following pages until then. Per forge:
+
+- GitHub: `GET /repos/P/issues?state=all&sort=updated&per_page=100` (pulls carry
+  `pull_request`; `pull_request.merged_at` makes `merged`); `If-None-Match`.
+- GitLab: `GET /projects/URLENCODED_P/issues` and `/merge_requests` (`updated_after`,
+  `per_page=100`); MR `state` `merged`; `draft`. Two calls, one ETag kept per list
+  (join them in the `etag` string).
+- Forgejo: `GET /repos/P/issues?state=all&type=issues|pulls&limit=50` (its page cap);
+  `pull_request.merged`; `If-None-Match`.
+
+Each request has a 20 s timeout and a `User-Agent: vendetta-forges`. 403 or 429 with a
+rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimited`.
+
+## Refresh and rate limits (`poll`)
+
+- One fetch thread reads repos one at a time, each every 5 min, conditional on its last
+  ETag, so an unchanged repo costs a `304` (free on GitHub's limit).
+- A failure backs off from 1 min, doubling to 1 h; a rate limit waits for its reset.
+  `Unauthorized` asks for the account (and GitHub's token) again. `NotFound` empties it.
+- Refresh (the page's button) reads every repo not read in the last 30 s and not backing
+  off, and reads the projects' remotes again (else every 10 min).
+- At most 64 repos. The cache is memory only; a restart reads everything once.
+
+## Projects and repos
+
+Projects are `list_tmux_sessions`' `{name, cwd}`, the list New agent offers, so the item's
+project is a name `new_agent` takes. Each folder's remotes (`git config --get-regexp
+'^remote\..*\.url$'`, 5 s, `origin` first) go through `parse_remote` (https, `ssh://`,
+`git@HOST:PATH`, ports and credentials dropped, GitLab subgroups kept). A repo two
+projects name goes to the first by name. Only repos on a configured host are read;
+`repos` adds more, with no project.
+
+## Page `forges`
+
+Contribution `forges`: `nav`, "Issues", `list`, `order` 20, both modes, `badge` the open items
+that are the owner's; `on_demand: ["item-"]`.
+
+| Key | Node |
+|---|---|
+| `top` | `stack`: `head`, `filters`, `notices`, `open`, `closed` |
+| `head` | `header` "Issues and pull requests", subtitle "12 open · 3 yours", search, trailing `refresh` |
+| `refresh` | `button` "Refresh", ghost, `{action: "refresh"}` → notice "Refreshing" |
+| `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` (`assigned`, `authored`) |
+| `notices` | `list` `notices` of `notice:N`: a host or repo that failed, in words, `alarm`, → settings |
+| `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first |
+| `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, search title/path/reference/author, `{page: "item-HASH"}` |
+
+Page `item-HASH` (built on request, at most 32): `header` (title; "PR #12 in me/app ·
+Open"), a caption (author, assignees, labels), and a row of buttons:
+
+| Key | Does |
+|---|---|
+| `new` | "New agent", primary: `{navigate: {new_agent: {project?, draft}}}` |
+| `forward` | "Send to agent": `{navigate: {forward: {draft}}}` |
+| `copy` | "Copy link": `{copy: URL}` |
+| `open` | "Open": `{url: URL}` |
+
+`draft` is `Issue #12 in me/app: TITLE\nURL\n\n`: the owner types the ask after it.
+
+## Per surface
+
+New in [plugin UI](plugin-ui.md) for this page; every client also draws the page itself with
+what it has.
+
+- **iOS** (reference): `{copy}` (UIPasteboard, a "Copied" toast); `new_agent.draft` in the New
+  agent sheet's first message, project preselected; `forward`: a sheet of live agents (the
+  chat list's, searchable), the chosen chat opens with `draft` in its composer after any draft.
+  Item pages draw as documents (buttons in a row, wrapping on a phone).
+- **Web**: the same, `navigator.clipboard`; `forward` as a dialog of live chats.
+- **Chooser**: `{copy}` through OSC 52 plus a status line; `new_agent.draft` prefills the
+  first prompt of its new-agent flow; `forward`: its agent picker, then a prompt line
+  prefilled with `draft`, sent with `send_message` on Enter. Add `forward` to `ROUTES`.
+
+## Validation
+
+`cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). To add with the
+providers: `tests/forges.py` (owned worker, the real plugin with `fake = true` and with
+loopback stand-ins for each forge's API: a page per kind, `304` reuse, a `429` backing off,
+no token in the log), mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
+and `isim`.
+
+## Follow-ups
+
+Labels facet; CI and review state on rows; review-requested in `mine`; webhooks in place of
+polling; row actions (copy or send without opening the item); comments and body on the item
+page; a cache on disk; a default filter (open only); repos of people's shared projects.
