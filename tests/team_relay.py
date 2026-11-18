@@ -2,7 +2,8 @@
 """The manager relay through an owned worker on an owned tmux server. Muted team
 members finish a turn, ask, wait on approval, and exit, and their manager gets
 one notice with links, their text quoted as untrusted; the owner's HUD
-notifications get none of it, nor anything from a muted agent with no manager,
+notifications get only the approval, which the owner alone answers, and nothing
+from a muted agent with no manager,
 while an unmuted agent alerts as usual. A reply the manager already read is not
 relayed, and a manager that does not take a notice leaves its events to the
 owner. The manager's turn a notice starts is quiet unless it flags it, and a
@@ -225,10 +226,12 @@ def main():
                          f'{key["leaver"]}) [chat]({link(key["leaver"])}) exited.'):
                 assert text in notice, (text, notice)
             time.sleep(4)
-            for name in ('finisher', 'asker', 'approver', 'leaver', 'quiet'):
+            for name in ('finisher', 'asker', 'leaver', 'quiet'):
                 assert not alerted(name), (name, notifications())
+            # Only the owner answers an approval, so it alerts them as well as the manager.
+            assert alerted('approver'), notifications()
             print('PASS muted members\' events reach their manager in one notice with links, '
-                  'never the owner; a muted agent with no manager alerts nobody')
+                  'the owner only their approvals; a muted agent with no manager alerts nobody')
 
             # The worker says Vendetta sent the brief and the notice, not the owner,
             # by their text's hash alone.
