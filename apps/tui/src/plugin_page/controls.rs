@@ -1,7 +1,7 @@
 //! A settings page's controls ([settings](docs/dev/plugin-ui.md#settings),
 //! docs/dev/plugin-ui-providers.md): a `toggle_row`, a switch or a plain row
 //! with its actions, and the `ask` a button, switch, or action asks first.
-use super::{Act, On, View, document::Row, on, render, text, tone};
+use super::{Act, Look, On, View, document::Row, on, render, text, tone};
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, YELLOW};
 use ratatui::{prelude::*, widgets::Paragraph};
 use serde_json::{Value, json};
@@ -104,9 +104,9 @@ impl View {
         switched(node) || actions(node).next().is_some()
     }
 
-    /// Its first line: the title, then at the right its status, its actions,
-    /// and its switch.
-    fn toggle_line(&self, key: &str, node: &Value, width: u16) -> Line<'static> {
+    /// Its first line: the title, then at the right its status and spans,
+    /// its actions, and its switch.
+    fn toggle_line(&self, key: &str, node: &Value, width: u16, look: &Look) -> Line<'static> {
         let mut right: Vec<Span<'static>> = Vec::new();
         let status = text(&node["status"]);
         if !status.is_empty() {
@@ -115,6 +115,15 @@ impl View {
                 format!("{} ", dialog::one_line(status)),
                 Style::default().fg(color),
             ));
+        }
+        // Its inline parts, such as when a grant ends, muted as a status is.
+        for part in self.spans(node, look) {
+            let style = if node["spans"].is_array() && part.style.fg == Some(FG) {
+                part.style.fg(MUTED)
+            } else {
+                part.style
+            };
+            right.push(Span::styled(format!("{} ", part.content), style));
         }
         for action in actions(node) {
             right.push(Span::styled(
@@ -145,8 +154,15 @@ impl View {
 
     /// A `toggle_row` in a document: its line, focusable when it acts, and
     /// its detail under it.
-    pub(super) fn toggle_rows(&self, key: &str, node: &Value, width: u16, out: &mut Vec<Row>) {
-        let line = self.toggle_line(key, node, width);
+    pub(super) fn toggle_rows(
+        &self,
+        key: &str,
+        node: &Value,
+        width: u16,
+        look: &Look,
+        out: &mut Vec<Row>,
+    ) {
+        let line = self.toggle_line(key, node, width, look);
         out.push(if Self::toggle_focusable(node) {
             super::document::focusable(line, key, None, width)
         } else {
@@ -167,8 +183,15 @@ impl View {
     }
 
     /// A `toggle_row` on a page with lanes: its line and a line of detail.
-    pub(super) fn draw_toggle(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value) {
-        let line = self.toggle_line(key, node, area.width);
+    pub(super) fn draw_toggle(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        key: &str,
+        node: &Value,
+        look: &Look,
+    ) {
+        let line = self.toggle_line(key, node, area.width, look);
         let first = Rect { height: 1, ..area };
         render(buf, Paragraph::new(line), first);
         let detail = text(&node["detail"]);

@@ -752,9 +752,15 @@ pub(crate) fn secrets_page() -> Page {
             "text": "Release can no longer read GitHub PAT without asking you.",
             "choices": [{"label": "Revoke", "style": "destructive",
                 "on": {"action": "revoke", "args": {"grant": "g1"}}}]}});
+    // A grant ends at 18:30 today, local time.
+    let until = Local::now()
+        .date_naive()
+        .and_hms_opt(18, 30, 0)
+        .and_then(|at| at.and_local_timezone(Local).single())
+        .map_or(0, |at| at.timestamp_millis());
     let nodes = json!({
         "top": {"kind": "stack", "children": ["head", "confirm", "providers", "vaults", "free",
-            "grants", "activity"]},
+            "grants", "approvals", "activity"]},
         "head": {"kind": "header", "title": "Secrets", "subtitle": "Config changes wait for you"},
         "confirm": {"kind": "section", "title": "Waiting for you",
             "children": ["confirm:note", "confirm:0", "confirm:button"]},
@@ -788,14 +794,18 @@ pub(crate) fn secrets_page() -> Page {
                 "args": {"item": "pass://Agents/GitHub PAT", "projects": ["vendetta"]}}}]},
         "grants": {"kind": "section", "title": "Grants", "children": ["grant:g1"]},
         "grant:g1": {"kind": "toggle_row", "title": "GitHub PAT · password",
-            "detail": "Release · this session", "status": "6 h left", "actions": [revoke]},
+            "detail": "Release · this session",
+            "spans": [{"text": "until"}, {"time": until, "style": "run"}], "actions": [revoke]},
+        "approvals": {"kind": "section", "title": "Approve from", "children": ["approval:telegram"]},
+        "approval:telegram": {"kind": "toggle_row", "title": "Telegram", "value": true,
+            "on": {"action": "approvals", "args": {"platform": "telegram", "on": false}}},
         "activity": {"kind": "section", "title": "Activity", "children": ["activity:list"]},
         "activity:list": {"kind": "list", "empty": "Nothing yet", "children": ["audit:2", "audit:1"]},
-        "audit:2": {"kind": "row", "title": "Release read GitHub PAT", "project": {"name": "vendetta"},
-            "spans": [{"text": "session"}, {"text": "gh"}, {"text": "publish v1.2", "faint": true},
-                {"time": 0, "style": "age"}]},
-        "audit:1": {"kind": "row", "title": "Release was denied npm", "tone": "alarm",
-            "spans": [{"text": "secrets_denied"}]},
+        "audit:2": {"kind": "row", "title": "Read GitHub PAT", "project": {"name": "vendetta"},
+            "spans": [{"text": "“Release”"}, {"text": "session"}, {"text": "gh"},
+                {"text": "“publish v1.2”", "faint": true}, {"time": until, "style": "age"}]},
+        "audit:1": {"kind": "row", "title": "Denied npm", "tone": "alarm",
+            "spans": [{"text": "You"}, {"text": "secrets_denied"}]},
     });
     Page {
         rev: 1,
@@ -822,9 +832,10 @@ fn a_settings_page_draws_its_switches_rows_and_actions() {
         "YOLO",
         "Still audited.",
         "[Remove]",
-        "6 h left [Revoke]",
-        "Release read GitHub PAT",
-        "Release was denied npm",
+        "until 18:30 [Revoke]",
+        "Approve from",
+        "“Release” Read GitHub PAT session gh “publish v1.2”",
+        "You Denied npm secrets_denied",
     ] {
         assert!(shown.contains(expected), "{expected}\n{shown}");
     }
