@@ -2,12 +2,14 @@
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vendetta_forge::{Item, ItemKind, ItemState, RepoId};
+use vendetta_forge::{Checks, Item, ItemKind, ItemState, PullStatus, RepoId, Review};
 
 pub const PAGE: &str = "forges";
 pub const ITEM_PREFIX: &str = "item-";
 /// At most this many rows, open items first: a page holds at most 4,000 nodes.
 pub const MAX_ROWS: usize = 1500;
+/// The Label facet offers the most used labels, at most this many.
+pub const MAX_LABELS: usize = 30;
 
 /// What the page is built from.
 pub struct View<'a> {
@@ -55,6 +57,26 @@ fn state_label(state: ItemState) -> &'static str {
     }
 }
 
+/// An open pull's CI and review as spans: words with a tone.
+fn status_spans(status: &PullStatus) -> Vec<Value> {
+    let mut spans = Vec::new();
+    match status.checks {
+        Some(Checks::Passed) => spans.push(json!({"text": "Checks passed", "tone": "ok"})),
+        Some(Checks::Failed) => spans.push(json!({"text": "Checks failed", "tone": "alarm"})),
+        Some(Checks::Pending) => spans.push(json!({"text": "Checks running", "faint": true})),
+        None => {}
+    }
+    match status.review {
+        Some(Review::Approved) => spans.push(json!({"text": "Approved", "tone": "ok"})),
+        Some(Review::ChangesRequested) => {
+            spans.push(json!({"text": "Changes requested", "tone": "alarm"}));
+        }
+        Some(Review::Required) => spans.push(json!({"text": "Review required", "tone": "ask"})),
+        None => {}
+    }
+    spans
+}
+
 fn row(item: &Item, project: Option<&String>, account: Option<&str>) -> Value {
     let mut spans = vec![json!({"text": item.kind_word(), "tone": "accent"})];
     if item.draft {
@@ -63,12 +85,16 @@ fn row(item: &Item, project: Option<&String>, account: Option<&str>) -> Value {
     if item.state != ItemState::Open {
         spans.push(json!({"text": state_label(item.state), "tone": "muted"}));
     }
+    if let Some(status) = &item.status {
+        spans.extend(status_spans(status));
+    }
     spans.push(json!({"text": item.author, "faint": true}));
     spans.push(json!({"time": item.updated_ms, "style": "age"}));
     let mut facets = json!({
         "kind": [item.kind.as_str()],
         "state": [item.state.as_str()],
         "mine": item.mine(account),
+        "label": item.labels,
     });
     let mut node = json!({
         "kind": "row",
@@ -98,6 +124,7 @@ pub fn build(view: &View) -> (Value, usize) {
     let mut items = view.items.clone();
     items.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then(a.key().cmp(&b.key())));
     let mut projects: Vec<&String> = Vec::new();
+    let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
     // Open first, so a cut drops the oldest closed items.
     items.sort_by_key(|item| item.state != ItemState::Open);
     for item in &items {
@@ -114,6 +141,9 @@ pub fn build(view: &View) -> (Value, usize) {
         {
             projects.push(project);
         }
+        for label in &item.labels {
+            *labels.entry(label.as_str()).or_default() += 1;
+        }
         let account = view.accounts.get(&item.repo.host).map(String::as_str);
         if item.state == ItemState::Open {
             if !item.mine(account).is_empty() {
@@ -126,6 +156,10 @@ pub fn build(view: &View) -> (Value, usize) {
         nodes.insert(key, row(item, project, account));
     }
     projects.sort();
+    let mut labels: Vec<(&str, usize)> = labels.into_iter().collect();
+    labels.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    labels.truncate(MAX_LABELS);
+    labels.sort_by_key(|(label, _)| label.to_lowercase());
     let chips = |values: &[(&str, &str)]| -> Vec<Value> {
         values
             .iter()
@@ -162,7 +196,11 @@ pub fn build(view: &View) -> (Value, usize) {
         {"id": "state", "label": "State", "style": "chips", "options":
             chips(&[("open", "Open"), ("closed", "Closed"), ("merged", "Merged")])},
         {"id": "mine", "label": "Role", "style": "chips", "options":
-            chips(&[("assigned", "Assigned to me"), ("authored", "Opened by me")])},
+            chips(&[("assigned", "Assigned to me"), ("authored", "Opened by me"),
+                ("review", "Review requested")])},
+        {"id": "label", "label": "Label", "style": "menu", "options": labels.iter()
+            .map(|(label, _)| json!({"value": label, "label": label}))
+            .collect::<Vec<_>>()},
     ]}));
     let mut notices = Vec::new();
     for (i, (kicker, text)) in view.problems.iter().enumerate() {
@@ -208,6 +246,13 @@ pub fn item(item: &Item, project: Option<&String>) -> Value {
     if !item.labels.is_empty() {
         meta.push(item.labels.join(", "));
     }
+    if let Some(status) = &item.status {
+        meta.extend(
+            status_spans(status)
+                .iter()
+                .filter_map(|span| span["text"].as_str().map(str::to_owned)),
+        );
+    }
     json!({"page": item_page(item), "title": format!("{} {}", item.kind_word(), item.reference()),
         "root": "top", "nodes": {
         "top": {"kind": "stack", "axis": "column", "children": ["head", "meta", "actions"]},
@@ -251,7 +296,7 @@ mod tests {
         };
         let (page, mine) = build(&view);
         let nodes = &page["nodes"];
-        assert_eq!(nodes["open"]["children"].as_array().unwrap().len(), 3);
+        assert_eq!(nodes["open"]["children"].as_array().unwrap().len(), 4);
         assert_eq!(nodes["closed"]["children"].as_array().unwrap().len(), 2);
         assert_eq!(mine, 2, "authored #1, assigned #3");
         let mr = &nodes["item:gitlab.com/me/app:pull:2"];
@@ -261,6 +306,78 @@ mod tests {
         assert_eq!(nodes["filters"]["facets"][0]["options"][0]["value"], "app");
         assert_eq!(nodes["notices"]["children"], json!(["notice:0"]));
         assert!(mr["on"]["page"].as_str().unwrap().starts_with(ITEM_PREFIX));
+        let labels = &nodes["filters"]["facets"][4];
+        assert_eq!(labels["id"], "label");
+        let values: Vec<&str> = labels["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(values, ["bug", "docs", "network", "ui"]);
+        assert_eq!(
+            nodes["item:gitlab.com/me/app:issue:3"]["facets"]["label"],
+            json!(["bug", "ui"])
+        );
+        let roles = &nodes["filters"]["facets"][3]["options"];
+        assert_eq!(roles[2]["value"], "review");
+    }
+
+    #[test]
+    fn open_pulls_show_their_ci_and_review_and_a_requested_review_is_mine() {
+        let mut fake = Fake::sample(
+            ForgeKind::Github,
+            "github.com",
+            "me",
+            &["me/app"],
+            10 * 3_600_000,
+        );
+        for item in &mut fake.items {
+            item.status = fake
+                .statuses
+                .get(&(item.repo.path.clone(), item.number))
+                .cloned();
+        }
+        let projects = BTreeMap::new();
+        let accounts = BTreeMap::from([("github.com".to_owned(), "me".to_owned())]);
+        let view = View {
+            items: fake.items.iter().collect(),
+            projects: &projects,
+            accounts: &accounts,
+            problems: vec![],
+        };
+        let (page, mine) = build(&view);
+        let nodes = &page["nodes"];
+        let texts = |key: &str| -> Vec<(String, String)> {
+            nodes[key]["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|span| {
+                    Some((
+                        span["text"].as_str()?.to_owned(),
+                        span["tone"].as_str().unwrap_or("faint").to_owned(),
+                    ))
+                })
+                .collect()
+        };
+        let failing = texts("item:github.com/me/app:pull:2");
+        assert!(
+            failing.contains(&("Checks failed".into(), "alarm".into())),
+            "{failing:?}"
+        );
+        assert!(failing.contains(&("Changes requested".into(), "alarm".into())));
+        let waiting = texts("item:github.com/me/app:pull:6");
+        assert!(
+            waiting.contains(&("Checks running".into(), "faint".into())),
+            "{waiting:?}"
+        );
+        assert!(waiting.contains(&("Review required".into(), "ask".into())));
+        assert_eq!(
+            nodes["item:github.com/me/app:pull:6"]["facets"]["mine"],
+            json!(["review"])
+        );
+        assert_eq!(mine, 3, "authored #1, assigned #3, review on #6");
     }
 
     #[test]

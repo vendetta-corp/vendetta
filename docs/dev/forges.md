@@ -1,14 +1,15 @@
 # Forges
 
 Issues and pull requests from GitHub, GitLab, and Forgejo as a [plugin page](plugin-ui.md)
-beside the Overview: filtered by project, kind, state, and whether they are the owner's;
+beside the Overview, open pulls with their CI and review: filtered by project, kind, state,
+label, and whether they are the owner's;
 copied, sent to an agent, or made into a new agent's first message.
 
 ## Pieces
 
 | Where | What |
 |---|---|
-| `crates/forge` (`vendetta-forge`) | `Item` and its words (`key`, `reference`, `kind_word`, `mine`, `draft`), the `Forge` trait, `parse_remote`, the refresh policy (`poll`), and `fake::Fake`. No HTTP. |
+| `crates/forge` (`vendetta-forge`) | `Item` and its words (`key`, `reference`, `kind_word`, `mine`, `draft`), `PullStatus`, the `Forge` trait, `parse_remote`, the refresh policy (`poll`), and `fake::Fake`. No HTTP. |
 | `plugins/forges` (`vendetta-forges`) | Config, projects ↔ repos (`projects.rs`), the fetch thread, the pages (`page.rs`), Refresh, item pages on request. One provider module per forge: `github.rs`, `gitlab.rs`, `forgejo.rs`, each `impl Forge`, made in `main.rs`'s `make`. |
 | `plugins/github` | Keeps the github.com connection (device flow, `github/account.json`). Serves service `github`, method `token` (callers `plugin`; it refuses any caller but plugin `forges`): `{token, host, account}`. |
 
@@ -47,12 +48,16 @@ loopback, for tests).
 ## Items
 
 `Item {forge, repo {host, path}, number, kind (issue|pull), state (open|closed|merged), title,
-author, assignees, labels, url, updated_ms, draft}`. Its key is `HOST/PATH:KIND:NUMBER`.
-`mine(account)` is `assigned` and/or `authored`, logins compared without case.
+author, assignees, labels, url, updated_ms, draft, status?}`. Its key is `HOST/PATH:KIND:NUMBER`.
+`status` (open pulls only) is `PullStatus {checks? (pending|passed|failed), review? (approved|
+changes_requested|required), reviewers}`, `reviewers` those asked who have not yet answered.
+`mine(account)` is `assigned`, `authored`, and/or `review` (in `reviewers`), logins compared
+without case.
 
-`Forge`: `kind()`, `host()`, `account()` (the token's login), and `list(repo, query, etag)`
+`Forge`: `kind()`, `host()`, `account()` (the token's login), `list(repo, query, etag)`
 → `Listing::Items {items, etag}` or `NotModified`, or a `ForgeError` (`Unauthorized`,
-`RateLimited {retry_at_ms}`, `NotFound`, `Other`). A list returns every open item and those
+`RateLimited {retry_at_ms}`, `NotFound`, `Other`), and `pulls(repo, numbers)` → each open
+pull's `PullStatus` by number. A list returns every open item and those
 closed or merged since `query.closed_since_ms` (30 days), newest first, at most
 `query.limit` (100) of each kind, following pages until then. Per forge:
 
@@ -65,6 +70,32 @@ closed or merged since `query.closed_since_ms` (30 days), newest first, at most
   `order_by=updated_at&sort=desc&per_page=100`; MR `state` `merged`; `draft`.
 - Forgejo: `GET /repos/P/issues?type=issues|pulls&limit=50` (its page cap), `state=open` and
   `state=closed&since` (the window's first day, so the URL keeps its ETag all day); `pull_request.merged`; `pull_request.draft` or a `WIP:` title.
+
+### CI and review (`pulls`)
+
+CI and reviews move without moving a pull's `updated_at`, so after every successful listing
+(a `304` too) of a repo with open pulls, at most `MAX_PULL_STATUSES` (50, newest first), the
+fetch thread asks `pulls`; a repo with none costs nothing. A failure keeps the last statuses
+(a rate limit delays the repo's next read), never fails the listing, and is logged.
+
+| Forge | Requests per repo read | Cost |
+|---|---|---|
+| GitHub | One GraphQL `POST /graphql` (`/api/graphql` on Enterprise): open `pullRequests(first: 50)` with `reviewDecision`, `reviewRequests` (users), and the last commit's `statusCheckRollup` (check runs and statuses together). | About 2 points of the 5,000/h GraphQL budget, apart from REST's: 64 repos every 5 min is at most ~1,500/h. GraphQL has no `304`. |
+| GitLab | One GraphQL `POST /api/graphql`: `mergeRequests(iids)` with `headPipeline.status`, `approved`, `approvedBy`, `detailedMergeStatus` (`REQUESTED_CHANGES`, `NOT_APPROVED`), `reviewers`. | One request; GitLab 15.6 or later. |
+| Forgejo | `GET /repos/P/pulls?state=open&sort=recentupdate&limit=50` with its ETag (`requested_reviewers`, `head.sha`); per pull `GET /commits/SHA/status` until it finishes (a finished commit is kept), and `GET /pulls/N/reviews?limit=50` when the pull's `updated_at` moved. | 1 request (`304` when unchanged) plus one per pull with CI running or new. |
+
+Words: GitHub's rollup `SUCCESS` passed, `FAILURE`/`ERROR` failed, `PENDING`/`EXPECTED` pending;
+`reviewDecision` as is. GitLab's pipeline `SUCCESS` passed, `FAILED`/`CANCELED` failed,
+`SKIPPED` none, others pending; approved only with an approver (with no rules `approved` is
+always true); approvers drop out of `reviewers`. Forgejo's combined state `success`/`warning`
+passed, `failure`/`error` failed, else pending, none with no statuses; each reviewer's last
+undismissed `REQUEST_CHANGES` or `APPROVED` decides (any change request wins), else
+`required` while someone is asked.
+
+GraphQL goes only to the REST base's own origin. Its `errors` with no `data` fail
+(`RATE_LIMITED` → `RateLimited`).
+
+### Lists
 
 GitLab and Forgejo have no sort that puts closed items after open ones, so each kind is two
 lists: every open one, then those closed in the window. Each list pages up to `limit`. Every
@@ -114,13 +145,16 @@ that are the owner's; `on_demand: ["item-"]`.
 | `top` | `stack`: `head`, `filters`, `notices`, `open`, `closed` |
 | `head` | `header` "Issues and pull requests", subtitle "12 open · 3 yours", search, trailing `refresh` |
 | `refresh` | `button` "Refresh", ghost, `{action: "refresh"}` → notice "Refreshing" |
-| `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` "Role" (`assigned`, `authored`) |
+| `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` "Role" (`assigned`, `authored`, `review` "Review requested"), `label` "Label" (menu: the 30 most used labels on the page, by name) |
 | `notices` | `list` `notices` of `notice:N`: a host or repo that failed, in words, `alarm`, → settings |
 | `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first |
-| `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, search title/path/reference/author, `{page: "item-HASH"}` |
+| `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, CI, review, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, `label`, search title/path/reference/author, `{page: "item-HASH"}` |
+
+CI spans: "Checks passed" `ok`, "Checks failed" `alarm`, "Checks running" faint. Review:
+"Approved" `ok`, "Changes requested" `alarm`, "Review required" `ask`.
 
 Page `item-HASH` (built on request, at most 32): `header` (title; "PR #12 in me/app ·
-Open"), a caption (author, assignees, labels), and a row of buttons:
+Open"), a caption (author, assignees, labels, CI, review), and a row of buttons:
 
 | Key | Does |
 |---|---|
@@ -150,13 +184,14 @@ what it has.
 `cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). `tests/forges.py`:
 an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORGES`, one
 `StandIn` subclass each): items on the page with their project, the token and User-Agent
-sent, item pages' drafts and links, `304` reuse on Refresh, a `429` noticed and backed off,
-no token in the log. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+sent, item pages' drafts and links, open pulls' CI and review spans and `review` in `mine`
+(GraphQL stand-ins for GitHub and GitLab, Forgejo's statuses and reviews), the Label facet,
+`304` reuse on Refresh (Forgejo's finished CI and unmoved reviews not asked again), a `429`
+noticed and backed off, no token in the log. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
 the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
 and `isim`.
 
 ## Follow-ups
 
-Labels facet; CI and review state on rows; review-requested in `mine`; webhooks in place of
-polling; row actions (copy or send without opening the item); comments and body on the item
+Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; row actions (copy or send without opening the item); comments and body on the item
 page; a cache on disk; a default filter (open only); repos of people's shared projects.

@@ -4,8 +4,11 @@
 
 use crate::http::{self, Api, Chain};
 use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeMap;
 use vendetta_forge::{
-    Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing, RepoId,
+    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
+    PullStatus, RepoId, Review,
 };
 
 const PER_PAGE: usize = 100;
@@ -83,8 +86,78 @@ impl Entry {
                 format!("{}/-/{page}/{}", repo.web_url(), self.iid)
             },
             updated_ms: http::parse_time(&self.updated_at)?,
+            status: None,
         })
     }
+}
+
+/// The open MRs' head pipeline, approval, and reviewers, by iid: one query.
+/// Fields every GitLab since 15.6 has.
+pub(crate) const PULLS_QUERY: &str = "query($path: ID!, $iids: [String!], $first: Int!) {
+  project(fullPath: $path) {
+    mergeRequests(iids: $iids, first: $first) {
+      nodes {
+        iid
+        approved
+        detailedMergeStatus
+        headPipeline { status }
+        approvedBy { nodes { username } }
+        reviewers { nodes { username } }
+      }
+    }
+  }
+}";
+
+/// [`PULLS_QUERY`]'s answer, by iid. Approved only when someone approved
+/// and the rules are met (with no rules, `approved` is always true);
+/// reviewers who approved are no longer waited on.
+pub(crate) fn statuses(data: &serde_json::Value) -> BTreeMap<u64, PullStatus> {
+    let logins = |value: &serde_json::Value| -> Vec<String> {
+        value["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|user| user["username"].as_str())
+            .map(str::to_owned)
+            .collect()
+    };
+    let nodes = data["project"]["mergeRequests"]["nodes"].as_array();
+    nodes
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let iid = node["iid"].as_str()?.parse::<u64>().ok()?;
+            let checks = match node["headPipeline"]["status"].as_str() {
+                Some("SUCCESS") => Some(Checks::Passed),
+                Some("FAILED" | "CANCELED") => Some(Checks::Failed),
+                Some("SKIPPED") | None => None,
+                Some(_) => Some(Checks::Pending),
+            };
+            let approvers = logins(&node["approvedBy"]);
+            let merge_status = node["detailedMergeStatus"].as_str().unwrap_or_default();
+            let review = if merge_status == "REQUESTED_CHANGES" {
+                Some(Review::ChangesRequested)
+            } else if merge_status == "NOT_APPROVED" {
+                Some(Review::Required)
+            } else if node["approved"].as_bool() == Some(true) && !approvers.is_empty() {
+                Some(Review::Approved)
+            } else {
+                None
+            };
+            let reviewers = logins(&node["reviewers"])
+                .into_iter()
+                .filter(|login| !approvers.contains(login))
+                .collect();
+            Some((
+                iid,
+                PullStatus {
+                    checks,
+                    review,
+                    reviewers,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// Open issues, issues closed since the window, open MRs, and MRs changed
@@ -152,6 +225,24 @@ impl Forge for Gitlab {
             None => Ok(Listing::NotModified),
             Some((lists, etag)) => Ok(listing(repo, query, lists, etag)),
         }
+    }
+
+    fn pulls(
+        &mut self,
+        repo: &RepoId,
+        numbers: &[u64],
+    ) -> Result<BTreeMap<u64, PullStatus>, ForgeError> {
+        if numbers.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let iids: Vec<String> = numbers.iter().map(u64::to_string).collect();
+        let url = self.api.graphql_url();
+        let data = self.api.graphql(
+            &url,
+            PULLS_QUERY,
+            json!({"path": repo.path, "iids": iids, "first": iids.len()}),
+        )?;
+        Ok(statuses(&data))
     }
 }
 
@@ -223,6 +314,44 @@ mod tests {
         assert_eq!(
             items[0].draft().lines().next(),
             Some("MR !3 in team/sub/app: Draft: fix login")
+        );
+    }
+
+    #[test]
+    fn the_pulls_query_answers_pipeline_approval_and_reviewers() {
+        let data = serde_json::json!({"project": {"mergeRequests": {"nodes": [
+            {"iid": "3", "approved": true, "detailedMergeStatus": "MERGEABLE",
+             "headPipeline": {"status": "SUCCESS"},
+             "approvedBy": {"nodes": [{"username": "bo"}]},
+             "reviewers": {"nodes": [{"username": "bo"}, {"username": "me"}]}},
+            {"iid": "4", "approved": true, "detailedMergeStatus": "CI_STILL_RUNNING",
+             "headPipeline": {"status": "RUNNING"}, "approvedBy": {"nodes": []},
+             "reviewers": {"nodes": []}},
+            {"iid": "5", "approved": false, "detailedMergeStatus": "NOT_APPROVED",
+             "headPipeline": {"status": "FAILED"}},
+            {"iid": "6", "detailedMergeStatus": "REQUESTED_CHANGES", "headPipeline": null}
+        ]}}});
+        let statuses = statuses(&data);
+        assert_eq!(
+            statuses[&3],
+            PullStatus {
+                checks: Some(Checks::Passed),
+                review: Some(Review::Approved),
+                reviewers: vec!["me".into()],
+            }
+        );
+        assert_eq!(
+            (statuses[&4].checks, statuses[&4].review),
+            (Some(Checks::Pending), None),
+            "approved with no rules and no approver is no review"
+        );
+        assert_eq!(
+            (statuses[&5].checks, statuses[&5].review),
+            (Some(Checks::Failed), Some(Review::Required))
+        );
+        assert_eq!(
+            (statuses[&6].checks, statuses[&6].review),
+            (None, Some(Review::ChangesRequested))
         );
     }
 
