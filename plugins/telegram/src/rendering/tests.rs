@@ -438,26 +438,55 @@ fn a_progress_card_is_bold_lines_with_linked_items_and_literal_text() {
         "summary": {"done": 1, "total": 2, "active": 0, "pending": 1, "blocked": 0, "abandoned": 0},
         "phases": [
             {"name": "Build", "items": [{"id": "1", "text": "Fix *login* [x]", "status": "done",
-                "link": {"link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54"}}]},
+                "link": {"link": "vendetta://conversation/33522299dc9eb0fab539d7973e50fc54"},
+                "change": "vendetta://page/diff/change-ab12cd34"}]},
             {"name": "Release", "items": [{"id": "2", "text": "Ship_it", "status": "pending"}]},
         ],
     }))
     .unwrap();
-    let markdown = vendetta_chat_router::router::progress::card_markdown(&progress, |reference| {
-        Some(format!(
-            "https://vendetta.example/?conversation={}",
-            reference.hash
-        ))
-    });
-    let rendered = render(&markdown, Format::Markdown);
+    let card = |public_url| {
+        let markdown = vendetta_chat_router::router::progress::card_markdown(
+            &progress,
+            |reference| {
+                Some(format!(
+                    "https://vendetta.example/?conversation={}",
+                    reference.hash
+                ))
+            },
+            public_url,
+        );
+        render(&markdown, Format::Markdown)
+    };
+    // Without the app's public URL a change has no web link.
+    assert_eq!(
+        card(None)[0].payload["text"],
+        "Progress 1/2\n\nBuild\n✓ Fix *login* [x]\n\nRelease\n○ Ship_it"
+    );
+    let rendered = card(Some("wss://vendetta.example:8443/v1"));
     assert_eq!(rendered.len(), 1);
     assert_eq!(
         rendered[0].payload["text"],
-        "Progress 1/2\n\nBuild\n✓ Fix *login* [x]\n\nRelease\n○ Ship_it"
+        "Progress 1/2\n\nBuild\n✓ Fix *login* [x] changes\n\nRelease\n○ Ship_it"
     );
     assert_eq!(
         entity_text(&rendered[0], "bold"),
         ["Progress 1/2", "Build", "Release"]
     );
-    assert_eq!(entity_text(&rendered[0], "text_link"), ["Fix *login* [x]"]);
+    assert_eq!(
+        entity_text(&rendered[0], "text_link"),
+        ["Fix *login* [x]", "changes"]
+    );
+    let links: Vec<&str> = rendered[0].payload["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entity| entity["url"].as_str())
+        .collect();
+    assert_eq!(
+        links,
+        [
+            "https://vendetta.example/?conversation=33522299dc9eb0fab539d7973e50fc54",
+            "https://vendetta.example:8443/#/p/diff/change-ab12cd34"
+        ]
+    );
 }

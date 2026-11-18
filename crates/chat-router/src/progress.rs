@@ -285,11 +285,12 @@ fn escape_markdown(text: &str) -> String {
 
 /// The card for chat services: `Progress 0/7` in bold, each phase's name
 /// in bold when there are several, and a line per item, its text a link
-/// where the referenced chat or reply opens. The web client has no link
-/// to a change page, so changes show in the apps alone.
+/// where the referenced chat or reply opens, then a `changes` link to its
+/// change where `public_url` gives one: `<web base>#/p/diff/change-ID`.
 pub fn card_markdown(
     progress: &Progress,
     resolve: impl Fn(&vendetta_protocol::reference::Reference) -> Option<String>,
+    public_url: Option<&str>,
 ) -> String {
     let mut text = format!(
         "**Progress {}/{}**",
@@ -317,9 +318,26 @@ pub fn card_markdown(
                 Some(url) => text.push_str(&format!("[{label}](<{url}>)")),
                 None => text.push_str(&label),
             }
+            if let Some(url) = item
+                .change
+                .as_deref()
+                .and_then(|change| change_link(change, public_url?))
+            {
+                text.push_str(&format!(" [changes](<{url}>)"));
+            }
         }
     }
     text
+}
+
+/// The web client's link to a change's page, as it opens
+/// `vendetta://page/diff/change-ID`.
+pub fn change_link(change: &str, public_url: &str) -> Option<String> {
+    let page = change.strip_prefix("vendetta://page/diff/")?;
+    Some(format!(
+        "{}#/p/diff/{page}",
+        vendetta_protocol::web_base(public_url)?
+    ))
 }
 
 /// A clock-based number that only grows, across restarts with the clock.
@@ -570,7 +588,11 @@ impl Router {
     }
 
     fn card_markdown(&self, progress: &Progress) -> String {
-        card_markdown(progress, |reference| self.reference_target(reference))
+        card_markdown(
+            progress,
+            |reference| self.reference_target(reference),
+            self.web_url.as_deref(),
+        )
     }
 
     /// `/progress`: the agent's current list as its card shows it; in the
