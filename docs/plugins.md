@@ -509,9 +509,6 @@ the file's folder:
 root=$(mktemp -d)
 mkdir -p "$root/config/vendetta" "$root/state" "$root/run"
 cat > "$root/config/vendetta/config.toml" <<EOF
-[master]
-socket = "$root/tmux.sock"
-
 [plugins.alert-log]
 command = ["python3", "$PWD/alert-log.py"]
 path = "$root/alerts.log"
@@ -527,8 +524,8 @@ cat "$root/alerts.log"   # 1793... Vendetta test
 vendetta notify stop
 ```
 
-To keep it, add the `[plugins.alert-log]` table to your own config and restart your
-worker.
+To keep it, add the `[plugins.alert-log]` table to your own config. The worker applies
+a saved config by itself.
 
 A throwaway worker still lists agents you run outside tmux, since it finds agents among
 your processes. Read them if you like, but test anything that sends input against an
