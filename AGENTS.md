@@ -64,7 +64,8 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
   ordinary questions and deliver images through guarded provider APIs; only the owner
   makes approval decisions. Integration errors must not break the local provider UI;
   never persist prompts, answers, messages, or tool arguments in Vendetta state
-  (notes between people aside: `docs/dev/people.md`).
+  (notes between people aside: `docs/dev/people.md`; the owner's voice recordings
+  in the app's media store aside: `crates/chat-router/AGENTS.md`).
 - Preserve other hooks, extensions, and existing config when installing.
 - The worker, scheduler, and plugins exit on any panic, including in background
   threads, and when a main loop's heartbeat stays quiet past its limit, so their

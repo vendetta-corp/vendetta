@@ -330,6 +330,9 @@ impl Hub {
             let id = media.pin_image(&image, attachment.file_name, topic.as_deref(), true)?;
             return media.blob_ref(&id).context("The photo was not kept");
         }
+        if attachment.kind == AttachmentKind::Voice {
+            return self.keep_clip(&attachment, topic.as_deref());
+        }
         let blob = format!("b{id}x{index}");
         let reference = wire::BlobRef {
             id: blob.clone(),
@@ -354,6 +357,26 @@ impl Hub {
                 duration: attachment.duration,
             },
         )?;
+        Ok(reference)
+    }
+
+    /// Keeps an owner's voice recording with the chat's other media, so it
+    /// replays as long as they show.
+    fn keep_clip(&self, clip: &Attachment, topic: Option<&str>) -> Result<wire::BlobRef> {
+        let mut media = self.media();
+        let id = media.pin_clip(
+            &clip.bytes,
+            &clip.mime,
+            clip.file_name.clone(),
+            clip.duration,
+            topic,
+        )?;
+        let mut reference = media
+            .blob_ref(&id)
+            .context("The voice recording was not kept")?;
+        // A voice note's length is its seconds, as the apps show it.
+        reference.duration = clip.duration;
+        reference.duration_ms = None;
         Ok(reference)
     }
 
@@ -560,24 +583,14 @@ impl Hub {
         let id = state.next_id();
         let ts = crate::app_devices::now_ms();
         let mut spoken = Vec::new();
-        for (index, clip) in clips.into_iter().enumerate() {
-            let blob = format!("b{id}v{index}");
+        for clip in clips {
             let mark = clip.marks.first().copied();
+            let reference = self.keep_clip(&clip, input.topic.as_deref())?;
+            let blob = reference.id.clone();
             let size = clip.bytes.len() as u64;
             spoken.push(wire::Spoken {
                 mark,
-                blob: Some(wire::BlobRef {
-                    id: blob.clone(),
-                    mime: clip.mime.clone(),
-                    size: size as u32,
-                    width: None,
-                    height: None,
-                    file_name: clip.file_name.clone(),
-                    duration: clip.duration,
-                    subtitles: Vec::new(),
-                    duration_ms: None,
-                    frame_rate: None,
-                }),
+                blob: Some(reference),
                 transcript: None,
             });
             if let Some(marked) = &mut marked {
@@ -585,23 +598,12 @@ impl Hub {
                     mark,
                     voice: RemoteVoice {
                         id: blob.clone(),
-                        unique_id: blob.clone(),
+                        unique_id: blob,
                         size: Some(size),
                         duration: clip.duration.unwrap_or(0),
                     },
                 });
             }
-            state.add_blob(
-                blob,
-                Blob {
-                    bytes: Arc::new(clip.bytes),
-                    mime: clip.mime,
-                    owner: true,
-                    topic: input.topic.clone(),
-                    file_name: clip.file_name,
-                    duration: clip.duration,
-                },
-            )?;
         }
         let group = (input.attachments.len() > 1).then(|| format!("m{id}"));
         let attachment_count = input.attachments.len();

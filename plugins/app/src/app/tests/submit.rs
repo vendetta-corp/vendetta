@@ -213,3 +213,54 @@ fn albums_share_a_group_and_exact_member_ids() {
         "album"
     );
 }
+
+#[test]
+fn a_voice_note_is_kept_with_the_chats_media_and_replays() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let clip = b"RIFF-a-recording".to_vec();
+    let id = hub
+        .submit(OwnerInput {
+            page_marks: None,
+            client_id: "c".into(),
+            topic: destination.thread.clone(),
+            text: None,
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: vec![Attachment {
+                kind: AttachmentKind::Voice,
+                mime: "audio/wav".into(),
+                bytes: clip.clone(),
+                file_name: None,
+                duration: Some(3),
+                marks: Vec::new(),
+                video: None,
+            }],
+            marks: Vec::new(),
+        })
+        .unwrap();
+    let (blob, voice) = {
+        let state = hub.lock();
+        let message = state.message_json(&destination.thread, &id).unwrap();
+        assert_eq!(message["kind"], "voice");
+        assert_eq!(message["blobs"][0]["duration"], 3);
+        assert!(state.blobs.is_empty(), "the clip is not held in memory");
+        let update = state.incoming.front().unwrap();
+        (
+            message["blobs"][0]["id"].as_str().unwrap().to_owned(),
+            update.voice.clone().unwrap(),
+        )
+    };
+    assert!(crate::media_store::is_pinned(&blob));
+    assert_eq!(voice.id, blob);
+    let media = hub.media();
+    let (bytes, meta) = media.read_clip(&blob).unwrap();
+    assert_eq!(bytes, clip);
+    assert!(meta.owner && meta.topics == [destination.thread.clone().unwrap()]);
+    let path = media.path(&blob).unwrap();
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

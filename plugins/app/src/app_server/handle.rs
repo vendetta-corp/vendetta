@@ -182,13 +182,27 @@ pub(super) fn handle(
                     let meta = media
                         .meta(id)
                         .context("The attachment is no longer available")?;
+                    // The owner's voice recordings come whole, as they did
+                    // when sent; other audio and video stream from `media`.
+                    let clip = meta.owner && meta.mime.starts_with("audio/");
                     ensure!(
-                        meta.mime.starts_with("image/"),
+                        clip || meta.mime.starts_with("image/"),
                         "Use media for videos, audio, and uploaded files"
                     );
-                    let (bytes, meta) = media
-                        .read_image(id)
-                        .context("The attachment is no longer available")?;
+                    let (bytes, meta) = if clip {
+                        media.read_clip(id)
+                    } else {
+                        media.read_image(id)
+                    }
+                    .context("The attachment is no longer available")?;
+                    if clip {
+                        let topic = meta.topics.first().filter(|topic| !topic.is_empty());
+                        return Ok(Some(json!({
+                            "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
+                            "duration":meta.duration_ms.map(|ms| ms / 1000),"owner":true,
+                            "topic":topic,"data":STANDARD.encode(bytes),
+                        })));
+                    }
                     return Ok(Some(json!({
                         "type":"blob","blob":id,"mime":meta.mime,"file_name":meta.name,
                         "data":STANDARD.encode(bytes),

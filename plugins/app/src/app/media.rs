@@ -247,10 +247,10 @@ impl App {
 
     pub(super) fn blob(&self, id: &str) -> Result<Arc<Vec<u8>>> {
         if crate::media_store::is_pinned(id) {
-            return self
-                .hub
-                .media()
+            let media = self.hub.media();
+            return media
                 .read_image(id)
+                .or_else(|| media.read_clip(id))
                 .map(|(bytes, _)| Arc::new(bytes))
                 .context("The attachment is no longer available; send it again");
         }

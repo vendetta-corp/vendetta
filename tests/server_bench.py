@@ -326,6 +326,8 @@ def main():
     parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
     parser.add_argument('--claude-records', type=int, default=0, metavar='N',
                         help='N native Claude records rewritten ~30 times a second, heartbeat only')
+    parser.add_argument('--blobs', action='store_true',
+                        help="the app plugin's memory after 50 uploads, 20 pages and 20 voice clips")
     parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
     parser.add_argument('--scan-ms', type=int, metavar='MS', help="the worker's agent discovery cadence")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
@@ -671,9 +673,53 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     for kind in sorted(live.count, key=lambda k: -live.wire[k]):
         print(f'app frames {kind:12s} {live.count[kind]:5d}  wire {live.wire[kind]:9d} B  json {live.json[kind]:9d} B')
     live.close()
+    if args.blobs:
+        blob_phase(env, token, port, snapshot, agents[args.running], state, worker)
     stop.set()
     running.join()
     control.close()
+
+
+def blob_phase(env, token, port, snapshot, target, state, worker):
+    """The app plugin's PSS before and after the owner sends 50 documents and
+    20 voice clips and an agent's 20 replies each deliver a page."""
+    app = next(pid for pid, name in tree_cpu(worker.pid)[1].items() if name == 'vendetta-app')
+    client = Client(port)
+    client.send({'type': 'hello', 'token': token})
+    client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'blob app', timeout=60)
+    client.sock.settimeout(60)
+    topic = snapshot['topics'][0]['id']
+    before = pss(app)
+    started = time.perf_counter()
+
+    def send(n, attachment):
+        client.send({'type': 'send', 'client_id': f'blob-{n}', 'topic': topic, 'attachments': [attachment]})
+        client.until(lambda f: f['type'] in ('sent', 'send_failed') and f.get('client_id') == f'blob-{n}',
+                     'the upload was answered', timeout=60)
+    for n in range(50):
+        data = RANDOM.randbytes(512 * 1024)
+        send(n, {'kind': 'document', 'mime': 'application/octet-stream', 'file_name': f'upload-{n}.bin',
+                 'data': base64.b64encode(data).decode()})
+    for n in range(20):
+        send(100 + n, {'kind': 'voice', 'mime': 'audio/wav', 'duration': 30,
+                       'data': base64.b64encode(wav(30)).decode()})
+    pages = state / 'pages'
+    pages.mkdir(exist_ok=True)
+    for n in range(20):
+        page = pages / f'bench-page-{n}.html'
+        page.write_text(f'<!doctype html><title>Bench {n}</title><p>{prose(30000)}</p>')
+        text = f'bench page {n} [Bench {n}]({page})'
+        with target['path'].open('a') as out:
+            out.write(message('user', f'page prompt {n}'))
+            out.write(message('assistant', text))
+        write_record(state, dict(target['record'], state='idle', updated_ms=int(time.time() * 1000), detail=f'page {n}'))
+        client.until(lambda f: f['type'] == 'message' and text in f['message'].get('text', ''), 'the page reply', timeout=30)
+    sent = pss(app)
+    print(f'blobs: 50 uploads (25 MB), 20 voice clips (19 MB), 20 pages (~4 MB) in {time.perf_counter() - started:.1f} s; '
+          f'app PSS {before:.1f} -> {sent:.1f} MB')
+    time.sleep(30)
+    print(f'blobs: app PSS 30 s later {pss(app):.1f} MB')
+    client.close()
 
 
 if __name__ == '__main__':
