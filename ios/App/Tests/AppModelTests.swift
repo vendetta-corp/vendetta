@@ -804,10 +804,16 @@ final class AppModelTests: XCTestCase {
         let asked = await wait { model.state.topics[id]?.startView()?.phase == "needs_you" }
         XCTAssertTrue(asked)
         XCTAssertEqual(model.state.topics[id]?.startView()?.detail, MockSocket.trustReason)
+        // Open terminal reads it while it starts: the dialog it waits on, in the sheet, not the chat.
+        model.inspect(topic: id)
+        let read = await wait { model.inspection?.reply?.text.contains("Do you trust the files") == true }
+        XCTAssertTrue(read, "\(String(describing: model.inspection))")
+        XCTAssertFalse(model.state.messages[id]?.contains { $0.text == "/read" } ?? false)
+        model.inspection = nil
         let ready = await wait(10) { model.state.topics[id]?.start == nil && model.state.topics[id]?.state == .running }
         XCTAssertTrue(ready)
-        let read = await wait { model.state.messages[id]?.first { $0.from == .owner }?.receipt == .read }
-        XCTAssertTrue(read)
+        let taken = await wait { model.state.messages[id]?.first { $0.from == .owner }?.receipt == .read }
+        XCTAssertTrue(taken)
     }
 
     func testAFailedStartRetriesInTheSameChatAndSendsQueueMeanwhile() async throws {

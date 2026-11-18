@@ -621,6 +621,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Router commands answer with notices, like the real server.
             let reply: (text: String, format: String) =
                 switch text {
+                case "/read" where topic.string.flatMap(Self.startingTerminal) != nil:
+                    (topic.string.flatMap(Self.startingTerminal) ?? "", "plain")
                 case "/read":
                     ("Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n$ swift test\nBuilding for debugging...\n[12/12] Testing SchedulerTests\nTest Suite 'All tests' passed.", "plain")
                 default: ("Got it: **\(text)**", "markdown")

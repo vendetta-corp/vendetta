@@ -1161,6 +1161,7 @@ extension ChatAction {
         case .managers: "Managers…"
         case .teamChoices: "Team Model & Effort…"
         case .stopManaging: "Stop Managing…"
+        case .retry: "Retry Start"
         case .start: "Start"
         case .pause: "Pause Agent"
         case .stop: "Stop Agent"
@@ -1199,6 +1200,7 @@ extension ChatAction {
         case .managers: "person.2.badge.gearshape"
         case .teamChoices: "slider.horizontal.3"
         case .stopManaging: "person.2.slash"
+        case .retry: "arrow.clockwise"
         case .start: "play.circle"
         case .pause: "pause.circle"
         case .stop: "stop.circle"
@@ -1377,6 +1379,7 @@ struct ChatActions: ViewModifier {
         case .managers: choosingManagers = true
         case .teamChoices: choosingTeam = true
         case .stopManaging: dissolving = true
+        case .retry: Task { await model.retryStart(topic: topic.id) }
         case .start:
             if let declared = topic.declared { Task { await model.startDeclared(folder: declared.folder, id: declared.id) } }
         case .stop, .pause: stop(topic)

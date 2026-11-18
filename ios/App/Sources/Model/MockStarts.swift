@@ -180,11 +180,21 @@ extension MockSocket {
     }
 
     /// A send to a starting chat is refused: the composer queues instead.
+    /// Reading its terminal (`/read`) goes through, as the start may wait on it.
     func refusesWhileStarting(_ frame: JSON) -> Bool {
-        guard let topic = frame["topic"].string, Self.starts[topic] != nil else { return false }
+        guard let topic = frame["topic"].string, Self.starts[topic] != nil, frame["text"].string != "/read" else { return false }
         push(["type": "send_failed", "client_id": frame["client_id"], "reason": "starting",
               "message": "The agent is still starting. Queue it, and it goes after the agent's first turn."])
         return true
+    }
+
+    /// A starting agent's terminal: the trust dialog it waits on, else its launch.
+    static func startingTerminal(_ topic: String) -> String? {
+        guard let start = starts[topic] else { return nil }
+        let screen = start["phase"] == "needs_you"
+            ? "Do you trust the files in this folder?\n/home/me/projects/shop\n\n❯ 1. Yes, proceed\n  2. No, exit\n\nEnter to confirm · Esc to exit"
+            : "$ claude\nStarting…"
+        return "Terminal snapshot (untrusted; read-only, not a completed assistant reply):\n" + screen
     }
 
     /// Deleting a starting chat ends its start; its first message is never sent.
