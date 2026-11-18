@@ -21,6 +21,7 @@ import {
   tokens,
   whole,
 } from "../kit/usage";
+import { choiceOffered, modelProblem, providerChoices } from "../kit/launch";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner } from "./common";
 
@@ -88,7 +89,103 @@ function Limit({ limit, now }: { limit: UsageLimit; now: number }) {
   );
 }
 
-function Details({ info, now }: { info: AgentInfo; now: number }) {
+/** The model choice that reveals a field for typing any other model. */
+const OTHER_MODEL = "\u0000other";
+
+/**
+ * Moves a chat's running agent to another model or effort, where its provider
+ * takes that live: each choice is sent as it is picked, a typed model on
+ * Switch or Enter, and the figures are read again once it was taken.
+ */
+function Switcher({ topic, info, reread }: { topic: string; info: AgentInfo; reread: () => void }) {
+  const offered = useApp((s) => choiceOffered(s.state.topics[topic], providerChoices(s.launchOptions, info.provider)));
+  const choices = useApp((s) => providerChoices(s.launchOptions, info.provider));
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    void store.refreshLaunchOptions();
+  }, []);
+  if (!offered || !choices) return null;
+  const send = async (choice: { model: string; effort: string }) => {
+    setSending(true);
+    const taken = await store.setAgentChoice(topic, choice);
+    setSending(false);
+    if (taken) {
+      setTyping(false);
+      setTyped("");
+      reread();
+    }
+  };
+  const problem = modelProblem(typed);
+  return (
+    <div className="usage__switch" aria-busy={sending || undefined}>
+      <label>
+        <span>Switch model</span>
+        <select
+          value={typing ? OTHER_MODEL : ""}
+          disabled={sending}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (value === OTHER_MODEL) setTyping(true);
+            else if (value) void send({ model: value, effort: "" });
+          }}
+        >
+          <option value="" disabled>
+            Change…
+          </option>
+          {choices.models.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+          <option value={OTHER_MODEL}>Other…</option>
+        </select>
+      </label>
+      {choices.efforts.length > 0 && (
+        <label>
+          <span>Switch effort</span>
+          <select value={info.model?.effort ?? ""} disabled={sending} onChange={(e) => e.target.value && void send({ model: "", effort: e.target.value })}>
+            {!info.model?.effort && <option value="">Default</option>}
+            {choices.efforts.map((effort) => (
+              <option key={effort} value={effort}>
+                {effort}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {typing && (
+        <div className="usage__typed">
+          <input
+            className="mono"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && typed.trim() && !problem) void send({ model: typed, effort: "" });
+              if (e.key === "Escape") setTyping(false);
+            }}
+            placeholder="Model name"
+            aria-label="Model name"
+            aria-invalid={!!problem}
+            disabled={sending}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            autoFocus
+          />
+          <Button size="sm" disabled={!typed.trim() || !!problem} busy={sending} onClick={() => void send({ model: typed, effort: "" })}>
+            Switch
+          </Button>
+          {problem && <span className="field__help is-error">{problem}</span>}
+        </div>
+      )}
+      {sending && <Spinner size={12} label="Switching" />}
+    </div>
+  );
+}
+
+function Details({ info, now, topic, reread }: { info: AgentInfo; now: number; topic: string; reread: () => void }) {
   if (!info.supported) {
     return <p className="usage__unsupported">Vendetta can’t read usage for {providerName(info.provider)} agents yet.</p>;
   }
@@ -106,6 +203,7 @@ function Details({ info, now }: { info: AgentInfo; now: number }) {
             {model?.effort && <span className="chip usage__effort">{model.effort} effort</span>}
           </div>
           {model?.detail && <p className="usage__detail">{model.detail}</p>}
+          <Switcher topic={topic} info={info} reread={reread} />
         </div>
       </Section>
       <Section title="Context">
@@ -246,7 +344,7 @@ function Source({ info, error, readAt, asked, now }: { info?: AgentInfo; error?:
 }
 
 /** The figures, or what keeps them away: a reading, or why it failed. */
-function Body({ info, error, asked, now, refresh }: { info?: AgentInfo; error?: string; asked: boolean; now: number; refresh: () => void }) {
+function Body({ topic, info, error, asked, now, refresh }: { topic: string; info?: AgentInfo; error?: string; asked: boolean; now: number; refresh: () => void }) {
   return (
     <div className="usage" aria-busy={asked || (!info && !error) || undefined}>
       {error && (
@@ -260,7 +358,7 @@ function Body({ info, error, asked, now, refresh }: { info?: AgentInfo; error?: 
         </div>
       )}
       {info ? (
-        <Details info={info} now={now} />
+        <Details info={info} now={now} topic={topic} reread={refresh} />
       ) : (
         !error && (
           <div className="inspection-state" role="status">
@@ -281,7 +379,7 @@ export function UsagePanel({ topic }: { topic: string }) {
         <h3>Usage &amp; Context</h3>
         <Button variant="ghost" size="sm" label="Refresh usage" icon={<RotateCw size={14} />} onClick={() => void usage.refresh()} busy={usage.asked} />
       </header>
-      <Body {...usage} refresh={() => void usage.refresh()} />
+      <Body topic={topic} {...usage} refresh={() => void usage.refresh()} />
       <p className="muted small">
         <Source {...usage} />
       </p>
@@ -314,7 +412,7 @@ export function UsageDialog({ topic, onClose }: { topic: string; onClose: () => 
         </>
       }
     >
-      <Body {...usage} refresh={() => void usage.refresh()} />
+      <Body topic={topic} {...usage} refresh={() => void usage.refresh()} />
     </Dialog>
   );
 }

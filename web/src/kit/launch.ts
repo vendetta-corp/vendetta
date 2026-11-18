@@ -1,4 +1,5 @@
 // What a new agent starts with: its provider's model and effort, and the project it starts in.
+import type { Topic } from "./models";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 
@@ -22,7 +23,7 @@ export function parseLaunchOptions(value: unknown): LaunchOptions {
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), team: parseChoice(p.team) }];
+    return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), ...(p.live === true ? { live: true } : {}), team: parseChoice(p.team) }];
   });
   return {
     default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "",
@@ -111,6 +112,29 @@ export function sameChoice(a: Choice, b: Choice): boolean {
 /** `set_team_choice` for a chat's manager: the provider's whole pair, a part left out going back to the config. */
 export function teamChoiceArgs(topic: string, provider: string, choice: Choice): { topic: string; provider: string; model?: string; effort?: string } {
   return { topic, provider, ...choiceArgs(choice) };
+}
+
+/**
+ * Whether a chat's agent takes another model or effort now: it runs here, not
+ * on a machine or another person's share, and its provider changes them live.
+ */
+export function choiceOffered(topic: Pick<Topic, "state" | "shared" | "machine"> | undefined, choices: LaunchProvider | undefined): boolean {
+  return !!topic && topic.state !== "exited" && !topic.shared && !topic.machine && choices?.live === true;
+}
+
+/** `agents set_choice`'s reply; nothing when it cannot be read. */
+export function parseChoiceChange(value: unknown): Wire.AgentChoiceChange | undefined {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  if (typeof raw.queued !== "boolean" || typeof raw.saved !== "boolean") return undefined;
+  const model = optional(raw.model);
+  const effort = optional(raw.effort);
+  return { ...(model ? { model } : {}), ...(effort ? { effort } : {}), queued: raw.queued, saved: raw.saved };
+}
+
+/** What the owner is told once the agent took a change, or will once its turn ends. */
+export function choiceSummary(change: Wire.AgentChoiceChange): string {
+  const pair = [change.model, change.effort && `${change.effort} effort`].filter(Boolean).join(", ");
+  return change.queued ? `Switches to ${pair} when this turn ends` : `Now on ${pair}`;
 }
 
 /** A folder as the owner reads it: the home folder as `~`. */

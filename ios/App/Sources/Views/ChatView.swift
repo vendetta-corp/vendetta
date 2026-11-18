@@ -2103,6 +2103,10 @@ struct AgentInfoSheet: View {
     @State private var reading: Task<Void, Never>?
     /// The owner asked for the read that is out: it shows, and its failure says so.
     @State private var asked = false
+    /// A model or effort change is out.
+    @State private var changing = false
+    @State private var typingModel = false
+    @State private var typedModel = ""
 
     static let rereadNanoseconds: UInt64 = 10_000_000_000
 
@@ -2148,6 +2152,19 @@ struct AgentInfoSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .refreshable { await read(asked: true) }
+            .alert("Other Model", isPresented: $typingModel) {
+                TextField("Model", text: $typedModel)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Use") {
+                    if let typed = LaunchPick.model(typedModel) { change(LaunchPick(model: typed)) }
+                }
+                .disabled(LaunchPick.model(typedModel) == nil)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Any model \(info?.providerName ?? "the agent") takes: one word, as its --model flag names it.")
+            }
+            .task { if model.launchOptions == nil { await model.refreshLaunchOptions() } }
             // At once, then every 10 seconds while the sheet shows and the app is
             // active; again on coming back to the app or back online.
             .task(id: scenePhase == .active && model.link == .online) {
@@ -2242,6 +2259,10 @@ struct AgentInfoSheet: View {
                 if let detail = info.model?.detail {
                     Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                 }
+                if let choices = model.launchOptions?.choices(for: info.provider ?? ""),
+                    AgentChoice.offered(model.state.topics[topic], choices) {
+                    switcher(info, choices).padding(.top, 4)
+                }
             }
             .padding(.top, 10)
             SectionLabel(title: "Context")
@@ -2267,6 +2288,48 @@ struct AgentInfoSheet: View {
             .font(.footnote)
             .foregroundStyle(Quiet.muted)
             .padding(.top, Quiet.Metrics.sectionAbove)
+        }
+    }
+
+    /// Menus that move the running agent to another model or effort, each
+    /// showing what it runs on now; a running turn finishes first.
+    private func switcher(_ info: AgentInfo, _ choices: WireLaunchProvider) -> some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return layout {
+            LaunchChoice(title: "Switch model", value: "Change…", id: "usage-model") {
+                ForEach(choices.models, id: \.self) { name in
+                    Button(name) { change(LaunchPick(model: name)) }
+                }
+                Button {
+                    typedModel = ""
+                    typingModel = true
+                } label: {
+                    Label("Other…", systemImage: "keyboard")
+                }
+            }
+            if !choices.efforts.isEmpty {
+                LaunchChoice(title: "Switch effort", value: info.model?.effort ?? "Default", id: "usage-effort") {
+                    Picker("Effort", selection: Binding { info.model?.effort } set: { effort in
+                        if let effort, effort != info.model?.effort { change(LaunchPick(effort: effort)) }
+                    }) {
+                        ForEach(choices.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                }
+            }
+        }
+        .disabled(changing)
+        .opacity(changing ? 0.6 : 1)
+    }
+
+    /// Sends one change and reads the agent again once it was taken.
+    private func change(_ pick: LaunchPick) {
+        guard !changing else { return }
+        Haptics.select()
+        changing = true
+        Task {
+            if await model.setAgentChoice(topic: topic, pick) { await read(asked: false) }
+            changing = false
         }
     }
 

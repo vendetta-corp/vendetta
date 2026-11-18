@@ -497,6 +497,12 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_model_choice.py"
+paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "src/agents/providers/claude.rs", "integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
+before = ["itest"]
+needs = "claude"
+
+[[test]]
 run = "python3 tests/claude_interrupt.py"
 paths = ["integrations/claude/hooks/bridge.js", "src/claude/bridge.rs"]
 before = ["itest"]

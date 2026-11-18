@@ -222,4 +222,22 @@ final class NewAgentTests: XCTestCase {
         // An own project and a shared one of the same name are each their own row.
         XCTAssertEqual(offered.map(\.id), ["qa-hello", "g7"])
     }
+
+    func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
+        let team = WireLaunchChoice(model: nil, effort: nil)
+        let claude = WireLaunchProvider(provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: team)
+        let codex = WireLaunchProvider(provider: "codex", models: [], efforts: ["low"], live: nil, team: team)
+        XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
+        XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))
+        XCTAssertFalse(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .exited), claude))
+        XCTAssertFalse(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), codex))
+        XCTAssertFalse(AgentChoice.offered(nil, claude))
+        XCTAssertEqual(AgentChoice.set(topic: "t", LaunchPick(effort: "low")), ["topic": "t", "effort": "low"])
+        XCTAssertEqual(
+            AgentChoice.summary(WireAgentChoiceChange(model: "sonnet", effort: "low", queued: false, saved: true)),
+            "Now on sonnet, low effort")
+        XCTAssertEqual(
+            AgentChoice.summary(WireAgentChoiceChange(model: nil, effort: "max", queued: true, saved: false)),
+            "Switches to max effort when this turn ends")
+    }
 }

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
@@ -51,6 +51,14 @@ export const historyEntries = (): J[] => {
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
 function agentInfo(topic: string, at: number): J {
+  const info = recordedInfo(topic, at);
+  const moved = agentChoices[topic];
+  if (!moved || !info.model) return info;
+  return { ...info, model: { ...info.model, ...(moved.name ? { name: moved.name } : {}), ...(moved.effort ? { effort: moved.effort } : {}) } };
+}
+
+/** What each fixture agent's own records say, before any `set_choice`. */
+function recordedInfo(topic: string, at: number): J {
   const provider = providers[topic] ?? "claude";
   const nothing = { provider, supported: true, as_of_ms: null, model: null, context: null, session: null, limits: [], plan: null, credits: null };
   switch (topic) {
@@ -655,6 +663,29 @@ export function handleAgents(ws: any, frame: J) {
       const joined = join(manager, members);
       const told = joined.length ? notice(manager, `These agents joined your team: ${joined.map((m) => m.title).join(", ")}.`) : { notified: true };
       return ok({ manager: conversationKey(manager), members: joined.map(conversationKey), ...told });
+    }
+    case "set_choice": {
+      // As the worker: only a running agent here, of a provider that changes live, never into a question or approval.
+      const args = frame.args ?? {};
+      const topic = topics[args.topic];
+      if (!topic) return fail("That chat has no conversation");
+      if (topic.state === "exited") return fail("The agent isn't working on a turn.");
+      const provider = providers[topic.id] ?? "claude";
+      if (!LAUNCH_OPTIONS.providers.find((p) => p.provider === provider)?.live) return fail(`${provider} cannot change a running agent's model or effort`);
+      const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };
+      if (!Object.keys(choice).length) return fail("Give a model, an effort, or both");
+      const refused = choiceRefusal(provider, choice);
+      if (refused) return fail(refused);
+      if (topic.state === "question") return fail("A pending question must be answered through its native dialog.");
+      if (topic.state === "approval") return fail("A provider approval requires human interaction in the agent terminal.");
+      const queued = topic.state === "running";
+      if (queued && provider !== "claude") return fail("The agent is working on a turn; try again once it is idle.");
+      agentChoiceSets.push(structuredClone(args));
+      const names: Record<string, string> = { opus: "Opus 5.5", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" };
+      const moved = (agentChoices[topic.id] ??= {});
+      if (choice.model) moved.name = names[choice.model] ?? choice.model;
+      if (choice.effort) moved.effort = choice.effort;
+      return ok({ ...choice, queued, saved: true });
     }
     case "team_choices": {
       const manager = topics[frame.args?.topic];
