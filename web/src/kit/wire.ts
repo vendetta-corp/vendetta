@@ -200,6 +200,109 @@ export interface Approval {
 	decision?: ApprovalDecision;
 }
 
+export type SecretRequesterKind = "agent" | "plugin";
+
+/** Who asks. */
+export interface SecretRequester {
+	kind: SecretRequesterKind;
+	/** The agent's title, or the plugin's name. */
+	name: string;
+	provider?: string;
+	project?: string;
+	/** The container machine the agent runs in. */
+	machine?: string;
+	/** The person whose agent it is, for a vault the admin shares. */
+	person?: string;
+	/** A plugin's config path, such as `["token"]`. */
+	path?: string[];
+}
+
+/** An item a read asks for, as its password manager describes it. */
+export interface SecretItem {
+	/** `SCHEME://VAULT/ITEM/FIELD`. */
+	reference: string;
+	/** The password manager as the owner knows it: "Proton Pass". */
+	provider: string;
+	vault: string;
+	title: string;
+	/** `login`, `note`, `card`, `ssh_key`, `custom`, or the provider's own. */
+	kind: string;
+	field: string;
+}
+
+/** A vault the owner may save into instead of the agent's. */
+export interface SecretVault {
+	id: string;
+	name: string;
+	/** The button that picks it. */
+	data: string;
+}
+
+/** What a save writes, and where. */
+export interface SecretSave {
+	provider: string;
+	/** The new item's title. */
+	title: string;
+	/** The fields it writes, by name, such as `password`. */
+	fields: string[];
+	/** The vault it goes to now, by id: the agent's, or the owner's pick. */
+	vault: string;
+	/** The vaults the owner may pick, the agent's first. */
+	vaults: SecretVault[];
+}
+
+/** How long the owner's yes lasts. */
+export type SecretScope = "session" | "once" | "project" | "always";
+
+/** One way to allow, as a button. */
+export interface SecretChoice {
+	scope: SecretScope;
+	/** "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin. */
+	label: string;
+	data: string;
+}
+
+export type SecretState = "allowed" | "denied" | "expired" | "closed";
+
+/** How a secret request ended. */
+export interface SecretDecision {
+	state: SecretState;
+	/** An allowed request's scope, when known. */
+	scope?: SecretScope;
+	/** The vault an allowed save went to, by name. */
+	vault?: string;
+}
+
+/** What a secret request asks for: to read items, or to save a new one. */
+export type SecretAccess = "read" | "save";
+
+/**
+ * An agent's or plugin's request for a password manager's secret, on the
+ * message holding its buttons. Never a value.
+ */
+export interface SecretCard {
+	/** The worker's request ID. */
+	request: string;
+	access: SecretAccess;
+	requester: SecretRequester;
+	/** What a read asks for. */
+	items?: SecretItem[];
+	/** What a save writes. */
+	save?: SecretSave;
+	/** The agent's words, untrusted: shown as plain text, marked as its own. */
+	reason?: string;
+	/** The command it will run, cut to 200 characters; the agent's words too. */
+	command?: string;
+	/** When it expires undecided. */
+	expires_ms: number;
+	/** The ways to allow, the first the default. */
+	choices: SecretChoice[];
+	/** Deny's button. */
+	deny: string;
+	/** Absent while open. */
+	decision?: SecretDecision;
+}
+
 export type PlanStatus = "pending" | "active" | "done" | "blocked" | "abandoned";
 
 /** A link to another agent's chat, or to one final reply in it. */
@@ -406,6 +509,8 @@ export interface Message {
 	answered?: Answered;
 	/** A permission dialog, on the message holding its buttons. */
 	approval?: Approval;
+	/** A request for a secret, on the message holding its buttons. */
+	secret?: SecretCard;
 	/** The agent waits for a typed reply to this message. */
 	reply_prompt?: boolean;
 	reply_to?: string;

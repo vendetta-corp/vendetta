@@ -332,6 +332,190 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	}
 }
 
+public enum WireSecretRequesterKind: String, Codable, Equatable, Sendable {
+	case agent
+	/// A plugin reading a `{ secret }` reference in its own config table.
+	case plugin
+}
+
+/// Who asks.
+public struct WireSecretRequester: Codable, Equatable, Sendable {
+	public let kind: WireSecretRequesterKind
+	/// The agent's title, or the plugin's name.
+	public let name: String
+	public let provider: String?
+	public let project: String?
+	/// The container machine the agent runs in.
+	public let machine: String?
+	/// The person whose agent it is, for a vault the admin shares.
+	public let person: String?
+	/// A plugin's config path, such as `["token"]`.
+	public let path: [String]?
+
+	public init(kind: WireSecretRequesterKind, name: String, provider: String?, project: String?, machine: String?, person: String?, path: [String]?) {
+		self.kind = kind
+		self.name = name
+		self.provider = provider
+		self.project = project
+		self.machine = machine
+		self.person = person
+		self.path = path
+	}
+}
+
+/// An item a read asks for, as its password manager describes it.
+public struct WireSecretItem: Codable, Equatable, Sendable {
+	/// `SCHEME://VAULT/ITEM/FIELD`.
+	public let reference: String
+	/// The password manager as the owner knows it: "Proton Pass".
+	public let provider: String
+	public let vault: String
+	public let title: String
+	/// `login`, `note`, `card`, `ssh_key`, `custom`, or the provider's own.
+	public let kind: String
+	public let field: String
+
+	public init(reference: String, provider: String, vault: String, title: String, kind: String, field: String) {
+		self.reference = reference
+		self.provider = provider
+		self.vault = vault
+		self.title = title
+		self.kind = kind
+		self.field = field
+	}
+}
+
+/// A vault the owner may save into instead of the agent's.
+public struct WireSecretVault: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String
+	/// The button that picks it.
+	public let data: String
+
+	public init(id: String, name: String, data: String) {
+		self.id = id
+		self.name = name
+		self.data = data
+	}
+}
+
+/// What a save writes, and where.
+public struct WireSecretSave: Codable, Equatable, Sendable {
+	public let provider: String
+	/// The new item's title.
+	public let title: String
+	/// The fields it writes, by name, such as `password`.
+	public let fields: [String]
+	/// The vault it goes to now, by id: the agent's, or the owner's pick.
+	public let vault: String
+	/// The vaults the owner may pick, the agent's first.
+	public let vaults: [WireSecretVault]
+
+	public init(provider: String, title: String, fields: [String], vault: String, vaults: [WireSecretVault]) {
+		self.provider = provider
+		self.title = title
+		self.fields = fields
+		self.vault = vault
+		self.vaults = vaults
+	}
+}
+
+/// How long the owner's yes lasts.
+public enum WireSecretScope: String, Codable, Equatable, Sendable {
+	/// The requesting conversation, across resumes, until deleted (7 days at most).
+	case session
+	/// The one call.
+	case once
+	/// Every agent of its project, for 8 hours.
+	case project
+	/// Every agent of its project, until the owner removes it in Settings.
+	case always
+}
+
+/// One way to allow, as a button.
+public struct WireSecretChoice: Codable, Equatable, Sendable {
+	public let scope: WireSecretScope
+	/// "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin.
+	public let label: String
+	public let data: String
+
+	public init(scope: WireSecretScope, label: String, data: String) {
+		self.scope = scope
+		self.label = label
+		self.data = data
+	}
+}
+
+public enum WireSecretState: String, Codable, Equatable, Sendable {
+	case allowed
+	case denied
+	/// Undecided for 10 minutes.
+	case expired
+	/// Decided elsewhere, in a way this card cannot tell, or ended undecided
+	/// (the worker restarted).
+	case closed
+}
+
+/// How a secret request ended.
+public struct WireSecretDecision: Codable, Equatable, Sendable {
+	public let state: WireSecretState
+	/// An allowed request's scope, when known.
+	public let scope: WireSecretScope?
+	/// The vault an allowed save went to, by name.
+	public let vault: String?
+
+	public init(state: WireSecretState, scope: WireSecretScope?, vault: String?) {
+		self.state = state
+		self.scope = scope
+		self.vault = vault
+	}
+}
+
+/// What a secret request asks for: to read items, or to save a new one.
+public enum WireSecretAccess: String, Codable, Equatable, Sendable {
+	case read
+	case save
+}
+
+/// An agent's or plugin's request for a password manager's secret, on the
+/// message holding its buttons. Never a value.
+public struct WireSecretCard: Codable, Equatable, Sendable {
+	/// The worker's request ID.
+	public let request: String
+	public let access: WireSecretAccess
+	public let requester: WireSecretRequester
+	/// What a read asks for.
+	public let items: [WireSecretItem]?
+	/// What a save writes.
+	public let save: WireSecretSave?
+	/// The agent's words, untrusted: shown as plain text, marked as its own.
+	public let reason: String?
+	/// The command it will run, cut to 200 characters; the agent's words too.
+	public let command: String?
+	/// When it expires undecided.
+	public let expires_ms: Int64
+	/// The ways to allow, the first the default.
+	public let choices: [WireSecretChoice]
+	/// Deny's button.
+	public let deny: String
+	/// Absent while open.
+	public let decision: WireSecretDecision?
+
+	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
+		self.request = request
+		self.access = access
+		self.requester = requester
+		self.items = items
+		self.save = save
+		self.reason = reason
+		self.command = command
+		self.expires_ms = expires_ms
+		self.choices = choices
+		self.deny = deny
+		self.decision = decision
+	}
+}
+
 public enum WirePlanStatus: String, Codable, Equatable, Sendable {
 	case pending
 	case active
@@ -710,6 +894,8 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let answered: WireAnswered?
 	/// A permission dialog, on the message holding its buttons.
 	public let approval: WireApproval?
+	/// A request for a secret, on the message holding its buttons.
+	public let secret: WireSecretCard?
 	/// The agent waits for a typed reply to this message.
 	public let reply_prompt: Bool?
 	public let reply_to: String?
@@ -769,7 +955,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	/// delivery, receipt, or Resend.
 	public let note: WireNote?
 
-	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
+	public init(id: String, topic: String?, from: WireSender, ts: Int64, kind: WireKind, text: String, format: WireTextFormat, bold: [[UInt32]]?, responses: [String]?, thinking: [UInt32]?, progress: WireProgress?, progress_update: WireProgressUpdate?, progress_item: WireProgressItemRef?, buttons: [[WireButton]]?, question: WireQuestion?, answered: WireAnswered?, approval: WireApproval?, secret: WireSecretCard?, reply_prompt: Bool?, reply_to: String?, blobs: [WireBlobRef]?, client_id: String?, outcome: WireOutcome?, reason: String?, receipt: WireReceipt?, edited: Int64?, transcript: String?, interrupted: Bool?, history: Bool?, links: [String]?, same: [String]?, alert: WireAlertSound?, page: String?, timer: WireTimer?, anchor: String?, refs: [WireRef]?, origin: WireOrigin?, rev: UInt64?, marks: [WireMark]?, marked: [WireBlobRef]?, spoken: [WireSpoken]?, page_marks: [WirePageMarkShown]?, note: WireNote?) {
 		self.id = id
 		self.topic = topic
 		self.from = from
@@ -787,6 +973,7 @@ public struct WireMessage: Codable, Equatable, Sendable {
 		self.question = question
 		self.answered = answered
 		self.approval = approval
+		self.secret = secret
 		self.reply_prompt = reply_prompt
 		self.reply_to = reply_to
 		self.blobs = blobs
