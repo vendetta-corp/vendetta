@@ -939,3 +939,9 @@ button.ui-line__nums:focus-visible {
 .dash.is-settings .entry__text > .small {
   white-space: normal;
 }
+/* A switch row's parts after its status, such as when a grant ends. */
+.entry__spans {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.35em;
+}
