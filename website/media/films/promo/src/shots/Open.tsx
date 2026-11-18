@@ -6,41 +6,79 @@
 // an expo-out. The paper is drawn over the capture with the letters punched out of it (an inline
 // SVG mask, so the page's Plex Sans is used and the edge stays vector at any scale).
 import React from "react";
-import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, EASE, Logo, SANS, mix, ramp } from "../lib/look";
 import { STILLS } from "../lib/Devices";
-import { H, TEXT, W, dur, localBeat } from "../timeline";
+import { H as WIDE_H, TEXT, W as WIDE_W, dur, localBeat } from "../timeline";
 
 // ── The letters. Plex Sans 500 is the heaviest face loaded, so the weight comes from size and a
 // same-colour stroke; glyphs are placed one by one (advance widths of the face, in 1/1000 em) so
 // the plunge's origin can be computed instead of guessed.
-const FS = 320;
-const STROKE = 15; // each side
-const TRACK = 8;
 const ADV: Record<string, number> = { R: 655, E: 593, M: 815, O: 711, T: 577, C: 634, N: 714, L: 513 };
-const LINES = [
-  { word: "REMOTE", base: 478 },
-  { word: "CONTROL", base: 768 },
-];
-const CAP = 0.698 * FS;
-const layout = (word: string) => {
-  const xs: number[] = [];
-  let x = 0;
-  for (const ch of word) {
-    xs.push(x);
-    x += (ADV[ch] * FS) / 1000 + TRACK;
-  }
-  const width = x - TRACK;
-  return xs.map((v) => v + (W - width) / 2);
-};
-const XS = LINES.map((l) => layout(l.word));
-// The plunge goes through the stem of CONTROL's T (232..345 of its 577 advance, baseline to bar).
-const ORIGIN_X = XS[1][3] + (288.5 * FS) / 1000;
-const ORIGIN_Y = LINES[1].base - (0.598 * FS) / 2;
+const CH = STILLS.chooser;
 const MAX_S = 240; // the stem is 66 px with its stroke: 29x covers the frame (reached by frame 211), the rest is speed
-const STEM_HALF = (56.5 * FS) / 1000 + STROKE;
-const STEM_UP = ORIGIN_Y - (LINES[1].base - CAP - STROKE); // to the top of the bar
-const STEM_DOWN = LINES[1].base + STROKE - ORIGIN_Y;
+
+/** The chooser capture as it covers the tall frame on the join (open's last frame, left's first): scaled to the frame's height, its left columns in view. */
+export const TALL_JOIN = { w: 3310, left: -40, top: 0 } as const;
+
+// One geometry per frame: the wide film's, and the tall cut's (the same card stacked for 1080 x 1920:
+// the two words across the width, the subline on two lines, the capture landing on TALL_JOIN).
+const geometry = (tall: boolean) => {
+  const W = tall ? WIDE_H : WIDE_W;
+  const H = tall ? WIDE_W : WIDE_H;
+  const FS = tall ? 206 : 320;
+  const STROKE = tall ? 10 : 15; // each side
+  const TRACK = tall ? 6 : 8;
+  const LINES = tall
+    ? [
+        { word: "REMOTE", base: 850 },
+        { word: "CONTROL", base: 1037 },
+      ]
+    : [
+        { word: "REMOTE", base: 478 },
+        { word: "CONTROL", base: 768 },
+      ];
+  const CAP = 0.698 * FS;
+  const layout = (word: string) => {
+    const xs: number[] = [];
+    let x = 0;
+    for (const ch of word) {
+      xs.push(x);
+      x += (ADV[ch] * FS) / 1000 + TRACK;
+    }
+    const width = x - TRACK;
+    return xs.map((v) => v + (W - width) / 2);
+  };
+  const XS = LINES.map((l) => layout(l.word));
+  // The plunge goes through the stem of CONTROL's T (232..345 of its 577 advance, baseline to bar).
+  const ORIGIN_X = XS[1][3] + (288.5 * FS) / 1000;
+  const ORIGIN_Y = LINES[1].base - (0.598 * FS) / 2;
+  const STEM_HALF = (56.5 * FS) / 1000 + STROKE;
+  const STEM_UP = ORIGIN_Y - (LINES[1].base - CAP - STROKE); // to the top of the bar
+  const STEM_DOWN = LINES[1].base + STROKE - ORIGIN_Y;
+  // The capture inside the letters. During the drift it is 1.16x its final size and placed so
+  // the first line of letters looks onto the project and activity lists and the second onto the
+  // tabs and the live preview; it lands on the cover pose (1920 wide, centred). The tall frame's
+  // letters are smaller, so there the capture drifts at 0.62 of its own pixels, the lines over the
+  // tabs and the preview, and grows onto TALL_JOIN.
+  const COVER_W = tall ? TALL_JOIN.w : W;
+  const COVER_H = (COVER_W * CH.h) / CH.w;
+  const COVER_LEFT = tall ? TALL_JOIN.left : 0;
+  const COVER_TOP = tall ? TALL_JOIN.top : (H - COVER_H) / 2;
+  const S0 = tall ? (0.62 * CH.w) / TALL_JOIN.w : 1.16;
+  const DRIFT_FROM = tall ? -130 : 250;
+  const DRIFT_TO = tall ? -533 : -270;
+  const DRIFT_TOP = tall ? 223 : 96;
+  return {
+    W, H, FS, STROKE, LINES, CAP, XS, ORIGIN_X, ORIGIN_Y, STEM_HALF, STEM_UP, STEM_DOWN, COVER_W, COVER_H, COVER_LEFT, COVER_TOP, S0, DRIFT_FROM, DRIFT_TO, DRIFT_TOP,
+    MARK_TOP: tall ? 230 : 104,
+    MARK_FS: tall ? 64 : 48,
+    SUB_GAP: tall ? 58 : 62,
+    SUB_FS: tall ? 92 : 68,
+  };
+};
+type Geo = ReturnType<typeof geometry>;
+const GEO = { wide: geometry(false), tall: geometry(true) };
 
 // ── Beats (frames inside the shot).
 const LAST = dur("open") - 1; // 220: the plunge is complete here; the next frame is the cut on beat 16
@@ -49,8 +87,6 @@ const BREATH0 = localBeat("open", 12);
 const BREATH_LEN = 10;
 const RUSH0 = BREATH0 + 12;
 const NAME = TEXT.wordmark.text;
-const MARK_FS = 48;
-const MARK_H = (0.698 * MARK_FS * 64) / 36; // the monogram, sized so its letters are as tall as the word's capitals
 const HEAD = TEXT.headline.text.slice("Remote control ".length); // "for the agents on your computer"
 
 export const OPEN_CUES: Record<string, number> = { wipe: 2, breath: BREATH0, plunge: RUSH0, impact: LAST + 1 };
@@ -62,18 +98,7 @@ const DOLLY = 0.055; // the camera closes in on the lockup through the hold
 const about = (v: number, c: number, k: number) => c + (v - c) * k;
 const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
-// ── The capture inside the letters. During the drift it is 1.16x its final size and placed so
-// the first line of letters looks onto the project and activity lists and the second onto the
-// tabs and the live preview; it lands on the cover pose (1920 wide, centred).
-const CH = STILLS.chooser;
-const COVER_H = (W * CH.h) / CH.w;
-const COVER_TOP = (H - COVER_H) / 2;
-const S0 = 1.16;
-const DRIFT_FROM = 250;
-const DRIFT_TO = -270;
-const DRIFT_TOP = 96;
-
-const Letters: React.FC<{ fill: string; stroke: string; wipe: number[] }> = ({ fill, stroke, wipe }) => (
+const Letters: React.FC<{ g: Geo; fill: string; stroke: string; wipe: number[] }> = ({ g: { LINES, XS, FS, STROKE }, fill, stroke, wipe }) => (
   <>
     {LINES.map((l, i) => (
       <g key={i} clipPath={wipe[i] < 1 ? `url(#open-wipe-${i})` : undefined}>
@@ -87,6 +112,11 @@ const Letters: React.FC<{ fill: string; stroke: string; wipe: number[] }> = ({ f
 
 export const Open: React.FC = () => {
   const f = useCurrentFrame();
+  const { width, height } = useVideoConfig();
+  const tall = height > width;
+  const g = tall ? GEO.tall : GEO.wide;
+  const { W, H, LINES, CAP, STROKE, ORIGIN_X, ORIGIN_Y, STEM_HALF, STEM_UP, STEM_DOWN, COVER_W, COVER_H, COVER_LEFT, COVER_TOP, S0, DRIFT_FROM, DRIFT_TO, DRIFT_TOP, MARK_FS } = g;
+  const MARK_H = (0.698 * MARK_FS * 64) / 36; // the monogram, sized so its letters are as tall as the word's capitals
 
   // In: each line wipes down from its cap line, the pair settles 1.04 -> 1.
   const intro = ramp(f, 0, IN_END, EASE.out);
@@ -112,7 +142,7 @@ export const Open: React.FC = () => {
   const drift = ramp(f, 6, RUSH0 + 10, driftEase);
   const land = ramp(f, RUSH0, LAST, EASE.out);
   const scale = mix(S0, 1, land);
-  const left = mix(mix(DRIFT_FROM, DRIFT_TO, drift), 0, land);
+  const left = mix(mix(DRIFT_FROM, DRIFT_TO, drift), COVER_LEFT, land);
   const top = mix(DRIFT_TOP, COVER_TOP, land);
 
   const rim = (1 - interpolate(rush, [0, 0.25], [0, 1], CLAMP)) * intro;
@@ -128,7 +158,7 @@ export const Open: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ background: "#0f1014", overflow: "hidden" }}>
-      <Img src={staticFile(CH.file)} style={{ position: "absolute", left, top, width: W * scale, height: COVER_H * scale, display: "block", objectFit: "cover" }} />
+      <Img src={staticFile(CH.file)} style={{ position: "absolute", left, top, width: COVER_W * scale, height: COVER_H * scale, display: "block", objectFit: "cover" }} />
 
       {paper && (
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ position: "absolute", inset: 0 }}>
@@ -141,7 +171,7 @@ export const Open: React.FC = () => {
             <mask id="open-hole" maskUnits="userSpaceOnUse" x={0} y={0} width={W} height={H}>
               <rect width={W} height={H} fill="#fff" />
               <g transform={maskT}>
-                <Letters fill="#000" stroke="#000" wipe={wipe} />
+                <Letters g={g} fill="#000" stroke="#000" wipe={wipe} />
               </g>
             </mask>
             <filter id="open-soft" x="-5%" y="-5%" width="110%" height="110%">
@@ -177,7 +207,7 @@ export const Open: React.FC = () => {
 
       {out > 0 && (
         <>
-          <div style={{ position: "absolute", top: about(104, H / 2, markK) - 6 * dollyT, width: "100%", display: "flex", justifyContent: "center", opacity: eyebrow * out, transform: `translateY(${((1 - eyebrow) * 10).toFixed(2)}px)` }}>
+          <div style={{ position: "absolute", top: about(g.MARK_TOP, H / 2, markK) - 6 * dollyT, width: "100%", display: "flex", justifyContent: "center", opacity: eyebrow * out, transform: `translateY(${((1 - eyebrow) * 10).toFixed(2)}px)` }}>
             <div style={{ display: "flex", alignItems: "flex-start", gap: 18 * markK }}>
               <Logo height={MARK_H * markK} ink={C.dayInk} cursor={C.cursorDay} />
               {/* Cap height and baseline of the word match the monogram's letters (36 and 50 of its 64). */}
@@ -186,11 +216,19 @@ export const Open: React.FC = () => {
           </div>
           <div
             style={{
-              position: "absolute", top: about(LINES[1].base + 62, H / 2, subK) + 8 * dollyT, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: 68 * subK, lineHeight: 1.1,
+              position: "absolute", top: about(LINES[1].base + g.SUB_GAP, H / 2, subK) + 8 * dollyT, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: g.SUB_FS * subK, lineHeight: 1.1,
               letterSpacing: "-0.015em", color: C.dayInk, opacity: sub * out, transform: `translateY(${((1 - sub) * 16).toFixed(2)}px)`,
             }}
           >
-            {HEAD}
+            {tall ? (
+              <>
+                {HEAD.slice(0, HEAD.indexOf(" on "))}
+                <br />
+                {HEAD.slice(HEAD.indexOf(" on ") + 1)}
+              </>
+            ) : (
+              HEAD
+            )}
           </div>
         </>
       )}

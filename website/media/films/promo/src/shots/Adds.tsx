@@ -2,7 +2,7 @@
 //! beside the selling point, and on beat 48 a six-frame crash zoom lands on the answer options,
 //! where "Redis" is tapped. Motion from shot-transitions (whip-brake) and crash-zoom-punch (rebound).
 import React from "react";
-import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import { Clip, Phone, phoneH } from "../lib/Devices";
 import { C, EASE, SANS, Stage, clamp01, mix, ramp } from "../lib/look";
 import { FPS, TEXT, dur, localBeat, textSpan } from "../timeline";
@@ -37,12 +37,14 @@ const TARGET = { x: PAD + 603 * K, y: PAD + 1640 * K };
 const TAP_AT = { x: 236 * K, y: 1458 * K }; // the "Redis" row, inside the screen
 
 const REST = 1000 / SW; // the screen 1000 px wide in the close-up: under the capture's 1206
-const PEAK = REST * 1.05;
 const Z_WIDE = 940 / PH;
-const Z_END = 1000 / PH;
-const WIDE = { x: 622, y: 548 };
-const CLOSE = { x: 592, y: 540 };
-const LAST = { x: 930, y: 545 };
+/** The camera's poses for a frame: the wide hold, the close-up, the last frame. */
+interface Pose { rest: number; peak: number; zWide: number; zEnd: number; wide: { x: number; y: number }; close: { x: number; y: number }; last: { x: number; y: number }; slide: number; driftX: number; driftZ: number }
+const POSE: Pose = { rest: REST, peak: REST * 1.05, zWide: Z_WIDE, zEnd: 1000 / PH, wide: { x: 622, y: 548 }, close: { x: 592, y: 540 }, last: { x: 930, y: 545 }, slide: 64, driftX: 30, driftZ: 0.09 };
+// The tall frame: the phone stands centred under the caption's band, and the close-up puts the
+// question card across the frame's width (the screen 1040 px wide, 1082 at the end of its drift).
+const REST_T = 1040 / SW;
+const POSE_T: Pose = { rest: REST_T, peak: REST_T * 1.05, zWide: 1380 / PH, zEnd: 1480 / PH, wide: { x: 556, y: 1150 }, close: { x: 540, y: 1320 }, last: { x: 540, y: 1150 }, slide: 20, driftX: 0, driftZ: 0.04 };
 
 // The brake: what is left of the pan decays exponentially, so speed never rises again.
 const BRAKE_D = 1500;
@@ -51,13 +53,14 @@ const brake = (f: number) => BRAKE_D * Math.exp(-Math.max(-1, f) / BRAKE_TAU);
 const lin = (f: number, a: number, b: number) => clamp01((f - a) / (b - a));
 
 /** The camera as the phone's scale, the screen position of TARGET, and the phone's turn. */
-const camAt = (f: number) => {
+const camAt = (f: number, P: Pose = POSE) => {
+  const { rest: REST, peak: PEAK, zWide: Z_WIDE, zEnd: Z_END, wide: WIDE, close: CLOSE, last: LAST } = P;
   const wind = ramp(f, WIND, PUSH, EASE.inOut);
   // The wide is one arc: the phone turns toward the camera, comes closer and slides, all on one curve.
   const arc = EASE.inOut(lin(f, -34, PUSH + 26));
   const z0 = Z_WIDE * mix(0.985, 1.115, arc) * mix(1, 0.965, wind);
   const rot0 = mix(21, 4, arc) + 1.2 * wind;
-  const wx = WIDE.x - 64 * arc + brake(f);
+  const wx = WIDE.x - P.slide * arc + brake(f);
   const wy = WIDE.y + (TARGET.y - CENTRE.y) * z0;
   if (f < PUSH) return { zoom: z0, sx: wx, sy: wy, rot: rot0, k: 0 };
   if (f < HIT) {
@@ -66,13 +69,13 @@ const camAt = (f: number) => {
   }
   const t = f - HIT;
   const drift = lin(f, HIT + 8, END);
-  const zc = (REST + (PEAK - REST) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + 0.09 * drift);
+  const zc = (REST + (PEAK - REST) * Math.exp(-t / 2.2) * Math.cos((Math.PI * t) / 5.2)) * (1 + P.driftZ * drift);
   const q = ramp(f, PULL, PULL + 50, EASE.inOut);
   const zoom = Math.exp(mix(Math.log(zc), Math.log(Z_END), q));
   const w = q === 0 ? 0 : (zoom - zc) / (Z_END - zc);
   return {
     zoom,
-    sx: mix(CLOSE.x - 30 * drift, LAST.x, w),
+    sx: mix(CLOSE.x - P.driftX * drift, LAST.x, w),
     sy: mix(CLOSE.y, LAST.y + (TARGET.y - CENTRE.y) * Z_END, w),
     rot: mix(mix(5, -1.5, drift), -6, q),
     k: 1 - w,
@@ -91,8 +94,8 @@ const clipFrame = (f: number) => {
 };
 const clipAt = (f: number) => clipFrame(f) / FPS;
 
-const World: React.FC<{ f: number; frame: number }> = ({ f, frame }) => {
-  const { zoom, sx, sy, rot } = camAt(f);
+const World: React.FC<{ f: number; frame: number; pose: Pose }> = ({ f, frame, pose }) => {
+  const { zoom, sx, sy, rot } = camAt(f, pose);
   const press = ramp(frame, TAP - 3, TAP + 1, EASE.out);
   const ring = ramp(frame, TAP, TAP + 16, EASE.out);
   return (
@@ -120,11 +123,11 @@ const World: React.FC<{ f: number; frame: number }> = ({ f, frame }) => {
 };
 
 /** Lines of type that arrive word by word on the caption's curve. */
-const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number; size: number; color?: string; frame: number }> = ({ lines, from, to, step = 3, size, color = C.ink, frame }) => {
+const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number; size: number; color?: string; frame: number; centre?: boolean }> = ({ lines, from, to, step = 3, size, color = C.ink, frame, centre }) => {
   let n = 0;
   const out = 1 - ramp(frame, to - 8, to, EASE.inOut);
   return (
-    <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.14, letterSpacing: "-0.02em", color, opacity: out, whiteSpace: "nowrap" }}>
+    <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: size, lineHeight: 1.14, letterSpacing: "-0.02em", color, opacity: out, whiteSpace: "nowrap", textAlign: centre ? "center" : undefined }}>
       {lines.map((line, li) => (
         <div key={li}>
           {line.split(" ").map((word, wi) => {
@@ -132,7 +135,7 @@ const Lines: React.FC<{ lines: string[]; from: number; to: number; step?: number
             n++;
             return (
               <span key={wi} style={{ display: "inline-block", whiteSpace: "pre", opacity: t, transform: `translateY(${((1 - t) * 0.38).toFixed(3)}em)`, filter: t < 1 ? `blur(${((1 - t) * 14).toFixed(1)}px)` : undefined }}>
-                {word + " "}
+                {word + (centre && wi === line.split(" ").length - 1 ? "" : " ")}
               </span>
             );
           })}
@@ -150,40 +153,53 @@ const cut = (text: string, counts: number[]) => {
 };
 
 const SHUTTER = 0.42;
-const edgeAt = (f: number) => {
-  const a = camAt(f), b = camAt(f - SHUTTER);
+const edgeAt = (f: number, P: Pose) => {
+  const a = camAt(f, P), b = camAt(f - SHUTTER, P);
   return Math.abs(a.zoom - b.zoom) * 1500 + Math.hypot(a.sx - b.sx, a.sy - b.sy) + Math.abs(a.rot - b.rot) * 20;
 };
 
 export const Adds: React.FC = () => {
   const frame = useCurrentFrame();
-  const cam = camAt(frame);
+  const { width, height } = useVideoConfig();
+  const tall = height > width;
+  const pose = tall ? POSE_T : POSE;
+  const cam = camAt(frame, pose);
   const wide = 1 - cam.k;
 
   // Brake: directional blur from the pan's own speed, only while it is fast.
   const v = brake(frame - 0.5) - brake(frame + 0.5);
   const sd = Math.min(64, v * 0.085);
   // Punch: time-sampled blur over the six frames only; the rebound stays sharp.
-  const edge = frame > PUSH && frame <= HIT ? edgeAt(frame) : 0;
+  const edge = frame > PUSH && frame <= HIT ? edgeAt(frame, pose) : 0;
   const n = edge > 0 ? Math.max(1, Math.min(44, Math.ceil(edge / 6))) : 1;
   const smear = n > 1 ? Math.min(12, (edge / n) * 0.9 * clamp01((edge - 60) / 200)) : 0;
   const flash = frame >= HIT ? Math.exp(-(frame - HIT) / 3) : 0;
 
   const adds = textSpan("adds", "adds");
   const answer = textSpan("adds", "answer");
-  const A = cut(TEXT.adds.text, [2, 3, 3, 2]);
-  const Q = cut(TEXT.answer.text, [2, 4, 2, 3]);
+  const A = cut(TEXT.adds.text, tall ? [2, 3, 5] : [2, 3, 3, 2]);
+  const Q = cut(TEXT.answer.text, tall ? [4, 4, 3] : [2, 4, 2, 3]);
   const footX = cam.sx;
   const footY = cam.sy + (PH - TARGET.y) * cam.zoom;
   const pull = ramp(frame, PULL, PULL + 50, EASE.inOut);
 
   return (
     <AbsoluteFill style={{ background: C.stage, overflow: "hidden" }}>
-      <Stage cx={mix(0.7, 0.33, wide)} cy={mix(0.46, 0.42, wide)} />
+      <Stage cx={tall ? 0.5 : mix(0.7, 0.33, wide)} cy={tall ? mix(0.66, 0.56, wide) : mix(0.46, 0.42, wide)} />
       <div style={{ position: "absolute", left: footX - 330 * (cam.zoom / Z_WIDE), top: footY - 10, width: 660 * (cam.zoom / Z_WIDE), height: 64, opacity: wide * ramp(frame, 2, 12), borderRadius: "50%", background: "radial-gradient(closest-side, rgba(0,0,0,0.9), rgba(0,0,0,0))", filter: "blur(8px)" }} />
 
       {/* The selling point, standing in the phone's space. */}
-      {frame >= adds.from - 1 && frame <= adds.to && (
+      {/* In the tall frame it stands in the band above the phone, turning with it. */}
+      {tall && frame >= adds.from - 1 && frame <= adds.to && (
+        <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
+          <div style={{ position: "absolute", left: 0, width, top: 76, transformOrigin: "50% 50%", transform: `translateX(${(-10 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.5).toFixed(3)}deg)` }}>
+            <Lines centre frame={frame} lines={A.slice(0, 2)} from={adds.from} to={adds.to} size={78} />
+            <div style={{ height: 20 }} />
+            <Lines centre frame={frame} lines={A.slice(2)} from={adds.from + 17} to={adds.to} size={56} color={C.ink2} />
+          </div>
+        </AbsoluteFill>
+      )}
+      {!tall && frame >= adds.from - 1 && frame <= adds.to && (
         <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
           <div style={{ position: "absolute", left: 900, top: 356, transformOrigin: "0 50%", transform: `translateX(${(-14 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.5).toFixed(3)}deg)` }}>
             <Lines frame={frame} lines={A.slice(0, 2)} from={adds.from} to={adds.to} size={92} />
@@ -204,18 +220,31 @@ export const Adds: React.FC = () => {
         {n > 1 ? (
           Array.from({ length: n }, (_, i) => (
             <AbsoluteFill key={i} style={{ opacity: 1 / (i + 1), filter: smear > 0.3 ? `blur(${smear.toFixed(2)}px)` : undefined }}>
-              <World f={frame - (SHUTTER * i) / (n - 1)} frame={frame} />
+              <World f={frame - (SHUTTER * i) / (n - 1)} frame={frame} pose={pose} />
             </AbsoluteFill>
           ))
         ) : (
-          <World f={frame} frame={frame} />
+          <World f={frame} frame={frame} pose={pose} />
         )}
       </AbsoluteFill>
 
-      {flash > 0.01 && <div style={{ position: "absolute", inset: 0, mixBlendMode: "screen", background: `radial-gradient(ellipse 60% 70% at 30% 50%, rgba(238,238,239,${(0.1 * flash).toFixed(3)}), rgba(238,238,239,0) 80%)` }} />}
+      {flash > 0.01 && <div style={{ position: "absolute", inset: 0, mixBlendMode: "screen", background: `radial-gradient(ellipse ${tall ? "90% 50% at 50% 68%" : "60% 70% at 30% 50%"}, rgba(238,238,239,${(0.1 * flash).toFixed(3)}), rgba(238,238,239,0) 80%)` }} />}
 
       {/* The proof's line, standing beside the card in the phone's space. */}
-      {frame >= HIT && frame <= answer.to && (
+      {/* In the tall frame the card takes the width, so the line stands in a band over the conversation's header. */}
+      {tall && frame >= HIT && frame <= answer.to && (
+        <AbsoluteFill style={{ opacity: 1 - ramp(frame, answer.to - 8, answer.to, EASE.inOut) }}>
+          <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 400, opacity: ramp(frame, HIT, HIT + 8), background: "linear-gradient(to bottom, rgb(11,11,13) 0, rgb(11,11,13) 318px, rgba(11,11,13,0) 400px)" }} />
+          <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
+            <div style={{ position: "absolute", left: 0, width, top: 52, transformOrigin: "50% 50%", transform: `rotateY(${(-cam.rot * 2).toFixed(3)}deg)` }}>
+              <Lines centre frame={frame} lines={Q.slice(0, 2)} from={HIT} to={answer.to + 9} step={2} size={72} />
+              <div style={{ height: 16 }} />
+              <Lines centre frame={frame} lines={Q.slice(2)} from={HIT + 16} step={2} to={answer.to + 9} size={56} color={C.ink2} />
+            </div>
+          </AbsoluteFill>
+        </AbsoluteFill>
+      )}
+      {!tall && frame >= HIT && frame <= answer.to && (
         <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
           <div style={{ position: "absolute", left: 1196, top: 318, transformOrigin: "0 50%", transform: `translateX(${(70 * pull - 16 * lin(frame, answer.from, PULL)).toFixed(2)}px) rotateY(${(-cam.rot * 2).toFixed(3)}deg)` }}>
             <Lines frame={frame} lines={Q.slice(0, 3)} from={HIT} to={answer.to} step={2} size={86} />

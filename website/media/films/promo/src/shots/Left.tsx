@@ -9,44 +9,28 @@
 // blur by screen speed, a floor grid drawn with the same projection as the world.
 // Local helper: SpeedBlur (the card's fixture), since lib/ has none.
 import React from "react";
-import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, Stage, Vignette, clamp01, mix, ramp } from "../lib/look";
 import { Caption } from "../lib/Caption";
 import { CAPTURES, Clip, STILLS, Still, Window, windowH } from "../lib/Devices";
-import { FPS, H, TEXT, W, dur, localBeat, textSpan } from "../timeline";
+import { FPS, H as WIDE_H, TEXT, W as WIDE_W, dur, localBeat, textSpan } from "../timeline";
+import { TALL_JOIN } from "./Open";
 
 const PERSP = 1800;
-const FLOOR_Y = 640;
 const TILT = -4;
 const PULL_PEAK = 1250;
 const swift = Easing.bezier(0.4, 0, 0.2, 1);
 
-// ── Windows: laid out at the size they are shown at when the camera rests on them (the chooser
-// at the size it covers the frame at, since frame 0 shows it 1:1), so nothing is scaled up.
 const CH = STILLS.chooser;
 const CL = STILLS["agent-terminal"];
 const OMP = CAPTURES["agent-question"];
-const CL_CROP = 994; // the pane's lower rows, of 1464
-const OMP_TOP = 280; // rows of the omp capture left above the window
-const OMP_CROP = 1490; // and how many are shown, of 1992
-const WINS = [
-  { w: 1920, capW: CH.w, capH: CH.h, label: "vendetta" },
-  { w: 1500, capW: CL.w, capH: CL_CROP, label: "claude" },
-  { w: 1000, capW: OMP.w, capH: OMP_CROP, label: "omp" },
-].map((v) => ({ ...v, h: windowH(v.w, v.capW, v.capH) }));
-
 type Pose = { x: number; y: number; z: number; ry: number };
-const POSES: Pose[] = [
-  { x: -1700, y: 0, z: -220, ry: 22 },
-  { x: 0, y: 150, z: 260, ry: -14 },
-  { x: 1180, y: 130, z: -160, ry: 26 },
-];
 
 // ── Beats (frames inside the shot).
 const LAST = dur("left") - 1;
 const PULLBACK = [0, 40] as const;
 const FLY = [
-  [localBeat("left", 24), localBeat("left", 24) + 30],
+  [localBeat("left", 22), localBeat("left", 22) + 30],
   [localBeat("left", 32), localBeat("left", 32) + 30],
 ] as const;
 const ASKS = FLY[1][1] + 18; // the omp pane's question appears here
@@ -58,24 +42,68 @@ const WHIP0 = dur("left") - 6;
 const CL_BG = "#101114";
 const CL_ROWS = [
   { y: 984, h: 72, at: FLY[0][1] + 12 }, // "One clean run doesn't prove much..."
-  { y: 1090, h: 36, at: FLY[0][1] + 34 }, // Bash(for i in $(seq 50)...)
-  { y: 1126, h: 38, at: FLY[0][1] + 44 }, // Running... (38/50)
+  { y: 1090, h: 36, at: FLY[0][1] + 37 }, // Bash(for i in $(seq 50)...)
+  { y: 1126, h: 38, at: FLY[0][1] + 62 }, // Running... (38/50)
 ];
 export const LEFT_CUES: Record<string, number> = { pullBack: 0, flight1: FLY[0][0], land1: FLY[0][1], print1: CL_ROWS[0].at, print2: CL_ROWS[1].at, print3: CL_ROWS[2].at, flight2: FLY[1][0], land2: FLY[1][1], question: ASKS, whip: WHIP0 };
 const restEase = Easing.bezier(0.35, 0.1, 0.65, 0.9);
 
-// ── Camera stops. `lift` moves the aim below the window's centre so the window sits above the caption.
-// Stop 0 is the join: the chooser's capture (not its title bar) centred, square on, at 1:1.
-const CHOOSER_REST = 1400; // px the chooser is wide at rest
-const BAR0 = WINS[0].h - (WINS[0].w * CH.h) / CH.w; // its title bar
-const STOPS = [
-  { win: 0, view: 0, tilt: 0, lift: BAR0 / 2 + (((WINS[0].w * CH.h) / CH.w - H) / 2 - Math.round(((WINS[0].w * CH.h) / CH.w - H) / 2)), pull: 0, rest: [0, 0] },
-  { win: 0, view: 9, tilt: TILT, lift: 122, pull: PERSP * (WINS[0].w / CHOOSER_REST - 1), rest: [PULLBACK[1], FLY[0][0]] },
-  { win: 1, view: -8, tilt: TILT, lift: 80, pull: 0, rest: [FLY[0][1], FLY[1][0]] },
-  { win: 2, view: 10, tilt: TILT, lift: 80, pull: 0, rest: [FLY[1][1], WHIP0] },
-];
+// ── The scene, once per frame shape: the wide film's, and the tall cut's (1080 x 1920), where each
+// window is as wide as the frame lets its key part be read and the camera aims at that part: the
+// chooser's agent lists, the Claude pane's text column, the omp pane's question.
+const scene = (tall: boolean) => {
+  const W = tall ? WIDE_H : WIDE_W;
+  const H = tall ? WIDE_W : WIDE_H;
+  const FLOOR_Y = tall ? 1100 : 640;
+  // Windows: laid out at the size they are shown at when the camera rests on them (the chooser
+  // at the size it covers the frame at, since frame 0 shows it 1:1), so nothing is scaled up.
+  const CL_CROP = tall ? CL.h : 994; // the pane's lower rows, of 1464
+  const OMP_TOP = tall ? 40 : 280; // rows of the omp capture left above the window
+  const OMP_CROP = tall ? 1780 : 1490; // and how many are shown, of 1992
+  const WINS = [
+    { w: tall ? TALL_JOIN.w : 1920, capW: CH.w, capH: CH.h, label: "vendetta" },
+    { w: tall ? 1560 : 1500, capW: CL.w, capH: CL_CROP, label: "claude" },
+    { w: tall ? 1200 : 1000, capW: OMP.w, capH: OMP_CROP, label: "omp" },
+  ].map((v) => ({ ...v, h: windowH(v.w, v.capW, v.capH) }));
+  const stand = (i: number) => FLOOR_Y - WINS[i].h / 2 - 70; // tall: every window 70 px above the floor
+  const POSES: Pose[] = tall
+    ? [
+        { x: -2500, y: stand(0), z: -220, ry: 22 },
+        { x: 0, y: stand(1), z: 260, ry: -14 },
+        { x: 1500, y: stand(2), z: -160, ry: 26 },
+      ]
+    : [
+        { x: -1700, y: 0, z: -220, ry: 22 },
+        { x: 0, y: 150, z: 260, ry: -14 },
+        { x: 1180, y: 130, z: -160, ry: 26 },
+      ];
+  // Camera stops. `lift` moves the aim below the window's centre so the window sits above the caption;
+  // `ax` moves it along the window, from its centre (tall: to the part of the pane the frame shows).
+  // Stop 0 is the join: the chooser's capture (not its title bar) centred, square on, at 1:1.
+  const CHOOSER_REST = 1400; // px the chooser is wide at rest
+  const BAR0 = WINS[0].h - (WINS[0].w * CH.h) / CH.w; // its title bar
+  // A rest pushes in by `push` (px of camera distance) and travels `pan` along the window; the chooser's
+  // rest is a push of 11% toward the row that matters, "1: Add rate limiting" with its question mark.
+  const STOPS = tall
+    ? [
+        // The join: TALL_JOIN, as open leaves it.
+        { win: 0, view: 0, tilt: 0, ax: W / 2 - TALL_JOIN.left - WINS[0].w / 2, pan: 0, lift: H / 2 - TALL_JOIN.top - WINS[0].h / 2 + BAR0, pull: 0, push: 0, rest: [0, 0] },
+        { win: 0, view: 9, tilt: TILT, ax: -860, pan: -150, lift: 208, pull: PERSP * (1 / 0.755 - 1), push: 275, rest: [PULLBACK[1], FLY[0][0]] },
+        { win: 1, view: -8, tilt: TILT, ax: -224, pan: 0, lift: 160, pull: 0, push: 110, rest: [FLY[0][1], FLY[1][0]] },
+        { win: 2, view: 10, tilt: TILT, ax: -85, pan: 0, lift: 160, pull: 0, push: 110, rest: [FLY[1][1], WHIP0] },
+      ]
+    : [
+        { win: 0, view: 0, tilt: 0, ax: 0, pan: 0, lift: BAR0 / 2 + (((WINS[0].w * CH.h) / CH.w - H) / 2 - Math.round(((WINS[0].w * CH.h) / CH.w - H) / 2)), pull: 0, push: 0, rest: [0, 0] },
+        { win: 0, view: 9, tilt: TILT, ax: 0, pan: -260, lift: 122, pull: PERSP * (WINS[0].w / CHOOSER_REST - 1), push: 272, rest: [PULLBACK[1], FLY[0][0]] },
+        { win: 1, view: -8, tilt: TILT, ax: 0, pan: 0, lift: 80, pull: 0, push: 110, rest: [FLY[0][1], FLY[1][0]] },
+        { win: 2, view: 10, tilt: TILT, ax: 0, pan: 0, lift: 80, pull: 0, push: 110, rest: [FLY[1][1], WHIP0] },
+      ];
+  return { tall, W, H, FLOOR_Y, CL_CROP, OMP_TOP, WINS, POSES, STOPS };
+};
+type Scene = ReturnType<typeof scene>;
+const SCENES = { wide: scene(false), tall: scene(true) };
 
-const camAt = (f: number) => {
+const camAt = ({ STOPS, POSES }: Scene, f: number) => {
   let s = ramp(f, PULLBACK[0], PULLBACK[1], swift);
   let pull = 0;
   FLY.forEach(([a, b], i) => {
@@ -91,7 +119,9 @@ const camAt = (f: number) => {
     // A rest is a slow push and a slight orbit, never a dead frame.
     // It starts in the landing's tail and runs into the take-off, so its ends are never seen as stops.
     const r = st.rest[1] > st.rest[0] ? restEase(clamp01((f - st.rest[0] + 12) / (st.rest[1] - st.rest[0] + 24))) : 0;
-    return { x: p.x, y: p.y + st.lift, z: p.z, ry: p.ry, view: st.view + (st.view > 0 ? -5 : 5) * (r - 0.5) * (i === 0 ? 0 : 1), tilt: st.tilt, pull: st.pull + (i === 0 ? 0 : 110 * (1 - r)), win: st.win };
+    const turn = (p.ry * Math.PI) / 180;
+    const ax = st.ax + st.pan * r;
+    return { x: p.x + ax * Math.cos(turn), y: p.y + st.lift, z: p.z - ax * Math.sin(turn), ry: p.ry, view: st.view + (st.view > 0 ? -5 : 5) * (r - 0.5) * (i === 0 ? 0 : 1), tilt: st.tilt, pull: st.pull + st.push * (1 - r), win: st.win };
   };
   const a = at(i0), b = at(i0 + 1);
   // The whip: the aim leaves to the right on an ease-in and is still accelerating on the last frame.
@@ -115,13 +145,15 @@ const project = (cam: Cam, p: [number, number, number]) => {
   const z2 = y0 * Math.sin(tx) + z1 * Math.cos(tx) - cam.pull;
   return { x: x1, y: y2, z: z2 };
 };
-const toScreen = (q: { x: number; y: number; z: number }) => {
+const toScreen = ({ W, H }: Scene, q: { x: number; y: number; z: number }) => {
   const k = PERSP / (PERSP - q.z);
   return { x: W / 2 + q.x * k, y: H / 2 + q.y * k, k };
 };
 
 // ── The floor: a grid projected line by line (constant stroke, no shimmer), fading with distance.
-const Floor: React.FC<{ cam: Cam }> = ({ cam }) => {
+const Floor: React.FC<{ sc: Scene; cam: Cam }> = ({ sc, cam }) => {
+  const { W, H, FLOOR_Y } = sc;
+  const west = sc.tall ? -26 : -18; // the tall chooser stands further left
   const segs: React.ReactNode[] = [];
   const CELL = 240;
   const near = PERSP - 120;
@@ -134,12 +166,12 @@ const Floor: React.FC<{ cam: Cam }> = ({ cam }) => {
       const depth = PERSP - (pa.z + pb.z) / 2;
       const op = clamp01(1.3 - depth / 5200);
       if (op < 0.02) continue;
-      const sa = toScreen(pa), sb = toScreen(pb);
+      const sa = toScreen(sc, pa), sb = toScreen(sc, pb);
       segs.push(<line key={`${key}${j}`} x1={sa.x} y1={sa.y} x2={sb.x} y2={sb.y} strokeOpacity={op * op} />);
     }
   };
-  for (let i = -18; i <= 18; i++) line([i * CELL, FLOOR_Y, -3600], [i * CELL, FLOOR_Y, 2400], `c${i}`);
-  for (let j = -15; j <= 10; j++) line([-4320, FLOOR_Y, j * CELL], [4320, FLOOR_Y, j * CELL], `r${j}`);
+  for (let i = west; i <= 18; i++) line([i * CELL, FLOOR_Y, -3600], [i * CELL, FLOOR_Y, 2400], `c${i}`);
+  for (let j = -15; j <= 10; j++) line([west * CELL, FLOOR_Y, j * CELL], [4320, FLOOR_Y, j * CELL], `r${j}`);
   return (
     <svg width={W} height={H} style={{ position: "absolute", inset: 0 }}>
       <g stroke="rgba(238,238,239,0.36)" strokeWidth={1.3}>{segs}</g>
@@ -148,11 +180,11 @@ const Floor: React.FC<{ cam: Cam }> = ({ cam }) => {
 };
 
 /** A soft neutral light projected from a point of the world: behind the window in focus, and under it on the floor. */
-const Glow: React.FC<{ cam: Cam; at: [number, number, number]; w: number; h: number; alpha: number }> = ({ cam, at, w, h, alpha }) => {
+const Glow: React.FC<{ sc: Scene; cam: Cam; at: [number, number, number]; w: number; h: number; alpha: number }> = ({ sc, cam, at, w, h, alpha }) => {
   if (alpha < 0.004) return null;
   const q = project(cam, at);
   if (q.z > PERSP - 200) return null;
-  const s = toScreen(q);
+  const s = toScreen(sc, q);
   return (
     <div
       style={{
@@ -185,10 +217,13 @@ const SpeedBlur: React.FC<{ id: string; vx: number; vy: number; amount: number; 
 
 export const Left: React.FC = () => {
   const f = useCurrentFrame();
-  const cam = camAt(f);
+  const { width, height } = useVideoConfig();
+  const sc = height > width ? SCENES.tall : SCENES.wide;
+  const { tall, W, H, FLOOR_Y, CL_CROP, OMP_TOP, WINS, POSES } = sc;
+  const cam = camAt(sc, f);
 
   // Screen speed of the aim, for the blur: flights get a little, the whip a lot.
-  const a = camAt(f - 0.5), b = camAt(Math.min(LAST + 0.5, f + 0.5));
+  const a = camAt(sc, f - 0.5), b = camAt(sc, Math.min(LAST + 0.5, f + 0.5));
   const kS = PERSP / (PERSP + cam.pull);
   const vx = -(b.x - a.x) * kS;
   const vy = -(b.y - a.y) * kS;
@@ -218,14 +253,14 @@ export const Left: React.FC = () => {
   const stage = (
     <>
       <Stage cx={0.5} cy={0.4} level={ramp(f, 0, 20)} />
-      <Glow cam={cam} at={[cam.x, FLOOR_Y, cam.z - 3400]} w={9000} h={900} alpha={0.1} />
-      <Floor cam={cam} />
+      <Glow sc={sc} cam={cam} at={[cam.x, FLOOR_Y, cam.z - 3400]} w={9000} h={900} alpha={0.1} />
+      <Floor sc={sc} cam={cam} />
       {POSES.map((p, i) => {
         const on = Math.max(0, 1 - Math.abs(cam.winPos - i));
         return (
           <React.Fragment key={i}>
-            <Glow cam={cam} at={[p.x, p.y - 60, p.z - 300]} w={WINS[i].w * 2.1} h={WINS[i].h * 1.9} alpha={0.2 * on + 0.03} />
-            <Glow cam={cam} at={[p.x, FLOOR_Y, p.z]} w={WINS[i].w * 1.25} h={300} alpha={0.16 * on + 0.03} />
+            <Glow sc={sc} cam={cam} at={[p.x, p.y - 60, p.z - 300]} w={WINS[i].w * 2.1} h={WINS[i].h * 1.9} alpha={0.2 * on + 0.03} />
+            <Glow sc={sc} cam={cam} at={[p.x, FLOOR_Y, p.z]} w={WINS[i].w * 1.25} h={300} alpha={0.16 * on + 0.03} />
           </React.Fragment>
         );
       })}
@@ -274,8 +309,8 @@ export const Left: React.FC = () => {
         </div>
       </SpeedBlur>
 
-      <Caption text={TEXT.left.text} at={textSpan("left", "left")} bottom={64} />
-      <Caption text={TEXT.terminal.text} at={textSpan("left", "terminal")} bottom={64} />
+      <Caption text={TEXT.left.text} at={textSpan("left", "left")} bottom={tall ? 150 : 64} maxWidth={tall ? 900 : undefined} />
+      <Caption text={TEXT.terminal.text} at={textSpan("left", "terminal")} bottom={tall ? 150 : 64} maxWidth={tall ? 900 : undefined} />
     </AbsoluteFill>
   );
 };
