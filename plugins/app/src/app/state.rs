@@ -319,20 +319,7 @@ impl State {
                 .collect(),
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
-            progress: self
-                .progress
-                .iter()
-                .filter(|(topic, _)| {
-                    self.persisted
-                        .topics
-                        .get(*topic)
-                        .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
-                })
-                .map(|(topic, progress)| wire::AgentProgress {
-                    topic: topic.clone(),
-                    progress: Some(progress.clone()),
-                })
-                .collect(),
+            progress: self.snapshot_progress(),
         }
     }
 
@@ -357,6 +344,8 @@ impl State {
             messages: Vec<&'a wire::Message>,
             root_read: String,
             queues: Vec<wire::Queue>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            progress: Vec<wire::AgentProgress>,
         }
         let frame = Frame {
             kind: "snapshot",
@@ -388,8 +377,26 @@ impl State {
                 .collect(),
             root_read: self.persisted.root_read.to_string(),
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
+            progress: self.snapshot_progress(),
         };
         serde_json::to_string(&frame).expect("wire types serialize")
+    }
+
+    /// The Progress of each chat a snapshot lists.
+    fn snapshot_progress(&self) -> Vec<wire::AgentProgress> {
+        self.progress
+            .iter()
+            .filter(|(topic, _)| {
+                self.persisted
+                    .topics
+                    .get(*topic)
+                    .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
+            })
+            .map(|(topic, progress)| wire::AgentProgress {
+                topic: topic.clone(),
+                progress: Some(progress.clone()),
+            })
+            .collect()
     }
 
     /// The snapshot frame as tests read it, checked to be what devices get.
