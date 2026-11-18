@@ -1858,7 +1858,7 @@ fn ask_lines(
         ]));
     }
     for (row, answers) in ask.answers.chunks(ASK_ANSWERS_PER_ROW).enumerate() {
-        let mut spans = vec![Span::raw(" ")];
+        let mut spans = vec![Span::raw(pad.clone())];
         for (index, answer) in answers.iter().enumerate() {
             let number = row * ASK_ANSWERS_PER_ROW + index + 1;
             spans.push(Span::styled(
