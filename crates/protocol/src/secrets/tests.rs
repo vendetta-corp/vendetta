@@ -141,7 +141,7 @@ fn worker_method_shapes_round_trip() {
     );
     round_trip::<DecideAnswer>(json!({"grant": "g1"}));
     round_trip::<RevokeArgs>(json!({"grant": "g1"}));
-    round_trip::<ConfigSecretArgs>(json!({"path": ["hooks", "deploy", "secret"]}));
+    round_trip::<ConfigSecretArgs>(json!({"reference": "pass://Vendetta/Webhook/secret"}));
     round_trip::<SecretsEvent>(
         json!({"changed": ["requests", "grants", "audit", "policy", "providers"]}),
     );

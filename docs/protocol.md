@@ -1128,7 +1128,7 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, `approves_secrets` plugins | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` and its `{ secret }` references as `config_pending` showed them; `changed` when the config differs. |
-| `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. Waits for the provider to declare its service (30 s by default). |
+| `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
 nearest one the requester; a call from no agent that is not the owner's is refused.
