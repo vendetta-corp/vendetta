@@ -1,0 +1,136 @@
+//! When each repo is read again: every [`REFRESH`] while the page has an
+//! audience, with the last validator so an unchanged repo costs a 304, and
+//! backing off on rate limits and failures. The plugin keeps one [`Repo`]
+//! per repo, in memory only.
+
+use crate::{ForgeError, Item, Listing};
+
+/// How often a repo is read.
+pub const REFRESH_MS: u64 = 5 * 60 * 1000;
+/// A refresh the owner asks for reads a repo read this recently anyway.
+pub const MIN_REFRESH_MS: u64 = 30 * 1000;
+/// Backoff after a failure doubles from this, up to [`MAX_BACKOFF_MS`].
+pub const BACKOFF_MS: u64 = 60 * 1000;
+pub const MAX_BACKOFF_MS: u64 = 60 * 60 * 1000;
+/// Closed and merged items are listed back this far.
+pub const CLOSED_DAYS: u64 = 30;
+/// At most this many items of each kind per repo.
+pub const LIMIT: usize = 100;
+/// At most this many repos are read; the rest are named in the log.
+pub const MAX_REPOS: usize = 64;
+
+/// One repo's cache and schedule.
+#[derive(Clone, Debug, Default)]
+pub struct Repo {
+    pub items: Vec<Item>,
+    pub etag: Option<String>,
+    /// When the items were last read (or confirmed unchanged).
+    pub read_ms: Option<u64>,
+    pub next_ms: u64,
+    pub failures: u32,
+    /// Why the last read failed, for the page and the log.
+    pub error: Option<ForgeError>,
+}
+
+impl Repo {
+    pub fn due(&self, now_ms: u64) -> bool {
+        now_ms >= self.next_ms
+    }
+
+    /// The owner's Refresh: read it at the next pass, unless it was read
+    /// within [`MIN_REFRESH_MS`] or is backing off.
+    pub fn hurry(&mut self, now_ms: u64) {
+        let recent = self
+            .read_ms
+            .is_some_and(|read| now_ms.saturating_sub(read) < MIN_REFRESH_MS);
+        if self.failures == 0 && !recent {
+            self.next_ms = now_ms;
+        }
+    }
+
+    /// Takes a read's outcome; whether the items changed.
+    pub fn record(&mut self, now_ms: u64, outcome: Result<Listing, ForgeError>) -> bool {
+        match outcome {
+            Ok(listing) => {
+                self.read_ms = Some(now_ms);
+                self.next_ms = now_ms + REFRESH_MS;
+                self.failures = 0;
+                self.error = None;
+                match listing {
+                    Listing::NotModified => false,
+                    Listing::Items { items, etag } => {
+                        self.etag = etag;
+                        let changed = items != self.items;
+                        self.items = items;
+                        changed
+                    }
+                }
+            }
+            Err(error) => {
+                self.failures = self.failures.saturating_add(1);
+                let backoff = (BACKOFF_MS << (self.failures - 1).min(10)).min(MAX_BACKOFF_MS);
+                self.next_ms = match &error {
+                    ForgeError::RateLimited {
+                        retry_at_ms: Some(at),
+                    } => (*at).max(now_ms + MIN_REFRESH_MS),
+                    _ => now_ms + backoff,
+                };
+                if error == ForgeError::NotFound {
+                    self.items.clear();
+                    self.etag = None;
+                }
+                self.error = Some(error);
+                false
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_wait_their_turn_and_back_off() {
+        let mut repo = Repo::default();
+        assert!(repo.due(0));
+        assert!(!repo.record(1_000, Ok(Listing::NotModified)));
+        assert_eq!(repo.next_ms, 1_000 + REFRESH_MS);
+        repo.hurry(2_000);
+        assert!(!repo.due(2_000), "read 1 s ago");
+        repo.hurry(1_000 + MIN_REFRESH_MS);
+        assert!(repo.due(1_000 + MIN_REFRESH_MS));
+
+        repo.record(10_000, Err(ForgeError::Other("timeout".into())));
+        assert_eq!(repo.next_ms, 10_000 + BACKOFF_MS);
+        repo.record(20_000, Err(ForgeError::Unauthorized));
+        assert_eq!(repo.next_ms, 20_000 + 2 * BACKOFF_MS);
+        repo.hurry(10_000_000);
+        assert!(!repo.due(20_001), "Refresh never cuts a backoff short");
+        for _ in 0..20 {
+            repo.record(0, Err(ForgeError::Other("x".into())));
+        }
+        assert_eq!(repo.next_ms, MAX_BACKOFF_MS);
+
+        repo.record(
+            0,
+            Err(ForgeError::RateLimited {
+                retry_at_ms: Some(5_000_000),
+            }),
+        );
+        assert_eq!(repo.next_ms, 5_000_000);
+        repo.record(0, Ok(Listing::NotModified));
+        assert_eq!((repo.failures, repo.error.is_none()), (0, true));
+    }
+
+    #[test]
+    fn a_listing_replaces_the_items_and_says_when_they_changed() {
+        let mut repo = Repo::default();
+        let listing = || Listing::Items {
+            items: vec![],
+            etag: Some("\"a\"".into()),
+        };
+        assert!(!repo.record(0, Ok(listing())), "empty to empty");
+        assert_eq!(repo.etag.as_deref(), Some("\"a\""));
+    }
+}
