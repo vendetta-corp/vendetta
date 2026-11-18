@@ -24,6 +24,7 @@ import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
+import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
@@ -272,6 +273,8 @@ Bun.serve({
       add({ topic: url.searchParams.get("topic"), from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Missed reply" });
       return new Response("added");
     }
+    const secretCard = secretCardRoute(url, messages);
+    if (secretCard) return secretCard;
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
       const topic = url.searchParams.get("topic") ?? "t4";
