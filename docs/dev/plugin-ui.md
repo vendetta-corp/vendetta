@@ -162,36 +162,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 
 ## iOS and the chooser
 
-iOS draws the same nodes natively (`PluginPageViews.swift`, `PluginUIModel.swift`, the
-kit's `ui_apply`/`ui_visible` in VendettaKit's `PluginUI.swift`): the header in the
-navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
-and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
-pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
-as its card; `nav` in the home dock with its badge, and wide, the `home` page as the
-detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
-page without lanes leads with the header's subtitle and puts the header's buttons in the
-bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
-switch (a spinner while `busy`, `confirm_off` asked before off), and `ask` a confirmation
-dialog. Settings → Connections opens every `connections` page while it shows; New project
-lists each `new_project` source; People draws each `inline` `people` contribution's page
-in the person's card, opened while People shows, and links each other per person. iOS
-draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`), a
-`stack` row of buttons wrapping where it has no room. `{copy}` sets `UIPasteboard` and toasts
-"Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
-live agents searchable, and the chat picked opens with the draft after its own
-(`AppModel.forward`, `UiOn.forwarded`).
-
-The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
-(`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the
-overview's entry, matched to the chooser's handles by process. It draws `lanes` as
-columns from 100 columns, else one under tabs, and a page without lanes as one
-scrolling column; Advanced mode's `nav` entries as tabs; `chat_menu` in an agent card's
-actions, with its `conversation_key`. `chat` and `terminal` open the agent bound to the
-topic (asking the plugins that serve `bound_topics`) in its pane; `settings` and `url`
-say where to go, since a terminal has neither. `copy` writes OSC 52 (plain, and wrapped
-for tmux's passthrough) and says "Copied"; `new_agent`'s `draft` is the launch dialog's
-First message, focused; `forward` lists the live agents to pick from (typing narrows),
-then opens the Message prompt with `draft`, sent with `send_message` on Enter. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+[Plugin UI: iOS and the chooser](plugin-ui-clients.md).
 
 ## Providers
 
