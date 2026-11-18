@@ -33,7 +33,6 @@ const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
 pub(super) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 pub(super) const NONBLOCK: i32 = libc::O_NONBLOCK;
-pub(super) const DIRECTORY: i32 = libc::O_DIRECTORY;
 
 pub(crate) use vendetta_provider::Message;
 

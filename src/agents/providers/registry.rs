@@ -3,12 +3,11 @@
 //! in `plugin`. The adapters here delegate to this folder's modules until each
 //! provider moves into its own crate.
 
-use super::{claude, commands, detect, models, omp, opencode, session_metadata};
+use super::{claude, commands, detect, models, session_metadata};
 use crate::agents::harnesses;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    fs::File,
     io::BufRead,
     path::{Path, PathBuf},
 };
@@ -22,9 +21,9 @@ use vendetta_provider::{
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
     match provider {
         Provider::Codex => &vendetta_provider_codex::Codex,
-        Provider::Omp => &Omp,
+        Provider::Omp => &vendetta_provider_omp::Omp,
         Provider::Claude => &Claude,
-        Provider::OpenCode => &OpenCode,
+        Provider::OpenCode => &vendetta_provider_opencode::OpenCode,
         Provider::Gemini => &Gemini,
         Provider::Aider => &Aider,
     }
@@ -47,109 +46,6 @@ fn commands(
         cwd,
     });
     (list.live, list.commands)
-}
-
-struct Omp;
-
-impl ProviderPlugin for Omp {
-    fn id(&self) -> Provider {
-        Provider::Omp
-    }
-    fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
-        omp::session_roots(home)
-    }
-    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
-        Some(omp::session_layout(id))
-    }
-    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
-        omp::session_header(&mut reader, id)
-    }
-    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
-        if target.session_file.is_empty() {
-            Ok(vec!["--resume", target.session_id])
-        } else {
-            resume_from_file(self.id().as_str(), target.session_file)
-        }
-    }
-    fn efforts(&self) -> &'static [&'static str] {
-        harnesses::efforts(Provider::Omp)
-    }
-    fn effort_argument(&self, effort: &str) -> Option<String> {
-        Some(format!("--thinking={effort}"))
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
-    }
-    fn commands(
-        &self,
-        reported: Option<Vec<Reported>>,
-        terminal: bool,
-        cwd: &str,
-    ) -> (bool, Vec<Command>) {
-        commands(self.id(), reported, terminal, cwd)
-    }
-    fn recover_offset(&self, file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
-        omp::recover_offset(file, len, expected)
-    }
-    fn blob_root(&self, session: &Path, cwd: &str) -> Option<PathBuf> {
-        omp::blob_root(session, cwd)
-    }
-    fn local_root(&self, transcript: &Path) -> Option<PathBuf> {
-        omp::local_root(transcript)
-    }
-    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
-        (&value["message"]["content"], "text")
-    }
-    fn is_user_input(&self, value: &Value) -> bool {
-        omp::user(value)
-    }
-    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
-        omp::reminder_content(value)
-    }
-    fn is_final_record(&self, value: &Value) -> bool {
-        omp::is_final(value)
-    }
-    fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
-        omp::turn_event(value, offset)
-    }
-    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
-        omp::progress_blocks(value)
-    }
-    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
-        omp::calls(value)
-    }
-    fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
-        omp::result_ids(value)
-    }
-    fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
-        omp::call_inputs(value)
-    }
-    fn is_tool_result(&self, value: &Value) -> bool {
-        omp::is_tool_result(value)
-    }
-    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
-        omp::parse_final(
-            value,
-            context.line_start,
-            context.line_hash,
-            context.blob_root,
-            context.text_end,
-        )
-    }
-    fn parse_tool_images(
-        &self,
-        value: &Value,
-        context: &ParseContext<'_>,
-    ) -> Result<Option<Message>> {
-        omp::parse_content(
-            value,
-            context.line_start,
-            context.line_hash,
-            context.blob_root,
-            context.text_end,
-            false,
-        )
-    }
 }
 
 struct Claude;
@@ -274,20 +170,6 @@ impl ProviderPlugin for Claude {
         context: &ParseContext<'_>,
     ) -> Result<Option<Message>> {
         claude::parse_tool_images(value, context.text_end)
-    }
-}
-
-struct OpenCode;
-
-impl ProviderPlugin for OpenCode {
-    fn id(&self) -> Provider {
-        Provider::OpenCode
-    }
-    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
-        Ok(opencode::resume_arguments(target.session_id))
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
     }
 }
 

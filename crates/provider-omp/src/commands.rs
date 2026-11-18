@@ -6,7 +6,7 @@
 //! The table is read from oh-my-pi 18.12.6. Built-ins a newer release adds are
 //! missing until it is updated.
 
-use super::{Command, Reported};
+use vendetta_provider::{Command, Reported};
 
 /// A built-in with its aliases; its hint is the TUI's inline hint, else the
 /// ACP input hint.
@@ -583,7 +583,7 @@ const HIDDEN: &[&str] = &[
     "tree",
 ];
 
-pub(super) fn list(reported: Option<Vec<Reported>>) -> (bool, Vec<Command>) {
+pub(crate) fn list(reported: Option<Vec<Reported>>) -> (bool, Vec<Command>) {
     let live = reported.is_some();
     let builtins = ENTRIES
         .iter()
@@ -621,26 +621,28 @@ pub(super) fn list(reported: Option<Vec<Reported>>) -> (bool, Vec<Command>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Agent, Provider, list as build, tests::names, tests::reported};
     use super::*;
+
+    fn reported(name: &str, source: &str) -> Reported {
+        Reported {
+            name: name.into(),
+            description: format!("{name} described"),
+            source: source.into(),
+        }
+    }
 
     #[test]
     fn builtins_merge_with_the_extension_list_and_hide_what_cannot_run() {
-        let commands = build(Agent {
-            provider: Provider::Omp,
-            reported: Some(vec![
-                reported("deploy", "extension"),
-                reported("review", "prompt"),
-                reported("skill:writer", "skill"),
-                reported("settings", "prompt"),
-                reported("q", "extension"),
-                reported("odd", "builtin"),
-            ]),
-            terminal: true,
-            cwd: "/",
-        });
-        assert!(commands.live);
-        let names = names(&commands);
+        let (live, commands) = list(Some(vec![
+            reported("deploy", "extension"),
+            reported("review", "prompt"),
+            reported("skill:writer", "skill"),
+            reported("settings", "prompt"),
+            reported("q", "extension"),
+            reported("odd", "builtin"),
+        ]));
+        assert!(live);
+        let names: Vec<_> = commands.iter().map(|c| c.name.as_str()).collect();
         for name in [
             "compact",
             "handoff",
@@ -656,7 +658,7 @@ mod tests {
         ] {
             assert!(!names.contains(&name), "{name} listed");
         }
-        let get = |name: &str| commands.commands.iter().find(|c| c.name == name).unwrap();
+        let get = |name: &str| commands.iter().find(|c| c.name == name).unwrap();
         assert_eq!(get("handoff").hint.as_deref(), Some("[focus instructions]"));
         assert_eq!(get("btw").hint.as_deref(), Some("<question>"));
         assert_eq!(get("skill:writer").source, "skill");
@@ -666,15 +668,10 @@ mod tests {
 
     #[test]
     fn without_the_extension_lists_the_vendored_builtins() {
-        let commands = build(Agent {
-            provider: Provider::Omp,
-            reported: None,
-            terminal: true,
-            cwd: "/",
-        });
-        assert!(!commands.live);
-        assert_eq!(commands.commands.len(), ENTRIES.len() - HIDDEN.len());
-        assert!(commands.commands.iter().all(|c| c.source == "builtin"));
+        let (live, commands) = list(None);
+        assert!(!live);
+        assert_eq!(commands.len(), ENTRIES.len() - HIDDEN.len());
+        assert!(commands.iter().all(|c| c.source == "builtin"));
     }
 
     #[test]

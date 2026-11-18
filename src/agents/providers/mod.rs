@@ -8,7 +8,6 @@ pub(crate) mod detect;
 pub(crate) mod info;
 pub(crate) mod models;
 pub(crate) mod omp;
-pub(crate) mod opencode;
 pub(crate) mod sessions;
 
 pub(crate) mod registry;
@@ -124,7 +123,6 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         claude::validate_resume(entry)?;
     }
     match provider {
-        Provider::Omp => omp::resume_arguments(entry),
         Provider::Claude => resume_session_file(entry),
         _ => registry::plugin(provider).resume_arguments(&vendetta_provider::ResumeTarget {
             session_id: id,
@@ -143,42 +141,36 @@ pub(super) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -
     format!("{provider}-line-{line_start:016x}-{line_hash:016x}")
 }
 
-/// OMP and Claude create the transcript only after the first input.
+/// The provider creates the transcript only after the first input.
 pub(super) fn defers_baseline(provider: Provider) -> bool {
-    matches!(provider, Provider::Omp | Provider::Claude)
+    registry::plugin(provider).capabilities().defers_baseline
 }
 
-/// OMP atomically rewrites earlier records during a live turn.
+/// The provider atomically rewrites earlier records during a live turn.
 pub(super) fn rewrites_transcripts(provider: Provider) -> bool {
-    provider == Provider::Omp
+    registry::plugin(provider)
+        .capabilities()
+        .rewrites_transcripts
 }
 
-/// Resume after an OMP rewrite only at one unchanged, already consumed record.
+/// Resume after a rewrite only at one unchanged, already consumed record.
 pub(super) fn recover_offset(
     provider: Provider,
     file: &mut File,
     len: u64,
     expected: u64,
 ) -> Result<Option<u64>> {
-    if rewrites_transcripts(provider) {
-        omp::recover_offset(file, len, expected)
-    } else {
-        Ok(None)
-    }
+    registry::plugin(provider).recover_offset(file, len, expected)
 }
 
 /// The exact blob store for transcript-referenced images, when the layout proves it.
 pub(super) fn blob_root(provider: Provider, session: &Path, cwd: &str) -> Option<PathBuf> {
-    (provider == Provider::Omp)
-        .then(|| omp::blob_root(session, cwd))
-        .flatten()
+    registry::plugin(provider).blob_root(session, cwd)
 }
 
 /// Where the agent's local files live beside its transcript, when the provider has them.
 pub(crate) fn local_root(provider: Provider, transcript: &Path) -> Option<PathBuf> {
-    (provider == Provider::Omp)
-        .then(|| omp::local_root(transcript))
-        .flatten()
+    registry::plugin(provider).local_root(transcript)
 }
 
 /// Reject a record that cannot belong to this exact conversation.
@@ -213,19 +205,18 @@ pub(super) fn final_uuid(provider: Provider, value: &Value) -> Option<&str> {
 
 /// The content blocks of a final answer and the type of its text blocks.
 pub(super) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &'static str) {
-    if matches!(provider, Provider::Omp | Provider::Claude) {
+    if provider == Provider::Claude {
         (&value["message"]["content"], "text")
     } else {
-        (&value["payload"]["content"], "output_text")
+        registry::plugin(provider).final_text_blocks(value)
     }
 }
 
 /// A user input record that appeared after a deferred baseline.
 pub(super) fn is_user_input(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Omp => omp::user(value),
         Provider::Claude => claude::user(value),
-        _ => false,
+        _ => registry::plugin(provider).is_user_input(value),
     }
 }
 
@@ -246,7 +237,6 @@ pub(super) fn is_continuation(provider: Provider, value: &Value) -> bool {
 pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
     match provider {
         Provider::Claude => claude::reminder_content(value),
-        Provider::Omp => omp::reminder_content(value),
         _ => registry::plugin(provider).reminder_content(value),
     }
 }
@@ -254,7 +244,6 @@ pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Val
 /// An assistant record that completes the turn.
 pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Omp => omp::is_final(value),
         Provider::Claude => claude::is_final(value),
         _ => registry::plugin(provider).is_final_record(value),
     }
@@ -263,7 +252,6 @@ pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
 pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> TurnEvent {
     match provider {
         Provider::Claude => claude::turn_event(value),
-        Provider::Omp => omp::turn_event(value, offset),
         _ => registry::plugin(provider).turn_event(value, offset),
     }
 }
@@ -271,7 +259,6 @@ pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> Turn
 pub(super) fn progress_blocks(provider: Provider, value: &Value) -> Option<ProgressBlocks<'_>> {
     match provider {
         Provider::Claude => claude::progress_blocks(value),
-        Provider::Omp => omp::progress_blocks(value),
         _ => registry::plugin(provider).progress_blocks(value),
     }
 }
@@ -289,7 +276,6 @@ pub(super) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value
 pub(super) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     match provider {
         Provider::Claude => claude::calls(value),
-        Provider::Omp => omp::calls(value),
         _ => registry::plugin(provider).calls(value),
     }
 }
@@ -303,8 +289,7 @@ pub(super) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
 pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
     match provider {
         Provider::Claude => claude::result_ids(value),
-        Provider::Omp => omp::result_ids(value),
-        _ => Vec::new(),
+        _ => registry::plugin(provider).result_ids(value),
     }
 }
 
@@ -312,8 +297,7 @@ pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
 pub(super) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
     match provider {
         Provider::Claude => claude::call_inputs(value),
-        Provider::Omp => omp::call_inputs(value),
-        _ => Vec::new(),
+        _ => registry::plugin(provider).call_inputs(value),
     }
 }
 
@@ -401,9 +385,8 @@ pub(super) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> 
 
 pub(super) fn is_tool_result(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Omp => omp::is_tool_result(value),
         Provider::Claude => claude::tool_result(value),
-        _ => false,
+        _ => registry::plugin(provider).is_tool_result(value),
     }
 }
 
@@ -414,13 +397,6 @@ pub(super) fn parse_final(
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
     match provider {
-        Provider::Omp => omp::parse_final(
-            value,
-            context.line_start,
-            context.line_hash,
-            context.blob_root,
-            context.text_end,
-        ),
         Provider::Claude => claude::parse_final(value, context.text_end),
         _ => registry::plugin(provider).parse_final(value, context),
     }
@@ -433,16 +409,8 @@ pub(super) fn parse_tool_images(
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
     match provider {
-        Provider::Omp => omp::parse_content(
-            value,
-            context.line_start,
-            context.line_hash,
-            context.blob_root,
-            context.text_end,
-            false,
-        ),
         Provider::Claude => claude::parse_tool_images(value, context.text_end),
-        _ => Ok(None),
+        _ => registry::plugin(provider).parse_tool_images(value, context),
     }
 }
 

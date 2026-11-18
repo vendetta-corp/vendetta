@@ -1,0 +1,282 @@
+//! omp (oh-my-pi) as a Vendetta provider: its sessions and transcripts,
+//! resume and launch arguments, efforts, process identity, and slash commands.
+
+mod commands;
+mod records;
+
+pub use records::{conversation_title, read_blob, read_image};
+
+use anyhow::Result;
+use serde_json::Value;
+use std::{
+    fs::File,
+    io::BufRead,
+    path::{Path, PathBuf},
+};
+use vendetta_protocol::Provider;
+use vendetta_provider::{
+    Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
+    SessionLayout, TurnEvent, resume_from_file,
+};
+
+/// omp's `--thinking` levels, lowest first.
+pub const EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+pub struct Omp;
+
+impl ProviderPlugin for Omp {
+    fn id(&self) -> Provider {
+        Provider::Omp
+    }
+    fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
+        records::session_roots(home)
+    }
+    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
+        Some(records::session_layout(id))
+    }
+    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
+        records::session_header(&mut reader, id)
+    }
+    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
+        if target.session_file.is_empty() {
+            Ok(vec!["--resume", target.session_id])
+        } else {
+            resume_from_file(self.id().as_str(), target.session_file)
+        }
+    }
+    fn efforts(&self) -> &'static [&'static str] {
+        EFFORTS
+    }
+    fn effort_argument(&self, effort: &str) -> Option<String> {
+        Some(format!("--thinking={effort}"))
+    }
+    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
+        name == "omp" && !is_service(command_line)
+    }
+    fn commands(
+        &self,
+        reported: Option<Vec<Reported>>,
+        terminal: bool,
+        _cwd: &str,
+    ) -> (bool, Vec<Command>) {
+        if terminal {
+            commands::list(reported)
+        } else {
+            (false, Vec::new())
+        }
+    }
+    fn recover_offset(&self, file: &mut File, len: u64, expected: u64) -> Result<Option<u64>> {
+        records::recover_offset(file, len, expected)
+    }
+    fn blob_root(&self, session: &Path, cwd: &str) -> Option<PathBuf> {
+        records::blob_root(session, cwd)
+    }
+    fn local_root(&self, transcript: &Path) -> Option<PathBuf> {
+        records::local_root(transcript)
+    }
+    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
+        (&value["message"]["content"], "text")
+    }
+    fn is_user_input(&self, value: &Value) -> bool {
+        records::user(value)
+    }
+    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
+        records::reminder_content(value)
+    }
+    fn is_final_record(&self, value: &Value) -> bool {
+        records::is_final(value)
+    }
+    fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
+        records::turn_event(value, offset)
+    }
+    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
+        records::progress_blocks(value)
+    }
+    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
+        records::calls(value)
+    }
+    fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        records::result_ids(value)
+    }
+    fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
+        records::call_inputs(value)
+    }
+    fn is_tool_result(&self, value: &Value) -> bool {
+        records::is_tool_result(value)
+    }
+    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
+        records::parse_final(
+            value,
+            context.line_start,
+            context.line_hash,
+            context.blob_root,
+            context.text_end,
+        )
+    }
+    fn parse_tool_images(
+        &self,
+        value: &Value,
+        context: &ParseContext<'_>,
+    ) -> Result<Option<Message>> {
+        records::parse_content(
+            value,
+            context.line_start,
+            context.line_hash,
+            context.blob_root,
+            context.text_end,
+            false,
+        )
+    }
+}
+
+/// An omp service entry point (browser relay, auth broker or gateway, an
+/// internal worker), never a conversational agent.
+pub fn is_service(command_line: &[u8]) -> bool {
+    let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg.starts_with(b"__omp_worker_"))
+    {
+        return true;
+    }
+    while let Some(argument) = args.next() {
+        let Ok(argument) = std::str::from_utf8(argument) else {
+            return false;
+        };
+        if matches!(argument, "--" | "--help" | "-h" | "--version" | "-v") {
+            return false;
+        }
+        if !argument.starts_with('-') {
+            return matches!(argument, "browser-relay" | "auth-broker" | "auth-gateway");
+        }
+        // OMP routes the first positional argument, skipping flag values. Never
+        // search later prompts, explicit `launch` arguments, or values for modes.
+        if argument.starts_with("--") && argument.contains('=') {
+            continue;
+        }
+        if matches!(
+            argument,
+            "--cwd"
+                | "--config"
+                | "--add-dir"
+                | "--mode"
+                | "--fork"
+                | "--provider"
+                | "--model"
+                | "--smol"
+                | "--slow"
+                | "--plan"
+                | "--prewalk-into"
+                | "--plan-yolo-into"
+                | "--max-time"
+                | "--service-tier"
+                | "--api-key"
+                | "--system-prompt"
+                | "--system-prompt-template"
+                | "--append-system-prompt"
+                | "--provider-session-id"
+                | "--prompt-cache-key"
+                | "--session-dir"
+                | "--models"
+                | "--tools"
+                | "--thinking"
+                | "--export"
+                | "--hook"
+                | "--extension"
+                | "-e"
+                | "--trusted-extension"
+                | "--plugin-dir"
+                | "--skills"
+                | "--approval-mode"
+                | "--profile"
+                | "--alias"
+        ) {
+            args.next();
+        } else if !matches!(
+            argument,
+            "--allow-home"
+                | "--continue"
+                | "--from-claude"
+                | "--from-codex"
+                | "--no-session"
+                | "--no-tools"
+                | "--no-lsp"
+                | "--no-pty"
+                | "--hide-thinking"
+                | "--advisor"
+                | "--external-thinking"
+                | "--prewalk"
+                | "--no-prewalk"
+                | "--plan-yolo"
+                | "--print"
+                | "--print-thoughts"
+                | "--no-extensions"
+                | "--no-skills"
+                | "--no-rules"
+                | "--no-title"
+                | "--auto-approve"
+                | "--yolo"
+        ) && (argument.starts_with("--") || argument == "-r")
+            && args.peek().is_some_and(|value| !value.starts_with(b"-"))
+        {
+            // Optional values and unknown long options consume a non-flag
+            // value in OMP's CLI dispatcher too.
+            args.next();
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_entrypoints_are_not_conversational_agents() {
+        for args in [
+            b"/home/me/.local/bin/omp\0browser-relay\0--port\09224\0".as_slice(),
+            b"omp\0auth-broker\0serve\0",
+            b"omp\0auth-gateway\0serve\0",
+            b"omp\0__omp_worker_mnemopi_embed\0",
+            b"omp\0--profile\0master\0browser-relay\0--port\09224\0",
+            b"omp\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
+        ] {
+            assert!(!Omp.identifies("omp", args), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn service_words_in_prompts_and_flag_values_remain_agents() {
+        for args in [
+            b"omp\0".as_slice(),
+            b"omp\0--continue\0",
+            b"omp\0--model\0openai-codex/gpt-6-astra\0",
+            b"omp\0launch\0browser-relay\0",
+            b"omp\0--\0browser-relay\0",
+            b"omp\0Explain browser-relay\0",
+            b"omp\0Explain\0auth-broker\0",
+            b"omp\0--prompt\0auth-gateway\0",
+            b"omp\0--model\0browser-relay\0",
+            b"omp\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
+            b"omp\0--resume\0auth-broker\0",
+            b"omp\0--prompt\0Explain __omp_worker_embed\0",
+            b"/tmp/__omp_worker_test/omp\0",
+        ] {
+            assert!(Omp.identifies("omp", args), "{args:?}");
+        }
+        assert!(!Omp.identifies("node", b"node\0omp\0"));
+    }
+
+    #[test]
+    fn terminal_less_agents_get_no_commands() {
+        let reported = Reported {
+            name: "deploy".into(),
+            description: String::new(),
+            source: "extension".into(),
+        };
+        assert_eq!(
+            Omp.commands(Some(vec![reported]), false, "/"),
+            (false, Vec::new())
+        );
+    }
+}
