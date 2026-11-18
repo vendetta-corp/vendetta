@@ -240,6 +240,13 @@ fn policy_reads_from_config_and_the_wire() {
     let all: Policy = toml::from_str(r#"agent_vaults = ["pass://*"]"#).unwrap();
     assert_eq!(all.agent_vaults[0].vault, None);
     assert_eq!(all.agent_vaults[0].to_string(), "pass://*");
+    // A vault named `*` stays that vault when written back.
+    let star = VaultSelector::parse("pass://%2A").unwrap();
+    assert_eq!(star.vault.as_deref(), Some("*"));
+    assert_eq!(star.to_string(), "pass://%2A");
+    assert_eq!(VaultSelector::parse(&star.to_string()).unwrap(), star);
+    let approvals: Policy = toml::from_str("approvals = { telegram = false }").unwrap();
+    assert_eq!(approvals.approvals.get("telegram"), Some(&false));
     assert_eq!(toml::from_str::<Policy>("").unwrap(), Policy::default());
     for text in [
         r#"agent_vaults = ["Agents"]"#,

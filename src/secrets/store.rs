@@ -1,0 +1,310 @@
+//! What the worker keeps of secrets on disk, in `secrets/` (0700) under the
+//! state directory, every file 0600: grants (`grants.json`), the audit
+//! (`audit.jsonl`, the newest [`AUDIT_KEPT`]), the apps' policy
+//! (`policy.json`), and the config the owner confirmed (`confirmed.json`).
+//! No value is ever among them.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+use vendetta_protocol::secrets::{
+    AUDIT_KEPT, AuditEntry, ConfigReference, Grant, Policy, ProviderClaim, Subject,
+};
+
+const GRANTS: &str = "grants.json";
+const AUDIT: &str = "audit.jsonl";
+const POLICY: &str = "policy.json";
+const CONFIRMED: &str = "confirmed.json";
+/// The audit is cut back to [`AUDIT_KEPT`] once it holds this many.
+const AUDIT_TRIM: usize = AUDIT_KEPT + AUDIT_KEPT / 10;
+/// The largest store file read.
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+
+/// What the owner confirmed of config's secrets: its `[secrets]` and its
+/// `{ secret }` references, each at its plugin and path.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Confirmed {
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub references: Vec<ConfigReference>,
+    /// Providers the owner confirmed, each with the command it runs.
+    #[serde(default)]
+    pub providers: Vec<ProviderClaim>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantsFile {
+    #[serde(default)]
+    grants: Vec<Grant>,
+}
+
+pub(crate) struct Store {
+    dir: PathBuf,
+    pub grants: Vec<Grant>,
+    pub app: Policy,
+    pub confirmed: Confirmed,
+    /// The next audit entry's `seq`.
+    next_seq: u64,
+    /// Lines in the audit file now.
+    audit_lines: usize,
+}
+
+impl Store {
+    pub(crate) fn open(dir: &Path) -> Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("Create {}", dir.display()))?;
+        let grants = read::<GrantsFile>(&dir.join(GRANTS))?
+            .unwrap_or_default()
+            .grants;
+        let app = read::<Policy>(&dir.join(POLICY))?.unwrap_or_default();
+        let confirmed = read::<Confirmed>(&dir.join(CONFIRMED))?.unwrap_or_default();
+        let entries = audit_entries(&dir.join(AUDIT))?;
+        Ok(Self {
+            dir: dir.to_owned(),
+            grants,
+            app,
+            confirmed,
+            next_seq: entries.last().map_or(1, |entry| entry.seq + 1),
+            audit_lines: entries.len(),
+        })
+    }
+
+    pub(crate) fn save_grants(&self) -> Result<()> {
+        write(
+            &self.dir.join(GRANTS),
+            &GrantsFile {
+                grants: self.grants.clone(),
+            },
+        )
+    }
+
+    pub(crate) fn save_app(&self) -> Result<()> {
+        write(&self.dir.join(POLICY), &self.app)
+    }
+
+    pub(crate) fn save_confirmed(&self) -> Result<()> {
+        write(&self.dir.join(CONFIRMED), &self.confirmed)
+    }
+
+    /// Appends `entry` with the next `seq`, and cuts the file back to the
+    /// newest [`AUDIT_KEPT`] now and then.
+    pub(crate) fn audit(&mut self, mut entry: AuditEntry) -> Result<u64> {
+        entry.seq = self.next_seq;
+        let path = self.dir.join(AUDIT);
+        let mut line = serde_json::to_vec(&entry)?;
+        line.push(b'\n');
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(&line)?;
+        self.next_seq += 1;
+        self.audit_lines += 1;
+        if self.audit_lines >= AUDIT_TRIM {
+            let entries = audit_entries(&path)?;
+            let kept = &entries[entries.len().saturating_sub(AUDIT_KEPT)..];
+            let mut text = Vec::new();
+            for entry in kept {
+                serde_json::to_writer(&mut text, entry)?;
+                text.push(b'\n');
+            }
+            write_bytes(&path, &text)?;
+            self.audit_lines = kept.len();
+        }
+        Ok(entry.seq)
+    }
+
+    /// The newest entries with `seq` below `before`, newest first, at most
+    /// `limit`, and whether older ones remain.
+    pub(crate) fn audit_page(
+        &self,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<(Vec<AuditEntry>, bool)> {
+        let mut entries: Vec<AuditEntry> = audit_entries(&self.dir.join(AUDIT))?
+            .into_iter()
+            .filter(|entry| before.is_none_or(|before| entry.seq < before))
+            .collect();
+        entries.reverse();
+        let more = entries.len() > limit;
+        entries.truncate(limit);
+        Ok((entries, more))
+    }
+
+    /// Drops grants past their end, and conversation grants `gone` names;
+    /// whether any went.
+    pub(crate) fn prune(&mut self, now_ms: u64, gone: impl Fn(&str) -> bool) -> bool {
+        let before = self.grants.len();
+        self.grants.retain(|grant| {
+            grant.expires_ms.is_none_or(|end| end > now_ms)
+                && !matches!(&grant.subject, Subject::Conversation { key } if gone(key))
+        });
+        self.grants.len() != before
+    }
+
+    /// Moves conversation grants from each process key to the conversation
+    /// its provider named; whether any moved.
+    pub(crate) fn rename(&mut self, pairs: &[(String, String)]) -> bool {
+        let mut changed = false;
+        for grant in &mut self.grants {
+            if let Subject::Conversation { key } = &mut grant.subject
+                && let Some((_, to)) = pairs.iter().find(|(from, to)| from == key && from != to)
+            {
+                key.clone_from(to);
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match fs::metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(meta) => anyhow::ensure!(meta.len() <= MAX_FILE, "{} is too large", path.display()),
+    }
+    let text = fs::read(path)?;
+    Ok(Some(
+        serde_json::from_slice(&text).with_context(|| format!("Read {}", path.display()))?,
+    ))
+}
+
+/// Every readable entry, oldest first; a damaged line is skipped.
+fn audit_entries(path: &Path) -> Result<Vec<AuditEntry>> {
+    let file = match fs::File::open(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    Ok(BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str(&line).ok())
+        .collect())
+}
+
+fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    write_bytes(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// Replaces `path` whole with a 0600 file.
+fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use vendetta_protocol::secrets::{Access, Actor, AuditAction, Scope};
+
+    fn grant(id: &str, key: &str, expires_ms: Option<u64>) -> Grant {
+        Grant {
+            id: id.into(),
+            subject: Subject::Conversation { key: key.into() },
+            access: Access::Read,
+            scope: Scope::Session,
+            items: Vec::new(),
+            created_ms: 1,
+            expires_ms,
+            request: "r".into(),
+        }
+    }
+
+    fn entry() -> AuditEntry {
+        AuditEntry {
+            seq: 0,
+            at_ms: 1,
+            action: AuditAction::Policy,
+            actor: Actor::Owner,
+            items: Vec::new(),
+            granted: None,
+            scope: None,
+            program: None,
+            reason: None,
+            person: None,
+            outcome: "ok".into(),
+        }
+    }
+
+    #[test]
+    fn files_are_private_and_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets");
+        let mut store = Store::open(&path).unwrap();
+        store.grants.push(grant("g1", "conv", None));
+        store.save_grants().unwrap();
+        store.audit(entry()).unwrap();
+        store.audit(entry()).unwrap();
+        let mode = |name: &str| fs::metadata(path.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(""), 0o700);
+        assert_eq!(mode(GRANTS), 0o600);
+        assert_eq!(mode(AUDIT), 0o600);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.grants.len(), 1);
+        assert_eq!(store.next_seq, 3);
+        let (page, more) = store.audit_page(None, 1).unwrap();
+        assert_eq!((page[0].seq, more), (2, true));
+        let (page, more) = store.audit_page(Some(2), 10).unwrap();
+        assert_eq!((page[0].seq, more), (1, false));
+    }
+
+    #[test]
+    fn the_audit_keeps_the_newest() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        for _ in 0..AUDIT_TRIM {
+            store.audit(entry()).unwrap();
+        }
+        let (page, more) = store.audit_page(None, AUDIT_KEPT + 5).unwrap();
+        assert_eq!(page.len(), AUDIT_KEPT);
+        assert!(!more);
+        assert_eq!(page[0].seq, AUDIT_TRIM as u64);
+    }
+
+    #[test]
+    fn grants_follow_their_conversation_and_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.grants = vec![
+            grant("a", "process", None),
+            grant("b", "other", Some(10)),
+            grant("c", "deleted", None),
+        ];
+        assert!(store.rename(&[("process".into(), "conversation".into())]));
+        assert!(
+            matches!(&store.grants[0].subject, Subject::Conversation { key } if key == "conversation")
+        );
+        assert!(store.prune(10, |key| key == "deleted"));
+        assert_eq!(
+            store
+                .grants
+                .iter()
+                .map(|g| g.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
+    }
+}

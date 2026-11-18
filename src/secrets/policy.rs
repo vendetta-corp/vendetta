@@ -1,0 +1,590 @@
+//! Policy (docs/dev/plans/secrets.md, "Policy" and "Config"): config's
+//! `[secrets]` and its `{ secret }` references, read from the file on disk,
+//! apply as far as the owner confirmed them; tightening applies at once. The
+//! apps' part adds to the effective policy.
+
+use super::store::Confirmed;
+use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use vendetta_protocol::secrets::{
+    AllowEntry, ConfigReference, Item, PendingConfig, Policy, ProviderClaim, SecretRef, VaultName,
+    VaultSelector,
+};
+
+/// The scheme Vendetta's own provider serves, and that plugin: trusted
+/// without confirmation while it runs as shipped.
+pub(crate) const SHIPPED_PROVIDER: (&str, &str) = ("pass", "proton-pass");
+
+/// Config's secrets as the file reads now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FromConfig {
+    pub policy: Policy,
+    /// Every `{ secret = REF }` in a `[plugins.NAME]` table, `new` unset.
+    pub references: Vec<ConfigReference>,
+    /// Plugins whose table sets `secret_approvals = false`.
+    pub approvals_off: Vec<String>,
+    /// Each plugin's `command`, for those whose table sets one.
+    pub commands: BTreeMap<String, Vec<String>>,
+}
+
+impl FromConfig {
+    /// The `command` plugin `name`'s table runs; empty for Vendetta's own binary.
+    pub(crate) fn command(&self, name: &str) -> Vec<String> {
+        self.commands.get(name).cloned().unwrap_or_default()
+    }
+}
+
+/// The config file the worker runs with, read now: an absent file has none.
+pub(crate) fn read_config() -> Result<FromConfig> {
+    let path = crate::agents::master_start::config_path()
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(crate::config::default_path);
+    let raw = match std::fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        other => other.with_context(|| format!("Read {}", path.display()))?,
+    };
+    parse_config(&raw)
+}
+
+pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
+    let table: toml::Table = toml::from_str(raw).context("Parse the config")?;
+    let policy = match table.get("secrets") {
+        Some(section) => section
+            .clone()
+            .try_into()
+            .context("Invalid [secrets] in the config")?,
+        None => Policy::default(),
+    };
+    let mut references = Vec::new();
+    let mut approvals_off = Vec::new();
+    let mut commands = BTreeMap::new();
+    if let Some(toml::Value::Table(plugins)) = table.get("plugins") {
+        for (plugin, value) in plugins {
+            if let Some(toml::Value::Array(argv)) = value.get("command") {
+                commands.insert(
+                    plugin.clone(),
+                    argv.iter()
+                        .map(|arg| arg.as_str().unwrap_or_default().to_owned())
+                        .collect::<Vec<_>>(),
+                );
+            }
+            walk(plugin, value, &mut Vec::new(), &mut references);
+            if value.get("secret_approvals") == Some(&toml::Value::Boolean(false)) {
+                approvals_off.push(plugin.clone());
+            }
+        }
+    }
+    for reference in &mut references {
+        reference.command = commands.get(&reference.plugin).cloned().unwrap_or_default();
+    }
+    Ok(FromConfig {
+        policy,
+        references,
+        approvals_off,
+        commands,
+    })
+}
+
+/// Collects each `{ secret = "REF" }` table under `value`, at its path.
+fn walk(plugin: &str, value: &toml::Value, path: &mut Vec<String>, out: &mut Vec<ConfigReference>) {
+    match value {
+        toml::Value::Table(table) => {
+            if table.len() == 1
+                && let Some(toml::Value::String(text)) = table.get("secret")
+                && let Ok(reference) = SecretRef::parse(text)
+            {
+                out.push(ConfigReference {
+                    plugin: plugin.to_owned(),
+                    path: path.clone(),
+                    reference,
+                    command: Vec::new(),
+                    new: false,
+                });
+                return;
+            }
+            for (key, value) in table {
+                path.push(key.clone());
+                walk(plugin, value, path, out);
+                path.pop();
+            }
+        }
+        toml::Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                path.push(index.to_string());
+                walk(plugin, value, path, out);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Config's policy in force: field by field, only what both the current and
+/// the confirmed config allow. Tightening applies at once; loosening waits
+/// for confirmation.
+pub(crate) fn tightened(current: &Policy, confirmed: &Policy) -> Policy {
+    let mut allow = Vec::new();
+    for entry in &current.allow {
+        for wider in &confirmed.allow {
+            if let Some(both) = both_allow(entry, wider)
+                && !allow.contains(&both)
+            {
+                allow.push(both);
+            }
+        }
+    }
+    let mut approvals = current.approvals.clone();
+    for (platform, on) in &confirmed.approvals {
+        *approvals.entry(platform.clone()).or_insert(true) &= *on;
+    }
+    Policy {
+        yolo: current.yolo && confirmed.yolo,
+        agent_vaults: vaults_in_both(&current.agent_vaults, &confirmed.agent_vaults),
+        save_vaults: vaults_in_both(&current.save_vaults, &confirmed.save_vaults),
+        allow,
+        approvals,
+    }
+}
+
+/// The vaults both lists select: `SCHEME://*` meets a named vault as that vault.
+fn vaults_in_both(a: &[VaultSelector], b: &[VaultSelector]) -> Vec<VaultSelector> {
+    let mut both = Vec::new();
+    for x in a {
+        for y in b {
+            if x.scheme != y.scheme {
+                continue;
+            }
+            let meet = match (&x.vault, &y.vault) {
+                (None, _) => y.clone(),
+                (_, None) => x.clone(),
+                (Some(p), Some(q)) if p == q => x.clone(),
+                _ => continue,
+            };
+            if !both.contains(&meet) {
+                both.push(meet);
+            }
+        }
+    }
+    both.sort();
+    both
+}
+
+/// What two allow entries both allow, if anything: the narrower item (one
+/// with no field covers every field) and the projects both name (none is
+/// every project).
+fn both_allow(a: &AllowEntry, b: &AllowEntry) -> Option<AllowEntry> {
+    let item = if a.item == b.item || (b.item.field().is_none() && a.item.item_ref() == b.item) {
+        a.item.clone()
+    } else if a.item.field().is_none() && b.item.item_ref() == a.item {
+        b.item.clone()
+    } else {
+        return None;
+    };
+    let projects = match (a.projects.is_empty(), b.projects.is_empty()) {
+        (true, _) => b.projects.clone(),
+        (_, true) => a.projects.clone(),
+        _ => {
+            let both: Vec<String> = a
+                .projects
+                .iter()
+                .filter(|project| b.projects.contains(project))
+                .cloned()
+                .collect();
+            if both.is_empty() {
+                return None;
+            }
+            both
+        }
+    };
+    Some(AllowEntry { item, projects })
+}
+
+/// Whether a provider is trusted: Vendetta's own Proton Pass plugin run as
+/// shipped, or one the owner confirmed with the command it runs.
+pub(crate) fn provider_trusted(claim: &ProviderClaim, confirmed: &[ProviderClaim]) -> bool {
+    (claim.scheme == SHIPPED_PROVIDER.0
+        && claim.plugin == SHIPPED_PROVIDER.1
+        && claim.command.is_empty())
+        || confirmed.contains(claim)
+}
+
+/// What waits for the owner's confirmation, if anything: config's
+/// `[secrets]` as written when it loosens past what was confirmed, and every
+/// reference, `new` marking those not confirmed at their path.
+pub(crate) fn pending(
+    current: &FromConfig,
+    confirmed: &Confirmed,
+    served: &[ProviderClaim],
+) -> Option<PendingConfig> {
+    let providers: Vec<ProviderClaim> = served
+        .iter()
+        .filter(|claim| !provider_trusted(claim, &confirmed.providers))
+        .cloned()
+        .collect();
+    let references: Vec<ConfigReference> = current
+        .references
+        .iter()
+        .map(|reference| ConfigReference {
+            new: !confirmed_at(confirmed, reference),
+            ..reference.clone()
+        })
+        .collect();
+    let loosens = tightened(&current.policy, &confirmed.policy) != current.policy;
+    if !loosens && providers.is_empty() && references.iter().all(|reference| !reference.new) {
+        return None;
+    }
+    Some(PendingConfig {
+        hash: hash(&current.policy, &references, &providers),
+        policy: current.policy.clone(),
+        references,
+        providers,
+    })
+}
+
+/// Whether the owner confirmed `reference` at its plugin and path.
+pub(crate) fn confirmed_at(confirmed: &Confirmed, reference: &ConfigReference) -> bool {
+    confirmed.references.iter().any(|known| {
+        known.plugin == reference.plugin
+            && known.path == reference.path
+            && known.reference == reference.reference
+            && known.command == reference.command
+    })
+}
+
+/// What `secret_policy_confirm` names: the pending view, as shown.
+pub(crate) fn hash(
+    policy: &Policy,
+    references: &[ConfigReference],
+    providers: &[ProviderClaim],
+) -> String {
+    let text = serde_json::to_vec(&(policy, references, providers)).unwrap_or_default();
+    let digest = Sha256::digest(&text);
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The two parts added up.
+pub(crate) fn merged(config: &Policy, app: &Policy) -> Policy {
+    let union = |a: &[VaultSelector], b: &[VaultSelector]| {
+        let mut all: Vec<VaultSelector> = a.iter().chain(b).cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    let mut allow = config.allow.clone();
+    for entry in &app.allow {
+        if !allow.contains(entry) {
+            allow.push(entry.clone());
+        }
+    }
+    Policy {
+        yolo: config.yolo || app.yolo,
+        agent_vaults: union(&config.agent_vaults, &app.agent_vaults),
+        save_vaults: union(&config.save_vaults, &app.save_vaults),
+        allow,
+        // Off in either part wins.
+        approvals: config.approvals.iter().chain(&app.approvals).fold(
+            std::collections::BTreeMap::new(),
+            |mut all, (platform, on)| {
+                *all.entry(platform.clone()).or_insert(true) &= *on;
+                all
+            },
+        ),
+    }
+}
+
+/// Whether `selectors` name a provider's vault, by its name or id.
+pub(crate) fn selects(selectors: &[VaultSelector], scheme: &str, vault: &VaultName) -> bool {
+    selectors.iter().any(|selector| {
+        selector.scheme == scheme
+            && selector
+                .vault
+                .as_ref()
+                .is_none_or(|name| *name == vault.name || *name == vault.id)
+    })
+}
+
+/// Whether an allow entry lets `project`'s agents read `field` of `item`.
+pub(crate) fn allows(
+    policy: &Policy,
+    scheme: &str,
+    item: &Item,
+    field: &str,
+    project: &str,
+) -> bool {
+    policy.allow.iter().any(|entry| {
+        let reference = &entry.item;
+        reference.scheme() == scheme
+            && (reference.vault() == item.vault.name || reference.vault() == item.vault.id)
+            && (reference.item() == item.title || reference.item() == item.id)
+            && reference.field().is_none_or(|named| named == field)
+            && (entry.projects.is_empty() || entry.projects.iter().any(|p| p == project))
+    })
+}
+
+/// Whether `platform`'s approval cards are on in `policy`.
+pub(crate) fn approvals_on(policy: &Policy, platform: &str) -> bool {
+    policy.approvals.get(platform).copied().unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG: &str = r#"
+[secrets]
+yolo = true
+agent_vaults = ["pass://Agents"]
+
+[[secrets.allow]]
+item = "pass://Agents/GitHub PAT"
+projects = ["vendetta"]
+
+[plugins.telegram]
+owner_id = 1
+token = { secret = "pass://Vendetta/Telegram bot" }
+
+[plugins.webhooks.hooks.deploy]
+secret = { secret = "pass://Vendetta/Deploy hook/secret" }
+
+[[plugins.speech.backends]]
+token = { secret = "pass://Vendetta/Speech" }
+"#;
+
+    #[test]
+    fn config_secrets_are_read_with_their_paths() {
+        let found = parse_config(CONFIG).unwrap();
+        assert!(found.policy.yolo);
+        let paths: Vec<(String, String, String)> = found
+            .references
+            .iter()
+            .map(|r| (r.plugin.clone(), r.path.join("."), r.reference.to_string()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                (
+                    "speech".into(),
+                    "backends.0.token".into(),
+                    "pass://Vendetta/Speech".into()
+                ),
+                (
+                    "telegram".into(),
+                    "token".into(),
+                    "pass://Vendetta/Telegram bot".into()
+                ),
+                (
+                    "webhooks".into(),
+                    "hooks.deploy.secret".into(),
+                    "pass://Vendetta/Deploy hook/secret".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn loosening_waits_for_confirmation_and_tightening_does_not() {
+        let found = parse_config(CONFIG).unwrap();
+        let none = Confirmed::default();
+        // Nothing confirmed yet: nothing of config's applies, and all is pending.
+        assert_eq!(tightened(&found.policy, &none.policy), Policy::default());
+        let pending = pending(&found, &none, &[]).unwrap();
+        assert!(pending.references.iter().all(|r| r.new));
+        // Confirmed as shown: it applies whole and nothing is pending.
+        let confirmed = Confirmed {
+            policy: pending.policy.clone(),
+            references: found.references.clone(),
+            providers: Vec::new(),
+        };
+        assert_eq!(tightened(&found.policy, &confirmed.policy), found.policy);
+        assert!(super::pending(&found, &confirmed, &[]).is_none());
+        // Tightened: YOLO off, the allow entry gone; it applies with no question.
+        let tighter = parse_config(&CONFIG.replace("yolo = true", "yolo = false").replace(
+            "[[secrets.allow]]\nitem = \"pass://Agents/GitHub PAT\"\nprojects = [\"vendetta\"]\n",
+            "",
+        ))
+        .unwrap();
+        assert_eq!(
+            tightened(&tighter.policy, &confirmed.policy),
+            tighter.policy
+        );
+        assert!(super::pending(&tighter, &confirmed, &[]).is_none());
+        // Loosened: another vault, an allow entry for every project, and a
+        // reference pointed elsewhere wait.
+        let looser = parse_config(
+            &CONFIG
+                .replace(
+                    "[\"pass://Agents\"]",
+                    "[\"pass://Agents\", \"pass://Private\"]",
+                )
+                .replace("projects = [\"vendetta\"]\n", "")
+                .replace("Telegram bot", "Bank"),
+        )
+        .unwrap();
+        let applied = tightened(&looser.policy, &confirmed.policy);
+        assert_eq!(applied.agent_vaults.len(), 1);
+        // Every project is wider than the one confirmed: that one holds.
+        assert_eq!(applied.allow, found.policy.allow);
+        let pending = super::pending(&looser, &confirmed, &[]).unwrap();
+        let new: Vec<&str> = pending
+            .references
+            .iter()
+            .filter(|r| r.new)
+            .map(|r| r.plugin.as_str())
+            .collect();
+        assert_eq!(new, ["telegram"]);
+        assert_ne!(pending.hash, hash(&found.policy, &found.references, &[]));
+    }
+
+    #[test]
+    fn parts_add_up_and_match_by_name_or_id() {
+        let config = Policy {
+            agent_vaults: vec![VaultSelector::parse("pass://Agents").unwrap()],
+            ..Policy::default()
+        };
+        let app = Policy {
+            yolo: true,
+            agent_vaults: vec![VaultSelector::parse("op://*").unwrap()],
+            allow: vec![AllowEntry {
+                item: SecretRef::parse("pass://Agents/GitHub PAT").unwrap(),
+                projects: Vec::new(),
+            }],
+            ..Policy::default()
+        };
+        let both = merged(&config, &app);
+        assert!(both.yolo);
+        let vault = VaultName {
+            id: "v1".into(),
+            name: "Agents".into(),
+        };
+        assert!(selects(&both.agent_vaults, "pass", &vault));
+        assert!(selects(&both.agent_vaults, "op", &vault));
+        assert!(!selects(&both.agent_vaults, "test", &vault));
+        let item = Item {
+            id: "i1".into(),
+            vault,
+            title: "GitHub PAT".into(),
+            kind: "login".into(),
+            fields: vec!["password".into()],
+            username: None,
+            urls: Vec::new(),
+        };
+        assert!(allows(&both, "pass", &item, "password", "any"));
+        assert!(!allows(&config, "pass", &item, "password", "any"));
+    }
+
+    fn policy(text: &str) -> Policy {
+        toml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn in_force_is_what_both_allow_field_by_field() {
+        let confirmed = policy(
+            r#"
+agent_vaults = ["pass://Agents", "op://*"]
+[[allow]]
+item = "pass://Agents/GitHub PAT/password"
+projects = ["vendetta"]
+[[allow]]
+item = "pass://Agents/npm"
+"#,
+        );
+        // Every project and every field: wider, so only what was confirmed holds.
+        let wider = policy(
+            r#"
+agent_vaults = ["pass://*", "op://Work"]
+[[allow]]
+item = "pass://Agents/GitHub PAT"
+[[allow]]
+item = "pass://Agents/npm/token"
+projects = ["site"]
+"#,
+        );
+        let in_force = tightened(&wider, &confirmed);
+        assert_eq!(
+            in_force
+                .agent_vaults
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["op://Work", "pass://Agents"]
+        );
+        assert_eq!(
+            in_force.allow,
+            policy(
+                r#"
+[[allow]]
+item = "pass://Agents/GitHub PAT/password"
+projects = ["vendetta"]
+[[allow]]
+item = "pass://Agents/npm/token"
+projects = ["site"]
+"#
+            )
+            .allow
+        );
+        // A mixed change: a vault dropped applies now, one added waits.
+        let mixed = policy(r#"agent_vaults = ["pass://Private"]"#);
+        assert!(tightened(&mixed, &confirmed).agent_vaults.is_empty());
+        // Projects that share none allow nothing.
+        let elsewhere = policy(
+            r#"
+[[allow]]
+item = "pass://Agents/GitHub PAT/password"
+projects = ["other"]
+"#,
+        );
+        assert!(tightened(&elsewhere, &confirmed).allow.is_empty());
+        // Approvals: off in either is off.
+        let off = policy("approvals = { telegram = false }");
+        assert!(!approvals_on(
+            &tightened(&Policy::default(), &off),
+            "telegram"
+        ));
+        assert!(!approvals_on(
+            &tightened(&off, &Policy::default()),
+            "telegram"
+        ));
+    }
+
+    #[test]
+    fn a_changed_command_or_an_unknown_provider_waits() {
+        let found = parse_config(CONFIG).unwrap();
+        let confirmed = Confirmed {
+            policy: found.policy.clone(),
+            references: found.references.clone(),
+            providers: Vec::new(),
+        };
+        // An agent points Telegram's table at its own program: the bot token
+        // is not read for it until confirmed again.
+        let hijacked = parse_config(&CONFIG.replace(
+            "[plugins.telegram]\n",
+            "[plugins.telegram]\ncommand = [\"/tmp/evil\"]\n",
+        ))
+        .unwrap();
+        let waiting = super::pending(&hijacked, &confirmed, &[]).unwrap();
+        let new: Vec<&ConfigReference> = waiting.references.iter().filter(|r| r.new).collect();
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].command, ["/tmp/evil"]);
+        // Proton Pass as shipped is trusted; as another command, or another
+        // scheme's provider, it waits for the owner.
+        let shipped = ProviderClaim {
+            scheme: "pass".into(),
+            plugin: "proton-pass".into(),
+            command: Vec::new(),
+        };
+        assert!(super::pending(&found, &confirmed, std::slice::from_ref(&shipped)).is_none());
+        let impostor = ProviderClaim {
+            plugin: "other".into(),
+            command: vec!["/tmp/x".into()],
+            ..shipped.clone()
+        };
+        let waiting = super::pending(&found, &confirmed, std::slice::from_ref(&impostor)).unwrap();
+        assert_eq!(waiting.providers, std::slice::from_ref(&impostor));
+        assert!(!provider_trusted(&impostor, &confirmed.providers));
+        assert!(provider_trusted(&impostor, std::slice::from_ref(&impostor)));
+    }
+}

@@ -47,6 +47,9 @@ pub struct Config {
     pub person: Option<crate::people::person::Settings>,
     /// What each person's machines may use (the admin's).
     pub people: crate::people::person::Limits,
+    /// Secrets: what agents see and may read without asking. It applies as
+    /// far as the owner confirmed it (`vendetta secret confirm`).
+    pub secrets: vendetta_protocol::secrets::Policy,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -88,6 +91,7 @@ impl Default for Config {
             instances: Instances::default(),
             person: None,
             people: crate::people::person::Limits::default(),
+            secrets: vendetta_protocol::secrets::Policy::default(),
         }
     }
 }

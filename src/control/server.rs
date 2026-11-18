@@ -118,6 +118,18 @@ impl Supervision {
         Ok(())
     }
 
+    /// A live supervised peer as secrets' caller: its name, whether it
+    /// holds `approves_secrets`, and whether it is also the app plugin
+    /// (`serves_apps`), which alone changes the policy.
+    pub(crate) fn secrets_plugin(&self, pid: u32) -> Option<crate::secrets::Who> {
+        self.supervised(pid)
+            .map(|(name, manifest)| crate::secrets::Who::Plugin {
+                name,
+                approves: manifest.approves_secrets,
+                apps: manifest.approves_secrets && manifest.serves_apps,
+            })
+    }
+
     pub(crate) fn report(&self, plugin: &str, state: &str) -> Result<()> {
         ensure!(
             HEALTH_STATES.contains(&state),
@@ -295,6 +307,7 @@ impl Server {
         crate::agents::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
         crate::plugins::services::install(server.publisher());
+        crate::secrets::install(server.publisher());
         Ok(server)
     }
 
@@ -927,6 +940,13 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "services" => Ok(crate::plugins::services::list()),
+                method if crate::control::methods::secrets::serves(method) => {
+                    let who = secrets_caller(&mut control, supervision, peer_pid, reporter);
+                    let peer = writer.lock().unwrap().try_clone()?;
+                    while_connected(&peer, stop, |stop| {
+                        crate::control::methods::secrets::serve(method, params, who, stop)
+                    })
+                }
                 // Whoever the method names: checked here, from the kernel's peer.
                 "service_call" => (|| -> Result<Value> {
                     let service = params["service"].as_str().unwrap_or_default();
@@ -1265,6 +1285,47 @@ fn serve(
         hub.publish(&Event::Dictation);
     }
     result
+}
+
+/// Who calls a `secret_*` method: a supervised plugin by its live manifest,
+/// else the nearest agent, else the owner's terminal (never a plugin let
+/// through as the owner), or why none.
+fn secrets_caller(
+    control: &mut Control,
+    supervision: &Supervision,
+    pid: u32,
+    machine_link: bool,
+) -> Result<crate::secrets::Who, String> {
+    if machine_link {
+        return Err("a machine's link does not serve secrets yet".into());
+    }
+    if let Some(plugin) = supervision.secrets_plugin(pid) {
+        return Ok(plugin);
+    }
+    if let Some(agent) = control.calling_agent() {
+        let text = |name: &str| {
+            agent[name]
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        return Ok(crate::secrets::Who::Agent(
+            vendetta_protocol::secrets::AgentRef {
+                conversation_key: text("conversation_key")
+                    .or_else(|| text("process_key"))
+                    .unwrap_or_default(),
+                title: text("title"),
+                provider: text("provider"),
+                project: text("project"),
+                machine: None,
+                person: None,
+            },
+        ));
+    }
+    control
+        .terminal_owner_check()
+        .map(|()| crate::secrets::Who::Owner)
+        .map_err(|why| why.to_string())
 }
 
 /// Only the plugin that exposes (its manifest's `exposes`) reads its targets
