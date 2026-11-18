@@ -302,7 +302,7 @@ export function secretsRoute(url: URL): Response | undefined {
 // then the choices, then Deny. A press answers it once, or picks a save's vault.
 //   /secret?kind=read|save|config|many[&topic=T][&state=allowed|denied|expired|closed][&quiet]
 //                       a card, live unless `quiet`; settled when `state` names how
-//   /secret/settle?request=ID&state=S[&scope=SC]   it ends elsewhere, or expires
+//   /secret/settle?request=ID&state=S[&scope=SC][&quiet]   it ends elsewhere, or expires; `quiet` tells no device
 
 const MINUTE = 60_000;
 const VAULTS = [
@@ -322,7 +322,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "save",
-          requester: { kind: "agent", name: "Deploy bot", provider: "Claude", project: "vendetta" },
+          requester: { kind: "agent", name: "Deploy bot", provider: "claude", project: "vendetta" },
           save: { provider: "Proton Pass", title: "Cloudflare deploy", fields: ["password"], vault: VAULTS[0].id, vaults: VAULTS.map((v) => ({ ...v, data: `s:${request}:vault:${v.id}` })) },
           reason: "zone:read token for the deploy job, expires 2027-01-01",
           command: "./scripts/mint-token.sh --zone example.test",
@@ -346,7 +346,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "read",
-          requester: { kind: "agent", name: "Migrate", provider: "Codex", project: "infra", machine: "infra-box" },
+          requester: { kind: "agent", name: "Migrate", provider: "codex", project: "infra", machine: "infra-box" },
           items: [
             { reference: "pass://Agents/Postgres admin/password", provider: "Proton Pass", vault: "Agents", title: "Postgres admin", kind: "login", field: "password" },
             { reference: "pass://Agents/Postgres replica/password", provider: "Proton Pass", vault: "Agents", title: "Postgres replica", kind: "login", field: "password" },
@@ -362,7 +362,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "read",
-          requester: { kind: "agent", name: "Release notes", provider: "Claude", project: "vendetta" },
+          requester: { kind: "agent", name: "Release notes", provider: "claude", project: "vendetta" },
           items: [{ reference: "pass://Agents/GitHub PAT/password", provider: "Proton Pass", vault: "Agents", title: "GitHub PAT", kind: "login", field: "password" }],
           reason: "publish v1.2",
           command: "gh release create v1.2 --notes-file NOTES.md",
@@ -422,7 +422,10 @@ export function secretCardRoute(url: URL, messages: J[]): Response | undefined {
     if (!message) return new Response("no such request", { status: 404 });
     const state = url.searchParams.get("state") ?? "closed";
     const scope = url.searchParams.get("scope");
-    change({ ...message, secret: decided(message.secret, { state, ...(scope ? { scope } : {}) }), buttons: [] });
+    const next = { ...message, secret: decided(message.secret, { state, ...(scope ? { scope } : {}) }), buttons: [] };
+    // `quiet`: ended where no device hears of it, so a press still comes.
+    if (url.searchParams.has("quiet")) messages[messages.indexOf(message)] = next;
+    else change(next);
     return new Response("ok");
   }
   return undefined;

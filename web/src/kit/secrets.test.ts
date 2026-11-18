@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { askWords, itemDetail, outcomeWords, requesterDetail, requesterName, saveDetail, saveVault, secretStatus, secretSummary, secretTitle, timeLeft } from "./secrets";
+import { itemWords, outcomeWords, requesterWords, saveWords, scopeWords, secretProvider, secretVerb, secretWhat, timeLeft } from "./secrets";
 import type * as Wire from "./wire";
 
 const NOW = 1_800_000_000_000;
 
+const item = (title: string): Wire.SecretItem => ({ reference: `pass://Agents/${title}/password`, provider: "Proton Pass", vault: "Agents", title, kind: "login", field: "password" });
+
 const read: Wire.SecretCard = {
   request: "r1",
   access: "read",
-  requester: { kind: "agent", name: "Release", provider: "Claude", project: "vendetta" },
-  items: [{ reference: "pass://Agents/GitHub PAT/password", provider: "Proton Pass", vault: "Agents", title: "GitHub PAT", kind: "login", field: "password" }],
+  requester: { kind: "agent", name: "Release", provider: "claude", project: "vendetta" },
+  items: [item("GitHub PAT")],
   reason: "publish v1.2",
   command: "gh release create v1.2",
   expires_ms: NOW + 9.5 * 60_000,
@@ -19,59 +21,52 @@ const read: Wire.SecretCard = {
 const save: Wire.SecretCard = {
   request: "r2",
   access: "save",
-  requester: { kind: "agent", name: " ", machine: "box" },
+  requester: { kind: "agent", name: "Deploy", provider: "omp", machine: "box", person: "Ana" },
   save: { provider: "Proton Pass", title: "CI token", fields: ["password", "username"], vault: "v2", vaults: [{ id: "v1", name: "Agents", data: "x" }, { id: "v2", name: "Ops", data: "y" }] },
   expires_ms: NOW + 30_000,
   choices: [{ scope: "once", label: "Once", data: "o" }],
   deny: "d",
 };
 
-describe("secret cards", () => {
-  it("is open until it has a decision or its time is up", () => {
-    expect(secretStatus(read, NOW)).toBe("open");
-    expect(secretStatus(read, read.expires_ms)).toBe("expired");
-    expect(secretStatus({ ...read, decision: { state: "denied" } }, NOW)).toBe("denied");
-    expect(secretStatus({ ...read, decision: { state: "closed" } }, NOW)).toBe("closed");
+describe("secret cards, in the iOS app's words", () => {
+  it("names what is asked for: a save's item, one item, or how many", () => {
+    expect(secretWhat(read)).toBe("GitHub PAT");
+    expect(secretWhat(save)).toBe("CI token");
+    expect(secretWhat({ ...read, items: [item("GitHub PAT"), item("GitHub PAT")] })).toBe("GitHub PAT");
+    expect(secretWhat({ ...read, items: [item("a"), item("b")] })).toBe("2 secrets");
+    expect(secretWhat({ ...read, items: [] })).toBe("a secret");
   });
 
-  it("names who asks: an agent by title and what runs it, a plugin by name and config key", () => {
-    expect(requesterName(read.requester)).toBe("Release");
-    expect(requesterDetail(read.requester)).toBe("Claude, vendetta");
-    expect(requesterName(save.requester)).toBe("An agent");
-    expect(requesterDetail(save.requester)).toBe("box");
-    const plugin: Wire.SecretRequester = { kind: "plugin", name: "telegram", path: ["bot", "token"] };
-    expect(requesterName(plugin)).toBe("telegram plugin");
-    expect(requesterDetail(plugin)).toBe("bot.token in its config");
-    expect(requesterDetail({ kind: "plugin", name: "ntfy" })).toBe("its config");
+  it("says who asks and how", () => {
+    expect(secretVerb(read)).toBe("asks for");
+    expect(secretVerb(save)).toBe("asks to save");
+    expect(secretVerb({ ...read, requester: { kind: "plugin", name: "telegram", path: ["token"] } })).toBe("reads");
+    expect(requesterWords(read.requester)).toBe("Claude · vendetta");
+    expect(requesterWords(save.requester)).toBe("OMP · in box · Ana's agent");
+    expect(requesterWords({ kind: "plugin", name: "telegram", path: ["bot", "token"] })).toBe("Plugin · config bot.token");
+    expect(secretProvider(read)).toBe("Proton Pass");
+    expect(secretProvider({ ...read, items: [] })).toBe("Secret");
   });
 
-  it("says what is asked for", () => {
-    expect(askWords(read)).toBe("asks for");
-    expect(askWords(save)).toBe("asks to save");
-    expect(secretTitle(read)).toBe("GitHub PAT");
-    expect(secretTitle(save)).toBe("CI token");
-    expect(secretTitle({ ...read, items: [...read.items!, { ...read.items![0], title: "npm" }] })).toBe("GitHub PAT, npm");
-    expect(itemDetail(read.items![0])).toBe("password · Agents · Proton Pass");
-    expect(saveDetail(save.save!)).toBe("password, username · Proton Pass");
-    expect(saveVault(save.save!)?.name).toBe("Ops");
-    expect(secretSummary(read)).toBe("Release asks for GitHub PAT");
+  it("words an item and a save", () => {
+    expect(itemWords(read.items![0])).toBe("password · Agents · Proton Pass");
+    expect(saveWords(save.save!)).toBe("password, username · Proton Pass");
   });
 
   it("words how it ended", () => {
-    expect(outcomeWords({ ...read, decision: { state: "allowed", scope: "session" } }, "allowed")).toBe("Allowed for this session");
-    expect(outcomeWords({ ...read, decision: { state: "allowed", scope: "once" } }, "allowed")).toBe("Allowed once");
-    expect(outcomeWords({ ...read, decision: { state: "allowed", scope: "project" } }, "allowed")).toBe("Allowed for the project");
-    expect(outcomeWords({ ...read, decision: { state: "allowed", scope: "always" } }, "allowed")).toBe("Always allowed");
-    expect(outcomeWords({ ...read, decision: { state: "allowed" } }, "allowed")).toBe("Allowed");
-    expect(outcomeWords({ ...save, decision: { state: "allowed", scope: "once", vault: "Ops" } }, "allowed")).toBe("Saved to Ops");
-    expect(outcomeWords(read, "denied")).toBe("Denied");
-    expect(outcomeWords(read, "expired")).toBe("Expired");
-    expect(outcomeWords(read, "closed")).toBe("Closed");
+    expect(outcomeWords({ state: "allowed", scope: "session" })).toBe("Allowed · this session");
+    expect(outcomeWords({ state: "allowed", scope: "project" })).toBe("Allowed · project, 8 h");
+    expect(outcomeWords({ state: "allowed", scope: "once", vault: "Ops" })).toBe("Allowed · once · to Ops");
+    expect(outcomeWords({ state: "allowed" })).toBe("Allowed");
+    expect(outcomeWords({ state: "denied" })).toBe("Denied");
+    expect(outcomeWords({ state: "expired" })).toBe("Expired");
+    expect(outcomeWords({ state: "closed" })).toBe("Closed");
+    expect(scopeWords("always")).toBe("always");
   });
 
-  it("counts down in whole minutes", () => {
-    expect(timeLeft(read.expires_ms, NOW)).toBe("9 min left");
-    expect(timeLeft(save.expires_ms, NOW)).toBe("Under a minute left");
-    expect(timeLeft(NOW, NOW)).toBe("Expired");
+  it("counts down in whole minutes, rounded up, then says it is expiring", () => {
+    expect(timeLeft(read.expires_ms, NOW)).toBe("10 min left");
+    expect(timeLeft(save.expires_ms, NOW)).toBe("1 min left");
+    expect(timeLeft(NOW, NOW)).toBe("expiring");
   });
 });

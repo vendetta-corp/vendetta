@@ -1,64 +1,58 @@
-// A secret request's card (docs/app-protocol.md, "Secret requests"): an agent
-// asks to read a password manager's items or to save a new one, or a plugin to
-// read one its config names. What the card says, from the message's `secret`;
-// never a value. The agent's reason and command are its own words.
+// A secret request's card (docs/app-protocol.md, "Secret requests"), in the
+// iOS app's words (SecretCardView's SecretWords): who asks for what, how long a
+// yes lasts, how the request ended, and how long it stays open. Never a value:
+// the request holds none. The agent's reason and command are its own words.
+import { providerName } from "./usage";
 import type * as Wire from "./wire";
 
-/** The card's state: the owner can still answer it, or how it ended. */
-export type SecretStatus = "open" | Wire.SecretState;
+const SCOPES: Record<Wire.SecretScope, string> = { session: "this session", once: "once", project: "project, 8 h", always: "always" };
 
-/** Open until it has a decision, or its time is up (the server's `edit` follows). */
-export function secretStatus(card: Wire.SecretCard, now = Date.now()): SecretStatus {
-  if (card.decision) return card.decision.state;
-  return card.expires_ms <= now ? "expired" : "open";
-}
+/** How long a yes lasts, as the folded line says it. */
+export const scopeWords = (scope: Wire.SecretScope) => SCOPES[scope];
 
-/** Who asks, as the card names them: an agent's title, or "NAME plugin". */
-export function requesterName(requester: Wire.SecretRequester): string {
-  if (requester.kind === "plugin") return `${requester.name} plugin`;
-  return requester.name.trim() || "An agent";
-}
-
-/** What else names the requester: an agent's provider, project, machine, and person; where a plugin's config names it. */
-export function requesterDetail(requester: Wire.SecretRequester): string {
-  if (requester.kind === "plugin") return requester.path?.length ? `${requester.path.join(".")} in its config` : "its config";
-  return [requester.provider, requester.project, requester.machine, requester.person].filter(Boolean).join(", ");
-}
-
-/** The card's verb. */
-export const askWords = (card: Wire.SecretCard) => (card.access === "save" ? "asks to save" : "asks for");
-
-/** The card's title: the items' or the save's. */
-export function secretTitle(card: Wire.SecretCard): string {
+/** What the card names: a save's new item, a read's one item, or how many. */
+export function secretWhat(card: Wire.SecretCard): string {
   if (card.save) return card.save.title;
   const titles = (card.items ?? []).map((i) => i.title);
-  return titles.length ? titles.join(", ") : "A secret";
+  if (titles.length && new Set(titles).size === 1) return titles[0];
+  return titles.length ? `${titles.length} secrets` : "a secret";
 }
 
-/** An item's line: field, vault, password manager. */
-export const itemDetail = (item: Wire.SecretItem) => [item.field, item.vault, item.provider].filter(Boolean).join(" · ");
-
-/** A save's line: the fields it writes, and its password manager. */
-export const saveDetail = (save: Wire.SecretSave) => [save.fields.join(", "), save.provider].filter(Boolean).join(" · ");
-
-/** The vault a save goes to now, by name. */
-export function saveVault(save: Wire.SecretSave): Wire.SecretVault | undefined {
-  return save.vaults.find((v) => v.id === save.vault);
+/** Between who asks and what: a plugin reads its own config's reference. */
+export function secretVerb(card: Wire.SecretCard): string {
+  if (card.access === "save") return "asks to save";
+  return card.requester.kind === "plugin" ? "reads" : "asks for";
 }
 
-const SCOPE_OUTCOME: Record<Wire.SecretScope, string> = {
-  session: "Allowed for this session",
-  once: "Allowed once",
-  project: "Allowed for the project",
-  always: "Always allowed",
-};
+/** The password manager the card is about. */
+export const secretProvider = (card: Wire.SecretCard) => card.save?.provider ?? card.items?.[0]?.provider ?? "Secret";
 
-/** How the folded line says it ended. */
-export function outcomeWords(card: Wire.SecretCard, status: Exclude<SecretStatus, "open">): string {
-  switch (status) {
+/** Who asks, beyond their name: the agent's provider, project, machine, and person; a plugin's config key. */
+export function requesterWords(requester: Wire.SecretRequester): string {
+  const parts: string[] = [];
+  if (requester.kind === "agent") {
+    if (requester.provider) parts.push(providerName(requester.provider));
+    if (requester.project) parts.push(requester.project);
+    if (requester.machine) parts.push(`in ${requester.machine}`);
+    if (requester.person) parts.push(`${requester.person}'s agent`);
+  } else {
+    parts.push("Plugin");
+    if (requester.path?.length) parts.push(`config ${requester.path.join(".")}`);
+  }
+  return parts.join(" · ");
+}
+
+/** An item's field, vault, and password manager. */
+export const itemWords = (item: Wire.SecretItem) => [item.field, item.vault, item.provider].filter(Boolean).join(" · ");
+
+/** A save's fields and password manager. */
+export const saveWords = (save: Wire.SecretSave) => [save.fields.join(", "), save.provider].filter(Boolean).join(" · ");
+
+/** How it ended, as the folded line says: "Allowed · this session", "Allowed · once · to Agents", "Denied". */
+export function outcomeWords(decision: Wire.SecretDecision): string {
+  switch (decision.state) {
     case "allowed":
-      if (card.access === "save") return card.decision?.vault ? `Saved to ${card.decision.vault}` : "Saved";
-      return card.decision?.scope ? SCOPE_OUTCOME[card.decision.scope] : "Allowed";
+      return ["Allowed", decision.scope && scopeWords(decision.scope), decision.vault && `to ${decision.vault}`].filter(Boolean).join(" · ");
     case "denied":
       return "Denied";
     case "expired":
@@ -68,15 +62,8 @@ export function outcomeWords(card: Wire.SecretCard, status: Exclude<SecretStatus
   }
 }
 
-/** How long it waits for the owner: "9 min left", "Under a minute left". */
+/** How long an open card waits for the owner: whole minutes, rounded up; "expiring" once due, until the server ends it. */
 export function timeLeft(expiresMs: number, now = Date.now()): string {
-  const left = expiresMs - now;
-  if (left <= 0) return "Expired";
-  const minutes = Math.floor(left / 60_000);
-  return minutes < 1 ? "Under a minute left" : `${minutes} min left`;
-}
-
-/** The card's words for a screen reader and a notification: who asks for what. */
-export function secretSummary(card: Wire.SecretCard): string {
-  return `${requesterName(card.requester)} ${askWords(card)} ${secretTitle(card)}`;
+  const ms = expiresMs - now;
+  return ms > 0 ? `${Math.ceil(ms / 60_000)} min left` : "expiring";
 }
