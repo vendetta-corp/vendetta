@@ -12,6 +12,10 @@ through the file a drop saves, without moving the pointer. The HUD also saves
 a picture of each card, kept with --snapshots.
 
 Run: python3 tests/hyprland_panels.py [--binary target/itest/vendetta] [--snapshots DIR]
+
+--memory MINUTES [--renderers cairo,ngl,...] measures instead of testing: for each GSK
+renderer, the HUD's memory (PSS) a minute after it settles and after MINUTES, while its
+cards update.
 """
 import argparse
 import json
@@ -441,8 +445,45 @@ def smoke(owned, binary):
     print('PASS an alert shows in the notifications card, times out, and stays in its history')
 
 
+def pss(pid):
+    """A process's proportional set size in MB."""
+    for line in Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines():
+        if line.startswith('Pss:'):
+            return int(line.split()[1]) / 1024
+    return 0.0
+
+
+def memory(owned, binary, minutes, renderers):
+    """The HUD's PSS per GSK renderer, a minute after it settles and after `minutes`."""
+    assert any(monitor['dpmsStatus'] for monitor in hyprctl('monitors')), \
+        'Every monitor is asleep, so the HUD cannot redraw; wake one and run this again'
+    owned.agent('first')
+    owned.agent('second')
+    for renderer in renderers:
+        env = dict(owned.env, GSK_RENDERER=renderer) if renderer != 'default' else owned.env
+        before = set(layers(HUD))
+        with owned_worker.worker(binary, owned.socket, owned.config, env, owned.root / 'worker.log') as worker:
+            wait_for(lambda: settled(before), f'The HUD did not map its cards with GSK_RENDERER={renderer}')
+            hud = wait_for(lambda: [kid for children in Path(f'/proc/{worker.pid}/task').glob('*/children')
+                                    for kid in children.read_text().split()
+                                    if Path(f'/proc/{kid}/comm').read_text().strip() == HUD],
+                           'No HUD process under the worker')[0]
+            samples = []
+            for at in (1, minutes):
+                time.sleep(60 * at - (60 * samples[-1][0] if samples else 0))
+                samples.append((at, pss(hud)))
+            print(f'HUD PSS GSK_RENDERER={renderer}: '
+                  + '  '.join(f'{at} min {value:.1f} MB' for at, value in samples))
+        wait_for(lambda: not {address for address in layers(HUD) if address not in before},
+                 'The HUD stayed after the worker stopped')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--memory', type=int, metavar='MINUTES',
+                        help='Measure the HUD\'s memory per renderer instead of testing')
+    parser.add_argument('--renderers', default='default,cairo,ngl',
+                        help='GSK renderers for --memory, comma-separated; default is GTK\'s own choice')
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     parser.add_argument('--snapshots', type=Path, help='Keep the pictures of the HUD\'s cards here')
     args = parser.parse_args()
@@ -452,7 +493,10 @@ def main():
             tempfile.TemporaryDirectory(prefix='mxp-', dir='/tmp') as runtime:
         owned = Owned(Path(directory), Path(runtime))
         try:
-            smoke(owned, binary)
+            if args.memory:
+                memory(owned, binary, args.memory, args.renderers.split(','))
+            else:
+                smoke(owned, binary)
         finally:
             # Kept on failure too, to see what went wrong.
             if args.snapshots:
