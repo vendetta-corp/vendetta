@@ -200,12 +200,9 @@ export interface Approval {
 	decision?: ApprovalDecision;
 }
 
-export type SecretRequesterKind = "agent" | "plugin";
-
-/** Who asks. */
+/** The agent that asks. */
 export interface SecretRequester {
-	kind: SecretRequesterKind;
-	/** The agent's title, or the plugin's name. */
+	/** The agent's title. */
 	name: string;
 	provider?: string;
 	project?: string;
@@ -213,8 +210,6 @@ export interface SecretRequester {
 	machine?: string;
 	/** The person whose agent it is, for a vault the admin shares. */
 	person?: string;
-	/** A plugin's config path, such as `["token"]`. */
-	path?: string[];
 }
 
 /** An item a read asks for, as its password manager describes it. */
@@ -230,12 +225,10 @@ export interface SecretItem {
 	field: string;
 }
 
-/** A vault the owner may save into instead of the agent's. */
+/** A vault a save may go to. */
 export interface SecretVault {
 	id: string;
 	name: string;
-	/** The button that picks it. */
-	data: string;
 }
 
 /** What a save writes, and where. */
@@ -245,7 +238,7 @@ export interface SecretSave {
 	title: string;
 	/** The fields it writes, by name, such as `password`. */
 	fields: string[];
-	/** The vault it goes to now, by id: the agent's, or the owner's pick. */
+	/** The vault the agent named, by ID: the picker's first choice. */
 	vault: string;
 	/** The vaults the owner may pick, the agent's first. */
 	vaults: SecretVault[];
@@ -257,7 +250,7 @@ export type SecretScope = "session" | "once" | "project" | "always";
 /** One way to allow, as a button. */
 export interface SecretChoice {
 	scope: SecretScope;
-	/** "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin. */
+	/** As the server words it: "This session", "Once", "Project, 8 h", "Always". */
 	label: string;
 	data: string;
 }
@@ -277,8 +270,8 @@ export interface SecretDecision {
 export type SecretAccess = "read" | "save";
 
 /**
- * An agent's or plugin's request for a password manager's secret, on the
- * message holding its buttons. Never a value.
+ * An agent's request for a password manager's secret, on the message
+ * holding its buttons. Never a value.
  */
 export interface SecretCard {
 	/** The worker's request ID. */
@@ -291,7 +284,10 @@ export interface SecretCard {
 	save?: SecretSave;
 	/** The agent's words, untrusted: shown as plain text, marked as its own. */
 	reason?: string;
-	/** The command it will run, cut to 200 characters; the agent's words too. */
+	/**
+	 * The command it will run, cut to 200 characters; the agent's words too.
+	 * Only while open: the settling edit drops it.
+	 */
 	command?: string;
 	/** When it expires undecided. */
 	expires_ms: number;

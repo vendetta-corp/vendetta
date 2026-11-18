@@ -411,28 +411,18 @@ pub enum SecretScope {
     Session,
     /// The one call.
     Once,
-    /// Every agent of its project, for 8 hours.
+    /// Every agent of its project, for the time its choice's label names.
     Project,
     /// Every agent of its project, until the owner removes it in Settings.
     Always,
 }
 
-#[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SecretRequesterKind {
-    Agent,
-    /// A plugin reading a `{ secret }` reference in its own config table.
-    Plugin,
-}
-
-/// Who asks.
+/// The agent that asks.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRequester {
-    pub kind: SecretRequesterKind,
-    /// The agent's title, or the plugin's name.
+    /// The agent's title.
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -444,9 +434,6 @@ pub struct SecretRequester {
     /// The person whose agent it is, for a vault the admin shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
-    /// A plugin's config path, such as `["token"]`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub path: Vec<String>,
 }
 
 /// An item a read asks for, as its password manager describes it.
@@ -465,15 +452,13 @@ pub struct SecretItem {
     pub field: String,
 }
 
-/// A vault the owner may save into instead of the agent's.
+/// A vault a save may go to.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretVault {
     pub id: String,
     pub name: String,
-    /// The button that picks it.
-    pub data: String,
 }
 
 /// What a save writes, and where.
@@ -486,7 +471,7 @@ pub struct SecretSave {
     pub title: String,
     /// The fields it writes, by name, such as `password`.
     pub fields: Vec<String>,
-    /// The vault it goes to now, by id: the agent's, or the owner's pick.
+    /// The vault the agent named, by ID: the picker's first choice.
     pub vault: String,
     /// The vaults the owner may pick, the agent's first.
     pub vaults: Vec<SecretVault>,
@@ -498,7 +483,7 @@ pub struct SecretSave {
 #[serde(deny_unknown_fields)]
 pub struct SecretChoice {
     pub scope: SecretScope,
-    /// "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin.
+    /// As the server words it: "This session", "Once", "Project, 8 h", "Always".
     pub label: String,
     pub data: String,
 }
@@ -530,8 +515,8 @@ pub struct SecretDecision {
     pub vault: Option<String>,
 }
 
-/// An agent's or plugin's request for a password manager's secret, on the
-/// message holding its buttons. Never a value.
+/// An agent's request for a password manager's secret, on the message
+/// holding its buttons. Never a value.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -550,6 +535,7 @@ pub struct SecretCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The command it will run, cut to 200 characters; the agent's words too.
+    /// Only while open: the settling edit drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     /// When it expires undecided.
@@ -2728,12 +2714,10 @@ mod tests {
     fn secret_cards_keep_their_wire_shape() {
         let card = serde_json::json!({
             "request": "r1", "access": "save", "expires_ms": 600000,
-            "requester": {"kind": "agent", "name": "Release", "provider": "claude",
-                          "project": "vendetta"},
+            "requester": {"name": "Release", "provider": "claude", "project": "vendetta"},
             "save": {"provider": "Proton Pass", "title": "Cloudflare deploy",
                      "fields": ["password"], "vault": "v1",
-                     "vaults": [{"id": "v1", "name": "Agents", "data": "k:t:v:0"},
-                                {"id": "v2", "name": "Work", "data": "k:t:v:1"}]},
+                     "vaults": [{"id": "v1", "name": "Agents"}, {"id": "v2", "name": "Work"}]},
             "reason": "deploy the site",
             "choices": [{"scope": "session", "label": "This session", "data": "k:t:session"},
                         {"scope": "once", "label": "Once", "data": "k:t:once"}],
@@ -2741,19 +2725,22 @@ mod tests {
             "decision": {"state": "allowed", "scope": "session", "vault": "Work"}});
         let parsed: SecretCard = serde_json::from_value(card.clone()).unwrap();
         assert_eq!(parsed.access, SecretAccess::Save);
-        assert_eq!(parsed.requester.kind, SecretRequesterKind::Agent);
         assert_eq!(parsed.choices[1].scope, SecretScope::Once);
         assert_eq!(
             parsed.decision.as_ref().unwrap().state,
             SecretState::Allowed
         );
         assert_eq!(serde_json::to_value(&parsed).unwrap(), card);
-        let plugin: SecretRequester = serde_json::from_value(serde_json::json!({
-            "kind": "plugin", "name": "telegram", "path": ["token"]}))
-        .unwrap();
-        assert_eq!(plugin.path, ["token"]);
-        let _ = (SecretState::Denied, SecretState::Expired, SecretState::Closed);
-        let _ = (SecretScope::Project, SecretScope::Always, SecretAccess::Read);
+        let _ = (
+            SecretState::Denied,
+            SecretState::Expired,
+            SecretState::Closed,
+        );
+        let _ = (
+            SecretScope::Project,
+            SecretScope::Always,
+            SecretAccess::Read,
+        );
         let _: Option<SecretItem> = None;
     }
 

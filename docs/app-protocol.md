@@ -352,7 +352,7 @@ with each step's strip and an item reply's prompt.
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
-| `press {topic, message, data}` | later `toast {text}` and router output |
+| `press {topic, message, data, vault?}` | later `toast {text}` and router output; `vault` with a [secret request](#secret-requests)'s choice |
 | `read {topic, upto}`, or `read {reads:[{topic, upto}]}` for up to 2000 chats at once (a project's or a team's Mark as Read), saved once | a `read` event per chat that moved |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
@@ -463,34 +463,36 @@ topic state and a notice.
 
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
 `save`; see [Secrets](protocol.md#secrets)), its chat gets a card: a message with
-`secret` and buttons. One from an agent with no chat here, or a plugin's for its own
-config, goes to the root chat. It pushes as an approval does, in a muted chat too.
-`secret`:
+`secret` and buttons. One from an agent with no chat here goes to the root chat. It
+pushes as an approval does, in a muted chat too; the push says only who asks and for
+which item ("Release asks for GitHub PAT", "Release asks to save Cloudflare deploy"),
+never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read` or `save`; `expires_ms`, when it expires
   undecided, 10 minutes after it was made.
-- `requester` `{kind, name, provider?, project?, machine?, person?, path?}`: `kind`
-  `agent` (`name` its title) or `plugin` (`name` the plugin, `path` the key in its
-  config table, such as `["token"]`).
+- `requester` `{name, provider?, project?, machine?, person?}`: the agent, `name` its
+  title.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
   password manager as the owner knows it ("Proton Pass").
-- `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name, data}]}`: the
-  new item's title and field names, `vault` the ID it goes to now (the agent's until the
-  owner picks another), and `vaults` those it may go to, the agent's first.
+- `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
+  item's title and field names, `vault` the ID the agent named, and `vaults` those the
+  owner may pick instead, the agent's first.
 - `reason` and `command`: the agent's words and the command it will run, cut to 200
-  characters. Clients show them as plain text, marked as the agent's.
-- `choices` `[{scope, label, data}]`, the ways to allow, the first the default: `session`
-  ("This session"), `once` ("Once"), `project` ("Project, 8 h"), `always` ("Always"); a
-  plugin's is one, labelled "Allow". `deny` is Deny's button.
+  characters, only while the card is open. Clients show them as plain text, marked as
+  the agent's.
+- `choices` `[{scope, label, data}]`, the ways to allow, the first the default: `session`,
+  `once`, `project`, and `always`, `label` as the server words it ("This session",
+  "Project, 8 h"). `deny` is Deny's button.
 - `decision` `{state, scope?, vault?}`, once it ended: `state` `allowed` (with its
   `scope`, and a save's `vault` by name), `denied`, `expired`, or `closed` (decided
   elsewhere in a way the card cannot tell, or the worker restarted).
 
-The message's `buttons` hold the same: a save's vaults on the first row, then the
-choices, then Deny. A `press` of a choice or of Deny answers the request once
-(`secret_decide`, with a save's picked vault), then a `toast` says how, and an `edit`
-sets `decision` and takes the buttons away. A vault's press picks it: an `edit` sets
-`save.vault` and marks that vault's button `✓ NAME`. When the request ends anywhere else
+The message's `buttons` are the choices, then Deny. A save's vault is picked on the
+device: the picker shows `save.vaults` with `save.vault` first chosen, and a choice's
+`press` carries `vault`, the ID the owner saw picked; a choice's press on a save without
+one of `save.vaults` is refused. A `press` of a choice or of Deny answers the request once
+(`secret_decide`), then a `toast` says how, and an `edit` sets `decision`, takes the
+buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an
 `edit` settles the card the same way, `allowed` with its scope when a grant shows it,
 else `closed`; a `buttons_cleared` event for a card a client holds means `closed`. A
