@@ -62,16 +62,16 @@ fn serves(person: &crate::people::peers::identity::Person) -> Result<()> {
 /// Calls in flight, by service, method, and person, within a limit for each
 /// person and one for everyone.
 #[derive(Default)]
-struct Counts(Mutex<HashMap<(String, String), HashMap<String, usize>>>);
+pub(super) struct Counts(Mutex<HashMap<(String, String), HashMap<String, usize>>>);
 
-struct Counted<'a> {
+pub(super) struct Counted<'a> {
     counts: &'a Counts,
     method: (String, String),
     person: String,
 }
 
 impl Counts {
-    fn take(
+    pub(super) fn take(
         &self,
         service: &str,
         method: &str,
@@ -186,7 +186,7 @@ pub(super) fn takes() -> bool {
 }
 
 /// The admin's link, if it is linked now: a person's calls never wait for it.
-fn admin_link() -> Option<(
+pub(super) fn admin_link() -> Option<(
     Arc<crate::people::peers::Peers>,
     Arc<crate::people::peers::link::Link>,
 )> {

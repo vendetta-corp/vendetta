@@ -16,6 +16,7 @@ pub mod remote;
 pub mod report;
 pub mod route;
 pub mod runtime;
+pub mod secrets;
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;

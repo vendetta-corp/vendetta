@@ -9,5 +9,6 @@ pub(crate) mod members;
 pub(crate) mod peers;
 pub(crate) mod person;
 mod remote;
+pub(crate) mod secrets;
 pub(crate) mod shared_services;
 pub(crate) mod sharing;

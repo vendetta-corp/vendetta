@@ -703,6 +703,18 @@ impl Session {
                 })
                 .expect("a method for people's services")
             }
+            // A person's agents on vaults the admin shares with them.
+            method if crate::people::secrets::METHODS.contains(&method) => {
+                ensure!(
+                    self.directory().me.admin,
+                    "admin_only: only the admin shares its vaults"
+                );
+                let (person, watched) = (&self.person, &self.watched);
+                crate::control::server::while_connected(watched, &AtomicBool::new(false), |stop| {
+                    crate::people::secrets::admin::serve(person, method, params, stop)
+                })
+                .expect("a method for people's secrets")
+            }
             "pair" => {
                 ensure!(
                     self.person.admin,

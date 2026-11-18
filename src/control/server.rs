@@ -745,6 +745,15 @@ fn serve(
                     Ok(json!({}))
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
+                // Inside a machine, an agent's secret call: its host decides.
+                method if crate::people::machines::secrets::forwards(method) => {
+                    (|| -> Result<Value> {
+                        let caller = control.call("caller_identity", json!({}))?;
+                        crate::people::machines::secrets::forward(method, params, &caller, |call| {
+                            hub.lock().unwrap().publish(&Event::HostCall { call })
+                        })
+                    })()
+                }
                 // A subscriber's listing right after an `agents` event is of the
                 // watcher's scan that published it; whatever changed since, the
                 // next event tells. A connection that hears no events, such as a
