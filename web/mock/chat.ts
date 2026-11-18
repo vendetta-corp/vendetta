@@ -1,6 +1,7 @@
 // Chats: sending, buttons, reading, attachments, queues, narration, and agent turns.
 
 import { type J, newId } from "./base";
+import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
 import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
 import { pressQuestion, typedAnswer } from "./questions";
@@ -250,6 +251,7 @@ export function handlePress(ws: any, frame: J) {
     return;
   }
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
+  if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data);
   if (frame.data.startsWith("a:")) {
     // A permission dialog's Allow once or Deny, answered once: its card says how it ended, in place of its buttons.
     const allowed = frame.data.endsWith(":allow");
