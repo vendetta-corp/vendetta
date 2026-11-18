@@ -96,6 +96,19 @@ fn call<A: Serialize, R: DeserializeOwned>(
     })
 }
 
+/// The worker's own call to `scheme`'s provider, with routing's waiting and
+/// error mapping: for callers outside this module.
+#[allow(dead_code, reason = "for the admin's side of shared vaults (phase 4)")]
+pub(crate) fn provider_call(
+    scheme: &str,
+    method: &str,
+    args: Value,
+    wait: Duration,
+    stop: &AtomicBool,
+) -> Result<Value> {
+    call(scheme, method, &args, wait, stop)
+}
+
 pub(crate) fn status(scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
     call(
         scheme,

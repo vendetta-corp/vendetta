@@ -72,6 +72,12 @@ fn owner_or(method: &str, who: &Who, role: Role) -> Result<()> {
     }
 }
 
+/// Whether `who` may set or confirm the policy: the owner's terminal or the
+/// app plugin.
+pub(crate) fn may_set_policy(who: &Who) -> Result<()> {
+    owner_or(wire::SECRET_POLICY_SET, who, Role::Apps)
+}
+
 /// Serves `method` for `who`, or refuses with `refusal` when the caller is
 /// no agent of this worker's and not the owner.
 pub(crate) fn serve(

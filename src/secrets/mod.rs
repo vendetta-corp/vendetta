@@ -473,8 +473,8 @@ impl Secrets {
                     }
                 });
             let visible = |vault: &vendetta_protocol::secrets::Vault| {
-                policy::selects(
-                    &effective.agent_vaults,
+                policy::agent_sees(
+                    &effective,
                     &scheme,
                     &vendetta_protocol::secrets::VaultName {
                         id: vault.id.clone(),
@@ -538,26 +538,27 @@ impl Secrets {
                     if selectors.is_empty() {
                         continue;
                     }
-                    if selectors.iter().any(|selector| selector.vault.is_none()) {
-                        None
-                    } else {
-                        let status = self.providers.status(&served, stop)?;
-                        let ids: Vec<String> = status
-                            .vaults
-                            .iter()
-                            .filter(|vault| {
-                                selectors.iter().any(|selector| {
-                                    selector.vault.as_deref() == Some(vault.name.as_str())
-                                        || selector.vault.as_deref() == Some(vault.id.as_str())
-                                })
-                            })
-                            .map(|vault| vault.id.clone())
-                            .collect();
-                        if ids.is_empty() {
-                            continue;
-                        }
-                        Some(ids)
+                    let status = self.providers.status(&served, stop)?;
+                    let ids: Vec<String> = status
+                        .vaults
+                        .iter()
+                        .filter(|vault| {
+                            policy::agent_sees(
+                                &effective,
+                                &served,
+                                &vendetta_protocol::secrets::VaultName {
+                                    id: vault.id.clone(),
+                                    name: vault.name.clone(),
+                                },
+                            )
+                        })
+                        .map(|vault| vault.id.clone())
+                        .collect();
+                    // Never `None`, which a provider reads as every vault.
+                    if ids.is_empty() {
+                        continue;
                     }
+                    Some(ids)
                 }
                 _ => None,
             };
@@ -610,11 +611,7 @@ impl Secrets {
             };
             let described = self.providers.describe(&asked, Duration::ZERO, stop)?;
             if let Some(effective) = effective
-                && !policy::selects(
-                    &effective.agent_vaults,
-                    reference.scheme(),
-                    &described.item.vault,
-                )
+                && !policy::agent_sees(effective, reference.scheme(), &described.item.vault)
             {
                 return Err(error(ErrorCode::NotFound, ""));
             }
@@ -649,8 +646,8 @@ impl Secrets {
             .iter()
             .filter(|vault| vault.id == reference.vault() || vault.name == reference.vault())
             .filter(|vault| {
-                policy::selects(
-                    &effective.agent_vaults,
+                policy::agent_sees(
+                    effective,
                     scheme,
                     &vendetta_protocol::secrets::VaultName {
                         id: vault.id.clone(),
@@ -847,8 +844,8 @@ impl Secrets {
             let items = self.resolve(&ask.references, None, stop)?;
             let effective = self.effective()?;
             let hidden = items.iter().any(|resolved| {
-                !policy::selects(
-                    &effective.agent_vaults,
+                !policy::agent_sees(
+                    &effective,
                     resolved.scheme(),
                     &resolved.described.item.vault,
                 )
@@ -1248,21 +1245,52 @@ impl Secrets {
 
     /// `secret_policy_set`: replaces the apps' part.
     pub(crate) fn set_app_policy(&self, who: &Who, policy: Policy) -> Result<()> {
-        let actor = match who {
-            Who::Plugin { name, .. } => Actor::Plugin {
-                name: name.clone(),
-                path: Vec::new(),
-            },
-            _ => Actor::Owner,
-        };
-        self.with_store(|store| {
-            store.app = policy;
+        self.edit_app_policy(who, |app| {
+            *app = policy;
+            Ok(())
+        })
+        .map(drop)
+    }
+
+    /// Changes the apps' part in place under the store's lock, so two
+    /// devices' changes never clobber each other: the owner's terminal or
+    /// the app plugin, as `secret_policy_set` allows. The new part.
+    pub(crate) fn edit_app_policy(
+        &self,
+        who: &Who,
+        edit: impl FnOnce(&mut Policy) -> Result<()>,
+    ) -> Result<Policy> {
+        crate::control::methods::secrets::may_set_policy(who)?;
+        let actor = actor_of(who);
+        let policy = self.with_store(|store| {
+            let mut policy = store.app.clone();
+            edit(&mut policy)?;
+            // A policy that reads back differently is never stored.
+            let text = serde_json::to_value(&policy)?;
+            ensure!(
+                serde_json::from_value::<Policy>(text)? == policy,
+                "Invalid policy"
+            );
+            store.app = policy.clone();
             store.save_app()?;
             self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
-            Ok(())
+            Ok(policy)
         })?;
         self.changed(&[Changed::Policy, Changed::Audit]);
-        Ok(())
+        Ok(policy)
+    }
+
+    /// Appends an audit entry (its `seq` and, when zero, `at_ms` assigned)
+    /// and tells subscribers: for callers outside this module, such as a
+    /// person's use of the admin's vaults.
+    #[allow(dead_code, reason = "for a person's use of the admin's vaults (phase 4)")]
+    pub(crate) fn record(&self, mut entry: AuditEntry) -> Result<u64> {
+        if entry.at_ms == 0 {
+            entry.at_ms = now_ms();
+        }
+        let seq = self.with_store(|store| store.audit(entry))?;
+        self.changed(&[Changed::Audit]);
+        Ok(seq)
     }
 
     /// `secret_policy_confirm`: the owner confirms config's secrets as

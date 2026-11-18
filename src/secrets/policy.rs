@@ -307,6 +307,12 @@ pub(crate) fn selects(selectors: &[VaultSelector], scheme: &str, vault: &VaultNa
     })
 }
 
+/// Whether agents see a provider's vault: `agent_vaults` names it. The one
+/// place visibility is decided (a person's shared vaults hook in here).
+pub(crate) fn agent_sees(policy: &Policy, scheme: &str, vault: &VaultName) -> bool {
+    selects(&policy.agent_vaults, scheme, vault)
+}
+
 /// Whether an allow entry lets `project`'s agents read `field` of `item`.
 pub(crate) fn allows(
     policy: &Policy,
