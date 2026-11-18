@@ -4271,6 +4271,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-secret-exec"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "vendetta-protocol",
+ "zeroize",
+]
+
+[[package]]
 name = "vendetta-shortcuts"
 version = "0.1.0"
 dependencies = [

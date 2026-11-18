@@ -1,0 +1,14 @@
+[package]
+name = "vendetta-secret-exec"
+version = "0.1.0"
+edition = "2024"
+description = "Runs a command with secret values in its environment, stdin, or private files, redacting them from its output"
+license = "AGPL-3.0-only"
+
+[dependencies]
+libc.workspace = true
+vendetta-protocol = { path = "../protocol" }
+zeroize = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
