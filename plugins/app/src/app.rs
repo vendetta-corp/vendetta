@@ -39,7 +39,15 @@ const PLAIN_EVENTS: usize = 128;
 /// Recent messages per topic included in a full snapshot.
 const SNAPSHOT_MESSAGES: usize = 200;
 const MAX_TOPIC_MESSAGES: usize = 400;
-const MAX_BLOB_BYTES: usize = 192 * 1024 * 1024;
+/// Pages delivered with replies and the owner's documents and marked photos,
+/// held for `fetch` and the router, the least recently read dropped first: a
+/// page is read again from its file, the rest are gone.
+const MAX_BLOB_BYTES: usize = 32 * 1024 * 1024;
+/// One held blob: a document's 20 MiB with room to spare.
+const MAX_BLOB: usize = 24 * 1024 * 1024;
+/// How long the owner's input stays held, whatever the bound, until the router
+/// reads it.
+const BLOB_HOLD: Duration = Duration::from_secs(10 * 60);
 /// A refused message's reason is at most this many characters.
 const MAX_REASON_CHARS: usize = 2000;
 /// A message chunk; Markdown fences stay whole within it.
@@ -155,8 +163,11 @@ pub(crate) struct State {
     persisted: Persisted,
     pub messages: HashMap<Option<String>, VecDeque<wire::Message>>,
     pub blobs: BTreeMap<String, Blob>,
+    /// Held blob IDs, least recently read first.
     blob_order: VecDeque<String>,
     blob_bytes: usize,
+    /// The owner's input the router has not read yet, by when it came.
+    blob_held: HashMap<String, Instant>,
     pub incoming: VecDeque<crate::Incoming>,
     pub direct: Vec<Direct>,
     /// Connections still open; output for any other is dropped.
@@ -299,6 +310,7 @@ impl Hub {
                 blobs: BTreeMap::new(),
                 blob_order: VecDeque::new(),
                 blob_bytes: 0,
+                blob_held: HashMap::new(),
                 incoming: VecDeque::new(),
                 direct: Vec::new(),
                 open: HashSet::new(),

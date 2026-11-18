@@ -212,8 +212,8 @@ pub(super) fn handle(
                     shared.hub.lock().avatar(id)
                 } else {
                     let (held, pages) = {
-                        let state = shared.hub.lock();
-                        (state.blobs.get(id).cloned(), state.pages.clone())
+                        let mut state = shared.hub.lock();
+                        (state.touch_blob(id), state.pages.clone())
                     };
                     held.or_else(|| crate::app::stored_page(id, &pages))
                 }
