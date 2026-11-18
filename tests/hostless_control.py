@@ -180,7 +180,10 @@ def main():
             keys('-l', 'Chooser named')
             keys('Enter')
             wait_for(lambda: named('Chooser named'), 'the chooser rename did not reach the worker')
-            wait_for(lambda: 'Chooser named' in capture(), 'the chooser did not show the name:\n' + capture())
+            # On the agent's own row in the tree, not the dialog that typed it.
+            row = lambda: next((line for line in capture().splitlines() if '└ Codex' in line), '')
+            wait_for(lambda: 'Chooser named' in row(),
+                     lambda: 'the chooser did not show the name on the agent\'s row:\n' + capture())
             keys('R')
             wait_for(lambda: 'Rename agent' in capture() and 'Chooser named█' in capture(),
                      'rename dialog did not start from the name:\n' + capture())
