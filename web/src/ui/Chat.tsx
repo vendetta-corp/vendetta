@@ -595,7 +595,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
                     <span className="chat__state">{simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
                   </>
                 )}
-                <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />
+                {!info.start && <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />}
                 {project && <span className="chat__project">{project}</span>}
                 {/* The provider as its mark, as iOS's header shows it. */}
                 {provider && !simple && <ProviderIcon provider={provider} className="chat__provider" />}

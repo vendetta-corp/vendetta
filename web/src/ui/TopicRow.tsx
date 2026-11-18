@@ -206,7 +206,7 @@ export const TopicRow = memo(function TopicRow({
             <span className="row__subtitle">{subtitle}</span>
           )}
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
-          <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />
+          {!topic.start && <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />}
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
           {letter && !selecting && <HintChip keys={letter} className="row__hint key-hint--jump" jumpFor={`topic:${topic.id}`} />}

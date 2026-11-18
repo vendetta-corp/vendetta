@@ -95,6 +95,9 @@ for (const size of [
       await expect(card(page)).toHaveAttribute("data-phase", "failed");
       await expect(card(page).locator(".start__title")).toHaveText("The agent didn't start");
       await expect(card(page).locator(".start__detail")).toHaveText("The agent exited before it took input.");
+      // No auto-delete countdown while it offers Retry, in its header or its row.
+      await expect(chatOf(page).locator(".chat__deletes")).toHaveCount(0);
+      await expect(page.locator(".row", { hasText: /New claude/i }).locator(".row__deletes")).toHaveCount(0);
       // The first message still waits for the retry.
       await expect(chatOf(page).locator(".bubble--owner").last()).toHaveText("Fix the failing test");
       await shot(page, `start-failed-${size.name}`);

@@ -4,7 +4,7 @@
 import fixture from "../../fixtures/kit/fast_create.json";
 import { type J } from "./base";
 import { emit, later } from "./engine";
-import { add, topics } from "./world";
+import { add, stoppedMs, topics } from "./world";
 
 interface Scenario {
   name: string;
@@ -105,6 +105,9 @@ function play(topic: string, s: Start, frame: J): boolean {
   if (frame.type === "topic") {
     const { start, state, title } = frame.topic;
     const { start: _, ...base } = topics[topic];
+    // Failed, its agent exited: auto-delete would count from now, as for any stopped chat.
+    if (state === "exited") stoppedMs[topic] ??= Date.now();
+    else delete stoppedMs[topic];
     const named = title !== "Claude" && title !== "Manager" && s.title ? { title: s.title } : {};
     topics[topic] = { ...base, ...named, state, ...(start ? { start: { ...start, ...(s.manager ? { manager: true } : {}), since_ms: Date.now() - script.age } } : {}) };
     emit({ type: "topic", topic: topics[topic] });
