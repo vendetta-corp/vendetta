@@ -313,6 +313,10 @@ final class AppModel {
     @ObservationIgnored var uiMarksSending: Set<String> = []
     /// A new agent asked for by a page or a plugin's reply.
     var newAgentAsk: NewAgentAsk?
+    /// A page's `forward`, while the owner picks its chat.
+    var forwardAsk: ForwardAsk?
+    /// A forward's draft on its way to its chat's composer.
+    var draftForward: DraftForward?
     /// When the home list last read its project colours.
     @ObservationIgnored var colorsRead: Date?
     /// Every project's vendetta.toml, as the server last listed or pushed them.

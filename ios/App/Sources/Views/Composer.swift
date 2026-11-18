@@ -209,6 +209,7 @@ struct Composer: View {
         .onChange(of: replyItem) { _, item in if item != nil { focused = true } }
         .onAppear {
             if text.isEmpty { text = model.draft(topic) }
+            takeForward()
             if attachments.isEmpty { attachments = model.draftAttachments(topic) }
             // A kept draft may already name someone.
             if text.contains("@") { askPeople() }
@@ -217,6 +218,7 @@ struct Composer: View {
         .onChange(of: model.isSharedChat(topic)) { _, shared in
             if shared && text.contains("@") { askPeople() }
         }
+        .onChange(of: model.draftForward?.id) { _, _ in takeForward() }
         .onChange(of: attachments) { _, attachments in model.setDraftAttachments(attachments, for: topic) }
         .editsPhotos($attachments, editing: $editing)
         .onChange(of: text) { _, text in
@@ -230,6 +232,15 @@ struct Composer: View {
             drafting?.cancel()
             model.setDraft(text, for: topic)
         }
+    }
+
+    /// A forward's draft for this chat, put in the field in place of what it held (it already follows that).
+    private func takeForward() {
+        guard let forward = model.draftForward, forward.topic == ChatState.key(topic) else { return }
+        model.draftForward = nil
+        drafting?.cancel()
+        text = forward.text
+        focused = true
     }
 
     @ViewBuilder

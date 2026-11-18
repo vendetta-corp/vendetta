@@ -175,7 +175,11 @@ switch (a spinner while `busy`, `confirm_off` asked before off), and `ask` a con
 dialog. Settings → Connections opens every `connections` page while it shows; New project
 lists each `new_project` source; People draws each `inline` `people` contribution's page
 in the person's card, opened while People shows, and links each other per person. iOS
-draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`).
+draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`), a
+`stack` row of buttons wrapping where it has no room. `{copy}` sets `UIPasteboard` and toasts
+"Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
+live agents searchable, and the chat picked opens with the draft after its own
+(`AppModel.forward`, `UiOn.forwarded`).
 
 The chooser (`apps/tui/src/plugin_page.rs`, `pages_ui.rs`) reads pages from the worker
 (`ui_page`, patched on each `ui` event) and calls `ui_call`; its `agent` element is the

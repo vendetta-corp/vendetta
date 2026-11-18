@@ -15,10 +15,27 @@ struct UiHeld: Equatable {
     var data: UiPage?
 }
 
-/// A new agent asked for from a page or a plugin's reply, with its project.
+/// A new agent asked for from a page or a plugin's reply, with its project
+/// and the words its first message starts with.
 struct NewAgentAsk: Identifiable, Equatable {
     let id = UUID()
     var project: String?
+    var draft: String?
+}
+
+/// A page's words for a chat the owner picks from the live agents (`forward`).
+struct ForwardAsk: Identifiable, Equatable {
+    let id = UUID()
+    var draft: String
+}
+
+/// A forward's draft put in a chat's composer: the composer takes it in
+/// place of what it holds, whether it is open or opens next.
+struct DraftForward: Equatable {
+    let id = UUID()
+    /// `ChatState.key` of the chat.
+    var topic: String
+    var text: String
 }
 
 extension AppModel {
@@ -158,7 +175,8 @@ extension AppModel {
             switch name {
             case "chat": fields["topic"].map { open(.topic($0)) }
             case "terminal": fields["topic"].map { inspect(topic: $0) }
-            case "new_agent": newAgentAsk = NewAgentAsk(project: fields["project"])
+            case "new_agent": newAgentAsk = NewAgentAsk(project: fields["project"], draft: fields["draft"])
+            case "forward": fields["draft"].map { forwardAsk = ForwardAsk(draft: $0) }
             case "schedules": open(.schedules)
             case "schedule": fields["id"].map { open(.schedule($0)) }
             case "tasks": open(.tasks)
@@ -172,10 +190,21 @@ extension AppModel {
         case .url(let link):
             guard let url = URL(string: link) else { return false }
             UIApplication.shared.open(url)
+        case .copy(let text):
+            UIPasteboard.general.string = text
+            toast = Toast(text: "Copied")
         case .action, .filter:
             return false
         }
         return true
+    }
+
+    /// Puts a forward's draft in `topic`'s composer, after what it held, and opens the chat.
+    func forward(_ draft: String, to topic: String) {
+        let text = UiOn.forwarded(draft, after: self.draft(topic))
+        setDraft(text, for: topic)
+        draftForward = DraftForward(topic: ChatState.key(topic), text: text)
+        push(.topic(topic))
     }
 
     /// Runs a contribution: its page, an app page, or its plugin's action with `context`.

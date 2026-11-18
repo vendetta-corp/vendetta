@@ -21,7 +21,8 @@ struct RootView: View {
                 AccentStore.shared.applyToWindows()
             }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
-            .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project).environment(model) }
+            .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
+            .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .top) { AlertBannerView() }
             .animation(.snappy, value: model.alertNotice?.id)
@@ -190,6 +191,10 @@ extension RootView {
 
     var newAgentAsk: Binding<NewAgentAsk?> {
         Binding(get: { model.newAgentAsk }, set: { model.newAgentAsk = $0 })
+    }
+
+    var forwardAsk: Binding<ForwardAsk?> {
+        Binding(get: { model.forwardAsk }, set: { model.forwardAsk = $0 })
     }
 }
 
