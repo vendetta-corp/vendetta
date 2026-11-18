@@ -1920,10 +1920,17 @@ impl Secrets {
                 pending.hash == hash,
                 "changed: the config differs from what you reviewed; review it again"
             );
+            // Providers confirmed before stay so while restarting.
+            let mut providers = store.confirmed.providers.clone();
+            for claim in self.claims(&current) {
+                if !providers.contains(&claim) {
+                    providers.push(claim);
+                }
+            }
             store.confirmed = store::Confirmed {
                 policy: current.policy.clone(),
                 references: current.references.clone(),
-                providers: self.claims(&current),
+                providers,
             };
             store.save_confirmed()?;
             self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
