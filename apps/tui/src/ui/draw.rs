@@ -559,6 +559,10 @@ impl App {
                 Mode::Name { .. } => self.draw_name(frame),
                 _ => {}
             }
+            // A launch it opened, such as New agent, shows over it.
+            if let Some(dialog) = self.dialog() {
+                dialog.draw(frame, &self.context());
+            }
             return;
         }
         let compact = self.config.compact.active(area.width, area.height);
