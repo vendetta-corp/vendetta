@@ -142,7 +142,7 @@ extension MockSocket {
                  "options": .array(["shop", "vendetta"].map { ["value": .string($0), "label": .string($0), "project": ["name": .string($0)]] })],
                 ["id": "kind", "label": "Kind", "style": "chips", "options": chips([("issue", "Issues"), ("pull", "Pull requests")])],
                 ["id": "state", "label": "State", "style": "chips", "options": chips([("open", "Open"), ("closed", "Closed"), ("merged", "Merged")])],
-                ["id": "mine", "label": "Mine", "style": "chips", "options": chips([("assigned", "Assigned to me"), ("authored", "Opened by me")])],
+                ["id": "mine", "label": "Role", "style": "chips", "options": chips([("assigned", "Assigned to me"), ("authored", "Opened by me")])],
             ],
         ]
         nodes["notices"] = ["kind": "list", "style": "notices", "children": []]
