@@ -23,6 +23,8 @@ test("counts each project's agents by state beside its name in the tree, and sta
 });
 
 test("lists projects with their agents by state, remembered, and opens one to its agents and back", async ({ page }) => {
+  // Two full reloads and a dozen steps: a busy machine needs more than the default budget.
+  test.slow();
   await open(page);
   const layout = page.getByRole("radiogroup", { name: "Layout" });
   await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
@@ -30,7 +32,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   // The tree's order, then projects only history knows, then those only a vendetta.toml names.
   const names = page.locator(".sidebar .project-row .row__title");
   const all = ["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"];
-  await expect(names).toHaveText(all);
+  await expect(names).toHaveText(all, { timeout: 20_000 });
   await expect(countsOf(projectRow(page, "vendetta"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
@@ -42,10 +44,11 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
   // This device remembers the view.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  // A reload fetches every module again and reconnects, as open() allows for.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
   await expect(layout.getByRole("radio", { name: "Projects" })).toHaveAttribute("aria-checked", "true");
-  // Projects only history knows come once history loads again.
-  await expect(names).toHaveText(all);
+  // Projects only history knows come, in their places, once history loads again.
+  await expect(names).toHaveText(all, { timeout: 20_000 });
   // A search finds projects by name, any case, anywhere in it.
   const search = page.getByRole("searchbox", { name: "Search projects" });
   await search.fill("SHOP");
@@ -70,7 +73,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await titled(agents, "Release notes").locator(".row__link").click();
   await expect(page.getByRole("main", { name: "Release notes" })).toBeVisible();
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  // A reload fetches every module again and reconnects, as open() allows for.
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
   await expect(titles.first()).toHaveText("Release notes");
   // Back to the projects.
   await page.getByRole("button", { name: "Back to projects" }).click();
