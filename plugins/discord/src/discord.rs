@@ -130,6 +130,8 @@ pub(crate) struct Discord {
     muted: HashSet<String>,
     /// What is sent now belongs to a quiet turn.
     quiet: bool,
+    /// What is sent now is an approval: it sounds even in a muted chat.
+    alerting: bool,
     /// The newest message seen in each channel, sent or received: snowflakes
     /// grow with time.
     newest: std::cell::RefCell<HashMap<String, u64>>,
@@ -209,6 +211,7 @@ impl Discord {
             newest: Default::default(),
             muted: HashSet::new(),
             quiet: false,
+            alerting: false,
             #[cfg(test)]
             endpoint: None,
             #[cfg(test)]

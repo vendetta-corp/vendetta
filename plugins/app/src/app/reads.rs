@@ -112,13 +112,18 @@ pub(super) fn pushes(message: &wire::Message) -> bool {
 
 /// Queue a push notification for an agent message when no device is looking.
 pub(super) fn notify(state: &mut State, message: &wire::Message) {
+    notify_alerting(state, message, false);
+}
+
+/// [`notify`], `alerting` for an approval, which sounds even in a muted chat.
+pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerting: bool) {
     if state.push.is_empty() || !pushes(message) {
         return;
     }
     let topic = message.topic.clone();
-    // A muted chat notifies no one, but for its agent's alerts.
+    // A muted chat notifies no one, but for its agent's alerts and approvals.
     let muted = topic.as_ref().is_some_and(|id| state.muted.contains(id));
-    if muted && message.alert.is_none() {
+    if muted && message.alert.is_none() && !alerting {
         return;
     }
     // An alert reaches every device not in the foreground, where the app

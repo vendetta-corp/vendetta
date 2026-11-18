@@ -421,6 +421,8 @@ pub(crate) struct App {
     public_url: Option<String>,
     /// What is delivered now belongs to a quiet turn: no push.
     quiet: bool,
+    /// What is delivered now is an approval: it pushes even in a muted chat.
+    alerting: bool,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.

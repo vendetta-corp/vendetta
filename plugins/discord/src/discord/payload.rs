@@ -5,10 +5,10 @@ use super::status::status_marker;
 use super::*;
 
 impl Discord {
-    /// A new message into a muted agent's channel, or of a quiet turn,
-    /// arrives without a sound.
+    /// A new message into a muted agent's channel, but for an approval, or
+    /// of a quiet turn, arrives without a sound.
     pub(super) fn quiet(&self, payload: &mut Value, channel: &str) {
-        if self.quiet || self.muted.contains(channel) {
+        if self.quiet || !self.alerting && self.muted.contains(channel) {
             payload["flags"] =
                 json!(payload["flags"].as_u64().unwrap_or(0) | SUPPRESS_NOTIFICATIONS);
         }

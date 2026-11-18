@@ -126,9 +126,9 @@ alerts yourself. A muted agent with no manager alerts nobody.
 
 Members ask for approval as any agent Vendetta starts on this computer does (see
 [launch arguments](agents.md#launch-arguments)), and a manager never answers one. A
-member waiting on approval is listed as needing approval, and alerts you on the desktop,
-the HUD, and ntfy as well as its managers. In the apps, Telegram, and Discord its chat
-stays silent like any muted agent's, so its managers report it. A muted sub-manager's
+member waiting on approval is listed as needing approval, and alerts you as well as its
+managers: on the desktop, the HUD, and ntfy, and in its chat in the apps, Telegram, and
+Discord. Nothing else from its muted chat makes a sound. A muted sub-manager's
 events reach its own managers, never one further up.
 
 The manager's reply to such a prompt is silent too: it shows in its chat but alerts you

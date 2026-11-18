@@ -30,6 +30,7 @@ impl App {
             pages: pages_directory(),
             public_url: None,
             quiet: false,
+            alerting: false,
             backfilled: Backfilled::default(),
             videos: HashMap::new(),
             tracks: HashMap::new(),
@@ -124,7 +125,7 @@ impl App {
             let _ = state.save();
         }
         if !self.quiet {
-            notify(&mut state, &body);
+            notify_alerting(&mut state, &body, self.alerting);
         }
         state.push_message(body);
         drop(state);
@@ -616,6 +617,10 @@ impl Transport for App {
 
     fn set_quiet(&mut self, quiet: bool) {
         self.quiet = quiet;
+    }
+
+    fn set_alerting(&mut self, alerting: bool) {
+        self.alerting = alerting;
     }
 
     fn set_chats(&mut self, chats: &[crate::Chat]) {

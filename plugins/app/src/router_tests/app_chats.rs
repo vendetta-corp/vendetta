@@ -44,6 +44,43 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
         .unwrap();
     let alert = receiver.try_recv().expect("an alert still sounds");
     assert_eq!(alert.badge, 0);
+    // So does a team member's approval, which only the owner answers: its card
+    // where the app has buttons for it, else the notice. One the owner muted
+    // alone stays silent.
+    for (buttons, member) in [(false, true), (true, true), (false, false), (true, false)] {
+        {
+            let mut h = harness.lock();
+            h.approval_buttons = buttons;
+            h.agents[0]["managers"] = if member {
+                json!(["conversation-lead"])
+            } else {
+                json!([])
+            };
+        }
+        {
+            let mut h = harness.lock();
+            h.agents[0]["state"] = json!("approval");
+            h.approval = Some(json!({"id": format!("{buttons:<32}").replace(' ', "a"),
+                "tool": "Bash", "input": {"command": "rm -f build.log"}, "reason": null}));
+        }
+        router.tick().unwrap();
+        let pushed: Vec<_> = receiver
+            .try_iter()
+            .filter(|push| !push.is_clear())
+            .collect();
+        assert_eq!(!pushed.is_empty(), member, "{buttons} {member}: {pushed:?}");
+        {
+            let mut h = harness.lock();
+            h.agents[0]["state"] = json!("idle");
+            h.approval = None;
+        }
+        router.tick().unwrap();
+        let after: Vec<_> = receiver
+            .try_iter()
+            .filter(|push| !push.is_clear())
+            .collect();
+        assert!(after.is_empty(), "only the approval sounds: {after:?}");
+    }
     harness.lock().agents[0]["muted"] = json!(false);
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["muted"], false);

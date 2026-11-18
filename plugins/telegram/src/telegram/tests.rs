@@ -660,6 +660,41 @@ fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
 }
 
 #[test]
+fn an_approval_into_a_muted_agents_topic_sounds_unless_its_turn_is_quiet() {
+    let server = Server::new(vec![identity(), sent(), sent(), sent()]);
+    let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
+    let text = bot
+        .render("Agent needs approval.", Format::Plain)
+        .unwrap()
+        .remove(0);
+    bot.set_chats(&[super::super::Chat {
+        destination: destination(),
+        conversation_key: "conversation-a".into(),
+        muted: true,
+        kept: false,
+        ephemeral: false,
+        deletes_ms: None,
+        machine: None,
+        declared: None,
+        shared: None,
+        shared_key: None,
+        shares: Vec::new(),
+        reload_pending: false,
+    }]);
+    bot.set_alerting(true);
+    bot.send(&destination(), &text).unwrap();
+    bot.set_quiet(true);
+    bot.send(&destination(), &text).unwrap();
+    bot.set_quiet(false);
+    bot.set_alerting(false);
+    bot.send(&destination(), &text).unwrap();
+    let requests = server.requests();
+    assert!(requests[1].1.get("disable_notification").is_none());
+    assert_eq!(requests[2].1["disable_notification"], true);
+    assert_eq!(requests[3].1["disable_notification"], true);
+}
+
+#[test]
 fn tracked_send_receipt_pins_progress_edit_to_message_and_chat() {
     let server = Server::new(vec![identity(), sent(), sent()]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));

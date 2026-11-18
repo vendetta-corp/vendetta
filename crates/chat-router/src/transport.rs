@@ -900,6 +900,9 @@ pub trait Transport: Send {
     /// the router sets it around every turn's progress and a quiet turn's
     /// final reply.
     fn set_quiet(&mut self, _quiet: bool) {}
+    /// While set, what is sent sounds even in a muted chat: the router sets it
+    /// around an approval's notice and card, which only the owner answers.
+    fn set_alerting(&mut self, _alerting: bool) {}
     /// Whether this transport's clients open `vendetta://` references
     /// themselves; for any other the router rewrites them first.
     fn native_references(&self) -> bool {

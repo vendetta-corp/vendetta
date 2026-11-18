@@ -188,7 +188,8 @@ Other slash commands go to the provider literally. Optional: register `queue` an
 
 **Muted agents** keep their topics current, but nothing they send makes a sound:
 Telegram delivers silently, Discord suppresses notifications, and the app sends no
-push and leaves them out of its badge. Their alerts still sound. Agents a manager
+push and leaves them out of its badge. Their alerts still sound, and so does a team
+member's approval, which only you can answer. Agents a manager
 starts are muted, and the manager tells you what matters. The manager's own turns
 that its team's updates start go the same way, reply and progress, unless it flags
 one for you; their questions and approvals still notify. `/mute` and `/unmute` in
