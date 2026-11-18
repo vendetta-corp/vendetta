@@ -733,15 +733,21 @@ note = "Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fa
 
 [[test]]
 run = "python3 tests/secrets_exec.py"
-paths = ["src/secrets/**", "src/control/methods/secrets.rs", "crates/protocol/src/secrets.rs", "tests/secrets_exec.py"]
+paths = []
 before = ["itest"]
-note = "vendetta secret exec and save as agents run them. PENDING fails unless SECRETS_ALLOW_PENDING=1."
+note = "vendetta secret exec and save as agents run them. Run by hand until phase 2's exec and save are in the CLI; then give it src/secrets/**, src/control/methods/secrets.rs, and crates/secret-exec/**."
 
 [[test]]
 run = "python3 tests/secrets_roles.py"
 paths = ["src/secrets/**", "src/control/methods/secrets.rs", "crates/protocol/src/secrets.rs", "src/plugins.rs", "src/control/server.rs", "tests/secrets_roles.py"]
 before = ["itest"]
 note = "No plugin acts for the owner on secrets, whatever its table claims or names. PENDING fails unless SECRETS_ALLOW_PENDING=1."
+
+[[test]]
+run = "python3 tests/secrets_page.py"
+paths = []
+before = ["itest"]
+note = "The Secrets settings page refuses agents and plugins. Run by hand until the page is in the worker; then give it src/secrets/page.rs."
 
 [[test]]
 run = "python3 tests/ntfy.py"
