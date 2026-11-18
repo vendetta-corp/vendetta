@@ -97,11 +97,11 @@ impl Issue {
                 .into_iter()
                 .map(|label| label.name)
                 .collect(),
-            url: self
-                .html_url
-                .starts_with("https://")
-                .then_some(self.html_url)
-                .unwrap_or_else(|| format!("{}/issues/{}", repo.web_url(), self.number)),
+            url: if self.html_url.starts_with("https://") {
+                self.html_url
+            } else {
+                format!("{}/issues/{}", repo.web_url(), self.number)
+            },
             updated_ms: http::parse_time(&self.updated_at)?,
         })
     }
@@ -142,7 +142,7 @@ pub(crate) fn listing(
     let (open_issues, closed_issues, open_pulls, closed_pulls) = (next(), next(), next(), next());
     let mut items = http::assemble(open_issues, closed_issues, query);
     items.extend(http::assemble(open_pulls, closed_pulls, query));
-    items.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated_ms));
     Listing::Items { items, etag }
 }
 

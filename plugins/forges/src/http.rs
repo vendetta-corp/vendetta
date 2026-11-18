@@ -218,6 +218,9 @@ impl Limits {
     }
 }
 
+/// Each chain's items, and the listing's joined ETag.
+pub type Lists<T> = (Vec<Vec<T>>, Option<String>);
+
 /// One paged listing: `path` with its query (without `page`).
 pub struct Chain {
     pub path: String,
@@ -234,7 +237,7 @@ pub fn read_chains<T: DeserializeOwned>(
     per_page: usize,
     want: usize,
     etag: Option<&str>,
-) -> Result<Option<(Vec<Vec<T>>, Option<String>)>, ForgeError> {
+) -> Result<Option<Lists<T>>, ForgeError> {
     let tags: Vec<Option<&str>> = match etag.map(|tag| tag.split('\n').collect::<Vec<_>>()) {
         Some(tags) if tags.len() == chains.len() => tags.into_iter().map(Some).collect(),
         _ => vec![None; chains.len()],
@@ -395,13 +398,13 @@ pub fn assemble(open: Vec<Item>, closed: Vec<Item>, query: &ListQuery) -> Vec<It
         .into_iter()
         .filter(|item| item.state != ItemState::Open && item.updated_ms >= query.closed_since_ms)
         .collect();
-    closed.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    closed.sort_by_key(|item| std::cmp::Reverse(item.updated_ms));
     for item in closed {
         if items.len() < query.limit && seen.insert(item.number) {
             items.push(item);
         }
     }
-    items.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    items.sort_by_key(|item| std::cmp::Reverse(item.updated_ms));
     items
 }
 
