@@ -237,4 +237,26 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(master.confirmOff, "Their Master stops.")
         XCTAssertNil(UiToggleRow(["title": "x", "value": true, "confirm_off": ""]).confirmOff)
     }
+
+    func testARowReadsItsActionsWithTheirPlaces() {
+        let row: JSON = [
+            "kind": "row", "title": "Fix the build", "on": ["page": "forges:item:a"],
+            "actions": [
+                ["label": "New agent", "icon": ["symbol": "plus"], "on": ["navigate": ["new_agent": ["draft": "Fix it", "project": "app"]]]],
+                ["label": "Odd", "on": ["navigate": ["elsewhere": [:]]]],
+                ["label": "Send to agent", "icon": ["symbol": "forward"], "on": ["navigate": ["forward": ["draft": "Fix it"]]]],
+                ["label": "Copy link", "aria": "Copy the link to Fix the build", "on": ["copy": "https://git.example/me/app/pulls/4"]],
+                ["label": "", "on": ["copy": "x"]],
+            ],
+        ]
+        let actions = UiNodeAction.of(row)
+        XCTAssertEqual(actions.map(\.label), ["New agent", "Send to agent", "Copy link"], "one it cannot follow, or without a label, is left out")
+        XCTAssertEqual(actions.map(\.item), [0, 2, 3], "each keeps the place `item` names")
+        XCTAssertEqual(actions[0].on, .navigate("new_agent", ["draft": "Fix it", "project": "app"]))
+        XCTAssertEqual(actions[0].icon.symbol, "plus")
+        XCTAssertEqual(actions[2].on, .copy("https://git.example/me/app/pulls/4"))
+        XCTAssertEqual(actions[2].aria, "Copy the link to Fix the build")
+        XCTAssertNil(actions[1].aria)
+        XCTAssertEqual(UiNodeAction.of(["kind": "row", "title": "x"]), [], "a row without actions has none")
+    }
 }

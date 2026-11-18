@@ -61,18 +61,24 @@ public struct UiPickOption: Equatable, Sendable, Identifiable {
     }
 }
 
-/// One of a node's `actions` this app can follow, with its index, the `item` a call names.
+/// One of a node's `actions` this app can follow (a diff element's, a `row`'s),
+/// with its index, the `item` a call names.
 public struct UiNodeAction: Equatable, Sendable, Identifiable {
     public var item: Int
     public var label: String
     public var on: UiOn
+    public var icon: UiIcon = UiIcon()
+    /// Its accessible name, when its label alone does not say it.
+    public var aria: String? = nil
 
     public var id: Int { item }
 
     public static func of(_ node: JSON) -> [UiNodeAction] {
         (node["actions"].array ?? []).enumerated().compactMap { item, action in
-            guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
-            return UiNodeAction(item: item, label: label, on: on)
+            guard let label = action["label"].string, !label.isEmpty, let on = UiOn(action["on"]) else { return nil }
+            return UiNodeAction(
+                item: item, label: label, on: on, icon: UiIcon(action["icon"]),
+                aria: action["aria"].string.flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 }
