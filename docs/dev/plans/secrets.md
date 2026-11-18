@@ -27,9 +27,10 @@ apps ──────┘  grants, approvals,  └─ ...
 `SCHEME://VAULT/ITEM[/FIELD]`, Proton Pass's own `pass://` form, with the scheme picking
 the provider: `pass://Agents/GitHub PAT/password`. FIELD defaults to `password`. Names or
 the provider's ids both work; an ambiguous name is refused, never the first match. Agents
-use references as `vendetta secret search` prints them. Grants and allow entries are kept
-by the provider's ids, so renaming an item keeps its grants and a new item of the same
-name gets none.
+use references as `vendetta secret search` prints them. Grants, and allow entries the
+owner adds with Always, are kept by the provider's ids, so renaming an item keeps them and
+a new item of the same name gets none; config's allow entries name items by name or id.
+An allow entry never widens what agents see.
 
 No `[secrets] provider` setting: the scheme already says which, and two managers can run
 side by side.
@@ -103,8 +104,9 @@ vendetta secret grants | revoke ID | status
   prints the request id and exits 75; running it again with `--request ID` picks the
   decision up. The worker tells the agent when the owner decides (a one-line prompt
   through `send_message`'s guards, as team notices go), so it need not poll.
-- The owner's own exec from a visible terminal (owner gate) gets values without a card,
-  audited as `owner`.
+- The owner's terminal (owner gate) reads vaults agents see without a card, audited as
+  `owner`; any other vault after a card, or with `--any-vault` (audited `any_vault`). Every
+  reveal from the owner's terminal alerts the apps: items, vaults, program.
   A non-agent caller that is not the owner (cron, a script) is refused.
 
 ## Grants
@@ -238,7 +240,10 @@ The owner's, 2026-11-18:
 - People approve their own agents on vaults the admin shares; the admin gets audit
   entries and can unshare at any time.
 - Updating an existing item: later. `--tty`: later, only if needed.
-- The owner's own exec from a visible terminal needs no card, audited as `owner`.
+- The owner's terminal: no card in vaults agents see; elsewhere a card or `--any-vault`;
+  every reveal alerts the apps (replaces the first answer, after review finding 5).
+- Telegram and Discord call requests, decide, grants, and revoke; policy set and confirm
+  are the app plugin's and the terminal's.
 
 ## Threat model
 
@@ -267,6 +272,9 @@ The owner's, 2026-11-18:
 
 ## Files
 
-Planned: `src/secrets/` (store, policy, requests, routing), `src/control/methods/secrets.rs`,
-`src/secrets/cli.rs`, `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
+`src/secrets/`: `mod.rs` (the methods' work, upkeep, hooks), `store.rs` (files),
+`policy.rs` (config, confirmation, visibility), `requests.rs` (approval requests in memory),
+`providers.rs` (routing to `secrets-SCHEME`), `cli.rs` (`vendetta secret`);
+`src/control/methods/secrets.rs` (who may call each method); `TokenSource::Secret` in
+`crates/credentials/src/worker.rs`; `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
 `crates/credentials/src/secret_ref.rs`.

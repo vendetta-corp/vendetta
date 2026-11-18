@@ -150,6 +150,37 @@ interrupt = []
 filter = ["f"]
 ```
 
+## Secrets
+
+A credential may come from your password manager through the worker, wherever a plugin
+takes `{ env }` or `{ command }`:
+
+```toml
+[plugins.telegram]
+token = { secret = "pass://Vendetta/Telegram bot" }   # SCHEME://VAULT/ITEM[/FIELD]
+
+[secrets]
+agent_vaults = ["pass://Agents"]   # vaults agents see; "pass://*" for all; none by default
+yolo = false                       # grant agents' requests without asking
+approvals = { telegram = true, discord = true }
+
+[[secrets.allow]]                  # agents read without asking
+item = "pass://Agents/GitHub PAT"
+projects = ["vendetta"]            # every project when absent
+```
+
+A new or changed `{ secret }` reference, a changed `command` of a table holding one, a
+looser `[secrets]`, and a provider other than Vendetta's Proton Pass plugin apply once you
+confirm them; tightening applies at once. The worker alerts you when something waits.
+
+```sh
+vendetta secret confirm       # review and confirm
+vendetta secret status        # providers and the vaults agents see (*)
+vendetta secret requests      # agents' requests waiting; decide with `vendetta secret decide`
+vendetta secret grants        # grants in force; end one with `vendetta secret revoke`
+vendetta secret audit         # what was read, asked, and decided
+```
+
 ## How status is detected
 
 - **Discovery:** agents are found among your processes by provider. Process ancestry

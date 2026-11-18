@@ -246,6 +246,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # enabled = true
 # owner_id = 123456789
 # token = { env = "VENDETTA_TELEGRAM_TOKEN" } # Export before starting the worker.
+# token = { secret = "pass://Vendetta/Telegram bot" } # From your password manager; `vendetta secret confirm`.
 # Or choose one credential command; explicitly select its item and field:
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # token = { command = ["op", "read", "op://Vault/Item/password"] } # 1Password alternative.
@@ -645,3 +646,13 @@ mark = ["m"] # mark the selected diff line or file for its agent; again on a lin
 send_marks = ["M"] # send the page's marks to its agent, with a message
 next_file = ["]"] # the next file of a diff
 previous_file = ["["] # the previous file of a diff
+
+# Secrets from your password manager (docs/configuration.md, "Secrets"). Loosening
+# applies once you run `vendetta secret confirm`.
+# [secrets]
+# agent_vaults = ["pass://Agents"] # Vaults agents see; "pass://*" for all; none by default.
+# yolo = false
+# approvals = { telegram = true, discord = true }
+# [[secrets.allow]]
+# item = "pass://Agents/GitHub PAT"
+# projects = ["vendetta"]
