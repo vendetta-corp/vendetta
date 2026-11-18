@@ -1120,13 +1120,13 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_request {references, reason?, command?, wait_ms?, request?}` | agents | `{state, request?, granted?}`: asks for a read grant without any value. `state` `granted`, `pending` (with `request`, still open), `denied`, or `expired`. `granted` `{by: grant, grant}`, `{by: allow}`, `{by: yolo}`. Waits `wait_ms` (90 s by default, at most 10 min) for the owner; `request` waits on an open one of this caller's again. At most 8 references. |
 | `secret_reveal {references, reason?, command?, wait_ms?, request?}` | agents, the owner | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted; the owner's own calls are `{by: owner}`, never asked. `vendetta secret exec` calls it. |
 | `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner | `{reference, item, granted}`: a new item, asked for as a read is unless `save_vaults` names the vault or YOLO is on; the vault must be one agents see. The values wait in the worker's memory while the owner decides, never longer than the request. |
-| `secret_requests {}` | the owner, supervised plugins | `{requests: [request]}`, oldest first: the approval cards. |
-| `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, supervised plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
-| `secret_grants {}` | the owner, supervised plugins; agents their own | `{grants: [grant]}`. |
-| `secret_revoke {grant}` | the owner, supervised plugins; an agent its own | `{}`. |
-| `secret_audit {before?, limit?}` | the owner, supervised plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
-| `secret_policy {}` | the owner, supervised plugins | `{effective, config, app, config_pending?}`: policies (below). |
-| `secret_policy_set {policy}` | the owner, supervised plugins | Replaces the apps' part: `{}`. |
+| `secret_requests {}` | the owner, `approves_secrets` plugins | `{requests: [request]}`, oldest first: the approval cards. |
+| `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
+| `secret_grants {}` | the owner, `approves_secrets` plugins; agents their own | `{grants: [grant]}`. |
+| `secret_revoke {grant}` | the owner, `approves_secrets` plugins; an agent its own | `{}`. |
+| `secret_audit {before?, limit?}` | the owner, `approves_secrets` plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
+| `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
+| `secret_policy_set {policy}` | the owner, `approves_secrets` plugins | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` and its `{ secret }` references as `config_pending` showed them; `changed` when the config differs. |
 | `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. Waits for the provider to declare its service (30 s by default). |
 
@@ -1141,7 +1141,7 @@ provider?, project?, machine?, person?}`; each item
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
 instead (visible to agents and writable, the agent's first); `reason` the agent's words, untrusted, at most 200 characters; `command`
 the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
-`session` (the requesting conversation, across resumes, until deleted), `once` (one call),
+`session` (the requesting conversation, across resumes, until deleted, 7 days at most), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
 item and project, reads only). A request expires
 after 10 minutes.
