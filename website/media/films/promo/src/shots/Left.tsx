@@ -46,13 +46,23 @@ const POSES: Pose[] = [
 const LAST = dur("left") - 1;
 const PULLBACK = [0, 40] as const;
 const FLY = [
-  [localBeat("left", 22), localBeat("left", 22) + 30],
-  [localBeat("left", 28), localBeat("left", 28) + 30],
+  [localBeat("left", 24), localBeat("left", 24) + 30],
+  [localBeat("left", 32), localBeat("left", 32) + 30],
 ] as const;
-const ASKS = FLY[1][1] + 36; // the omp pane's question appears here
+const ASKS = FLY[1][1] + 18; // the omp pane's question appears here
 const WHIP0 = dur("left") - 6;
 
-export const LEFT_CUES: Record<string, number> = { pullBack: 0, flight1: FLY[0][0], land1: FLY[0][1], flight2: FLY[1][0], land2: FLY[1][1], question: ASKS, whip: WHIP0 };
+
+// The Claude Code pane prints its last blocks while the camera rests on it: rows of the capture
+// (y in its own pixels) stay covered with the pane's background until their frame.
+const CL_BG = "#101114";
+const CL_ROWS = [
+  { y: 984, h: 72, at: FLY[0][1] + 12 }, // "One clean run doesn't prove much..."
+  { y: 1090, h: 36, at: FLY[0][1] + 34 }, // Bash(for i in $(seq 50)...)
+  { y: 1126, h: 38, at: FLY[0][1] + 44 }, // Running... (38/50)
+];
+export const LEFT_CUES: Record<string, number> = { pullBack: 0, flight1: FLY[0][0], land1: FLY[0][1], print1: CL_ROWS[0].at, print2: CL_ROWS[1].at, print3: CL_ROWS[2].at, flight2: FLY[1][0], land2: FLY[1][1], question: ASKS, whip: WHIP0 };
+const restEase = Easing.bezier(0.35, 0.1, 0.65, 0.9);
 
 // ── Camera stops. `lift` moves the aim below the window's centre so the window sits above the caption.
 // Stop 0 is the join: the chooser's capture (not its title bar) centred, square on, at 1:1.
@@ -79,8 +89,9 @@ const camAt = (f: number) => {
     const st = STOPS[i];
     const p = POSES[st.win];
     // A rest is a slow push and a slight orbit, never a dead frame.
-    const r = st.rest[1] > st.rest[0] ? clamp01((f - st.rest[0]) / (st.rest[1] - st.rest[0])) : 0;
-    return { x: p.x, y: p.y + st.lift, z: p.z, ry: p.ry, view: st.view + (st.view > 0 ? -1.4 : 1.4) * (r - 0.5) * (i === 0 ? 0 : 1), tilt: st.tilt, pull: st.pull + (i === 0 ? 0 : 34 * (1 - r)), win: st.win };
+    // It starts in the landing's tail and runs into the take-off, so its ends are never seen as stops.
+    const r = st.rest[1] > st.rest[0] ? restEase(clamp01((f - st.rest[0] + 12) / (st.rest[1] - st.rest[0] + 24))) : 0;
+    return { x: p.x, y: p.y + st.lift, z: p.z, ry: p.ry, view: st.view + (st.view > 0 ? -5 : 5) * (r - 0.5) * (i === 0 ? 0 : 1), tilt: st.tilt, pull: st.pull + (i === 0 ? 0 : 110 * (1 - r)), win: st.win };
   };
   const a = at(i0), b = at(i0 + 1);
   // The whip: the aim leaves to the right on an ease-in and is still accelerating on the last frame.
@@ -191,7 +202,14 @@ export const Left: React.FC = () => {
 
   const panes = [
     <Still key="c" src={CH.file} />,
-    <Still key="a" src={CL.file} style={{ objectPosition: "50% 100%" }} />,
+    <div key="a" style={{ position: "relative", width: "100%", height: "100%" }}>
+      <Still src={CL.file} style={{ objectPosition: "50% 100%" }} />
+      {CL_ROWS.map((r, i) => {
+        const k = WINS[1].w / CL.w;
+        const shown = ramp(f, r.at, r.at + 3);
+        return shown < 1 ? <div key={i} style={{ position: "absolute", left: 0, right: 0, top: (r.y - (CL.h - CL_CROP)) * k, height: r.h * k, background: CL_BG, opacity: 1 - shown }} /> : null;
+      })}
+    </div>,
     <div key="o" style={{ width: WINS[2].w, height: (WINS[2].w * OMP.h) / OMP.w, marginTop: (-OMP_TOP * WINS[2].w) / OMP.w }}>
       <Clip name="agent-question" at={ompAt} />
     </div>,

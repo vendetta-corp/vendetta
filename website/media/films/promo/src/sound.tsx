@@ -26,7 +26,6 @@ const F = {
   riser: "fs-859482.mp3", // a short subtle riser
   riserHit: "fs-757581.mp3", // a riser that ends in its own hit
   impact: "fs-671375.mp3", // a cinematic impact, peak at its head
-  subDrop: "fs-428073.mp3", // a smooth sub drop
   whooshA: "fs-719637.mp3", // bamboo through air
   whooshB: "fs-719636.mp3", // the same stick, another swing
   swish: "fs-877976.mp3", // a short bright swish
@@ -65,23 +64,23 @@ export const SFX: Sfx[] = [
   // adds: the phone brakes in and buzzes with the question; the punch on beat 48; the tap.
   s("adds", "questionArrives", F.buzz, 0.55, "the question reaches the phone"),
   s("adds", "punchStart", F.whooshA, 0.36, "the crash zoom leaves"),
-  s("adds", "punch", F.subDrop, 0.3, "the crash zoom lands on the options", "start"),
+  s("adds", "punch", F.impact, 0.42, "the crash zoom lands on the options"),
   s("adds", "tap", F.tap, 0.6, "Redis is tapped"),
-  s("adds", "pullBack", F.whooshB, 0.2, "the pull back", "peak", 10),
+  s("adds", "pullBack", F.whooshB, 0.36, "the pull back", "peak", 10),
   // harness: each card leaves with a flick and lands as a dealt card; quieter as they come faster.
   ...deals.flatMap((k) => [
-    ...(k % 2 === 0 ? [s("harness", `deal${k}`, F.cardFlick, ladder(k, 9, 0.85, 0.5), `card ${k} leaves the stack`)] : []),
-    s("harness", `land${k}`, F.cardDeal, ladder(k, 9, 0.6, 0.34), `card ${k} lands in its lane`),
+    ...(k % 2 === 0 ? [s("harness", `deal${k}`, F.cardFlick, ladder(k, 9, 1, 0.7), `card ${k} leaves the stack`)] : []),
+    s("harness", `land${k}`, F.cardDeal, ladder(k, 9, 0.95, 0.6), `card ${k} lands in its lane`),
   ]),
-  s("harness", "settle", F.softHit, 0.16, "the board settles"),
+  s("harness", "settle", F.softHit, 0.3, "the board settles"),
   // apps: a swing per slide, the takes alternating and thinning; a soft hit as each slab lifts.
   ...stops.flatMap((k) => [
-    s("apps", `slide${k}`, k % 2 === 0 ? F.whooshA : F.whooshB, ladder(k, 7, 0.3, 0.2), `the rail moves to stop ${k}`, "peak", 5),
-    s("apps", `land${k}`, F.softHit, ladder(k, 7, 0.2, 0.13), `slab ${k} lifts`),
+    s("apps", `slide${k}`, k % 2 === 0 ? F.whooshA : F.whooshB, ladder(k, 7, 0.5, 0.36), `the rail moves to stop ${k}`, "peak", 5),
+    s("apps", `land${k}`, F.softHit, ladder(k, 7, 0.42, 0.3), `slab ${k} lifts`),
   ]),
   // outro: a rise through the gather whose own hit is the mark landing on beat 116; a shimmer under the wordmark.
   s("outro", "markLand", F.riserHit, 0.42, "rise through the gather, the mark lands"),
-  s("outro", "wordmarkIn", F.shimmer, 0.14, "the wordmark presses in", "start"),
+  s("outro", "wordmarkIn", F.shimmer, 0.34, "the wordmark presses in", "start"),
 ];
 
 /** Where each sound starts once its own lag and the output offset are taken off. */
@@ -99,8 +98,8 @@ const BED_VOLUME = 0.48;
 
 export const Sound: React.FC<{ bgm: boolean; sfx: boolean }> = ({ bgm, sfx }) => {
   const frame = useCurrentFrame();
-  // The pads before the drums are quiet in the track; they play at full level and come down as the drums enter.
-  const fade = interpolate(frame, [0, 8, beatF(14), beatF(16), TOTAL - 60, TOTAL - 2], [0, 2, 2, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // The track is quiet before its full mix (beat 48): the pads play at twice the bed level, the first drums at one and a half.
+  const fade = interpolate(frame, [0, 8, beatF(14), beatF(16), beatF(44), beatF(48), TOTAL - 60, TOTAL - 2], [0, 2, 2, 1.5, 1.5, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <>
       {bgm && <Audio src={staticFile("promo/audio/bgm.wav")} volume={BED_VOLUME * fade} />}

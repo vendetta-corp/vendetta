@@ -28,7 +28,8 @@ def offset(ref, around, span):
     norm = np.sqrt((ref ** 2).sum() * (seg[k:k + len(ref)] ** 2).sum()) + 1e-12
     return (a + k) / SR - around, float(abs(c[k]) / norm)
 
-res = {"render": render.split("/")[-1], "fps": FPS, "probes": []}
+import datetime
+res = {"render": render.split("/")[-1], "measured_on": datetime.date.today().isoformat(), "pipeline": plan.get("pipeline"), "fps": FPS, "probes": []}
 if plan.get("bed"):
     bed = load(f"{public}/{plan['bed']}")
     start = 30.0  # a stretch of full mix

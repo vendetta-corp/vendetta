@@ -19,8 +19,8 @@ const span = (a: number, b: number): Span => ({ from: beatF(a), to: beatF(b) });
 /** Shots, in beats of the bed. Bars are four beats; the drums enter at beat 16 and the full mix at 48. */
 export const SHOT_BEATS = {
   open: [0, 16],
-  left: [16, 36],
-  adds: [36, 60],
+  left: [16, 40],
+  adds: [40, 60],
   harness: [60, 84],
   apps: [84, 112],
   outro: [112, 138],
@@ -37,9 +37,9 @@ export const TEXT = {
   headline: { beats: [0.5, 12.75], text: "Remote control for the agents on your computer" },
   // The four selling points (plan/positioning.md), in their order.
   left: { beats: [17.5, 27], text: "Your agents are where you left them" },
-  terminal: { beats: [28, 35.5], text: "On your computer, in the terminal you started them in" },
-  adds: { beats: [37, 46.5], text: "Vendetta adds to your workflow. Nothing is wrapped or replaced." },
-  answer: { beats: [49, 59.5], text: "The question it asked is on your phone. Answer it there." },
+  terminal: { beats: [28, 39.5], text: "On your computer, in the terminal you started them in" },
+  adds: { beats: [41, 47.6], text: "Vendetta adds to your workflow. Nothing is wrapped or replaced." },
+  answer: { beats: [48.3, 59.5], text: "The question it asked is on your phone. Answer it there." },
   harness: { beats: [70.8, 84], text: "Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side" },
   apps: { beats: [84.25, 112], text: "The apps go far beyond chatting and approving" },
   voice: { beats: [84.5, 87.3], text: "Voice notes" },
