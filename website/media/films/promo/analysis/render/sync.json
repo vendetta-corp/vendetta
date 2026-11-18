@@ -1,0 +1,180 @@
+{
+ "render": "promo.mp4",
+ "fps": 30,
+ "probes": [
+  {
+   "what": "the plunge lands in the terminal",
+   "file": "promo/audio/sfx/fs-671375.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.8679091334342957
+  },
+  {
+   "what": "Redis is tapped",
+   "file": "promo/audio/sfx/fs-623624.mp3",
+   "offset_ms": -69.02083333333309,
+   "offset_frames": -2.0706249999999926,
+   "score": 0.4478028416633606
+  },
+  {
+   "what": "card 0 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.1072370633482933
+  },
+  {
+   "what": "card 1 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.09859878569841385
+  },
+  {
+   "what": "card 2 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.09442298114299774
+  },
+  {
+   "what": "card 3 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.09394055604934692
+  },
+  {
+   "what": "card 4 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.09956897050142288
+  },
+  {
+   "what": "card 5 lands in its lane",
+   "file": "promo/audio/sfx/fs-571577.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.08246316015720367
+  }
+ ],
+ "bed": {
+  "offset_ms": 0.0,
+  "offset_frames": 0.0,
+  "score": 0.9940049052238464
+ },
+ "grid": {
+  "designed": {
+   "T": 0.46155287488626057,
+   "beat0": -0.0033
+  },
+  "measured": {
+   "T": 0.4614737409099608,
+   "beat0": 0.0049879979645362695,
+   "bpm": 130.01823220035988,
+   "kicks_used": 55,
+   "mean_residual_ms": 6.493743153735087
+  }
+ },
+ "cuts": [
+  {
+   "what": "cut to left",
+   "frame": 221,
+   "beat": 16,
+   "error_frames_vs_grid": -0.657035575717293
+  },
+  {
+   "what": "cut to adds",
+   "frame": 498,
+   "beat": 36,
+   "error_frames_vs_grid": -0.5412801216937879
+  },
+  {
+   "what": "cut to harness",
+   "frame": 831,
+   "beat": 60,
+   "error_frames_vs_grid": 0.19762642313441603
+  },
+  {
+   "what": "cut to apps",
+   "frame": 1163,
+   "beat": 84,
+   "error_frames_vs_grid": -0.06346703203732318
+  },
+  {
+   "what": "cut to outro",
+   "frame": 1551,
+   "beat": 112,
+   "error_frames_vs_grid": 0.2985906035957697
+  },
+  {
+   "what": "crash zoom lands",
+   "frame": 665,
+   "beat": 48,
+   "error_frames_vs_grid": 0.3281731507203389
+  },
+  {
+   "what": "first card leaves",
+   "frame": 969,
+   "beat": 70,
+   "error_frames_vs_grid": -0.24449584985376305
+  },
+  {
+   "what": "last card lands",
+   "frame": 1108,
+   "beat": 80,
+   "error_frames_vs_grid": 0.31338187715789445
+  },
+  {
+   "what": "mark lands",
+   "frame": 1606,
+   "beat": 116,
+   "error_frames_vs_grid": -0.07825830559966107
+  },
+  {
+   "what": "apps stop 1 lands",
+   "frame": 1218,
+   "beat": 88,
+   "error_frames_vs_grid": -0.4403159412325408
+  },
+  {
+   "what": "apps stop 2 lands",
+   "frame": 1274,
+   "beat": 92,
+   "error_frames_vs_grid": 0.18283514957218472
+  },
+  {
+   "what": "apps stop 3 lands",
+   "frame": 1329,
+   "beat": 96,
+   "error_frames_vs_grid": -0.19401375962324607
+  },
+  {
+   "what": "apps stop 4 lands",
+   "frame": 1385,
+   "beat": 100,
+   "error_frames_vs_grid": 0.42913733118147945
+  },
+  {
+   "what": "apps stop 5 lands",
+   "frame": 1440,
+   "beat": 104,
+   "error_frames_vs_grid": 0.052288421986261824
+  },
+  {
+   "what": "apps stop 6 lands",
+   "frame": 1495,
+   "beat": 108,
+   "error_frames_vs_grid": -0.3245604872089558
+  }
+ ],
+ "summary": {
+  "max_abs_cut_error_frames": 0.657035575717293,
+  "mean_abs_cut_error_frames": 0.28969733535432773
+ },
+ "level": {
+  "sample_peak_dbfs": -0.9324343189321864,
+  "rms_dbfs": -16.188032150268555
+ }
+}
