@@ -70,6 +70,11 @@ print("argv-hits", hits, "parent-env", int(parent), flush=True)
 sys.exit(7)
 '''
 
+SHOW_TWO = r'''
+import hashlib, os
+print("sha", hashlib.sha256(os.environ["A"].encode()).hexdigest(), hashlib.sha256(os.environ["B"].encode()).hexdigest())
+'''
+
 SHOW_STDIN = r'''
 import hashlib, sys
 print("sha", hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
@@ -108,7 +113,8 @@ def main():
         a1 = world.agent('a1', 'alpha')
         scripts = world.root / 'bin'
         scripts.mkdir()
-        for name, text in (('show_env.py', SHOW_ENV), ('show_stdin.py', SHOW_STDIN), ('show_file.py', SHOW_FILE),
+        for name, text in (('show_env.py', SHOW_ENV), ('show_two.py', SHOW_TWO), ('show_stdin.py', SHOW_STDIN),
+                           ('show_file.py', SHOW_FILE),
                            ('mark.py', MARK), ('mint.py', MINT)):
             (scripts / name).write_text(text)
         python = sys.executable
@@ -273,6 +279,29 @@ def main():
             assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), world.redact(result)
         world.check('a request id reads only while its grant stands: a once grant used, or a revoked one, '
                     'runs nothing through --request', request_reads_only_while_its_grant_stands)
+
+        def request_keeps_its_references():
+            world.reset()
+            world.policy(**visible)
+            result = a1.cli('exec', '--wait', '1', '--env', f'A={CLOUDFLARE}', '--env', f'B={NPM}', '--', python,
+                            scripts / 'show_two.py')
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [asked] = world.requests()
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True})
+            # Another reference in one's place: refused, nothing runs.
+            result = a1.cli('exec', '--request', asked['id'], '--env', f'A={GITHUB}', '--env', f'B={NPM}', '--',
+                            python, scripts / 'show_two.py')
+            clean(result)
+            assert result['code'] not in (0, PENDING_EXIT) and 'sha' not in result['stdout'], world.redact(result)
+            # The same ones in the other order: each variable gets its own value.
+            result = a1.cli('exec', '--request', asked['id'], '--env', f'B={NPM}', '--env', f'A={CLOUDFLARE}', '--',
+                            python, scripts / 'show_two.py')
+            clean(result)
+            assert result['code'] == 0, world.redact(result)
+            assert f'sha {sha(fake.value(CLOUDFLARE))} {sha(fake.value(NPM))}' in result['stdout'], \
+                'a value went to another reference\'s variable'
+        world.check('--request reads only the references it was for, each into its own variable, in any order',
+                    request_keeps_its_references)
 
         def denied():
             world.reset()

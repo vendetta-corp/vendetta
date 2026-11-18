@@ -175,9 +175,54 @@ fn parse(reference: &str) -> Result<SecretRef> {
         .with_context(|| format!("{reference:?} is not a reference (SCHEME://VAULT/ITEM[/FIELD])"))
 }
 
+/// Each answered value in its own reference's place. The worker answers a `--request`
+/// with that request's items in their order, so position means nothing: an answer for a
+/// reference not named, twice, or missing one is refused and nothing runs.
+fn by_reference(
+    references: &[SecretRef],
+    answered: Vec<wire::RevealedValue>,
+) -> Result<Vec<Secret>> {
+    let mut values: Vec<Option<Secret>> = references.iter().map(|_| None).collect();
+    for revealed in answered {
+        let Some(index) = references
+            .iter()
+            .position(|reference| same(reference, &revealed.reference))
+        else {
+            bail!(
+                "The worker answered a value for a reference this command did not name; nothing ran"
+            );
+        };
+        if values[index].is_some() {
+            bail!(
+                "The worker answered {} twice; nothing ran",
+                references[index]
+            );
+        }
+        values[index] = Some(Secret::from(revealed.value));
+    }
+    values
+        .into_iter()
+        .zip(references)
+        .map(|(value, reference)| {
+            value.with_context(|| {
+                format!("The worker answered no value for {reference}; nothing ran")
+            })
+        })
+        .collect()
+}
+
+/// Whether two references read the same field of the same item, the field defaulting as
+/// a reference reads.
+fn same(a: &SecretRef, b: &SecretRef) -> bool {
+    a.scheme() == b.scheme()
+        && a.vault() == b.vault()
+        && a.item() == b.item()
+        && a.field_or_default() == b.field_or_default()
+}
+
 /// The index of `reference` among `references`, added once.
 fn index(references: &mut Vec<SecretRef>, reference: SecretRef) -> usize {
-    match references.iter().position(|known| *known == reference) {
+    match references.iter().position(|known| same(known, &reference)) {
         Some(found) => found,
         None => {
             references.push(reference);
@@ -244,18 +289,7 @@ pub(crate) fn exec(args: ExecArgs) -> Result<()> {
     drop(client);
     let answer: SecretRevealAnswer =
         serde_json::from_value(answer).context("The worker's answer is not secret_reveal's")?;
-    if answer.values.len() != references.len() {
-        bail!(
-            "The worker answered {} values for {}",
-            answer.values.len(),
-            references.len()
-        );
-    }
-    let values: Vec<Secret> = answer
-        .values
-        .into_iter()
-        .map(|revealed| Secret::from(revealed.value))
-        .collect();
+    let values = by_reference(&references, answer.values)?;
     // A value named twice gets its own copy each time.
     let copy = |index: usize| Secret::new(values[index].expose().to_vec());
     let mut command = Exec::new(program, rest);
@@ -486,6 +520,40 @@ mod tests {
         assert_eq!(granted_words(Some(&grant)), "by grant g-1");
         assert_eq!(granted_words(Some(&GrantedBy::Allow)), "by an allow entry");
         assert_eq!(granted_words(None), "");
+    }
+
+    #[test]
+    fn values_go_by_their_own_reference_whatever_the_order() {
+        let (gh, npm) = (
+            parse("pass://A/GitHub").unwrap(),
+            parse("pass://A/npm/token").unwrap(),
+        );
+        let answer = |pairs: &[(&SecretRef, &str)]| -> Vec<wire::RevealedValue> {
+            pairs
+                .iter()
+                .map(|(reference, value)| wire::RevealedValue {
+                    reference: (*reference).clone(),
+                    value: SecretValue::new((*value).to_owned()),
+                })
+                .collect()
+        };
+        // Asked GitHub then npm; the worker answers in the request's order.
+        let asked = [gh.clone(), npm.clone()];
+        let values = by_reference(
+            &asked,
+            answer(&[(&npm, "made-up-npm"), (&gh, "made-up-gh")]),
+        )
+        .unwrap();
+        assert!(values[0].expose() == b"made-up-gh" && values[1].expose() == b"made-up-npm");
+        // The default field written out is the same reference.
+        let written = parse("pass://A/GitHub/password").unwrap();
+        let values = by_reference(&[written], answer(&[(&gh, "made-up-gh")])).unwrap();
+        assert!(values[0].expose() == b"made-up-gh");
+        // Another reference, one twice, or one missing: refused.
+        let other = parse("pass://A/Other").unwrap();
+        assert!(by_reference(&asked, answer(&[(&gh, "a"), (&other, "b")])).is_err());
+        assert!(by_reference(&asked, answer(&[(&gh, "a"), (&gh, "b")])).is_err());
+        assert!(by_reference(&asked, answer(&[(&gh, "a")])).is_err());
     }
 
     #[test]
