@@ -1,9 +1,9 @@
 // Secret request cards in an agent's chat (docs/app-protocol.md, "Secret
 // requests"), drawn as the iOS app draws them, against the mock's made-up
-// requests (mock/secrets.ts): who asks for what, the agent's reason and command
+// requests (mock/secrets.ts): which agent asks for what, its reason and command
 // in its own words, the default way to allow beside Deny with the others under
-// them, a save's vault picked before allowing, a plugin's config read with Allow
-// alone, and the folded line once it ended here or anywhere else.
+// them, a save's vault picked here and sent with the choice, and the folded
+// line once it ended here or anywhere else.
 // SECRETS_SHOTS names a folder for pictures.
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK, open } from "./helpers";
@@ -11,20 +11,20 @@ import { MOCK, open } from "./helpers";
 const SHOTS = process.env.SECRETS_SHOTS;
 
 /** A card in chat t1, live; `state` adds one that already ended so. Its request's id. */
-async function card(kind: "read" | "save" | "config" | "many", state?: string): Promise<string> {
+async function card(kind: "read" | "save" | "many", state?: string): Promise<string> {
   const response = await fetch(`${MOCK}/secret?kind=${kind}&topic=t1${state ? `&state=${state}` : ""}`);
   expect(response.ok).toBe(true);
   return response.text();
 }
 
-/** The `press` frames the page sends from now on. */
+/** The `press` frames the page sends from now on: each button's data, with ` vault=ID` when it carries one. */
 function presses(page: Page): string[] {
   const sent: string[] = [];
   page.on("websocket", (ws) =>
     ws.on("framesent", ({ payload }) => {
       try {
         const frame = JSON.parse(String(payload));
-        if (frame.type === "press") sent.push(frame.data);
+        if (frame.type === "press") sent.push(frame.vault === undefined ? frame.data : `${frame.data} vault=${frame.vault}`);
       } catch {
         // Binary frames are uploads.
       }
@@ -77,11 +77,13 @@ test.describe("secret request cards", () => {
     await expect(line).toContainText("Proton Pass");
     await expect(settled(page).getByTestId("secret-title")).toHaveText("Release notes asks for GitHub PAT");
     await expect(settled(page).getByTestId("secret-reason")).toHaveText("publish v1.2");
+    // The command goes with the settling edit.
+    await expect(settled(page).getByTestId("secret-command")).toHaveCount(0);
     await expect(settled(page).getByRole("group", { name: "Answer" })).toHaveCount(0);
     if (SHOTS) await settled(page).screenshot({ path: `${SHOTS}/card-denied-opened.png` });
   });
 
-  test("a save: the owner picks the vault, then allows it; the line says where it went", async ({ page }) => {
+  test("a save: the owner picks the vault here, and the choice carries it; the line says where it went", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
     const request = await card("save");
@@ -94,25 +96,22 @@ test.describe("secret request cards", () => {
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-save-open.png` });
     await vault.selectOption("v-vendetta");
     await expect(vault).toHaveAccessibleName("Save to Vendetta");
+    // Picking sends nothing; the choice carries it.
+    expect(sent).toEqual([]);
     await c.getByRole("button", { name: "Once" }).click();
-    expect(sent).toEqual([`s:${request}:vault:v-vendetta`, `s:${request}:scope:once`]);
+    expect(sent).toEqual([`s:${request}:scope:once vault=v-vendetta`]);
     await expect(settled(page)).toHaveAccessibleName("Allowed · once · to Vendetta: Deploy bot, Cloudflare deploy");
     await expect(page.locator(".toast")).toHaveText("Saved to Vendetta");
   });
 
-  test("a plugin reading its config: Allow and Deny alone", async ({ page }) => {
+  test("Deny on a save carries no vault", async ({ page }) => {
     const sent = presses(page);
     await open(page, "#/topic/t1");
-    const request = await card("config");
-    const c = live(page);
-    await expect(c.getByTestId("secret-title")).toHaveText("telegram reads Telegram bot");
-    await expect(c.getByText("Plugin · config token")).toBeVisible();
-    await expect(c.getByText(/words/)).toHaveCount(0);
-    await expect(answers(page)).toHaveText(["Allow", "Deny"]);
-    if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-config-open.png` });
-    await c.getByRole("button", { name: "Allow" }).click();
-    expect(sent).toEqual([`s:${request}:scope:always`]);
-    await expect(settled(page)).toHaveAccessibleName("Allowed · always: telegram, Telegram bot");
+    const request = await card("save");
+    await live(page).getByTestId("secret-vault").selectOption("v-vendetta");
+    await live(page).getByRole("button", { name: "Deny" }).click();
+    expect(sent).toEqual([`s:${request}:deny`]);
+    await expect(settled(page)).toHaveAccessibleName("Denied: Deploy bot, Cloudflare deploy");
   });
 
   test("several items in one request: how many, and each on its own line", async ({ page }) => {

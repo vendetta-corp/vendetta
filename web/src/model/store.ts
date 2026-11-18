@@ -1438,8 +1438,9 @@ export class AppStore {
   }
 
   /** Presses a message's button; false when it could not be sent. */
-  press(button: Choice, message: Message): boolean {
-    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data });
+  /** Presses a message's button; a secret request's choice on a save carries the `vault` the owner saw picked. */
+  press(button: Choice, message: Message, vault?: string): boolean {
+    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data, ...(vault !== undefined ? { vault } : {}) });
     if (!sent) this.showToast("Offline. Choice not sent.", true);
     return sent;
   }

@@ -251,7 +251,7 @@ export function handlePress(ws: any, frame: J) {
     return;
   }
   if (frame.data.startsWith("q:")) return pressQuestion(ws, message, frame.data);
-  if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data);
+  if (frame.data.startsWith("s:")) return pressSecret(ws, message, frame.data, frame.vault);
   if (frame.data.startsWith("a:")) {
     // A permission dialog's Allow once or Deny, answered once: its card says how it ended, in place of its buttons.
     const allowed = frame.data.endsWith(":allow");

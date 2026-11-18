@@ -9,7 +9,7 @@ const item = (title: string): Wire.SecretItem => ({ reference: `pass://Agents/${
 const read: Wire.SecretCard = {
   request: "r1",
   access: "read",
-  requester: { kind: "agent", name: "Release", provider: "claude", project: "vendetta" },
+  requester: { name: "Release", provider: "claude", project: "vendetta" },
   items: [item("GitHub PAT")],
   reason: "publish v1.2",
   command: "gh release create v1.2",
@@ -21,8 +21,8 @@ const read: Wire.SecretCard = {
 const save: Wire.SecretCard = {
   request: "r2",
   access: "save",
-  requester: { kind: "agent", name: "Deploy", provider: "omp", machine: "box", person: "Ana" },
-  save: { provider: "Proton Pass", title: "CI token", fields: ["password", "username"], vault: "v2", vaults: [{ id: "v1", name: "Agents", data: "x" }, { id: "v2", name: "Ops", data: "y" }] },
+  requester: { name: "Deploy", provider: "omp", machine: "box", person: "Ana" },
+  save: { provider: "Proton Pass", title: "CI token", fields: ["password", "username"], vault: "v2", vaults: [{ id: "v1", name: "Agents" }, { id: "v2", name: "Ops" }] },
   expires_ms: NOW + 30_000,
   choices: [{ scope: "once", label: "Once", data: "o" }],
   deny: "d",
@@ -40,10 +40,9 @@ describe("secret cards, in the iOS app's words", () => {
   it("says who asks and how", () => {
     expect(secretVerb(read)).toBe("asks for");
     expect(secretVerb(save)).toBe("asks to save");
-    expect(secretVerb({ ...read, requester: { kind: "plugin", name: "telegram", path: ["token"] } })).toBe("reads");
     expect(requesterWords(read.requester)).toBe("Claude · vendetta");
     expect(requesterWords(save.requester)).toBe("OMP · in box · Ana's agent");
-    expect(requesterWords({ kind: "plugin", name: "telegram", path: ["bot", "token"] })).toBe("Plugin · config bot.token");
+    expect(requesterWords({ name: "Solo" })).toBe("");
     expect(secretProvider(read)).toBe("Proton Pass");
     expect(secretProvider({ ...read, items: [] })).toBe("Secret");
   });

@@ -8,7 +8,7 @@
 //   /secrets/pending[?off]       a config change waiting for Confirm, or none
 //   /secrets/provider?state=S    the provider's state: ready, locked, signed_out, error, none
 //   /secrets-actions             the page actions taken, in order
-import { add } from "./world";
+import { add, messages } from "./world";
 import { change, emit, out } from "./engine";
 
 type J = any;
@@ -298,9 +298,10 @@ export function secretsRoute(url: URL): Response | undefined {
 // MARK: Approval cards
 
 // A secret request's card in an agent's chat (docs/app-protocol.md, "Secret
-// requests"): a message with `secret` and buttons, the vaults of a save first,
-// then the choices, then Deny. A press answers it once, or picks a save's vault.
-//   /secret?kind=read|save|config|many[&topic=T][&state=allowed|denied|expired|closed][&quiet]
+// requests"): a message with `secret` and buttons, the choices then Deny. A
+// save's vault is picked on the device and comes with the choice's press. A
+// press answers it once; the settling edit drops the command.
+//   /secret?kind=read|save|many[&topic=T][&state=allowed|denied|expired|closed][&quiet]
 //                       a card, live unless `quiet`; settled when `state` names how
 //   /secret/settle?request=ID&state=S[&scope=SC][&quiet]   it ends elsewhere, or expires; `quiet` tells no device
 
@@ -311,7 +312,7 @@ const VAULTS = [
 ];
 const CHOICE_LABEL: Record<string, string> = { session: "This session", once: "Once", project: "Project, 8 h", always: "Always" };
 
-/** The card a kind of request makes, by request id. */
+/** The card a kind of request makes, by request id, and its text in plain words. */
 function cardOf(kind: string, request: string): { secret: J; text: string } {
   const choices = (scopes: string[]) => scopes.map((scope) => ({ scope, label: CHOICE_LABEL[scope], data: `s:${request}:scope:${scope}` }));
   const base = { request, expires_ms: Date.now() + 10 * MINUTE, deny: `s:${request}:deny` };
@@ -322,22 +323,11 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "save",
-          requester: { kind: "agent", name: "Deploy bot", provider: "claude", project: "vendetta" },
-          save: { provider: "Proton Pass", title: "Cloudflare deploy", fields: ["password"], vault: VAULTS[0].id, vaults: VAULTS.map((v) => ({ ...v, data: `s:${request}:vault:${v.id}` })) },
+          requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
+          save: { provider: "Proton Pass", title: "Cloudflare deploy", fields: ["password"], vault: VAULTS[0].id, vaults: VAULTS },
           reason: "zone:read token for the deploy job, expires 2027-01-01",
           command: "./scripts/mint-token.sh --zone example.test",
           choices: choices(["once", "session", "project"]),
-        },
-      };
-    case "config":
-      return {
-        text: "The telegram plugin reads Telegram bot (password, Vendetta, Proton Pass) for token in its config",
-        secret: {
-          ...base,
-          access: "read",
-          requester: { kind: "plugin", name: "telegram", path: ["token"] },
-          items: [{ reference: "pass://Vendetta/Telegram bot/password", provider: "Proton Pass", vault: "Vendetta", title: "Telegram bot", kind: "login", field: "password" }],
-          choices: [{ scope: "always", label: "Allow", data: `s:${request}:scope:always` }],
         },
       };
     case "many":
@@ -346,7 +336,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "read",
-          requester: { kind: "agent", name: "Migrate", provider: "codex", project: "infra", machine: "infra-box" },
+          requester: { name: "Migrate", provider: "codex", project: "infra", machine: "infra-box" },
           items: [
             { reference: "pass://Agents/Postgres admin/password", provider: "Proton Pass", vault: "Agents", title: "Postgres admin", kind: "login", field: "password" },
             { reference: "pass://Agents/Postgres replica/password", provider: "Proton Pass", vault: "Agents", title: "Postgres replica", kind: "login", field: "password" },
@@ -362,7 +352,7 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
         secret: {
           ...base,
           access: "read",
-          requester: { kind: "agent", name: "Release notes", provider: "claude", project: "vendetta" },
+          requester: { name: "Release notes", provider: "claude", project: "vendetta" },
           items: [{ reference: "pass://Agents/GitHub PAT/password", provider: "Proton Pass", vault: "Agents", title: "GitHub PAT", kind: "login", field: "password" }],
           reason: "publish v1.2",
           command: "gh release create v1.2 --notes-file NOTES.md",
@@ -372,47 +362,49 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
   }
 }
 
-/** The message's buttons: a save's vaults (the current one `✓ NAME`), the choices, Deny. */
-function buttonsOf(secret: J): J[][] {
-  const rows: J[][] = [];
-  if (secret.save) rows.push(secret.save.vaults.map((v: J) => ({ text: v.id === secret.save.vault ? `✓ ${v.name}` : v.name, data: v.data })));
-  rows.push(secret.choices.map((c: J) => ({ text: c.label, data: c.data })));
-  rows.push([{ text: "Deny", data: secret.deny, role: "destructive" }]);
-  return rows;
-}
+/** The message's buttons: the choices, then Deny. */
+const buttonsOf = (secret: J): J[][] => [secret.choices.map((c: J) => ({ text: c.label, data: c.data })), [{ text: "Deny", data: secret.deny }]];
 
 let requests = 0;
-const decided = (secret: J, decision: J) => ({ ...secret, decision });
+
+/** The card once it ended: its decision, and no command. */
+function settledAs(message: J, decision: J): J {
+  const { command: _, ...secret } = message.secret;
+  return { ...message, secret: { ...secret, decision }, buttons: [] };
+}
 
 /** Adds a card to a chat; `state` adds one that already ended so. */
 export function addSecretCard(kind: string, topic: string, state?: string, quiet = false): J {
   const request = `req-${++requests}`;
   const { secret, text } = cardOf(kind, request);
-  const ended = state ? decided(secret, { state, ...(state === "allowed" ? { scope: secret.choices[0].scope, ...(secret.save ? { vault: VAULTS[0].name } : {}) } : {}) }) : secret;
-  const message = add({ topic, from: "agent", ts: Date.now(), text, format: "plain", secret: ended, buttons: state ? [] : buttonsOf(secret) });
+  let message = add({ topic, from: "agent", ts: Date.now(), text, format: "plain", secret, buttons: buttonsOf(secret) });
+  if (state) {
+    const allowed = state === "allowed" ? { scope: secret.choices[0].scope, ...(secret.save ? { vault: VAULTS[0].name } : {}) } : {};
+    message = settledAs(message, { state, ...allowed });
+    messages[messages.length - 1] = message;
+  }
   if (!quiet) emit({ type: "message", message });
   return message;
 }
 
-/** A press on a card: a vault picks where a save goes; a choice or Deny answers it once. */
-export function pressSecret(ws: any, message: J, data: string) {
+/** A press on a card: a choice (with a save's `vault`) or Deny answers it once. */
+export function pressSecret(ws: any, message: J, data: string, vault?: string) {
   const secret = message.secret;
-  if (!secret || secret.decision) return out(ws, JSON.stringify({ type: "toast", text: "That request is no longer open" }));
+  const toast = (text: string) => out(ws, JSON.stringify({ type: "toast", text }));
+  if (!secret || secret.decision) return toast("That request is no longer open");
   const [, , what, value] = data.split(":");
-  if (what === "vault") {
-    const next = { ...secret, save: { ...secret.save, vault: value } };
-    change({ ...message, secret: next, buttons: buttonsOf(next) });
-    return;
+  if (what === "deny") {
+    toast("Denied");
+    return change(settledAs(message, { state: "denied" }));
   }
-  const allowed = what === "scope";
+  const picked = secret.save ? secret.save.vaults.find((v: J) => v.id === vault) : undefined;
+  if (secret.save && !picked) return toast("Pick a vault to save to");
   const choice = secret.choices.find((c: J) => c.scope === value);
-  const vault = secret.save?.vaults.find((v: J) => v.id === secret.save.vault)?.name;
-  const decision = allowed ? { state: "allowed", scope: value, ...(vault ? { vault } : {}) } : { state: "denied" };
-  out(ws, JSON.stringify({ type: "toast", text: allowed ? (secret.save ? `Saved to ${vault}` : `Allowed: ${choice?.label ?? value}`) : "Denied" }));
-  change({ ...message, secret: decided(secret, decision), buttons: [] });
+  toast(picked ? `Saved to ${picked.name}` : `Allowed: ${choice?.label ?? value}`);
+  change(settledAs(message, { state: "allowed", scope: value, ...(picked ? { vault: picked.name } : {}) }));
 }
 
-export function secretCardRoute(url: URL, messages: J[]): Response | undefined {
+export function secretCardRoute(url: URL): Response | undefined {
   if (url.pathname === "/secret") {
     const message = addSecretCard(url.searchParams.get("kind") ?? "read", url.searchParams.get("topic") ?? "t1", url.searchParams.get("state") ?? undefined, url.searchParams.has("quiet"));
     return new Response(message.secret.request);
@@ -422,7 +414,7 @@ export function secretCardRoute(url: URL, messages: J[]): Response | undefined {
     if (!message) return new Response("no such request", { status: 404 });
     const state = url.searchParams.get("state") ?? "closed";
     const scope = url.searchParams.get("scope");
-    const next = { ...message, secret: decided(message.secret, { state, ...(scope ? { scope } : {}) }), buttons: [] };
+    const next = settledAs(message, { state, ...(scope ? { scope } : {}) });
     // `quiet`: ended where no device hears of it, so a press still comes.
     if (url.searchParams.has("quiet")) messages[messages.indexOf(message)] = next;
     else change(next);
