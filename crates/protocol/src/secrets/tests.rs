@@ -136,6 +136,9 @@ fn worker_method_shapes_round_trip() {
         json!({"request": "r7", "allow": true, "scope": "project", "minutes": 480}),
     );
     round_trip::<DecideArgs>(json!({"request": "r7", "allow": false}));
+    round_trip::<DecideArgs>(
+        json!({"request": "r8", "allow": true, "scope": "once", "vault": "v3"}),
+    );
     round_trip::<DecideAnswer>(json!({"grant": "g1"}));
     round_trip::<RevokeArgs>(json!({"grant": "g1"}));
     round_trip::<ConfigSecretArgs>(json!({"path": ["hooks", "deploy", "secret"]}));
@@ -157,15 +160,12 @@ fn an_approval_card_carries_what_the_owner_decides_on() {
     round_trip::<SecretRequest>(json!({
         "id": "r8", "access": "save", "at_ms": 1, "expires_ms": 600001,
         "requester": agent(),
-        "save": {"provider": "Proton Pass", "scheme": "pass", "vault": "Agents",
-            "title": "Cloudflare deploy token", "fields": ["password"]},
+        "save": {"provider": "Proton Pass", "scheme": "pass",
+            "vault": {"id": "v1", "name": "Agents"}, "title": "Cloudflare deploy token",
+            "fields": ["password"], "vaults": [{"id": "v1", "name": "Agents"},
+            {"id": "v3", "name": "Tokens"}]},
         "scopes": ["once", "session"]}));
-    round_trip::<SecretRequest>(json!({
-        "id": "r9", "access": "read", "at_ms": 1, "expires_ms": 600001,
-        "requester": {"kind": "plugin", "name": "telegram", "path": ["token"]},
-        "items": [{"reference": "pass://Vendetta/Telegram bot", "provider": "Proton Pass",
-            "vault": "Vendetta", "title": "Telegram bot", "kind": "login", "field": "password"}],
-        "scopes": ["always"]}));
+    round_trip::<Actor>(json!({"kind": "plugin", "name": "telegram", "path": ["token"]}));
     round_trip::<Actor>(json!({"kind": "owner"}));
     round_trip::<Actor>(
         json!({"kind": "agent", "conversation_key": "k", "machine": "web",
@@ -187,10 +187,6 @@ fn grants_and_audit_round_trip() {
         {"id": "g3", "subject": {"kind": "conversation", "key": "k"}, "access": "save",
             "scope": "session", "request": "r9", "created_ms": 1,
             "items": [{"scheme": "pass", "vault_id": "v1", "vault": "Agents"}]},
-        {"id": "g4", "subject": {"kind": "plugin", "name": "telegram", "path": ["token"]},
-            "access": "read", "scope": "always", "request": "r10", "created_ms": 1,
-            "items": [{"scheme": "pass", "vault_id": "v2", "vault": "Vendetta",
-                "item_id": "i9", "title": "Telegram bot", "field": "password"}]},
     ]}));
     round_trip::<AuditArgs>(json!({"before": 120, "limit": 50}));
     round_trip::<AuditAnswer>(json!({"more": true, "entries": [
@@ -262,7 +258,11 @@ fn policy_reads_from_config_and_the_wire() {
         "effective": {"yolo": false, "agent_vaults": ["pass://Agents"]},
         "config": {"yolo": false, "agent_vaults": ["pass://Agents"]},
         "app": {"yolo": false},
-        "config_pending": {"hash": "abc", "policy": {"yolo": true}}}));
+        "config_pending": {"hash": "abc", "policy": {"yolo": true},
+            "references": [{"plugin": "telegram", "path": ["token"],
+                "reference": "pass://Vendetta/Telegram bot", "new": true},
+                {"plugin": "ntfy", "path": ["token"],
+                "reference": "pass://Vendetta/ntfy", "new": false}]}}));
     round_trip::<PolicySetArgs>(json!({"policy": {"yolo": true,
         "allow": [{"item": "pass://Agents/GitHub PAT", "projects": ["vendetta"]}]}}));
     round_trip::<PolicyConfirmArgs>(json!({"hash": "abc"}));
