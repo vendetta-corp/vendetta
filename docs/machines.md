@@ -5,8 +5,8 @@ clone of the project, never your checkout. Everything Vendetta does with an agen
 for a machine's agents too: the chooser, the CLI, schedules, Telegram, Discord, and the
 apps. Projects stay local unless you list them.
 
-Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, and the
-container is the boundary. It uses your Claude login through the [Claude
+Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, whatever
+your `[harnesses]` say for agents on this computer, and the container is the boundary. It uses your Claude login through the [Claude
 proxy](#your-claude-login), and git to your git hosts uses your [git
 login](#your-git-login): no token is ever inside the machine.
 

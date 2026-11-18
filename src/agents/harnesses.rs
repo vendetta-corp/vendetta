@@ -51,34 +51,40 @@ pub(crate) struct Settings {
 }
 
 impl Default for Settings {
+    /// A machine's worker keeps YOLO; the host's asks for approval.
     fn default() -> Self {
+        Self::defaults(crate::people::machines::inside::inside())
+    }
+}
+
+impl Settings {
+    /// The host's agents use each provider's own approvals, Codex its sandbox.
+    /// A machine's run without prompts: the container is their boundary.
+    fn defaults(machine: bool) -> Self {
+        let harness = |args: &[&str], environment: &[&str]| Harness {
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            environment: environment
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            models: None,
+            team: Choice::default(),
+        };
+        let yolo = |args: &[&str]| harness(if machine { args } else { &[] }, &[]);
         Self {
             default: Provider::Claude,
-            codex: Harness {
-                args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
-                environment: vec![],
-                models: None,
-                team: Choice::default(),
-            },
-            omp: Harness {
-                args: vec!["--approval-mode=yolo".into()],
-                environment: vec![],
-                models: None,
-                team: Choice::default(),
-            },
-            claude: Harness {
-                args: vec!["--dangerously-skip-permissions".into()],
-                environment: vec![],
-                models: None,
-                team: Choice::default(),
-            },
-            opencode: Harness {
-                args: vec![],
-                // OPENCODE_PERMISSION is JSON, including the string's quotes.
-                environment: vec!["OPENCODE_PERMISSION=\"allow\"".into()],
-                models: None,
-                team: Choice::default(),
-            },
+            codex: yolo(&["--dangerously-bypass-approvals-and-sandbox"]),
+            omp: yolo(&["--approval-mode=yolo"]),
+            claude: yolo(&["--dangerously-skip-permissions"]),
+            // OPENCODE_PERMISSION is JSON, including the string's quotes.
+            opencode: harness(
+                &[],
+                if machine {
+                    &["OPENCODE_PERMISSION=\"allow\""]
+                } else {
+                    &[]
+                },
+            ),
         }
     }
 }
@@ -407,6 +413,43 @@ mod tests {
         ] {
             assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn host_defaults_ask_for_approval_and_a_machine_keeps_yolo() {
+        let host = Settings::defaults(false);
+        let machine = Settings::defaults(true);
+        for (provider, flag) in [
+            (
+                Provider::Codex,
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+            (Provider::Omp, "--approval-mode=yolo"),
+            (Provider::Claude, "--dangerously-skip-permissions"),
+        ] {
+            let policy = host.policy(provider).unwrap();
+            assert!(policy.arguments.is_empty(), "{provider}");
+            assert!(policy.environment.is_empty(), "{provider}");
+            let policy = machine.policy(provider).unwrap();
+            assert_eq!(policy.arguments, [flag], "{provider}");
+            assert!(policy.environment.is_empty(), "{provider}");
+        }
+        assert_eq!(
+            host.policy(Provider::OpenCode).unwrap().environment.len(),
+            0
+        );
+        let opencode = machine.policy(Provider::OpenCode).unwrap();
+        assert!(opencode.arguments.is_empty());
+        assert_eq!(opencode.environment, ["OPENCODE_PERMISSION=\"allow\""]);
+        // Tests run on the host.
+        assert!(!crate::people::machines::inside::inside());
+        assert!(
+            Settings::default()
+                .policy(Provider::Claude)
+                .unwrap()
+                .arguments
+                .is_empty()
+        );
     }
 
     #[test]

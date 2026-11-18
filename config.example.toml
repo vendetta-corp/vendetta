@@ -15,10 +15,6 @@ icons = "auto"
 # scheduler keeps the newest this many (0–1000) and removes older ones.
 keep_finished = 20
 
-# Managed launches/restores auto-approve ordinary tools by default.
-# Codex YOLO also disables its sandbox. Use only with trusted projects/access.
-# Native tokens are literal; omitted args/env use defaults, []/{} remove injections.
-# Restart notification/scheduler workers after changes.
 # [launch]
 # The terminal host for launches with no place to follow: schedules, messaging, and
 # the Master. "tmux" by default, or "kitty" with [plugins.host-kitty]. See docs/terminals.md.
@@ -84,18 +80,21 @@ default = "claude"
 # its team has its own (set at its creation, or later from the chooser and apps).
 # Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
 # omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
+# Agents Vendetta starts on this computer ask for approval as their provider does,
+# and Codex keeps its sandbox; agents in machines never ask. args and env are passed
+# literally. To run a provider's agents without asking (YOLO: tools auto-approved,
+# Codex without its sandbox; only for projects you trust), uncomment its line:
 [harnesses.codex]
-args = ["--dangerously-bypass-approvals-and-sandbox"]
+# args = ["--dangerously-bypass-approvals-and-sandbox"]
 # team = { model = "gpt-5.5", effort = "high" }
 [harnesses.omp]
-args = ["--approval-mode=yolo"]
+# args = ["--approval-mode=yolo"]
 [harnesses.claude]
-args = ["--dangerously-skip-permissions"]
+# args = ["--dangerously-skip-permissions"]
 # models = ["opus", "sonnet"]
 team = { effort = "high" }
 [harnesses.opencode]
-args = []
-env = { OPENCODE_PERMISSION = '"allow"' }
+# env = { OPENCODE_PERMISSION = '"allow"' }
 
 [notifications]
 # The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.

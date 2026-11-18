@@ -169,43 +169,40 @@ mod tests {
     use vendetta_protocol::Provider;
 
     #[test]
-    fn harness_defaults_and_independent_overrides() {
+    fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
         let providers = [
             (
                 Provider::Codex,
-                "--dangerously-bypass-approvals-and-sandbox",
+                "args = [\"--dangerously-bypass-approvals-and-sandbox\"]",
             ),
-            (Provider::Omp, "--approval-mode=yolo"),
-            (Provider::Claude, "--dangerously-skip-permissions"),
-            (Provider::OpenCode, ""),
+            (Provider::Omp, "args = [\"--approval-mode=yolo\"]"),
+            (
+                Provider::Claude,
+                "args = [\"--dangerously-skip-permissions\"]",
+            ),
+            (
+                Provider::OpenCode,
+                "env = { OPENCODE_PERMISSION = '\"allow\"' }",
+            ),
         ];
         for source in ["", "[harnesses]", "[harnesses.omp]"] {
             let config: Config = toml::from_str(source).unwrap();
-            for (provider, flag) in providers {
+            for (provider, _) in providers {
                 let policy = config.harnesses.policy(provider).unwrap();
-                if provider == "opencode" {
-                    assert!(policy.arguments.is_empty());
-                    assert_eq!(policy.environment, ["OPENCODE_PERMISSION=\"allow\""]);
-                } else {
-                    assert_eq!(policy.arguments, [flag]);
-                    assert!(policy.environment.is_empty());
-                }
+                assert!(policy.arguments.is_empty(), "{provider}");
+                assert!(policy.environment.is_empty(), "{provider}");
             }
         }
         let file = tempfile::NamedTempFile::new().unwrap();
-        for (cleared, _) in providers {
-            std::fs::write(
-                file.path(),
-                format!("[harnesses.{cleared}]\nargs = []\nenv = {{}}"),
-            )
-            .unwrap();
+        for (chosen, yolo) in providers {
+            std::fs::write(file.path(), format!("[harnesses.{chosen}]\n{yolo}")).unwrap();
             let config = Config::load(Some(file.path().into())).unwrap();
             for (provider, _) in providers {
                 let policy = config.harnesses.policy(provider).unwrap();
                 assert_eq!(
-                    policy.arguments.is_empty() && policy.environment.is_empty(),
-                    provider == cleared,
-                    "{cleared}: {provider}"
+                    !policy.arguments.is_empty() || !policy.environment.is_empty(),
+                    provider == chosen,
+                    "{chosen}: {provider}"
                 );
             }
         }
@@ -259,10 +256,7 @@ mod tests {
         )
         .unwrap();
         let codex = config.harnesses.policy(Provider::Codex).unwrap();
-        assert_eq!(
-            codex.arguments,
-            ["--dangerously-bypass-approvals-and-sandbox"]
-        );
+        assert!(codex.arguments.is_empty());
         assert_eq!(
             codex.environment,
             ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
@@ -281,11 +275,11 @@ mod tests {
         );
         assert!(omp.environment.is_empty());
         let claude = config.harnesses.policy(Provider::Claude).unwrap();
-        assert_eq!(claude.arguments, ["--dangerously-skip-permissions"]);
+        assert!(claude.arguments.is_empty());
         assert!(claude.environment.is_empty());
         let opencode = config.harnesses.policy(Provider::OpenCode).unwrap();
         assert_eq!(opencode.arguments, ["--port", "1234"]);
-        assert_eq!(opencode.environment, ["OPENCODE_PERMISSION=\"allow\""]);
+        assert!(opencode.environment.is_empty());
 
         let cleared: Config = toml::from_str(
             "[harnesses.codex]\nargs = []\nenv = { KEY = 'value' }\n\

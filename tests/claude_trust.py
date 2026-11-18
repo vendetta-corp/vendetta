@@ -74,8 +74,6 @@ def main():
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        # The default harness bypasses permissions; accept its warning only here.
-        (config / 'settings.json').write_text(json.dumps({'skipDangerousModePermissionPrompt': True}))
         (root / 'config.toml').write_text('')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}

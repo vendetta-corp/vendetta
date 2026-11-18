@@ -84,8 +84,6 @@ def main():
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
-        # Managers launch with the default harness, which bypasses permissions; accept its warning only here.
-        (config / 'settings.json').write_text(json.dumps({'skipDangerousModePermissionPrompt': True}))
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True)
         (root / 'config.toml').write_text('')

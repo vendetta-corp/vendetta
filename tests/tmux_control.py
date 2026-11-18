@@ -31,12 +31,9 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 BINARY = build.BIN / 'vendetta'
 PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini', 'aider')
-DEFAULT_ARGS = {
-    'codex': ['--dangerously-bypass-approvals-and-sandbox'],
-    'omp': ['--approval-mode=yolo'],
-    'claude': ['--dangerously-skip-permissions'],
-    'opencode': [],
-}
+# Host launches keep each provider's own approvals: no YOLO flag or permission env.
+DEFAULT_ARGS = {'codex': [], 'omp': [], 'claude': [], 'opencode': []}
+YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '--dangerously-skip-permissions'}
 
 OBSERVED_SERVERS = {}
 # Owned workers serving a test's tmux host, by its state directory.
@@ -159,7 +156,7 @@ def assert_native_launch(launch, provider, arguments, *, native_args=None, nativ
     assert launch['provider'] == provider, launch
     assert launch['argv'] == (DEFAULT_ARGS[provider] if native_args is None else native_args) + arguments, launch
     if native_env is None:
-        native_env = {'OPENCODE_PERMISSION': '"allow"'} if provider == 'opencode' else {}
+        native_env = {}
     assert launch['opencode_permission'] == native_env.get('OPENCODE_PERMISSION', inherited_permission), launch
 
 
@@ -687,6 +684,8 @@ while True:
                 launch = wait_for(lambda: launches()[count] if len(launches()) > count else None,
                                   f'{provider} create did not execute fixture')
                 assert_native_launch(launch, provider, [])
+                assert not YOLO & set(launch['argv']), f'a host launch passed a YOLO flag: {launch}'
+                assert launch['opencode_permission'] is None, f'a host launch allowed every tool: {launch}'
                 assert launch['cwd'] == str(workdir), launch
                 assert subprocess.check_output(physical_tmux(result) + [
                     'display-message', '-p', '-t', result['target'], '#{pane_id}'],
@@ -733,7 +732,7 @@ while True:
                             {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid\nname'}):
                 call('create_agent', invalid, error=True)
             assert len(launches()) == 4, 'invalid creation launched a process'
-            print('PASS managed creation, exact argv/cwd/target, logical project, unchanged manual windows and invalid arguments')
+            print('PASS managed creation, exact argv/cwd/target (no YOLO flag on the host), logical project, unchanged manual windows and invalid arguments')
             server = tmux('display-message', '-p', '#{socket_path},#{pid}')
             server += ',' + process_start(server.rsplit(',', 1)[1])
             server += ',' + Path('/proc/sys/kernel/random/boot_id').read_text().strip()
