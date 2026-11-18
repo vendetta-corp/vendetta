@@ -415,6 +415,12 @@ paths = ["ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Views/PluginP
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
 note = "Each case is its own isim process under MemoryMax=8G."
 
+[[test]]
+run = "ios/scripts/isim-secrets.sh --build"
+paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/scripts/isim-secrets.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
+note = "Each case is its own isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
+
 # Claude (integrations/claude/AGENTS.md)
 
 [[test]]

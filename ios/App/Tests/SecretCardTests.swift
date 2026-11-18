@@ -13,7 +13,7 @@ final class SecretWordsTests: XCTestCase {
         let read = try card(
             """
             {"request": "r1", "access": "read", "expires_ms": 600000,
-             "requester": {"kind": "agent", "name": "Release", "provider": "omp", "project": "vendetta", "machine": "build"},
+             "requester": {"name": "Release", "provider": "omp", "project": "vendetta", "machine": "build"},
              "items": [{"reference": "pass://Agents/GitHub PAT/password", "provider": "Proton Pass", "vault": "Agents",
                         "title": "GitHub PAT", "kind": "login", "field": "password"}],
              "reason": "publish v1.2", "command": "gh release create v1.2",
@@ -32,7 +32,7 @@ final class SecretWordsTests: XCTestCase {
                 #"{"reference": "pass://A/\#($0)/f", "provider": "Proton Pass", "vault": "A", "title": "\#($0)", "kind": "login", "field": "f"}"#
             }
             return try card(
-                #"{"request": "r", "access": "read", "expires_ms": 1, "requester": {"kind": "agent", "name": "R"}, "items": [\#(list.joined(separator: ","))], "choices": [], "deny": "d"}"#
+                #"{"request": "r", "access": "read", "expires_ms": 1, "requester": {"name": "R"}, "items": [\#(list.joined(separator: ","))], "choices": [], "deny": "d"}"#
             )
         }
         XCTAssertEqual(SecretWords.what(try items(["npm", "GitHub PAT"])), "2 secrets")
@@ -43,9 +43,9 @@ final class SecretWordsTests: XCTestCase {
     func testASaveNamesItsItemAndFields() throws {
         let save = try card(
             """
-            {"request": "r2", "access": "save", "expires_ms": 1, "requester": {"kind": "agent", "name": "Publish", "person": "Ana"},
+            {"request": "r2", "access": "save", "expires_ms": 1, "requester": {"name": "Publish", "person": "Ana"},
              "save": {"provider": "Proton Pass", "title": "Cloudflare deploy", "fields": ["password", "username"], "vault": "v1",
-                      "vaults": [{"id": "v1", "name": "Agents", "data": "k:r2:v:0"}]},
+                      "vaults": [{"id": "v1", "name": "Agents"}]},
              "choices": [], "deny": "k:r2:deny"}
             """)
         XCTAssertEqual(SecretWords.what(save), "Cloudflare deploy")
@@ -77,7 +77,6 @@ extension AppModelTests {
             MockSecrets.testing = false
             MockSecrets.shared.reset()
             MockSocket.secretDecisions = ["r-stripe": ["state": "expired"], "r-ssh": ["state": "denied"], "r-npm": ["state": "allowed", "scope": "session"]]
-            MockSocket.secretVaults = [:]
             MockSocket.uiSent = [:]
             MockSocket.uiOwner = nil
         }
@@ -108,23 +107,20 @@ extension AppModelTests {
         XCTAssertEqual(now.secret?.decision.map(SecretWords.outcome), "Allowed · once")
     }
 
-    /// A save's vault picker presses the vault's button: the card then names
-    /// it, and the save goes there once allowed.
-    func testASavesVaultIsPickedBeforeAllowing() async throws {
+    /// A save's vault is picked on the device and goes with the choice
+    /// pressed; the card then says where it went.
+    func testASavesChoiceCarriesThePickedVault() async throws {
         let model = await secretsModel()
         let open = try XCTUnwrap(model.state.messages["t-approval"]?.first { $0.secret?.request == "r-cf" })
         let save = try XCTUnwrap(open.secret?.save)
         XCTAssertEqual(save.vault, "v-agents")
-        XCTAssertEqual(open.buttons.first?.map(\.text), ["✓ Agents", "Work"])
-        let work = try XCTUnwrap(open.buttons.flatMap { $0 }.first { $0.data == save.vaults[1].data })
-        model.press(work, on: open)
-        let picked = await wait { model.state.find("t-approval", id: open.id)?.secret?.save?.vault == "v-work" }
-        XCTAssertTrue(picked)
-        let now = try XCTUnwrap(model.state.find("t-approval", id: open.id))
-        let session = try XCTUnwrap(now.buttons.flatMap { $0 }.first { $0.data == now.secret?.choices.first?.data })
-        model.press(session, on: now)
+        XCTAssertEqual(save.vaults.map(\.name), ["Agents", "Work"])
+        XCTAssertEqual(open.buttons.map { $0.map(\.text) }, [["This session", "Once", "Project, 8 h"], ["Deny"]])
+        let session = try XCTUnwrap(open.buttons.flatMap { $0 }.first { $0.data == open.secret?.choices.first?.data })
+        model.press(session, on: open, vault: "v-work")
         let saved = await wait { model.state.find("t-approval", id: open.id)?.secret?.decision?.vault == "Work" }
         XCTAssertTrue(saved)
+        XCTAssertTrue(model.state.find("t-approval", id: open.id)?.buttons.isEmpty == true)
     }
 
     /// Settings lists the worker's Secrets with its badge; its page opens,

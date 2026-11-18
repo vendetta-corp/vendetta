@@ -2,8 +2,9 @@
 # Secrets in isim, on the app's own mock (-UITestScenario paired, MUX_SECRETS): Settings
 # lists the worker's Secrets with its badge and opens its page; YOLO asks before turning
 # on; a grant's Revoke asks first. Deploy's chat shows an open read with its reason and
-# command, an open save whose vault picker picks Work, the settled cards, and a choice
-# that settles a card in place. One isim process per case, each capped at 6 GB. With
+# command, settled in place by a choice; an open save whose choice carries the vault
+# picked; and the settled cards, one opened. isim names a row's first control for the
+# row, so those are found by their words; isim is slow, so presses get long waits. One isim process per case, each capped at 6 GB. With
 # SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: S=<scratch dir on /home> [SHOTS=<dir>] ios/scripts/isim-secrets.sh [--build]
@@ -48,30 +49,27 @@ check says page "Waiting for you"
 check says page "Password managers"
 check has page toggle-secrets-vault:pass:v-work
 
-run actions 1 "wait 8; openurl $page; wait 5; tapid toggle-secrets-yolo; wait 2; dump views $out/yolo-ask.txt; shot $out/yolo-ask.png; taptext Turn on YOLO; wait 3; dump views $out/yolo-on.txt; tapid toggle-secrets-grant:g-release-action-0; wait 2; dump views $out/revoke-ask.txt; shot $out/revoke-ask.png; quit"
+run actions 1 "wait 8; openurl $page; wait 12; tapid toggle-secrets-yolo; wait 2; dump views $out/yolo-ask.txt; shot $out/yolo-ask.png; taptext Turn on YOLO; wait 8; dump views $out/yolo-on.txt; tapid toggle-secrets-grant:g-release-action-0; wait 2; dump views $out/revoke-ask.txt; shot $out/revoke-ask.png; quit"
 check says yolo-ask "Turn on YOLO?"
 yolo_on() { grep -q 'id=toggle-secrets-yolo text=on' "$out/yolo-on.txt"; }
 check yolo_on
 check says revoke-ask "Revoke GitHub PAT · password?"
 
-run read read "wait 8; openurl $chat; wait 6; dump views $out/read.txt; shot $out/read.png; tapid secret-choice-once; wait 5; dump views $out/read-once.txt; shot $out/read-once.png; quit"
-# isim names a row's first control for the row, so the default choice is found by its words.
+run read read "wait 8; openurl $chat; wait 10; dump views $out/read.txt; shot $out/read.png; tapid secret-choice-once; wait 25; dump views $out/read-once.txt; shot $out/read-once.png; quit"
 check says read "This session"
 check has read secret-choice-once
 check has read secret-deny
 check has read secret-command
 check says read "publish v2.4.0"
-check has read-once secret-settled-r-gh
 check says read-once "Allowed · once"
 check not has read-once secret-choice-once
 
-run save save "wait 8; openurl $chat; wait 6; dump views $out/save.txt; shot $out/save.png; tapid secret-vault; wait 2; shot $out/save-menu.png; taptext Work; wait 4; dump views $out/save-work.txt; shot $out/save-work.png; quit"
-check has save secret-vault
+run save save "wait 8; openurl $chat; wait 10; dump views $out/save.txt; shot $out/save.png; tapid secret-vault-v-work; wait 3; shot $out/save-work.png; taptext This session; wait 25; dump views $out/save-saved.txt; shot $out/save-saved.png; quit"
+check has save secret-vault-v-work
 check says save "Save to"
-check says save-work "Work"
+check says save-saved "Allowed · this session · to Work"
 
-run settled settled "wait 8; openurl $chat; wait 6; dump views $out/settled.txt; shot $out/settled.png; tapid secret-settled-r-npm; wait 3; dump views $out/settled-open.txt; shot $out/settled-open.png; quit"
-check has settled secret-settled-r-stripe
+run settled settled "wait 8; openurl $chat; wait 10; dump views $out/settled.txt; shot $out/settled.png; taptext Allowed · this session; wait 6; dump views $out/settled-open.txt; shot $out/settled-open.png; quit"
 check says settled "Expired"
 check says settled "Denied"
 check says settled "Allowed · this session"

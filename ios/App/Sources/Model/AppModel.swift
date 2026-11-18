@@ -1515,13 +1515,15 @@ final class AppModel {
         }
     }
 
-    func press(_ button: Choice, on message: Message) {
+    /// A message's button; `vault` with a secret request's choice, the save's vault the owner saw picked.
+    func press(_ button: Choice, on message: Message, vault: String? = nil) {
         Haptics.select()
-        let frame: JSON = [
+        var frame: [String: JSON] = [
             "type": "press", "topic": message.topic.map(JSON.string) ?? .null,
             "message": .string(message.id), "data": .string(button.data),
         ]
-        let task = send(frame)
+        if let vault { frame["vault"] = .string(vault) }
+        let task = send(.object(frame))
         Task { [weak self] in
             if await task.value == false { self?.toast = Toast(text: "Offline. Choice not sent.", isError: true) }
         }
