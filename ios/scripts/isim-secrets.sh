@@ -67,7 +67,7 @@ check says read "publish v2.4.0"
 check says read "Agent "
 # Always asks first: an allow entry outlives the request.
 check says always-ask "Always allow"
-check has always-ask secret-always-confirm
+check has always-ask "alert-Always Allow"
 
 run save save "wait 8; openurl $chat; wait 10; dump views $out/save.txt; shot $out/save.png; tapid secret-vault-v-work; wait 6; dump views $out/save-work.txt; shot $out/save-work.png; quit"
 check has save secret-vault-v-work
