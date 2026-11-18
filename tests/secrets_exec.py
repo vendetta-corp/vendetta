@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secrets_world  # noqa: E402
-from secrets_world import BINARY, pids, sha, wait  # noqa: E402
+from secrets_world import BINARY, sha, start_time, wait  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
 
 GITHUB = 'test://Agents/GitHub PAT'
@@ -84,10 +84,6 @@ MARK = r'''
 import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text("ran")
 '''
-
-
-def start_time(pid):
-    return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
 def main():
@@ -163,13 +159,13 @@ def main():
             running = a1.start([BINARY, 'secret', 'exec', '--file', f'KUBECONFIG={KUBE}', '--', python,
                                 scripts / 'show_file.py', '300'], timeout=400)
             folder = wait(lambda: next(iter(secrets_dir.glob('exec-*')), None), 'exec made no folder', timeout=30)
-            [cli] = pids(f'KUBECONFIG={KUBE}')
+            [cli] = a1.processes(f'KUBECONFIG={KUBE}')
             alive = secrets_dir / f'exec-{os.getpid()}-{start_time(os.getpid())}'
             stale = [secrets_dir / 'exec-4194300-1', secrets_dir / f'exec-{os.getpid()}-1']
             for path in (alive, *stale):
                 path.mkdir(mode=0o700)
             os.kill(cli, signal.SIGKILL)
-            for pid in pids(str(scripts / 'show_file.py')):
+            for pid in a1.processes(str(scripts / 'show_file.py')):
                 os.kill(pid, signal.SIGKILL)
             a1.finish(running, timeout=60)
             assert folder.exists(), 'nothing was left to sweep'
