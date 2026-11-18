@@ -26,7 +26,7 @@ IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoint
 Private-chat topic archive/resume is local routing state: preserve the topic
 and never call Telegram's supergroup-only close/reopen methods.
 Create new OMP/Codex/Claude topics only after a conversation ID is known; unidentified
-processes must not create orphan topics or duplicates during identity loss (`opened_for`: apps.md).
+processes must not create orphan topics or duplicates during identity loss.
 Preserve existing bindings and process-only provider promotion. Never merge
 distinct conversations by project/title.
 Telegram topic status symbols lead the name and use observed agent state, not
