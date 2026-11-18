@@ -1,0 +1,12 @@
+{
+  "slug": "model-effort",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/model-effort-dark.png",
+  "srcLight": "/media/model-effort-light.png",
+  "width": 2318,
+  "height": 1520,
+  "alt": "A running agent's chat with Usage & Context beside it: the model it is on, and Switch model and Switch effort under it",
+  "frame": "browser",
+  "phone": "model-effort-web"
+}

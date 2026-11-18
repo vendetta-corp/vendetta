@@ -138,6 +138,10 @@ Added by the iPhone capture (`media/capture/ios/README.md`), `"surface": "iphone
   `cue-sheet`, `new-agent`, `share-project`. The still's files keep the plain name
   (`<slug>-dark.png`, `<slug>-light.png`).
 
+Added for secrets, forges, and switching a model (`media/capture/web/latest.ts`), each a
+focused desktop still with its phone take `<slug>-web`: `secret-request`,
+`secrets-settings`, `forges-issues`, `forges-item`, `model-effort`.
+
 Added as phone takes (`media/capture/web/phone.ts`, `media/capture/terminal/run.py`):
 
 - Stills of the web client at 390 wide, `"surface": "web-phone"`: `still-overview-web`,
