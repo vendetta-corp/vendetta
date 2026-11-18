@@ -60,10 +60,17 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
   // The mock reads it 1.3 s after it arrives; the page's own work on a busy machine comes on top.
   await expect(mine.locator(".receipt")).toHaveText("Read", { timeout: 15_000 });
-  const menu = async () => {
-    await mine.hover();
-    await mine.getByRole("button", { name: "More actions" }).click();
-  };
+  // The prompt runs a turn: its answer moves the chat, and its end sets the chat idle,
+  // which would undo the question asked below. Both come before anything else.
+  const chat = page.getByRole("main", { name: "Checkout copy" });
+  await expect(chat.getByText("Here is my answer to")).toBeVisible({ timeout: 15_000 });
+  // The row's actions take a click only while it is hovered: a row that moves
+  // from under the pointer before the click is hovered again.
+  const menu = () =>
+    expect(async () => {
+      await mine.hover();
+      await mine.getByRole("button", { name: "More actions" }).click({ timeout: 2000 });
+    }).toPass({ timeout: 15_000 });
   // Read: nothing to resend.
   await menu();
   await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
@@ -74,11 +81,12 @@ test("resends a dropped prompt from the message menu, only while the chat takes 
   // A question open takes no prompt: the menu offers no Resend.
   await fetch(`${MOCK}/ask?topic=t4`);
   await expect(mine.locator(".receipt__resend")).toBeDisabled();
+  await expect(chat.getByRole("button", { name: "Cancel" }).first()).toBeVisible();
   await menu();
   await expect(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Resend" })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("main", { name: "Checkout copy" }).getByRole("button", { name: "Cancel" }).first().click();
+  await chat.getByRole("button", { name: "Cancel" }).first().click();
   await expect(mine.locator(".receipt__resend")).toBeEnabled();
   await menu();
   await page.getByRole("menuitem", { name: "Resend" }).click();
