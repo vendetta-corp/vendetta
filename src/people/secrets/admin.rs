@@ -15,7 +15,7 @@ use std::{
 };
 use vendetta_protocol::secrets::{
     Actor, AuditAction, AuditEntry, AuditItem, DESCRIBE, DescribeArgs, Described, ErrorCode,
-    MAX_REASON, MAX_SEARCH, ProviderStatus, REVEAL, RevealArgs, SAVE, SEARCH, STATUS, SaveArgs,
+    MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, ProviderStatus, REVEAL, RevealArgs, SAVE, SEARCH, STATUS, SaveArgs,
     Saved, SearchArgs, SearchResult, SecretRef, Vault,
 };
 
@@ -272,6 +272,13 @@ impl Answer<'_> {
 
     fn save(&self, call: Call) -> Result<Value> {
         let args: SaveArgs = serde_json::from_value(call.args)?;
+        ensure!(
+            !args.fields.is_empty()
+                && args.fields.len() <= MAX_REFERENCES
+                && args.fields.values().all(|value| value.expose().len() <= MAX_VALUE),
+            "{}: a save is 1 to {MAX_REFERENCES} fields of at most {MAX_VALUE} bytes",
+            ErrorCode::TooLarge.as_str()
+        );
         let vault = self
             .vaults(&call.scheme, Some(&args.vault))?
             .into_iter()
