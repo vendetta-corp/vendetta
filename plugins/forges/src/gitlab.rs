@@ -7,8 +7,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 use vendetta_forge::{
-    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
-    PullStatus, RepoId, Review,
+    Checks, Comment, Detail, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery,
+    Listing, PullStatus, RepoId, Review,
 };
 
 const PER_PAGE: usize = 100;
@@ -160,6 +160,57 @@ pub(crate) fn statuses(data: &serde_json::Value) -> BTreeMap<u64, PullStatus> {
         .collect()
 }
 
+/// `/projects/P/issues/IID` or `/merge_requests/IID`: the description and
+/// how many people's notes it has.
+#[derive(Deserialize)]
+pub(crate) struct Single {
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    user_notes_count: usize,
+}
+
+/// One of `…/notes`: a person's comment, or (`system`) GitLab's own event.
+#[derive(Deserialize)]
+pub(crate) struct Note {
+    #[serde(default)]
+    system: bool,
+    author: Option<User>,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    created_at: String,
+}
+
+/// The item's API path: `/projects/ENCODED/issues/IID` or `…/merge_requests/IID`.
+fn item_path(item: &Item) -> String {
+    let what = match item.kind {
+        ItemKind::Issue => "issues",
+        ItemKind::Pull => "merge_requests",
+    };
+    format!(
+        "/projects/{}/{what}/{}",
+        http::segment(&item.repo.path),
+        item.number
+    )
+}
+
+/// The people's notes among `notes`, as comments: GitLab's own event notes
+/// ("changed the title") are left out.
+pub(crate) fn comments(notes: Vec<Note>) -> Vec<Comment> {
+    notes
+        .into_iter()
+        .filter(|note| !note.system)
+        .filter_map(|note| {
+            Some(Comment {
+                author: note.author.map(|user| user.username).unwrap_or_default(),
+                created_ms: http::parse_time(&note.created_at)?,
+                text: note.body,
+            })
+        })
+        .collect()
+}
+
 /// Open issues, issues closed since the window, open MRs, and MRs changed
 /// since it (the open ones among those are dropped: the first list has them).
 pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
@@ -243,6 +294,24 @@ impl Forge for Gitlab {
             json!({"path": repo.path, "iids": iids, "first": iids.len()}),
         )?;
         Ok(statuses(&data))
+    }
+
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError> {
+        let path = item_path(item);
+        let single: Single = http::get_json(&mut self.api, &path)?;
+        let mut notes = Vec::new();
+        if single.user_notes_count > 0 {
+            // Newest first, so one page holds the latest among the events.
+            notes = http::get_json(
+                &mut self.api,
+                &format!("{path}/notes?sort=desc&order_by=created_at&per_page={PER_PAGE}"),
+            )?;
+        }
+        Ok(Detail::new(
+            single.description.as_deref().unwrap_or_default(),
+            comments(notes),
+            single.user_notes_count,
+        ))
     }
 }
 
@@ -353,6 +422,50 @@ mod tests {
             (statuses[&6].checks, statuses[&6].review),
             (None, Some(Review::ChangesRequested))
         );
+    }
+
+    #[test]
+    fn notes_leave_out_gitlab_events() {
+        let notes: Vec<Note> = serde_json::from_str(
+            r#"[
+          {"id": 9, "body": "Fixed on main", "system": false, "author": {"username": "bo"},
+           "created_at": "2026-11-18T11:00:00Z"},
+          {"id": 8, "body": "changed the title", "system": true, "author": {"username": "bo"},
+           "created_at": "2026-11-18T10:30:00Z"},
+          {"id": 7, "body": "Seen it too", "system": false, "author": {"username": "ana"},
+           "created_at": "2026-11-18T10:00:00Z"}
+        ]"#,
+        )
+        .unwrap();
+        let detail = Detail::new("", comments(notes), 2);
+        let said: Vec<_> = detail
+            .comments
+            .iter()
+            .map(|c| (c.author.as_str(), c.text.as_str()))
+            .collect();
+        assert_eq!(said, [("ana", "Seen it too"), ("bo", "Fixed on main")]);
+        let mr = Item {
+            kind: ItemKind::Pull,
+            ..issue_item()
+        };
+        assert_eq!(
+            item_path(&mr),
+            "/projects/team%2Fsub%2Fapp/merge_requests/3"
+        );
+        assert_eq!(
+            item_path(&issue_item()),
+            "/projects/team%2Fsub%2Fapp/issues/3"
+        );
+    }
+
+    fn issue_item() -> Item {
+        let issues: Vec<Entry> = serde_json::from_str(ISSUES).unwrap();
+        issues
+            .into_iter()
+            .next()
+            .unwrap()
+            .item(&repo(), ItemKind::Issue)
+            .unwrap()
     }
 
     #[test]

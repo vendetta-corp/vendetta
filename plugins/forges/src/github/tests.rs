@@ -263,3 +263,50 @@ fn the_pulls_query_answers_ci_review_and_reviewers() {
         (Some(Checks::Pending), Some(Review::Required))
     );
 }
+
+#[test]
+fn a_detail_reads_the_last_comment_pages() {
+    assert_eq!(comment_pages(1), [1]);
+    assert_eq!(comment_pages(100), [1]);
+    assert_eq!(comment_pages(105), [1, 2]);
+    assert_eq!(comment_pages(250), [3]);
+    let note = |n: usize| {
+        json!({"user": {"login": format!("u{n}")}, "body": format!("c{n}"),
+            "created_at": format!("2026-11-01T{:02}:{:02}:00Z", n / 60, n % 60)})
+    };
+    let first: Vec<Value> = (0..100).map(note).collect();
+    let second: Vec<Value> = (100..105).map(note).collect();
+    let path = "/repos/ana/app/issues/5";
+    let (base, seen) = stand_in(vec![
+        (
+            "/repos/ana/app/issues/5/comments?per_page=100&page=1",
+            200,
+            None,
+            Value::from(first).to_string(),
+        ),
+        (
+            "/repos/ana/app/issues/5/comments?per_page=100&page=2",
+            200,
+            None,
+            Value::from(second).to_string(),
+        ),
+        (
+            path,
+            200,
+            None,
+            json!({"number": 5, "body": "<!-- hint -->\r\nIt breaks.", "comments": 105})
+                .to_string(),
+        ),
+    ]);
+    let mut forge = github(&base);
+    let mut item = issue(5, "open", None);
+    item["updated_at"] = json!("2026-11-05T10:00:00Z");
+    let item: Issue = serde_json::from_value(item).unwrap();
+    let detail = forge.detail(&item.item(&repo()).unwrap()).unwrap();
+    assert_eq!(detail.body, "It breaks.");
+    assert_eq!(detail.comment_count, 105);
+    assert_eq!(detail.comments.len(), 20);
+    assert_eq!(detail.comments[0].author, "u85");
+    assert_eq!(detail.comments[19].text, "c104");
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}

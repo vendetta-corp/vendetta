@@ -11,15 +11,18 @@ forge's items appear on page `forges`; each request carries the token and the
 User-Agent; a Refresh past 30 s asks each list with its ETag and reuses the
 items on 304; a 429 shows a notice, keeps the items, and is not asked again
 while it backs off; an item page's buttons carry its draft, project, and
-link; open pulls show their CI and review (GitHub's and GitLab's GraphQL,
-Forgejo's statuses and reviews), a requested review is the owner's, and the
-labels make a facet; no token reaches the log; after the stand-ins stop and
-the plugin is killed, its restart shows every item, with its CI and review,
-from its cache on disk (0600, no token). Never a real forge or token.
+link; an item page shows its description and latest comments, read when
+opened (GitLab's event notes left out); open pulls show their CI and review
+(GitHub's and GitLab's GraphQL, Forgejo's statuses and reviews), a requested
+review is the owner's, and the labels make a facet; no token reaches the log;
+after the stand-ins stop and the plugin is killed, its restart shows every
+item, with its CI and review, from its cache on disk (0600, no token,
+description, or comment). Never a real forge or token.
 
 A forge's stand-in is a `StandIn` subclass with `KIND`, its config lines,
-its `route` (path → items), `graphql` (a query's data, or None), `META` (paths
-of CI and review reads), and the item keys and spans it expects; add
+its `route` (path → items, or an item's detail), `graphql` (a query's data, or
+None), `META` (paths of CI and review reads), the item keys and spans it
+expects, and the item whose detail is checked (`DETAIL`); add
 one to `FORGES` and the checks cover it.
 
 Usage: tests/forges.py
@@ -171,6 +174,11 @@ repos = ["me/tools"]
             return {'state': 'failure', 'total_count': 1, 'statuses': [{'status': 'failure'}]}
         if path == '/api/v1/repos/me/tools/pulls/16/reviews':
             return [{'user': {'login': 'bo'}, 'state': 'COMMENT'}]
+        if path == '/api/v1/repos/me/tools/issues/12':
+            return {'number': 12, 'body': '<!-- template -->\r\nIt crashes.\r\n\r\nOn start.', 'comments': 2}
+        if path == '/api/v1/repos/me/tools/issues/12/comments':
+            return [{'id': 1, 'body': 'Seen it too', 'user': {'login': 'bo'}, 'created_at': NOW},
+                    {'id': 2, 'body': 'Fixing', 'user': {'login': 'me'}, 'created_at': NOW}]
         if path != '/api/v1/repos/me/tools/issues':
             return None
         assert query['limit'] == '50', query
@@ -195,6 +203,7 @@ repos = ["me/tools"]
     CHAINS = 4
     # The open pull's CI and review; a review is asked of the owner.
     SPANS = {f'{HOST}/me/tools:pull:16': (['review'], [('Checks failed', 'alarm'), ('Review required', 'ask')])}
+    DETAIL = (f'{HOST}/me/tools:issue:12', ['It crashes.', 'On start.'], [('bo', 'Seen it too'), ('me', 'Fixing')])
 
 
 class Gitlab(StandIn):
@@ -229,6 +238,14 @@ token = {{ command = ["printenv", "FORGES_TEST_GITLAB"] }}
 
     def route(self, path, query):
         base = '/api/v4/projects/team%2Fsub%2Fapp/'
+        if path == base + 'merge_requests/3':
+            return {'iid': 3, 'description': 'Fixes the loop.', 'user_notes_count': 1}
+        if path == base + 'merge_requests/3/notes':
+            assert query['sort'] == 'desc' and query['order_by'] == 'created_at', query
+            return [{'id': 2, 'body': 'Looks good', 'system': False, 'author': {'username': 'ana'},
+                     'created_at': NOW},
+                    {'id': 1, 'body': 'marked as draft', 'system': True, 'author': {'username': 'me'},
+                     'created_at': NOW}]
         if not path.startswith(base):
             return None
         assert query['per_page'] == '100' and query['order_by'] == 'updated_at', query
@@ -250,6 +267,7 @@ token = {{ command = ["printenv", "FORGES_TEST_GITLAB"] }}
     CHAINS = 4
     SPANS = {f'{HOST}/team/sub/app:pull:3': (['authored', 'review'],
                                               [('Checks passed', 'ok'), ('Approved', 'ok')])}
+    DETAIL = (f'{HOST}/team/sub/app:pull:3', ['Fixes the loop.'], [('ana', 'Looks good')])
 
 
 class Github(StandIn):
@@ -301,6 +319,11 @@ git = "http://127.0.0.1:{cls.port}"
              'commits': {'nodes': [{'commit': {'statusCheckRollup': {'state': 'PENDING'}}}]}}]}}}
 
     def route(self, path, query):
+        if path == '/repos/ana/web/issues/6':
+            return {'number': 6, 'body': None, 'comments': 1}
+        if path == '/repos/ana/web/issues/6/comments':
+            assert query == {'per_page': '100', 'page': '1'}, query
+            return [{'id': 1, 'body': 'Try:\n```\nmake\n```', 'user': {'login': 'bo'}, 'created_at': NOW}]
         if path != '/repos/ana/web/issues':
             return None
         assert query['per_page'] == '100' and query['sort'] == 'updated', query
@@ -323,6 +346,7 @@ git = "http://127.0.0.1:{cls.port}"
     CHAINS = 2
     SPANS = {f'{HOST}/ana/web:pull:6': (['authored'],
                                          [('Checks running', None), ('Changes requested', 'alarm')])}
+    DETAIL = (f'{HOST}/ana/web:pull:6', [], [('bo', 'Try:\nmake')])
 
 
 FORGES = [Forgejo, Gitlab, Github]
@@ -447,6 +471,24 @@ def check(control, log):
     assert f'item:{Github.HOST}/ana/web:pull:4' in nodes['closed']['children'], nodes['closed']
     print('PASS item pages carry the draft, the project, and the link')
 
+    for forge in FORGES:
+        key, body, comments = forge.DETAIL
+        target = nodes[f'item:{key}']['on']['page']
+
+        def detailed():
+            shown = page(control, target)
+            return shown['nodes'] if shown and 'comments' in shown['nodes'] else None
+        item = wait(detailed, lambda: f'No detail on {key}: {page(control, target)}\n{log.read_text()[-2000:]}',
+                    timeout=30)
+        texts = lambda parent: [item[k].get('text') for k in item[parent]['children']]  # noqa: E731
+        assert texts('body') == (body or ['No description']), (key, item['body'], item)
+        said = []
+        for child in item['comments']['children']:
+            parts = item[child]['children']
+            said.append((item[parts[0]]['title'], '\n'.join(item[k]['text'] for k in parts[1:])))
+        assert said == comments, (key, said)
+    print('PASS item pages show the description and the latest comments, read when opened')
+
     # Refresh reads a repo again only 30 s after its last read.
     time.sleep(max(0.0, 32 - (time.monotonic() - first_read)))
     before = {forge.KIND: len(forge.seen) for forge in FORGES}
@@ -523,6 +565,8 @@ def restart_from_cache(control, worker, stateroot, log):
     assert cache.stat().st_mode & 0o777 == 0o600, oct(cache.stat().st_mode)
     text = cache.read_text()
     assert all(forge.TOKEN not in text for forge in FORGES), 'a token in the cache'
+    said = [line for forge in FORGES for line in forge.DETAIL[1] + [c for _, c in forge.DETAIL[2]]]
+    assert not [line for line in said if line in text], 'a description or comment in the cache'
     for forge in FORGES:
         forge.server.shutdown()
         forge.server.server_close()

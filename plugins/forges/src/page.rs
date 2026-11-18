@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use vendetta_forge::{Checks, Item, ItemKind, ItemState, PullStatus, RepoId, Review};
+use vendetta_forge::{Checks, Detail, Item, ItemKind, ItemState, PullStatus, RepoId, Review};
 
 pub const PAGE: &str = "forges";
 pub const ITEM_PREFIX: &str = "item-";
@@ -10,6 +10,22 @@ pub const ITEM_PREFIX: &str = "item-";
 pub const MAX_ROWS: usize = 1500;
 /// The Label facet offers the most used labels, at most this many.
 pub const MAX_LABELS: usize = 30;
+
+/// A description's lines on its page at most; a comment's.
+const BODY_LINES: usize = 80;
+const COMMENT_LINES: usize = 30;
+/// A line's length at most, in characters: a node stays under the worker's
+/// 16 KiB.
+const LINE_CHARS: usize = 2000;
+
+/// What an item page shows below its buttons.
+pub enum Shown<'a> {
+    /// Asked for, not read yet.
+    Loading,
+    /// Why it could not be read, in words.
+    Failed(&'a str),
+    Detail(&'a Detail),
+}
 
 /// What the page is built from.
 pub struct View<'a> {
@@ -232,8 +248,9 @@ pub fn build(view: &View) -> (Value, usize) {
     )
 }
 
-/// One item's page: what it is, and what the owner can do with it.
-pub fn item(item: &Item, project: Option<&String>) -> Value {
+/// One item's page: what it is, what the owner can do with it, and its
+/// description and latest comments as `shown`.
+pub fn item(item: &Item, project: Option<&String>, shown: Shown) -> Value {
     let draft = item.draft();
     let mut new_agent = json!({"draft": draft});
     if let Some(project) = project {
@@ -253,7 +270,7 @@ pub fn item(item: &Item, project: Option<&String>) -> Value {
                 .filter_map(|span| span["text"].as_str().map(str::to_owned)),
         );
     }
-    json!({"page": item_page(item), "title": format!("{} {}", item.kind_word(), item.reference()),
+    let mut page = json!({"page": item_page(item), "title": format!("{} {}", item.kind_word(), item.reference()),
         "root": "top", "nodes": {
         "top": {"kind": "stack", "axis": "column", "children": ["head", "meta", "actions"]},
         "head": {"kind": "header", "title": item.title, "subtitle": format!("{} {} in {} · {}",
@@ -268,7 +285,136 @@ pub fn item(item: &Item, project: Option<&String>) -> Value {
         "copy": {"kind": "button", "label": "Copy link", "style": "ghost",
             "on": {"copy": item.url}},
         "open": {"kind": "button", "label": "Open", "style": "ghost", "on": {"url": item.url}},
-    }})
+    }});
+    let nodes = page["nodes"].as_object_mut().expect("nodes");
+    let mut below = Vec::new();
+    match shown {
+        Shown::Loading => {
+            nodes.insert(
+                "detail".into(),
+                json!({"kind": "text", "style": "caption",
+                "text": "Loading the description and comments…"}),
+            );
+            below.push("detail");
+        }
+        Shown::Failed(why) => {
+            nodes.insert("detail".into(), json!({"kind": "text", "style": "caption",
+                "tone": "alarm", "text": format!("Couldn't load the description and comments. {why}")}));
+            below.push("detail");
+        }
+        Shown::Detail(detail) => {
+            let mut children = lines(nodes, "body", &detail.body, BODY_LINES);
+            if children.is_empty() {
+                nodes.insert(
+                    "body:none".into(),
+                    json!({"kind": "text", "style": "caption",
+                    "text": "No description"}),
+                );
+                children.push("body:none".into());
+            }
+            nodes.insert(
+                "body".into(),
+                json!({"kind": "section", "title": "Description",
+                "children": children}),
+            );
+            let mut children = Vec::new();
+            let shown = detail.comments.len();
+            if shown == 0 {
+                nodes.insert(
+                    "comments:none".into(),
+                    json!({"kind": "text", "style": "caption",
+                    "text": "No comments"}),
+                );
+                children.push("comments:none".to_owned());
+            } else if detail.comment_count > shown {
+                nodes.insert(
+                    "comments:more".into(),
+                    json!({"kind": "text", "style": "caption",
+                    "text": format!("The latest {shown} of {}", detail.comment_count)}),
+                );
+                children.push("comments:more".to_owned());
+            }
+            for (i, comment) in detail.comments.iter().enumerate() {
+                let key = format!("c:{i}");
+                let by = format!("{key}:by");
+                let author = if comment.author.is_empty() {
+                    "Someone"
+                } else {
+                    &comment.author
+                };
+                nodes.insert(
+                    by.clone(),
+                    json!({"kind": "row", "title": author,
+                    "spans": [{"time": comment.created_ms, "style": "age"}]}),
+                );
+                let mut parts = vec![by];
+                parts.extend(lines(nodes, &key, &comment.text, COMMENT_LINES));
+                nodes.insert(
+                    key.clone(),
+                    json!({"kind": "stack", "axis": "column",
+                    "children": parts}),
+                );
+                children.push(key);
+            }
+            nodes.insert(
+                "comments".into(),
+                json!({"kind": "section", "title": "Comments",
+                "children": children}),
+            );
+            below.extend(["body", "comments"]);
+        }
+    }
+    if let Some(top) = nodes.get_mut("top") {
+        top["children"]
+            .as_array_mut()
+            .expect("children")
+            .extend(below.into_iter().map(Value::from));
+    }
+    page
+}
+
+/// `text`'s lines as `text` nodes `PREFIX:N`, at most `max` (the last "…"
+/// when cut); their keys. One node a line, since an app may draw a node's
+/// newlines as spaces; blank lines go (the stack's gap parts paragraphs),
+/// and lines inside a Markdown code fence are `mono`.
+fn lines(
+    nodes: &mut serde_json::Map<String, Value>,
+    prefix: &str,
+    text: &str,
+    max: usize,
+) -> Vec<String> {
+    let mut kept: Vec<(&str, String)> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut short: String = line.chars().take(LINE_CHARS).collect();
+        if short.len() < line.len() {
+            short.push('…');
+        }
+        let line = short;
+        kept.push((if fenced { "mono" } else { "body" }, line));
+    }
+    if kept.len() > max {
+        kept.truncate(max.saturating_sub(1));
+        kept.push(("caption", "…".into()));
+    }
+    kept.into_iter()
+        .enumerate()
+        .map(|(n, (style, line))| {
+            let key = format!("{prefix}:{n}");
+            nodes.insert(
+                key.clone(),
+                json!({"kind": "text", "style": style, "text": line}),
+            );
+            key
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -390,7 +536,7 @@ mod tests {
             3_600_000,
         );
         let item = &fake.items[0];
-        let page = super::item(item, Some(&"app".to_owned()));
+        let page = super::item(item, Some(&"app".to_owned()), Shown::Loading);
         let nodes = &page["nodes"];
         assert_eq!(page["page"], item_page(item));
         assert_eq!(
@@ -406,7 +552,83 @@ mod tests {
             item.draft()
         );
         assert_eq!(nodes["copy"]["on"]["copy"], item.url);
-        let unmapped = super::item(item, None);
+        let unmapped = super::item(item, None, Shown::Loading);
         assert!(unmapped["nodes"]["new"]["on"]["navigate"]["new_agent"]["project"].is_null());
+        assert_eq!(nodes["top"]["children"][3], "detail");
+        assert_eq!(nodes["detail"]["kind"], "text");
+    }
+
+    #[test]
+    fn an_item_page_shows_its_description_by_line_and_its_latest_comments() {
+        let mut fake = Fake::sample(
+            ForgeKind::Forgejo,
+            "git.example.dev",
+            "me",
+            &["me/app"],
+            3_600_000,
+        );
+        let item = fake.items[0].clone();
+        let mut detail = vendetta_forge::Forge::detail(&mut fake, &item).unwrap();
+        detail.comment_count = 9;
+        let page = super::item(&item, None, Shown::Detail(&detail));
+        let nodes = &page["nodes"];
+        assert_eq!(
+            nodes["top"]["children"],
+            json!(["head", "meta", "actions", "body", "comments"])
+        );
+        let body: Vec<&str> = nodes["body"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| nodes[key.as_str().unwrap()]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            body,
+            [
+                "Crash when the config is empty.",
+                "Steps:",
+                "1. Start the app",
+                "2. Open the sidebar",
+                "Seen on `main`."
+            ]
+        );
+        assert_eq!(
+            nodes["comments"]["children"],
+            json!(["comments:more", "c:0", "c:1"])
+        );
+        assert_eq!(nodes["comments:more"]["text"], "The latest 2 of 9");
+        assert_eq!(nodes["c:1"]["children"], json!(["c:1:by", "c:1:0"]));
+        assert_eq!(nodes["c:1:by"]["title"], "me");
+        assert_eq!(nodes["c:1:by"]["spans"][0]["time"], item.updated_ms);
+        assert_eq!(nodes["c:0:1"]["text"], "Only after an update.");
+
+        let failed = super::item(&item, None, Shown::Failed("Open it again to retry."));
+        assert_eq!(failed["nodes"]["detail"]["tone"], "alarm");
+        let empty = Detail::default();
+        let bare = super::item(&item, None, Shown::Detail(&empty));
+        assert_eq!(bare["nodes"]["body"]["children"], json!(["body:none"]));
+        assert_eq!(
+            bare["nodes"]["comments"]["children"],
+            json!(["comments:none"])
+        );
+    }
+
+    #[test]
+    fn lines_cut_long_texts_and_keep_code_fences_mono() {
+        let mut nodes = serde_json::Map::new();
+        let text = "a\n```\nlet x = 1;\n```\nb\nc\nd";
+        let keys = lines(&mut nodes, "t", text, 3);
+        assert_eq!(keys, ["t:0", "t:1", "t:2"]);
+        assert_eq!(nodes["t:1"]["style"], "mono");
+        assert_eq!(nodes["t:2"]["text"], "…");
+        let mut nodes = serde_json::Map::new();
+        assert_eq!(lines(&mut nodes, "t", "a\nb", 2).len(), 2);
+        assert_eq!(nodes["t:1"]["text"], "b");
+        let long = "x".repeat(LINE_CHARS + 5);
+        lines(&mut nodes, "u", &long, 2);
+        assert_eq!(
+            nodes["u:0"]["text"].as_str().unwrap().chars().count(),
+            LINE_CHARS + 1
+        );
     }
 }
