@@ -494,7 +494,11 @@ extension MockSocket {
                 all[index] = .object(marked)
             }
         }
+        if !Self.windowed.isEmpty {
+            all = all.filter { Self.windowed[$0["topic"].string ?? ""] == nil } + Self.windowed.values.flatMap { $0 }
+        }
         snapshot["messages"] = .array(all)
+        snapshot["older"] = .array(Self.olderHeld.filter { !$0.value.isEmpty }.keys.sorted().map(JSON.string))
         snapshot["root_read"] = "0"
         return .object(snapshot)
     }

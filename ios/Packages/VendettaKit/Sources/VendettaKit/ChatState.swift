@@ -28,6 +28,9 @@ public enum Effect: Equatable, Sendable {
     /// A `progress` event did not apply to the copy held: ask for the
     /// message's current copy, once, as `get_message`.
     case getMessage(topic: String?, id: String)
+    /// Ask for a chat's messages before `before`, as `older`: the owner
+    /// scrolled up to the oldest held, or a snapshot left a gap the server fills.
+    case older(topic: String?, before: String)
     /// A chat another person shared is gone here: the share ended, its role
     /// no longer covers it, or its sharer deleted it.
     case unshared(topic: String, project: String, by: String)
@@ -346,6 +349,21 @@ public struct ChatState: Codable, Equatable, Sendable {
         let items = droppedQueues[topic] ?? []
         return (items, take(own().forgetDropped(topic: topic)))
     }
+
+    /// Asks for the chat's messages before the oldest held, as the owner
+    /// scrolls up to it: an `older` effect when the server holds older ones
+    /// and none are on their way.
+    public mutating func loadOlder(_ topic: String?) -> (effects: [Effect], changes: Changes) {
+        let report = own().loadOlder(topic: topic)
+        let changes = take(report)
+        return (effects(report.effects, frame: .null), changes)
+    }
+
+    /// The server holds older messages of the chat than those held.
+    public func hasOlder(_ topic: String?) -> Bool { engine.engine.hasOlder(topic: topic) }
+
+    /// The chat's older messages are on their way.
+    public func loadingOlder(_ topic: String?) -> Bool { engine.engine.loadingOlder(topic: topic) }
 
     @discardableResult
     public mutating func markRead(_ topic: String?, upto: UInt64) -> Changes {
