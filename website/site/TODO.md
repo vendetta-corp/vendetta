@@ -28,10 +28,12 @@ Markers are from `plan/copy.md`.
 
 ## Media
 
-- `still-agent-terminal` is asked for by the landing section "Your agents stay where they
-  are" and is not in CONTRACT.md's slug list. Either capture it (an agent's own terminal,
-  untouched) or point the section at another slug.
-- The hero's right column lists the four agent states until the `hero` film exists.
+- The landing hero shows the `promo` film once `media/manifest/promo.json` exists, with
+  `promo-vertical` on a phone; until then `hero` and `hero-vertical`.
+- `one-conversation` has no portrait cut: on a phone the three screens are scaled to the
+  column and too small to read.
+- The share sheet has no capture, so the landing page's grid of what the apps do shows
+  eight tiles without it.
 - Link preview images in `public/og/` are the logo and the page headline. plan/design.md
   also wants the page's main visual cropped on the right, from the Remotion template.
 - While `tour` is missing, /tour is headed "Vendetta in short clips" and the hero link reads "Watch the clips"; both switch to the ninety-second wording when the film exists. `scripts/og.mjs` picks the /tour headline the same way; run `bun run og` when the film arrives.

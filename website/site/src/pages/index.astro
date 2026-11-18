@@ -66,7 +66,7 @@ const latest = releases.slice(0, 3);
     )}
     <div class="col works">
       <p class="small muted" id="works">Works with the agents you already run</p>
-      <ul class="ruled" style="--n:6" aria-labelledby="works">
+      <ul class="ruled short" style="--n:6" aria-labelledby="works">
         {agents.map((agent) => <li><span>{agent}</span></li>)}
       </ul>
     </div>
@@ -96,7 +96,7 @@ const latest = releases.slice(0, 3);
   </Section>
 
   <Section title="Run it alone, or with the people you add.">
-    <ul slot="visual" class="ruled" style={`--n:${cases.length}`}>
+    <ul slot="visual" class="ruled short" style={`--n:${cases.length}`}>
       {cases.map((item) => <li><a href={item.href}>{item.label}<Arrow /></a></li>)}
     </ul>
   </Section>
@@ -152,9 +152,6 @@ const latest = releases.slice(0, 3);
   }
   .works .ruled {
     margin-top: 12px;
-  }
-  .works .ruled {
-    font-size: var(--s-small);
   }
   .works .ruled span {
     justify-content: center;
