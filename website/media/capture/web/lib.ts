@@ -164,9 +164,12 @@ export interface Meta {
   frame: "browser" | "phone" | "terminal" | "none";
   surface: "web" | "web-phone";
 }
+/** Writes a capture's manifest. Its `phone`, the take a phone shows instead, is set by hand and kept. */
 const writeManifest = (slug: string, body: Record<string, unknown>) => {
   mkdirSync(MANIFEST, { recursive: true });
-  writeFileSync(join(MANIFEST, `${slug}.json`), JSON.stringify({ slug, ...body }, null, 2) + "\n");
+  const file = join(MANIFEST, `${slug}.json`);
+  const phone = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).phone : undefined;
+  writeFileSync(file, JSON.stringify({ slug, ...body, ...(phone ? { phone } : {}) }, null, 2) + "\n");
 };
 const size = (file: string) => {
   const [width, height] = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file]).toString().trim().split(",").map(Number);

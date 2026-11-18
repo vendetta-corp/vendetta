@@ -7,5 +7,6 @@
   "width": 1838,
   "height": 1280,
   "alt": "A conversation with an agent that reviewed four pull requests and answered with a table of verdicts",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "still-chat-web"
 }

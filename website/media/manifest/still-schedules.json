@@ -7,5 +7,6 @@
   "width": 2880,
   "height": 1800,
   "alt": "Schedules: a nightly audit, a weekly review, and a smoke test that failed this morning and stays paused until it is acknowledged, with its run history",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "schedule-history-web"
 }

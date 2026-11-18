@@ -8,5 +8,6 @@
   "height": 1240,
   "seconds": 14.9,
   "alt": "A sound effect opens as a waveform; an In and Out segment is marked on its loud tail with a note, and the mark is sent to the agent",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "marks-audio-web"
 }

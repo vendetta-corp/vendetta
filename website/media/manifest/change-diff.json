@@ -8,5 +8,6 @@
   "height": 1400,
   "seconds": 14.5,
   "alt": "An agent's change opens as a side-by-side diff; one new line is marked with a question and the mark is sent to the agent",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "change-diff-web"
 }

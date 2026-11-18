@@ -8,5 +8,6 @@
   "height": 1280,
   "seconds": 12.5,
   "alt": "A webhook from the support inbox runs an on-demand schedule: a new run appears at the top of its history, and on the overview a new agent is working on the ticket",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "webhook-run-web"
 }

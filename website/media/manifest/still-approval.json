@@ -7,5 +7,6 @@
   "width": 2880,
   "height": 1800,
   "alt": "An approval card with the command the agent wants to run, the reason it needs approval, and Allow once and Deny buttons",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "approval-still"
 }

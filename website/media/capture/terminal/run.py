@@ -63,7 +63,10 @@ def check_leaks(name, text):
 
 def manifest(slug, **fields):
     MANIFEST.mkdir(parents=True, exist_ok=True)
-    (MANIFEST / f'{slug}.json').write_text(json.dumps(dict(slug=slug, **fields), indent=2, ensure_ascii=False) + '\n')
+    file = MANIFEST / f'{slug}.json'
+    # `phone`, the take a phone shows instead, is set by hand and kept.
+    phone = json.loads(file.read_text()).get('phone') if file.exists() else None
+    file.write_text(json.dumps(dict(slug=slug, **fields, **({'phone': phone} if phone else {})), indent=2, ensure_ascii=False) + '\n')
 
 
 def still(slug, text, cols, rows, alt):

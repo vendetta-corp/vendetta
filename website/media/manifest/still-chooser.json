@@ -6,5 +6,6 @@
   "width": 2102,
   "height": 1392,
   "alt": "The chooser in a terminal: four projects with their agents' states, the atlas-api agents with jump hints, activity history, and a live preview of a Claude Code agent looping a test suite",
-  "frame": "terminal"
+  "frame": "terminal",
+  "phone": "chooser-compact"
 }

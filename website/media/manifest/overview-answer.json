@@ -8,5 +8,6 @@
   "height": 1280,
   "seconds": 10.5,
   "alt": "On the overview, a question card in the Needs you lane is answered with one click and the agent moves to Working",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "overview-answer-web"
 }

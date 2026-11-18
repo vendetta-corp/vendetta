@@ -8,5 +8,6 @@
   "height": 1240,
   "seconds": 9.5,
   "alt": "A plugin starts and its page appears in the web client's navigation; opening it lists the week's deploys, drawn by the app from what the plugin published",
-  "frame": "browser"
+  "frame": "browser",
+  "phone": "plugin-page-web"
 }
