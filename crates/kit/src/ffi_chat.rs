@@ -436,6 +436,8 @@ pub struct KitEffect {
     pub id: Option<String>,
     pub client_id: Option<String>,
     pub message: Option<String>,
+    /// A `send_failed`'s refusal code, such as `starting`.
+    pub reason: Option<String>,
     pub device: Option<String>,
     pub token: Option<String>,
     pub project: Option<String>,
@@ -450,6 +452,7 @@ fn effect(effect: Effect) -> KitEffect {
         id: None,
         client_id: None,
         message: None,
+        reason: None,
         device: None,
         token: None,
         project: None,
@@ -474,8 +477,12 @@ fn effect(effect: Effect) -> KitEffect {
             (e.client_id, e.id) = (Some(client_id), Some(id));
             "sent"
         }
-        Effect::SendFailed { client_id, message } => {
-            (e.client_id, e.message) = (Some(client_id), Some(message));
+        Effect::SendFailed {
+            client_id,
+            message,
+            reason,
+        } => {
+            (e.client_id, e.message, e.reason) = (Some(client_id), Some(message), reason);
             "send_failed"
         }
         Effect::Incoming { topic, id } => {

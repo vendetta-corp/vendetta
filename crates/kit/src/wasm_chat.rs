@@ -312,8 +312,17 @@ fn effect(e: Effect) -> Value {
         Effect::Sent { client_id, id } => {
             json!({ "kind": "sent", "clientId": client_id, "id": id })
         }
-        Effect::SendFailed { client_id, message } => {
-            json!({ "kind": "send_failed", "clientId": client_id, "message": message })
+        Effect::SendFailed {
+            client_id,
+            message,
+            reason,
+        } => {
+            let mut effect =
+                json!({ "kind": "send_failed", "clientId": client_id, "message": message });
+            if let Some(reason) = reason {
+                effect["reason"] = json!(reason);
+            }
+            effect
         }
         Effect::Incoming { topic, id } => json!({ "kind": "incoming", "topic": topic, "id": id }),
         Effect::Alerted { topic, id } => json!({ "kind": "alerted", "topic": topic, "id": id }),

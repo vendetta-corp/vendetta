@@ -57,3 +57,26 @@ fn views_word_each_start() {
         assert_eq!(json!(view), case["view"]);
     }
 }
+
+#[test]
+fn a_send_refused_while_starting_says_starting_so_the_app_queues_it() {
+    use vendetta_kit::chat::Effect;
+    let fixture = fixture();
+    let mut chat = Chat::new();
+    for frame in fixture["scenarios"][0]["frames"].as_array().unwrap() {
+        chat.apply(frame);
+    }
+    let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c1",
+        "reason": "starting", "message": wire::Refusal::Starting.sentence()}));
+    assert!(
+        matches!(effects.as_slice(), [Effect::SendFailed { client_id, reason: Some(reason), .. }]
+            if client_id == "c1" && reason == "starting"),
+        "{effects:?}"
+    );
+    // Without a reason, none.
+    let effects = chat.apply(&json!({"type": "send_failed", "client_id": "c2", "message": "No"}));
+    assert!(
+        matches!(effects.as_slice(), [Effect::SendFailed { reason: None, .. }]),
+        "{effects:?}"
+    );
+}

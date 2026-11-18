@@ -91,7 +91,7 @@ type KitEffect =
   | { kind: "paired"; device: string; token: string }
   | { kind: "connected" | "resynced" }
   | { kind: "sent"; clientId: string; id: string }
-  | { kind: "send_failed"; clientId: string; message: string }
+  | { kind: "send_failed"; clientId: string; message: string; reason?: string }
   | { kind: "incoming" | "alerted" | "get_message"; topic: string | null; id: string }
   | { kind: "unshared"; topic: string; project: string; by: string };
 
