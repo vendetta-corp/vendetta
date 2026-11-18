@@ -116,13 +116,13 @@ fn text(value: &Value, field: &str, max: usize) -> Result<Option<String>> {
 }
 
 /// What a click does: one of `page`, `navigate`, `action` (with `args`),
-/// `filter`, or `url`, kept as given once checked.
+/// `filter`, `url`, or `copy`, kept as given once checked.
 fn check_on(on: &Value) -> Result<()> {
     let on = on.as_object().context("on is an object")?;
     let kinds: Vec<&String> = on.keys().filter(|key| *key != "args").collect();
     ensure!(
         kinds.len() == 1,
-        "on names one of page, navigate, action, filter, url"
+        "on names one of page, navigate, action, filter, url, copy"
     );
     match kinds[0].as_str() {
         "page" | "action" => ensure!(
@@ -163,6 +163,13 @@ fn check_on(on: &Value) -> Result<()> {
                     && url.len() > "https://".len()
                     && !url.chars().any(|c| c.is_control() || c.is_whitespace()),
                 "on.url is an https link of at most {MAX_URL} characters"
+            );
+        }
+        "copy" => {
+            let copy = on["copy"].as_str().context("on.copy is text")?;
+            ensure!(
+                !copy.is_empty() && copy.len() <= MAX_ARGS,
+                "on.copy is text of 1 byte to 4 KiB"
             );
         }
         other => bail!("on: unknown kind {other}"),
@@ -985,6 +992,19 @@ mod tests {
         assert!(link("http://git.example").is_err());
         assert!(link("javascript:alert(1)").is_err());
         assert!(link("https://a b").is_err());
+        let copy = |text: Value| {
+            set_page(
+                903,
+                "p-three",
+                &json!({"page": "fixed0", "root": "r",
+                "nodes": {"r": {"kind": "button", "on": {"copy": text}}}}),
+            )
+        };
+        assert!(copy(json!("https://git.example/o/r/issues/1")).is_ok());
+        assert!(copy(json!("two\nlines")).is_ok());
+        assert!(copy(json!("")).is_err());
+        assert!(copy(json!("x".repeat(MAX_ARGS + 1))).is_err());
+        assert!(copy(json!(1)).is_err());
 
         let caller = json!({"conversation_key": "k1", "cwd": "/w", "owner": false});
         let (call, plugin, answer) = begin_command(
