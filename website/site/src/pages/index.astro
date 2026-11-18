@@ -6,7 +6,6 @@ import Sharing from "../components/Sharing.astro";
 import Tiles from "../components/Tiles.astro";
 import Close from "../components/Close.astro";
 import Arrow from "../components/Arrow.astro";
-import Logo from "../components/Logo.astro";
 import { hasMedia, mediaReady } from "../lib/media";
 import { TESTFLIGHT_URL, docs } from "../lib/site";
 import { releases } from "../data/changelog";
@@ -48,7 +47,6 @@ const latest = releases.slice(0, 3);
 >
   <section class="hero">
     <div class="col">
-      <div class="hero-mark rise"><Logo /></div>
       <h1 class="rise" style="--i:1">Remote control for the agents on your computer</h1>
       <div class="actions rise" style="--i:2">
         <a class="btn" href="/install">Install Vendetta</a>
@@ -128,17 +126,10 @@ const latest = releases.slice(0, 3);
 
 <style>
   .hero {
-    padding-top: 40px;
-  }
-  .hero-mark :global(.logo) {
-    height: 36px;
-  }
-  .hero-mark :global(.logo svg) {
-    width: 55px;
-    height: 36px;
+    padding-top: 64px;
   }
   h1 {
-    margin-top: 24px;
+    margin-top: 0;
     max-width: 13em;
   }
   .hero .actions {
@@ -191,17 +182,10 @@ const latest = releases.slice(0, 3);
   }
   @media (max-width: 760px) {
     .hero {
-      padding-top: 28px;
-    }
-    .hero-mark :global(.logo) {
-      height: 28px;
-    }
-    .hero-mark :global(.logo svg) {
-      width: 43px;
-      height: 28px;
+      padding-top: 36px;
     }
     h1 {
-      margin-top: 16px;
+      margin-top: 0;
     }
     .hero .actions {
       margin-top: 20px;
