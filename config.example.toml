@@ -118,6 +118,16 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.
+# [plugins.forges]
+# Issues and pull requests from your projects' repositories, beside the Overview.
+# See docs/plugins.md#forges.
+# [[plugins.forges.hosts]]
+# kind = "github"                     # github.com through the github plugin's connection
+# [[plugins.forges.hosts]]
+# kind = "forgejo"                    # or "gitlab"
+# host = "git.example.dev"
+# token = { command = ["pass-cli", "item", "view", "pass://Agents/Forgejo/token"] }  # or { env = "NAME" }
+# repos = ["me/notes"]                # besides the repos your projects' folders name
 [plugins.diff]
 # Changes: agents' committed work on their branches, read and marked in the apps.
 # See docs/changes.md.

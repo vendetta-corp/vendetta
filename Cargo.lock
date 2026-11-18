@@ -4056,6 +4056,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-forges"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "vendetta-credentials",
+ "vendetta-forge",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-git-proxy"
 version = "0.1.0"
 dependencies = [

@@ -11,8 +11,8 @@ messaging is explicitly configured.
 
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
-- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `provider` (the contract each agent provider implements), `provider-*` (one crate per provider), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `secret-exec` (what `vendetta secret exec` and `save --from` run: values in a command's environment, stdin, or private files, redacted from its output), `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`. `docs/plugins.md` says how to write one.
+- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `provider` (the contract each agent provider implements), `provider-*` (one crate per provider), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and pull requests across forges), `secret-exec` (what `vendetta secret exec` and `save --from` run: values in a command's environment, stdin, or private files, redacted from its output), `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp and OpenCode extensions, the `vendetta` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
@@ -42,6 +42,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
+| forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md` and `docs/dev/plugin-ui.md` |
 
 ## Behavior every change preserves
 
