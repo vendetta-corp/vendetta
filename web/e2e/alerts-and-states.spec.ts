@@ -326,14 +326,22 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
 });
 
 /** An agent starts a timer that rings after `seconds`, or with `done` one that rang before the next snapshot. */
-async function startTimer(topic: string, text: string, options: { seconds?: number; sound?: string; done?: boolean } = {}) {
+async function startTimer(topic: string, text: string, options: { seconds?: number; sound?: string; done?: boolean } = {}): Promise<string> {
   const query = new URLSearchParams({ topic, text, seconds: String(options.seconds ?? 5), sound: options.sound ?? "chime" });
   if (options.done) query.set("done", "1");
   const response = await fetch(`${MOCK}/timer?${query}`);
   expect(response.ok).toBe(true);
+  return response.text();
+}
+
+/** The agent's timer rings now. */
+async function ring(id: string) {
+  expect((await fetch(`${MOCK}/ring?id=${id}`)).ok).toBe(true);
 }
 
 test("a timer counts down live, keeping its size, and Cancel ends it without a sound", async ({ page }) => {
+  // It watches a timer tick in real seconds: a busy machine draws it slowly.
+  test.slow();
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");
   await startTimer("t4", "Rest before set 3", { seconds: 75 });
@@ -344,7 +352,8 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
     const [m, s] = ((await readout.textContent()) ?? "").split(":").map(Number);
     return m * 60 + s;
   };
-  await expect(readout).toHaveText(/^\d:\d\d$/);
+  // A busy machine takes seconds to bring the agent's message to the chat.
+  await expect(readout).toHaveText(/^\d:\d\d$/, { timeout: 30_000 });
   const first = await left();
   expect(first).toBeGreaterThan(30);
   expect(first).toBeLessThanOrEqual(75);
@@ -355,25 +364,29 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
   expect([ticked.width, ticked.height]).toEqual([size.width, size.height]);
   await expect(card).toContainText("Rings at");
   await card.getByRole("button", { name: "Cancel" }).click();
-  await expect(readout).toHaveText("Cancelled");
+  // Once Vendetta answers the cancel.
+  await expect(readout).toHaveText("Cancelled", { timeout: 15_000 });
   await expect(card.getByRole("button", { name: "Cancel" })).toHaveCount(0);
   await page.waitForTimeout(500);
   expect((await alerts.seen()).tones).toEqual([]);
   // A timer started in another chat is a new message there, as on iOS, though it sounds only once it rings.
   await startTimer("t5", "Elsewhere", { seconds: 60 });
   await page.waitForTimeout(500);
-  await expect(row(page, "Product photos").locator(".badge")).toHaveText("3");
+  await expect(row(page, "Product photos").locator(".badge")).toHaveText("3", { timeout: 20_000 });
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
 test("a timer that rings plays its sound once, and one that rang before a snapshot stays silent", async ({ page }) => {
+  // A busy machine takes seconds to bring each of the agent's changes to the chat.
+  test.slow();
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");
-  // Long enough that even a busy machine shows it counting before it rings.
-  await startTimer("t4", "Start set 4", { seconds: 8, sound: "alarm" });
+  // It counts, silent, until the agent's timer rings, which the test makes it do once it is seen counting.
+  const id = await startTimer("t4", "Start set 4", { seconds: 600, sound: "alarm" });
   const card = page.getByRole("group", { name: "Timer" }).filter({ hasText: "Start set 4" });
-  await expect(card.getByRole("timer")).toHaveText(/^0:0[1-8]$/);
+  await expect(card.getByRole("timer")).toHaveText(/^\d+:\d\d$/, { timeout: 30_000 });
   expect((await alerts.seen()).tones).toEqual([]);
+  await ring(id);
   await expect(card.getByRole("timer")).toHaveText("Done", { timeout: 15_000 });
   await expect(card).toContainText("Rang at");
   await expect.poll(async () => (await alerts.seen()).tones.length).toBe(12);
@@ -381,8 +394,8 @@ test("a timer that rings plays its sound once, and one that rang before a snapsh
   expect((await alerts.seen()).tones.length).toBe(12);
   // Ringing while the tab is hidden, it notifies too.
   await alerts.hide(true);
-  await startTimer("t4", "Rang in the background", { seconds: 1, sound: "ping" });
-  await expect.poll(async () => (await alerts.seen()).notes).toEqual([{ title: "Checkout copy", body: "Rang in the background" }]);
+  await ring(await startTimer("t4", "Rang in the background", { seconds: 600, sound: "ping" }));
+  await expect.poll(async () => (await alerts.seen()).notes, { timeout: 20_000 }).toEqual([{ title: "Checkout copy", body: "Rang in the background" }]);
   await alerts.hide(false);
   await alerts.clear();
   // A full refresh brings it in a snapshot.

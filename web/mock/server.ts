@@ -40,7 +40,11 @@ function emptyWorld() {
   sharing.installEmpty();
   for (const ws of sockets) ws.close();
 }
+/** Each running timer's ring, by alert id, for `/ring`. */
+const ringers = new Map<string, () => void>();
+
 function reset() {
+  ringers.clear();
   windowing.size = 0;
   olderDelay.ms = 0;
   olderRequests.length = 0;
@@ -290,14 +294,23 @@ Bun.serve({
       }
       const message = add({ topic, from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Rest", format: "plain", timer: { id, ends_ms: endsMs, state: "running" } });
       emit({ type: "message", message });
-      later(() => {
+      const ring = () => {
         if (message.timer.state !== "running") return;
         message.timer = { ...message.timer, state: "done" };
         message.alert = sound;
         message.edited = Date.now();
         emit({ type: "edit", message });
-      }, seconds * 1000);
+      };
+      ringers.set(id, ring);
+      later(ring, seconds * 1000);
       return new Response(id);
+    }
+    if (url.pathname === "/ring") {
+      // A running timer rings now, as if its time were up: tests wait on its state, not the clock.
+      const ring = ringers.get(url.searchParams.get("id") ?? "");
+      if (!ring) return new Response("no such timer", { status: 404 });
+      ring();
+      return new Response("rang");
     }
     if (url.pathname === "/page" && request.method === "POST") {
       // An agent's reply carrying a page: the request's body is its HTML, `name` its file.

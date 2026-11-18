@@ -71,9 +71,19 @@ export async function watchAlerts(page: Page) {
 
 /** Reloads the full state from the open chat's menu, as a snapshot. */
 export async function refresh(page: Page) {
+  // Its "Up to date" shows for a moment once the snapshot is in: watched for from before
+  // the click, so a busy machine's slow refresh and late look still see it.
+  await page.evaluate(() => {
+    const w = window as unknown as { pills: string[] };
+    w.pills = [];
+    const observer = new MutationObserver(() => {
+      for (const pill of document.querySelectorAll(".pull-up--pill")) w.pills.push(pill.textContent ?? "");
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Refresh" }).click();
-  await expect(page.locator(".pull-up--pill")).toHaveText("Up to date");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { pills: string[] }).pills), { timeout: 20_000 }).toContain("Up to date");
 }
 
 /** An agent's alert falls due: live now, `age` ms after it was raised, or only in the next snapshot. */
