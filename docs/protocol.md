@@ -104,6 +104,7 @@ connections always scan afresh.
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
+| `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -1071,6 +1072,127 @@ and the hub's own operations as the `personal-hub` service:
 Reminders and captures are its `master` schedules with this `guard`; it reads each
 finished run back from `schedule_snapshot`, tells the hub, and removes a schedule once
 settled. A run whose outcome is uncertain stays blocked, never replayed.
+
+## Secrets
+
+A password manager plugin serves the worker the items it reaches; the worker decides who
+gets which value and the owner approves. The design is [Secrets](dev/plans/secrets.md);
+types are `vendetta-protocol`'s `secrets` module, references `vendetta-credentials`'
+`SecretRef`.
+
+A reference is `SCHEME://VAULT/ITEM[/FIELD]`: the scheme names the provider, VAULT and
+ITEM are names or the provider's ids, FIELD defaults to `password`, and `%2F` and `%25`
+write `/` and `%` in a part (each part 1 to 256 bytes, no control characters, 1,024 in
+all). A name matching more than one vault or item is `secrets_ambiguous`, never the first.
+A reference names a secret and may be shown; a value never is.
+
+### Providers
+
+A plugin serving scheme `S` serves the service `secrets-S`, every method declared with
+`callers: []`, so only the worker calls it. At most one plugin per scheme
+(`service_taken`).
+
+| Method | Result |
+|---|---|
+| `status {}` | `{name, state, account?, vaults: [{id, name, writable}]}`: `state` `ready`, `locked`, `signed_out`, or `error`; every vault its session reaches. |
+| `search {query, vaults?, limit}` | `{items: [item]}`: items whose title, username, or URLs match, in those vault ids (all without `vaults`), at most `limit`. |
+| `describe {reference}` | `{item, field}`: the item a reference names and the field it reads, checked to exist. |
+| `reveal {vault, item, field, reason}` | `{value}`, by the ids `describe` gave. `reason` is the provider's audit context, such as Proton Pass's `PROTON_PASS_AGENT_REASON`. |
+| `save {vault, title, username?, urls?, fields: {NAME: value}, note?, reason}` | `{item}`: a new item in vault id `vault`; never changes an existing one. `note` is non-secret provenance. |
+
+An item: `{id, vault: {id, name}, title, kind, fields: [NAME], username?, urls?}`,
+metadata alone: never a value or a note's text. Errors start with a code:
+`secrets_locked`, `secrets_signed_out`, `secrets_not_found`, `secrets_ambiguous`,
+`secrets_no_field`, `secrets_read_only`, `secrets_too_large` (a value over 16 KiB), or
+`secrets_failed`, worded without the provider's output. A provider never writes a value
+to disk or a log, and may hold one in memory at most 5 minutes.
+
+### Methods
+
+Every value goes from the worker to its caller in that call's answer and nowhere else:
+not an event, a link other than a machine's or a person's own (below), or a file.
+
+| Method | Caller | Result |
+|---|---|---|
+| `secret_status {}` | any | `{providers: [{scheme, plugin, status, agent_vaults: [id]}], yolo}`. An agent sees only the vaults `agent_vaults` names. |
+| `secret_search {query, scheme?, limit?}` | agents, the owner | `{items: [{reference, item}]}`, at most 50: an agent's only in its visible vaults. No approval; not audited. |
+| `secret_request {references, reason?, command?, wait_ms?, request?}` | agents | `{state, request?, granted?}`: asks for a read grant without any value. `state` `granted`, `pending` (with `request`, still open), `denied`, or `expired`. `granted` `{by: grant, grant}`, `{by: allow}`, `{by: yolo}`. Waits `wait_ms` (90 s by default, at most 10 min) for the owner; `request` waits on an open one of this caller's again. At most 8 references. |
+| `secret_reveal {references, reason?, command?, wait_ms?, request?}` | agents, the owner | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted; the owner's own calls are `{by: owner}`, never asked. `vendetta secret exec` calls it. |
+| `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner | `{reference, item, granted}`: a new item, asked for as a read is unless `save_vaults` names the vault or YOLO is on; the vault must be one agents see. The values wait in the worker's memory while the owner decides, never longer than the request. |
+| `secret_requests {}` | the owner, supervised plugins | `{requests: [request]}`, oldest first: the approval cards. |
+| `secret_decide {request, allow, scope?, minutes?}` | the owner, supervised plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days). |
+| `secret_grants {}` | the owner, supervised plugins; agents their own | `{grants: [grant]}`. |
+| `secret_revoke {grant}` | the owner, supervised plugins; an agent its own | `{}`. |
+| `secret_audit {before?, limit?}` | the owner, supervised plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
+| `secret_policy {}` | the owner, supervised plugins | `{effective, config, app, config_pending?}`: policies (below). |
+| `secret_policy_set {policy}` | the owner, supervised plugins | Replaces the apps' part: `{}`. |
+| `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` as `config_pending` showed it; `changed` when it differs. |
+| `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now. A reference that table has not used before asks the owner first (scope `always`). Waits for the provider to declare its service (30 s by default). |
+
+"Agents" are callers with an agent of this worker among them and their ancestors, the
+nearest one the requester; a call from no agent that is not the owner's is refused.
+Agents inside a machine, and a person's agents, are below.
+
+A request: `{id, access, at_ms, expires_ms, requester, items?, save?, reason?, command?,
+scopes}`. `access` `read` or `save`; `requester` `{kind: agent, conversation_key, title?,
+provider?, project?, machine?, person?}` or `{kind: plugin, name, path}`; each item
+`{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault, title,
+fields: [NAME]}`; `reason` the agent's words, untrusted, at most 200 characters; `command`
+the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
+`session` (the requesting conversation, across resumes, until deleted), `once` (one call),
+`project` (every agent of its project, for `minutes`), `always` (an allow entry for the
+item and project, reads only). A plugin's request offers `always` alone. A request expires
+after 10 minutes.
+
+A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
+`subject` `{kind: conversation, key}`, `{kind: project, name, person?}`, or `{kind: plugin,
+name, path}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
+names only its vault). Grants are kept in `secrets/grants.json` (0600) and end at
+`expires_ms`, with their conversation's deletion, or by `secret_revoke`; a `once` grant
+ends at its call.
+
+An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, reason?,
+outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
+`policy`; `actor` a requester or `{kind: owner}`; `program` the file name `exec` ran,
+never its arguments; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+the newest 10,000.
+
+A policy, config's `[secrets]` or the apps' part, which add up:
+
+```toml
+[secrets]
+yolo = false                                  # grant every request; still audited
+agent_vaults = ["pass://Agents"]              # vaults agents see; "pass://*" for all
+save_vaults = ["pass://Agents"]               # saves there need no approval
+
+[[secrets.allow]]                             # read without asking
+item = "pass://Agents/GitHub PAT"             # every field, or the one named
+projects = ["vendetta"]                       # every project when absent
+```
+
+Config's `[secrets]` applies once the owner confirms it: a change that loosens it
+(YOLO on, a vault, an allow entry) waits in `config_pending` and alerts the owner; one that
+only tightens applies at once.
+
+Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
+`secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's
+reference outside its visible vaults is `secrets_not_found`, with no card.
+
+Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, `grants`,
+`audit`, `policy`, and `providers`.
+
+### Machines and people
+
+A machine's agent calls its machine's worker, which passes `secret_*` calls to the host
+as [`host_call`](#project-machines)s; the host decides for the machine's key, its project
+the container project, and answers values over the link into the machine, where `exec`
+puts them in the command's environment. The vault and its provider never run in a machine.
+
+A person's worker serves secrets from their own provider plugin, as the owner's does. For
+a scheme none of theirs serves, it uses what the admin shares with them over their link
+(`admin_secret_status`, `admin_secret_search`, `admin_secret_reveal`, `admin_secret_save`):
+only the vaults the admin shares with them (`vendetta instance add/update --secret-vaults`), decided on the person's side by the person,
+and audited on both with the person's name (`requester.person`).
 
 ## Claude proxy
 

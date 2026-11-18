@@ -1,0 +1,222 @@
+# Secrets
+
+Owner request, 2026-11-18: agents and Vendetta's own config get passwords and tokens from
+the owner's password manager, with the owner approving, and values never in a transcript,
+screen, log, or Vendetta's state. Proton Pass first; other managers are plugins. The wire
+contract is [Secrets](../../protocol.md#secrets).
+
+## Shape
+
+```
+agent CLI ─┐                      ┌─ secrets-pass  (plugins/proton-pass, wraps pass-cli)
+config ────┼─ worker: policy, ────┼─ secrets-op    (later)
+apps ──────┘  grants, approvals,  └─ ...
+              audit
+```
+
+- A provider plugin serves `secrets-SCHEME` (`status`, `search`, `describe`, `reveal`,
+  `save`), callable by the worker alone. It knows nothing of agents or grants.
+- The worker holds everything else: which vaults agents see, grants, approval requests,
+  the audit, and the owner gate. It names no provider: it finds `secrets-SCHEME` in
+  `services {}` from a reference's scheme.
+- Clients (the `vendetta secret` CLI, the chooser, messaging for the apps, Telegram and
+  Discord) use the worker's `secret_*` methods.
+
+## References
+
+`SCHEME://VAULT/ITEM[/FIELD]`, Proton Pass's own `pass://` form, with the scheme picking
+the provider: `pass://Agents/GitHub PAT/password`. FIELD defaults to `password`. Names or
+the provider's ids both work; an ambiguous name is refused, never the first match. Agents
+use references as `vendetta secret search` prints them. Grants and allow entries are kept
+by the provider's ids, so renaming an item keeps its grants and a new item of the same
+name gets none.
+
+No `[secrets] provider` setting: the scheme already says which, and two managers can run
+side by side.
+
+## Config
+
+Wherever a `TokenSource` is accepted (Telegram, Discord, APNs key, webhooks' secrets,
+the Claude proxy's git hosts, speech, ntfy):
+
+```toml
+[plugins.telegram]
+token = { secret = "pass://Vendetta/Telegram bot" }
+```
+
+- The plugin's `TokenSource::load` calls `secret_config {path: ["token"]}`. The worker
+  reads that path in the caller's own `[plugins.NAME]` table on disk, so a plugin reads
+  only what its own table names.
+- First use of a reference at a path asks the owner (a card, scope `always`); after that,
+  restarts read it silently. An agent that edits `config.toml` to point a plugin at
+  another item only raises a card.
+- Provider not up yet: the worker holds the call until `secrets-SCHEME` appears (30 s),
+  then `secrets_unavailable`. Locked or signed out: `secrets_locked`/`secrets_signed_out`.
+  The plugin treats any of these as today's failed credential command: it fails and the
+  supervisor restarts it with backoff. When the provider becomes ready the next start works.
+- Caching: the plugin holds the value in memory as it holds a token today. The worker keeps
+  none. The provider may hold a value in memory for 5 minutes, to spare `pass-cli` runs at
+  startup; never on disk. A changed item reaches a plugin at its next start or config reload.
+
+## Agents
+
+```
+vendetta secret search github
+vendetta secret request pass://Agents/GitHub PAT --reason "publish v1.2"
+vendetta secret exec --env GH_TOKEN=pass://Agents/GitHub PAT -- gh release create v1.2
+vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
+vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
+printf %s "$NEW" | vendetta secret save --vault Agents --title "Cloudflare deploy" --note "zone:read, expires 2027-01-01"
+vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
+vendetta secret grants | revoke ID | status
+```
+
+- `request` asks for a grant and prints its state; it never prints a value. No safe way
+  exists to hand an agent a value it can read back without the value entering its
+  transcript, so there is no `get`.
+- `exec` calls `secret_reveal`; the CLI process gets the values from the worker over the
+  control socket (same user, in memory), and runs the command with them in its environment
+  (`--env`), on its stdin (`--stdin`), or in a 0600 file in a private 0700 directory removed
+  when it exits (`--file`, the variable set to its path). The child's stdout and stderr pass
+  through the CLI, which replaces each exact value (and its base64) with `[secret]`. Exits
+  with the child's status. A value never appears in argv.
+- `save` reads the value from stdin, or with `--from -- CMD` from that command's stdout,
+  which the CLI captures and never prints, so a freshly minted token never passes through
+  the agent. It makes a new item; changing an existing one is not offered (pass-cli has no
+  stdin update).
+- Waiting: calls wait 90 s for the owner (`--wait`, up to 10 min). Undecided, the CLI
+  prints the request id and exits 75; running it again with `--request ID` picks the
+  decision up. The worker tells the agent when the owner decides (a one-line prompt
+  through `send_message`'s guards, as team notices go), so it need not poll.
+- The owner's own terminal (owner gate) gets values without a card, audited as `owner`.
+  A non-agent caller that is not the owner (cron, a script) is refused.
+
+## Grants
+
+| Scope | Who | Ends |
+|---|---|---|
+| `session` (default) | the requesting conversation | its deletion, or revoke |
+| `once` | that one call | at the call |
+| `project` | every agent of its project | after the chosen time (8 h default, at most 7 days) |
+| `always` | an allow entry for the item and the project | when the owner removes it |
+
+Grants are per item and field (a save grant per vault), kept in `secrets/grants.json`
+(0600): subject, items by id with titles for display, scope, times. No value. Expired and
+deleted conversations' grants are pruned each minute.
+
+## Policy
+
+Config `[secrets]` and the apps' settings (`secrets/policy.json`) have one shape and add up:
+
+```toml
+[secrets]
+yolo = false
+agent_vaults = ["pass://Agents"]        # what agents see; "pass://*" for all; none by default
+save_vaults = ["pass://Agents"]         # saves there need no approval
+
+[[secrets.allow]]
+item = "pass://Agents/GitHub PAT"       # read without asking
+projects = ["vendetta"]                 # every project when absent
+```
+
+- Visibility: agents search and request only in `agent_vaults`. Outside them, a request is
+  refused without a card and answers as not found.
+- YOLO: every request in a visible vault is granted at once, audited as `yolo`; values
+  still go only through `exec`. Visibility still applies.
+- Config's `[secrets]` loosening (YOLO on, a vault or allow entry added) applies only once
+  the owner confirms it (`secret_policy_confirm`, an alert and a Confirm button in Settings),
+  as a project file's trust does; tightening applies at once. An agent can write
+  `config.toml`; it cannot turn YOLO on through it.
+- The apps show config's entries read-only, marked "in config", beside their own.
+
+## Approval card
+
+What the owner sees, in the agent's chat (apps), its topic (Telegram, Discord), and on its
+chooser card, with an alert:
+
+> **Release** (Claude, vendetta) asks for **GitHub PAT** · password, Agents · Proton Pass
+> "publish v1.2"
+> `gh release create v1.2`
+> [This session] [Once] [Project, 8 h] [Always] [Deny]
+
+A save: "asks to save **Cloudflare deploy** (password) to Agents". A plugin: "Telegram's
+config reads **Telegram bot**", with [Allow] [Deny]. The reason and command are the agent's,
+shown as plain text and marked as its words; the command is memory only. Decisions are the
+owner's: `secret_decide` from the owner's terminal or a supervised plugin (messaging acting
+for a paired device), like `trust_project`. An undecided card expires in 10 minutes.
+
+## Audit
+
+`secrets/audit.jsonl` (0600), the newest 10,000: when, who (agent with its project and
+title, plugin and path, owner), what (provider, vault, title, field), how (grant, allow,
+yolo, owner, config), the program `exec` ran (file name only), the reason, and the outcome.
+Reveals, saves, requests, decisions, expiries, revokes, and policy changes; not searches.
+Shown in Settings → Secrets → Activity, the chooser's Secrets page, and `vendetta secret
+audit`.
+
+## Surfaces
+
+The Secrets settings are a page the worker publishes as plugin `vendetta` in a `settings`
+slot (the one [Plugin UI](../plugin-ui.md) reserves), so iOS, web, and the chooser draw it
+as any plugin page: providers and their state; vaults with an "Agents see" switch; YOLO
+(asks first); allow entries with remove; grants with Revoke; Activity. Actions refuse a
+caller without `owner`. The approval card is new in each client, since it lives in a chat
+and Telegram and Discord draw no pages.
+
+## Machines
+
+A container agent's `vendetta secret` talks to its machine's worker, which passes the call
+to the host as a `host_call`. The host decides for the agent's machine key, project the
+container project, and returns values over the link; the machine's CLI runs the command
+inside the container with them. The container never reaches the provider or vault; it
+holds only what was granted, for as long as the command runs. Grants for machine agents
+follow the same scopes.
+
+## People
+
+- A person can run their own provider plugin on their worker, signed in to their own
+  account: they are its owner; it works as above.
+- The admin can share vaults with a person (`vendetta instance add/update NAME
+  --secret-vaults "pass://Team"`, People screen). A person's worker with no plugin for that
+  scheme uses the admin's over the link (`admin_secret_*`): only the shared vaults, the
+  person approving their own agents, audited on both sides with the person's name. The
+  admin's provider session never leaves the admin.
+
+## Proton Pass plugin
+
+`plugins/proton-pass` (scheme `pass`) runs `pass-cli` with its own session directory and
+a PAT read from the GNOME keyring, as `pass-cli-agent` does: keyring backend over D-Bus,
+`info` before work, never another backend, a logout, or a login of its own; a locked
+keyring is `locked`, a rejected PAT `signed_out`. `PROTON_PASS_AGENT_REASON` carries the
+request's reason. Output is parsed in memory; errors are mapped to codes, never passed on.
+Values pass through pipes only. `status` lists shares with role (Editor and above are
+`writable`).
+
+## Threat model
+
+- Approval is the boundary. Once a command has a value, a determined agent can leak it
+  (`exec -- sh -c 'echo $T | rev'`); redaction catches accidents only. Scopes and the
+  audit limit and show what was given.
+- Same-user processes are not a boundary (protocol, "Who may call"): an agent could edit
+  `secrets/*.json` or run `pass-cli` itself. This design keeps values out of Vendetta's
+  interfaces and state, as trust and the owner gate do.
+- Nothing in Vendetta's state holds a value; values travel only in a call's answer.
+
+## Phases
+
+1. **Core, plugin, config**: provider contract, `plugins/proton-pass`, the worker's store
+   (grants, audit, policy, requests), `secret_config`, `TokenSource::Secret`,
+   `vendetta secret status/search/requests/decide/grants/revoke/audit`. Approvals from the
+   owner's terminal only.
+2. **Agents**: `request`, `exec`, `save`, decision notices; cards in the chooser and
+   messaging (app plugin frames, Telegram and Discord buttons); the `vendetta` skill, and
+   the `proton-pass` skill pointing agents at `vendetta secret`.
+3. **Settings**: the Secrets page in the `settings` slot; iOS first (the reference), then
+   web, then the chooser.
+4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, `--secret-vaults`.
+
+## Files
+
+Planned: `src/secrets/` (store, policy, requests, routing), `src/control/methods/secrets.rs`,
+`src/secrets/cli.rs`, `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
+`crates/credentials/src/secret_ref.rs`.
