@@ -1,23 +1,53 @@
 1
-00:00:00,000 --> 00:00:08,000
-Ask for the cut in a voice note
+00:00:00,227 --> 00:00:02,304
+Edit a video with an agent.
+Review it from your phone.
 
 2
-00:00:08,000 --> 00:00:14,000
-See which step it is on
+00:00:02,489 --> 00:00:05,258
+The agent's cut arrives in the chat
 
 3
-00:00:14,000 --> 00:00:19,000
-Box a frame and say what is wrong
+00:00:05,997 --> 00:00:09,043
+Open the cut to mark it
 
 4
-00:00:19,000 --> 00:00:23,000
-Mark a stretch to cut
+00:00:09,366 --> 00:00:11,766
+Box a frame
+Say what is wrong
 
 5
-00:00:23,000 --> 00:00:31,000
-Rewrite a line of the narration
+00:00:12,182 --> 00:00:14,420
+Mark a stretch to cut
 
 6
-00:00:31,000 --> 00:00:39,000
+00:00:14,859 --> 00:00:17,190
+Rewrite a line of the narration
+
+7
+00:00:17,628 --> 00:00:20,305
 Mark the loud moment on its waveform
+
+8
+00:00:20,582 --> 00:00:22,797
+Say the rest in a voice note
+
+9
+00:00:24,136 --> 00:00:26,582
+See which step it is on
+
+10
+00:00:27,090 --> 00:00:28,798
+The next cut is on its way
+
+11
+00:00:29,998 --> 00:00:33,229
+Vendetta
+
+12
+00:00:30,921 --> 00:00:33,229
+Free and open source. Runs on your computer.
+
+13
+00:00:31,844 --> 00:00:33,229
+vendetta.sh
