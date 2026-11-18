@@ -585,9 +585,26 @@ public protocol ChatEngineProtocol: AnyObject, Sendable {
     
     func forgetDropped(topic: String)  -> KitReport
     
+    /**
+     * Whether the server holds older messages of the chat than those held.
+     */
+    func hasOlder(topic: String?)  -> Bool
+    
     func loadChat(key: String, json: String)  -> Bool
     
     func loadMeta(json: String)  -> Bool
+    
+    /**
+     * Asks for the chat's messages before the oldest held, as the owner
+     * scrolls up to it: an `older` effect, when the server holds older ones
+     * and none are on their way.
+     */
+    func loadOlder(topic: String?)  -> KitReport
+    
+    /**
+     * Whether the chat's older messages are on their way.
+     */
+    func loadingOlder(topic: String?)  -> Bool
     
     func markAllRead(topic: String?)  -> KitMarked
     
@@ -773,6 +790,17 @@ open func forgetDropped(topic: String) -> KitReport  {
 })
 }
     
+    /**
+     * Whether the server holds older messages of the chat than those held.
+     */
+open func hasOlder(topic: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_has_older(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
 open func loadChat(key: String, json: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_load_chat(self.uniffiClonePointer(),
@@ -786,6 +814,30 @@ open func loadMeta(json: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_method_chatengine_load_meta(self.uniffiClonePointer(),
         FfiConverterString.lower(json),$0
+    )
+})
+}
+    
+    /**
+     * Asks for the chat's messages before the oldest held, as the owner
+     * scrolls up to it: an `older` effect, when the server holds older ones
+     * and none are on their way.
+     */
+open func loadOlder(topic: String?) -> KitReport  {
+    return try!  FfiConverterTypeKitReport_lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_load_older(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),$0
+    )
+})
+}
+    
+    /**
+     * Whether the chat's older messages are on their way.
+     */
+open func loadingOlder(topic: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_chatengine_loading_older(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(topic),$0
     )
 })
 }
@@ -10333,10 +10385,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped() != 455) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_has_older() != 36002) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_chat() != 23874) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_load_meta() != 5818) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_load_older() != 31390) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_chatengine_loading_older() != 37772) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_mark_all_read() != 29066) {

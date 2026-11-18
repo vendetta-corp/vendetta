@@ -185,3 +185,91 @@ fn request_results_pass_to_the_app() {
         assert!(matches!(effects.as_slice(), [Effect::Pass(None)]), "{kind}");
     }
 }
+
+fn message(id: u64) -> Value {
+    json!({"id": id.to_string(), "topic": "t1", "from": "agent", "ts": 1_700_000_000_000_i64 + id as i64,
+           "kind": "text", "format": "plain", "text": format!("m{id}")})
+}
+
+fn snapshot(epoch: &str, ids: std::ops::Range<u64>, older: bool) -> Value {
+    json!({"type": "snapshot", "epoch": epoch, "seq": 1, "device": "d1", "features": {},
+           "groups": [], "topics": [{"id": "t1", "title": "t", "state": "idle", "group": "g",
+           "master": false, "manager": false, "read": "0", "created_ms": 1, "muted": false,
+           "kept": false, "ephemeral": false, "reload_pending": false}],
+           "messages": ids.map(message).collect::<Vec<_>>(), "root_read": "0", "queues": [],
+           "older": if older { json!(["t1"]) } else { json!([]) }})
+}
+
+fn older(before: &str, ids: std::ops::Range<u64>, more: bool) -> Value {
+    json!({"type": "older_result", "request": "r", "topic": "t1", "before": before,
+           "messages": ids.map(message).collect::<Vec<_>>(), "more": more})
+}
+
+fn ids(chat: &Chat) -> Vec<u64> {
+    chat.state.messages["t1"]
+        .iter()
+        .map(|m| m.id.parse().unwrap())
+        .collect()
+}
+
+fn asks(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Older { topic, before } => {
+                assert_eq!(topic.as_deref(), Some("t1"));
+                Some(before.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
+    let mut chat = Chat::new();
+    // Held from before: 100..110. The server restarted and sent 300..320.
+    chat.apply(&snapshot("e1", 100..110, false));
+    let effects = chat.apply(&snapshot("e2", 300..320, true));
+    assert_eq!(asks(&effects), ["300"]);
+    assert!(chat.loading_older(Some("t1")));
+    // While one page is on its way, scrolling asks for nothing more.
+    assert_eq!(chat.load_older(Some("t1")), None);
+    let effects = chat.apply(&older("300", 200..300, true));
+    assert_eq!(asks(&effects), ["200"]);
+    // The connection drops mid-fill; the next one goes on from 200.
+    let effects = chat.apply(
+        &json!({"type": "welcome", "epoch": "e2", "seq": 1, "device": "d1", "features": {}}),
+    );
+    assert_eq!(asks(&effects), ["200"]);
+    // A page reaching what was held closes the gap; older ones stay to scroll to.
+    let effects = chat.apply(&older("200", 105..200, true));
+    assert!(asks(&effects).is_empty());
+    assert!(!chat.loading_older(Some("t1")) && chat.has_older(Some("t1")));
+    assert_eq!(ids(&chat), (100..320).collect::<Vec<_>>());
+    assert!(chat.state.gaps.is_empty());
+}
+
+#[test]
+fn scrolling_up_loads_older_messages_until_the_server_has_no_more() {
+    let mut chat = Chat::new();
+    // A first snapshot leaves no gap: nothing was held.
+    let effects = chat.apply(&snapshot("e1", 380..400, true));
+    assert!(asks(&effects).is_empty());
+    assert!(chat.has_older(Some("t1")) && !chat.loading_older(Some("t1")));
+    chat.take_changes();
+    assert_eq!(chat.load_older(Some("t1")).as_deref(), Some("380"));
+    // Asking changes what the chat draws above its messages.
+    assert!(chat.take_changes().messages["t1"].reordered);
+    assert_eq!(chat.load_older(Some("t1")), None);
+    chat.apply(&older("380", 330..380, true));
+    assert_eq!(ids(&chat).first(), Some(&330));
+    assert_eq!(chat.load_older(Some("t1")).as_deref(), Some("330"));
+    chat.apply(&older("330", 300..330, false));
+    assert!(!chat.has_older(Some("t1")));
+    assert_eq!(chat.load_older(Some("t1")), None);
+    assert_eq!(ids(&chat), (300..400).collect::<Vec<_>>());
+    // A snapshot without the chat in `older` holds nothing more to ask for.
+    chat.apply(&snapshot("e2", 390..400, false));
+    assert!(!chat.has_older(Some("t1")));
+}
