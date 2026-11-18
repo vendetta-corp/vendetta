@@ -38,7 +38,8 @@ def main():
         config = root / 'config.toml'
         config.write_text(fake.table(closed) + fake.table(opened, plugin='open-secrets', scheme='open',
                                                             open=True))
-        env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS')) and key != 'DBUS_SESSION_BUS_ADDRESS'}
         env.update(XDG_STATE_HOME=str(root / 'state'), XDG_RUNTIME_DIR=str(root / 'run'),
                    VENDETTA_CONFIG=str(config))
         log = root / 'worker.log'
@@ -76,6 +77,8 @@ def main():
                 'items'][0]['title'] == 'Team wiki'
             assert len(call('search', {'query': '', 'limit': 3})['items']) == 3
             assert call('search', {'query': 'bank', 'vaults': ['v-agents'], 'limit': 10})['items'] == []
+            assert call('search', {'query': '', 'vaults': [], 'limit': 10})['items'] == [], \
+                'no vaults searched every vault'
             print('PASS status lists the vaults, and search matches titles, usernames, and URLs, '
                   'in the vaults named, metadata only')
 

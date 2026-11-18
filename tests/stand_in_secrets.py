@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in password manager for the secrets tests, never a real one.
 
-As a plugin, `stand_in_secrets.py DIR [--scheme S] [--open]` serves
+As a plugin, `stand_in_secrets.py DIR [--scheme S] [--plugin NAME] [--open]` serves
 `secrets-S` (`secrets-test` by default) per the provider contract
 (docs/protocol.md, "Secrets"): `status`, `search`, `describe`, `reveal`, and
 `save` over the fixture vaults and items below, every method the worker's
@@ -18,7 +18,7 @@ DIR is the test's, outside the worker's state:
 
 As a module, tests use `table()` for the config, `value()` and `values()` for
 what an item holds, `calls()`, `set_state()`, and `leaks()`, which finds a
-value or its base64 in files.
+value, its JSON or base64, or any fixture's `vt-fixture-` marker in files.
 """
 import base64
 import hashlib
@@ -40,10 +40,15 @@ VAULTS = [
     {'id': 'v-twin-2', 'name': 'Twin', 'writable': True},
 ]
 
-KEY = ('-----BEGIN OPENSSH PRIVATE KEY-----\n'
+# Every value holds it, so a part of one is found too.
+MARKER = 'vt-fixture-'
+# A key-shaped value, its armour put together here so no scanner takes this
+# file for a key; the body is base64 of fixture text.
+ARMOUR = 'OPENSSH ' + 'PRIVATE' + ' KEY'
+KEY = (f'-----BEGIN {ARMOUR}-----\n'
        'dnQtZml4dHVyZS1kZXBsb3kta2V5LW5vdC1hLXJlYWwta2V5LVpxNEJ3OHhUbTJy\n'
        'Rmw5Y1ZoNmtOM3NZMWdKN3BEMHVXNWVYOGlMNG9INmFNMnpSOWI=\n'
-       '-----END OPENSSH PRIVATE KEY-----\n')
+       f'-----END {ARMOUR}-----\n')
 
 # Each value is unique and found nowhere else, so a test can look for it.
 ITEMS = [
@@ -89,7 +94,8 @@ ITEMS = [
 
 def table(directory, plugin=PLUGIN, scheme=SCHEME, open=False):
     """The config lines that have the worker run this stand-in on `directory`."""
-    command = [sys.executable, str(Path(__file__).resolve()), str(directory), '--scheme', scheme]
+    command = [sys.executable, str(Path(__file__).resolve()), str(directory), '--scheme', scheme,
+               '--plugin', plugin]
     if open:
         command.append('--open')
     return f'\n[plugins.{plugin}]\ncommand = {json.dumps(command)}\n'
@@ -113,12 +119,10 @@ def value(reference, directory=None):
 
 
 def values(directory=None):
-    """Every value the fixtures hold, by `VAULT/TITLE/FIELD`, which a test may
-    print where it must never print the value."""
-    vaults, items = fixtures(directory)
-    names = {vault['id']: vault['name'] for vault in vaults}
-    return {f'{names[item["vault"]]}/{item["title"]}/{field}': text
-            for item in items for field, text in item['fields'].items()}
+    """Every value the fixtures hold, by `ITEM_ID/FIELD` (`i-github/password`),
+    which a test may print where it must never print the value."""
+    return {f'{item["id"]}/{field}': text for item in fixtures(directory)[1]
+            for field, text in item['fields'].items()}
 
 
 def calls(directory, method=None):
@@ -138,12 +142,12 @@ def set_state(directory, state):
 
 
 def forms(text):
-    """A value as it might leak: itself, and its standard and URL-safe base64
-    at each of the three alignments it could have inside longer data (the
-    whole 3-byte groups after skipping 0, 1, or 2 bytes, which encode the
-    same wherever they sit)."""
+    """A value as it might leak: itself, as a JSON string holds it, and its
+    standard and URL-safe base64 at each of the three alignments it could
+    have inside longer data (the whole 3-byte groups after skipping 0, 1, or
+    2 bytes, which encode the same wherever they sit)."""
     data = text.encode()
-    found = {data}
+    found = {data, json.dumps(text)[1:-1].encode(), json.dumps(text, ensure_ascii=False)[1:-1].encode()}
     for skip in range(3):
         part = data[skip:]
         part = part[:len(part) - len(part) % 3]
@@ -154,10 +158,12 @@ def forms(text):
 
 def leaks(paths, secrets=None):
     """`(path, label)` for each file under `paths` that holds one of `secrets`
-    (`{label: value}`, every fixture's by default) or its base64. Directories
-    are walked; missing paths are skipped."""
+    (`{label: value}`, every fixture's by default), as itself, JSON, or
+    base64, or the fixtures' marker (label `marker`), which a part of any
+    value holds. Directories are walked; missing paths are skipped."""
     secrets = values() if secrets is None else secrets
-    patterns = [(label, form) for label, secret in secrets.items() for form in forms(secret)]
+    patterns = [(label, form) for label, secret in {**secrets, 'marker': MARKER}.items()
+                for form in forms(secret)]
     found = []
     for root in map(Path, paths):
         files = [root] if root.is_file() else sorted(path for path in root.rglob('*') if path.is_file()) \
@@ -230,7 +236,7 @@ def describe(vaults, items, scheme, reference):
     return item, field
 
 
-def serve(directory, scheme, open_callers):
+def serve(directory, scheme, plugin, open_callers):
     import socket
     import threading
     import time
@@ -352,21 +358,24 @@ def serve(directory, scheme, open_callers):
         taken = call('service_take', {'call': event['call']}).get('result')
         if not taken:
             return
-        method, args = taken['method'], taken.get('args') or {}
-        record(method, taken.get('caller'), shown(method, args))
-        delay = directory / 'delay_ms'
-        if delay.exists():
-            time.sleep(int(delay.read_text()) / 1000)
+        # Every call gets an answer, whatever goes wrong here.
         try:
+            method, args = taken['method'], taken.get('args') or {}
+            record(method, taken.get('caller'), shown(method, args))
+            delay = directory / 'delay_ms'
+            if delay.exists():
+                time.sleep(int(delay.read_text()) / 1000)
             reply = {'result': answer(method, args)}
         except Refused as refused:
             reply = {'error': str(refused.args[0])}
-        except (KeyError, TypeError, ValueError):
-            reply = {'error': 'secrets_failed: bad arguments'}
+        except Exception:  # noqa: BLE001 - a fixture's fault is still an answer
+            reply = {'error': 'secrets_failed: the stand-in could not answer'}
         call('service_reply', {'call': event['call'], **reply})
 
-    call('hello', {'plugin': PLUGIN, 'protocol': 1})
+    call('hello', {'plugin': plugin, 'protocol': 1})
     call('report_health', {'state': 'running'})
+    # Subscribed before the services exist, so no call made once they do is missed.
+    call('subscribe', {'topics': ['service_calls']})
     while (directory / 'hold').exists():
         time.sleep(0.05)
     callers = ['any'] if open_callers else []
@@ -378,7 +387,6 @@ def serve(directory, scheme, open_callers):
     if declared.get('error'):
         print(f'stand-in secrets: {declared["error"]}', file=sys.stderr)
         os._exit(1)
-    call('subscribe', {'topics': ['service_calls']})
     (directory / 'ready').write_text(f'secrets-{scheme}\n')
     while True:
         arrived.wait(1)
@@ -390,21 +398,23 @@ def serve(directory, scheme, open_callers):
 
 
 def main(argv):
-    directory, scheme, open_callers = None, SCHEME, False
+    directory, scheme, plugin, open_callers = None, SCHEME, PLUGIN, False
     rest = list(argv)
     while rest:
         word = rest.pop(0)
         if word == '--scheme':
             scheme = rest.pop(0)
+        elif word == '--plugin':
+            plugin = rest.pop(0)
         elif word == '--open':
             open_callers = True
         else:
             directory = word
     if directory is None:
-        sys.exit('Usage: stand_in_secrets.py DIR [--scheme S] [--open]')
+        sys.exit('Usage: stand_in_secrets.py DIR [--scheme S] [--plugin NAME] [--open]')
     Path(directory).mkdir(parents=True, exist_ok=True)
     (Path(directory) / 'ready').unlink(missing_ok=True)
-    serve(directory, scheme, open_callers)
+    serve(directory, scheme, plugin, open_callers)
 
 
 if __name__ == '__main__':

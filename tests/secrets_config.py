@@ -12,8 +12,10 @@ a plugin reads only what its own table names; a changed reference waits again;
 a confirmed config reads silently after a restart; config's `[secrets]`
 loosening waits and tightening does not; a provider not up yet is waited for,
 then `secrets_unavailable`; a locked or signed-out one says so; config reads
-are audited as the plugin's; and nothing in the worker's state or logs holds
-a value.
+are audited as the plugin's; removing an allow entry's projects or field or
+widening to every vault loosens; a plugin with several references starts
+within one wait while the provider is down; and nothing in the worker's state
+or logs holds a value.
 
 Usage: tests/secrets_config.py
 """
@@ -29,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secrets_world  # noqa: E402
 from secrets_world import sha, wait  # noqa: E402
+from fixtures import waiting  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
 
 NTFY_REF = 'test://Personal/ntfy'
@@ -72,14 +75,13 @@ def main():
                   f'token = {{ secret = "{NTFY_REF}" }}\n')
     notify = [str(secrets_world.BINARY), '--socket', str(world.root / 'tmux.sock'), '--config',
               str(world.config), 'notify']
-    values = fake.values()
 
     def notify_test():
         import subprocess
         return subprocess.run([*notify, 'test'], env=world.env, capture_output=True, text=True, timeout=60)
 
     def ntfy_token():
-        return sha('Bearer ' + values['Personal/ntfy/password'])
+        return sha('Bearer ' + fake.value(NTFY_REF))
 
     def confirm():
         pending = world.owner('secret_policy').get('config_pending')
@@ -117,7 +119,7 @@ def main():
             alerted = wait(lambda: [note for note in world.owner('notifications')['notifications']
                                     if 'secret' in json.dumps(note).lower()],
                            'the owner was not alerted to a reference waiting for confirmation', timeout=20)
-            assert values['Personal/Bank/password'] not in json.dumps(alerted)
+            assert fake.value(BANK_REF) not in json.dumps(alerted)
             assert not fake.calls(world.vault, 'reveal'), 'a value was read before confirmation'
         world.check('a config reference waits for the owner to confirm it, and alerts them', waits_for_confirmation)
 
@@ -135,7 +137,7 @@ def main():
         def confirmed_reads():
             confirm()
             answer = reader.config(BANK_REF)
-            assert answer.get('sha256') == sha(values['Personal/Bank/password']), world.redact(answer)
+            assert answer.get('sha256') == sha(fake.value(BANK_REF)), world.redact(answer)
             restart_ntfy()
             sent = wait(lambda: notify_test().returncode == 0, 'ntfy did not send once confirmed', timeout=60)
             assert sent and ntfy.authorizations()[-1] == ntfy_token(), 'ntfy sent another token'
@@ -167,7 +169,7 @@ def main():
             assert reader.config(BANK_REF).get('error'), 'a reference no longer named still reads'
             confirm()
             answer = reader.config(TELEGRAM_REF)
-            assert answer.get('sha256') == sha(values['Personal/Telegram bot/password']), world.redact(answer)
+            assert answer.get('sha256') == sha(fake.value(TELEGRAM_REF)), world.redact(answer)
         world.check('pointing a plugin at another item waits for confirmation again', changed_reference_waits)
 
         def nested_path():
@@ -178,7 +180,7 @@ def main():
             paths = {tuple(ref['path']) for ref in pending['references'] if ref['new']}
             assert paths == {('hooks', 'deploy', 'secret')}, paths
             confirm()
-            assert reader.config(BANK_REF).get('sha256') == sha(values['Personal/Bank/password'])
+            assert reader.config(BANK_REF).get('sha256') == sha(fake.value(BANK_REF))
         world.check('a reference deeper in a table is confirmed at its path', nested_path)
 
         def changed_command_waits():
@@ -195,7 +197,7 @@ def main():
             assert all(ref['command'] for ref in pending['references'] if ref['plugin'] == 'reader'), pending
             assert reader.config(TELEGRAM_REF).get('error', '').startswith('secrets_pending')
             confirm()
-            assert reader.config(TELEGRAM_REF).get('sha256') == sha(values['Personal/Telegram bot/password'])
+            assert reader.config(TELEGRAM_REF).get('sha256') == sha(fake.value(TELEGRAM_REF))
         world.check("a reference is confirmed with its plugin's command: a changed command waits again",
                     changed_command_waits)
 
@@ -233,7 +235,7 @@ def main():
             reader.wait_started()
             assert not world.owner('secret_policy').get('config_pending')
             answer = reader.config(TELEGRAM_REF, wait_ms=20000)
-            assert answer.get('sha256') == sha(values['Personal/Telegram bot/password']), world.redact(answer)
+            assert answer.get('sha256') == sha(fake.value(TELEGRAM_REF)), world.redact(answer)
             alerts = [note for note in world.owner('notifications')['notifications']
                       if 'secret' in json.dumps(note).lower()]
             assert not alerts, alerts
@@ -273,9 +275,98 @@ def main():
             assert 1.2 < time.monotonic() - started < 15
             threading.Timer(1.5, lambda: (world.vault / 'hold').unlink(missing_ok=True)).start()
             answer = reader.config(BANK_REF, wait_ms=20000)
-            assert answer.get('sha256') == sha(values['Personal/Bank/password']), \
+            assert answer.get('sha256') == sha(fake.value(BANK_REF)), \
                 world.redact(answer)
         world.check('a provider not up yet is waited for, then secrets_unavailable', provider_not_up)
+
+        settled = ntfy_table + reader.table(token=TELEGRAM_REF, hooks=BANK_REF)
+
+        def secrets_table(agent_vaults, allow=()):
+            lines = ['\n[secrets]', f'agent_vaults = {json.dumps(agent_vaults)}']
+            for item, projects in allow:
+                lines += ['[[secrets.allow]]', f'item = {json.dumps(item)}']
+                if projects is not None:
+                    lines.append(f'projects = {json.dumps(projects)}')
+            return '\n'.join(lines) + '\n'
+
+        def allowed(policy):
+            return sorted((entry['item'], tuple(entry.get('projects', []))) for entry in policy.get('allow', []))
+
+        def written(agent_vaults, allow=()):
+            """Writes [secrets] and waits until the worker has read it: the
+            effective policy or what waits shows it."""
+            world.write_config(settled + secrets_table(agent_vaults, allow))
+            want = (sorted(agent_vaults), sorted((item, tuple(projects or ())) for item, projects in allow))
+
+            def read():
+                view = world.owner('secret_policy')
+                shown = (view.get('config_pending') or {}).get('policy') or view['config']
+                return view if (sorted(shown.get('agent_vaults', [])), allowed(shown)) == want else None
+            return wait(read, f'the worker did not read [secrets] {want}', timeout=30)
+
+        def loosening_cases():
+            world.reset()
+            npm = 'test://Agents/npm/token'
+            start = (['test://Agents'], [(npm, ['alpha'])])
+            for label, agent_vaults, allow in (
+                    ('an allow entry for every project', ['test://Agents'], [(npm, None)]),
+                    ('an allow entry for every field', ['test://Agents'], [('test://Agents/npm', ['alpha'])]),
+                    ('every vault', ['test://*'], [(npm, ['alpha'])])):
+                view = written(*start)
+                if view.get('config_pending'):
+                    confirm()
+                view = written(agent_vaults, allow)
+                assert view.get('config_pending'), f'{label} did not wait for confirmation'
+                effective = world.owner('secret_policy')['effective']
+                assert effective['agent_vaults'] == ['test://Agents'] and allowed(effective) == \
+                    [(npm, ('alpha',))], (label, effective)
+            # A change that tightens one thing and loosens another: the
+            # tightening at once, the loosening once confirmed.
+            view = written(*start)
+            if view.get('config_pending'):
+                confirm()
+            view = written(['test://Agents', 'test://Personal'])
+            assert view.get('config_pending'), 'a new vault did not wait'
+            effective = world.owner('secret_policy')['effective']
+            assert effective['agent_vaults'] == ['test://Agents'] and allowed(effective) == [], effective
+            confirm()
+            written(['test://Agents'])
+        world.check('removing an allow entry\'s projects or field, or widening to every vault, loosens; '
+                    'a mixed change tightens at once', loosening_cases)
+
+        def webhooks_provider_down():
+            port = waiting.free_port()
+            hooks = (('one', 'test://Agents/GitHub PAT'), ('two', 'test://Agents/Cloudflare deploy'),
+                     ('three', 'test://Agents/CI%2FCD'), ('four', 'test://Agents/npm/token'))
+
+            def webhooks(enabled):
+                return (f'\n[plugins.webhooks]\nenabled = {str(enabled).lower()}\nlisten = "127.0.0.1:{port}"\n'
+                        + ''.join(f'\n[plugins.webhooks.hooks.{name}]\nschedule = "hook-{name}"\n'
+                                  f'secret = {{ secret = {json.dumps(reference)} }}\n' for name, reference in hooks))
+            world.write_config(settled + webhooks(False))
+            wait(lambda: world.owner('secret_policy').get('config_pending'), 'the hooks did not wait', timeout=30)
+            confirm()
+            (world.vault / 'hold').write_text('')
+            try:
+                for pid in world.plugins(str(world.vault) + '\0'):
+                    os.kill(pid, signal.SIGTERM)
+                wait(lambda: 'secrets-test' not in [service['name'] for service in
+                                                     world.owner('services')['services']],
+                     'the stand-in did not stop', timeout=30)
+                logged = len(world.log.read_bytes())
+                started = time.monotonic()
+                world.write_config(settled + webhooks(True))
+                wait(lambda: b'vendetta-webhooks: listening on' in world.log.read_bytes()[logged:],
+                     'webhooks did not start with the provider down', timeout=150, every=.5)
+                took = time.monotonic() - started
+                assert took < 60, f'4 hooks waited {took:.0f} s for a provider that is down'
+                assert b'made no progress' not in world.log.read_bytes()[logged:], 'a heartbeat ran out'
+            finally:
+                (world.vault / 'hold').unlink(missing_ok=True)
+                wait(lambda: (world.vault / 'ready').exists(), 'the stand-in did not come back', timeout=60)
+                world.write_config(settled)
+        world.check('with the provider down, a plugin with 4 references starts within one wait, '
+                    'far inside its heartbeat', webhooks_provider_down)
 
         def locked_and_signed_out():
             for state, code in (('locked', 'secrets_locked'), ('signed_out', 'secrets_signed_out')):
@@ -295,7 +386,7 @@ def main():
             assert all(entry['granted'] == {'by': 'config'} for entry in reads if entry['outcome'] == 'ok'), reads
             assert any(entry['action'] == 'policy' for entry in entries), 'confirmation is not audited'
             assert world.leaks() == [], world.leaks()
-            assert values['Personal/ntfy/password'] not in world.log.read_text(errors='replace')
+            assert fake.value(NTFY_REF) not in world.log.read_text(errors='replace')
             folder = world.state / 'secrets'
             for path in folder.iterdir():
                 assert path.stat().st_mode & 0o077 == 0, f'{path.name} is not private'

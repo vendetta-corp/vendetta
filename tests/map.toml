@@ -723,19 +723,25 @@ before = ["itest"]
 run = "python3 tests/secrets_config.py"
 paths = ["crates/credentials/**", "crates/protocol/src/secrets.rs", "plugins/ntfy/**", "tests/secrets_config.py"]
 before = ["itest"]
-note = "{ secret } config references end to end; prints PENDING for what core does not serve yet."
+note = "{ secret } config references end to end. A check core does not serve yet is PENDING, which fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
 run = "python3 tests/secrets_agents.py"
 paths = ["crates/protocol/src/secrets.rs", "src/plugins.rs", "tests/secrets_agents.py"]
 before = ["itest"]
-note = "Visibility, requests, grants and scopes, YOLO, revoke, audit; prints PENDING for what core does not serve yet."
+note = "Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
 run = "python3 tests/secrets_exec.py"
 paths = ["crates/protocol/src/secrets.rs", "tests/secrets_exec.py"]
 before = ["itest"]
-note = "vendetta secret exec and save as agents run them; prints PENDING for what core does not serve yet."
+note = "vendetta secret exec and save as agents run them. PENDING fails unless SECRETS_ALLOW_PENDING=1."
+
+[[test]]
+run = "python3 tests/secrets_roles.py"
+paths = ["crates/protocol/src/secrets.rs", "src/plugins.rs", "src/control/server.rs", "tests/secrets_roles.py"]
+before = ["itest"]
+note = "No plugin acts for the owner on secrets, whatever its table claims or names. PENDING fails unless SECRETS_ALLOW_PENDING=1."
 
 [[test]]
 run = "python3 tests/ntfy.py"
