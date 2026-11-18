@@ -342,7 +342,8 @@ struct UiNodeView: View {
         case "badge": UiBadge(node: node)
         case "button":
             UiButton(node: node, key: key, plugin: scope.plugin, page: scope.pageID) { scope.setFilter(scope.filter.adding($0)) }
-        case "row": UiRow(key: key, node: node, scope: scope, inline: node["kicker"].string != nil)
+        // A kicker without a title is a strip's part; with one, it heads the row, as an item's repository and number.
+        case "row": UiRow(key: key, node: node, scope: scope, inline: node["kicker"].string != nil && node["title"].string == nil)
         case "notice": UiNotice(node: node, scope: scope)
         case "filter_bar": UiFilterBar(node: node, scope: scope)
         case "empty": UiEmpty(node: node)
@@ -394,6 +395,11 @@ struct UiStack: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(node["title"].string ?? "")
+        } else if node["axis"] == "row", !keys.isEmpty, keys.allSatisfy({ scope.node($0)["kind"] == "button" }) {
+            // A row of buttons wraps where a phone has no room for them all.
+            FlowLayout(spacing: 8) {
+                ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+            }
         } else if node["axis"] == "row" {
             HStack(spacing: 12) {
                 ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
@@ -954,6 +960,9 @@ struct UiRow: View {
                 let project = node["project"]["name"].string
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                        if let kicker = node["kicker"].string {
+                            Text(kicker).font(Quiet.Fonts.meta.monospaced()).foregroundStyle(Quiet.muted).lineLimit(1)
+                        }
                         if let title = node["title"].string {
                             Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(tone ?? Quiet.ink)
                                 .multilineTextAlignment(.leading)
@@ -1536,5 +1545,78 @@ struct UiToggleRowView: View {
             acting = nil
         }
         await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: item, choice: choice?.index)
+    }
+}
+
+// MARK: Forward
+
+/// A page's `forward`: the live agents, as the chat list has them, searchable;
+/// the one chosen opens with the page's draft in its composer.
+struct ForwardSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let draft: String
+    @State private var query = ""
+
+    var body: some View {
+        let state = model.state
+        let live = state.tree(filter: query, exited: false).sections.flatMap(\.topics).filter { $0.state != .exited }
+        NavigationStack {
+            List {
+                Section {
+                    Text(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                } header: {
+                    Text("Draft")
+                } footer: {
+                    Text("It goes in the chat's message box, after anything already there. Nothing is sent until you send it.")
+                }
+                if !live.isEmpty {
+                    Section("Agents") { ForEach(live) { row($0) } }
+                } else {
+                    ContentUnavailableView(
+                        query.isEmpty ? "No Live Agents" : "No Matches", systemImage: "bubble.left.and.bubble.right",
+                        description: Text(query.isEmpty ? "Start an agent, or use New agent on the page." : "No live agent matches “\(query)”."))
+                }
+            }
+            .searchable(text: $query, prompt: "Agents")
+            .navigationTitle("Send to Agent")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+    }
+
+    private func row(_ topic: Topic) -> some View {
+        let state = model.state
+        return Button {
+            Haptics.select()
+            dismiss()
+            model.forward(draft, to: topic.id)
+        } label: {
+            HStack(spacing: 12) {
+                RowMark(state: topic.state, picture: topic.picture, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(topic.title).font(.body.weight(.medium)).lineLimit(1).foregroundStyle(Quiet.ink)
+                    HStack(spacing: 6) {
+                        TeamTagMark(topic: topic, followed: true, opens: false)
+                        Text(state.projectName(topic)).lineLimit(1)
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                if !model.draft(topic.id).isEmpty {
+                    Text("Draft").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(topic.state.label)
+        .accessibilityIdentifier("forward-\(topic.id)")
     }
 }

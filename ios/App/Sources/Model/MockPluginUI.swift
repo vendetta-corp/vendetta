@@ -36,7 +36,7 @@ extension MockSocket {
         ]
         if MockProviders.on { list += MockProviders.shared.contributions }
         if MockSharedItems.on { list += [MockGiven.shared.contribution, MockSharedItems.shared.contribution] }
-        return list + diffContributions
+        return list + diffContributions + forgesContributions
     }
 
     /// The `ui` frame.

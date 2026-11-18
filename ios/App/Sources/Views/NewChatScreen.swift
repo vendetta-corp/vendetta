@@ -10,6 +10,8 @@ struct NewChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     /// The project it opened from, chosen at first.
     var project: String?
+    /// What the first message starts with, from a page (`new_agent.draft`).
+    var draft: String? = nil
     /// Called once the agent is on its way.
     var started: () -> Void = {}
 
@@ -158,6 +160,9 @@ struct NewChatScreen: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $makingProject, onDismiss: refreshProjects) { NewContainerProjectSheet() }
+        .onAppear {
+            if text.isEmpty, let draft { text = draft }
+        }
         // Files shared from another app join the first message.
         .onChange(of: model.shared != nil, initial: true) { _, shared in
             guard shared, let files = model.shared else { return }
