@@ -308,6 +308,20 @@ main {
   display: none;
 }
 @media (max-width: 700px) {
+  /* A window too wide to read at this width shows one part of itself, larger. */
+  .focus .media-box {
+    aspect-ratio: var(--part);
+    -webkit-mask-image: none;
+    mask-image: none;
+    overflow: hidden;
+  }
+  .focus .media-el {
+    position: absolute;
+    inset: 0;
+    object-position: var(--pos);
+    transform: scale(var(--zoom));
+    transform-origin: var(--pos);
+  }
   .on-wide {
     display: none;
   }
