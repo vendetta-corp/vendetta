@@ -142,9 +142,10 @@ function AccentPicker() {
 }
 
 /**
- * The `settings` slot (docs/dev/plugin-ui.md, "Settings"), after the app's own
+ * The `settings` slot (docs/dev/plugin-ui-settings.md), after the app's own
  * entries as on iOS: a row per contribution, by order, opening its page, with
- * its badge, the count of what waits for the owner there.
+ * its badge, the count of what waits for the owner there, and "from PLUGIN"
+ * when another plugin than the worker's own offers it.
  */
 function PluginSettings() {
   const slot = useSlot("settings");
@@ -156,6 +157,8 @@ function PluginSettings() {
           <UiIcon icon={c.icon} size={18} />
           <div className="setting__text">
             <strong>{c.label}</strong>
+            {/* Only the worker's own pages go unnamed: another plugin's row says whose it is. */}
+            {c.plugin !== "vendetta" && <span className="small muted">from {c.plugin}</span>}
           </div>
           {!!c.badge && (
             <span className="setting__count num" aria-label={`${c.badge} waiting`}>

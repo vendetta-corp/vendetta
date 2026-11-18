@@ -1,10 +1,10 @@
 import { ChevronDown, ChevronUp, CircleCheck, CircleMinus, CircleX, Clock, KeyRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Choice, Message } from "../kit/models";
-import { itemWords, outcomeWords, requesterWords, saveWords, secretProvider, secretVerb, secretWhat, timeLeft } from "../kit/secrets";
+import { agentName, agentText, itemWords, outcomeWords, requesterWords, saveWords, secretProvider, secretVerb, secretWhat, timeLeft } from "../kit/secrets";
 import type * as Wire from "../kit/wire";
 import { store } from "../model/store";
-import { Button, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, cx } from "./common";
 import { useNow } from "./plugin/motion";
 
 /** A press the server answers only with a toast must not lock the card. */
@@ -17,12 +17,16 @@ const PRESS_HOLD_MS = 8000;
  * Deny with the other ways under them. A save's vault is picked here and goes
  * with the choice pressed. Once decided it folds to one line saying how it
  * ended, which opens on a click. It never shows a value: the request holds
- * none. Only buttons the message still holds can be pressed.
+ * none. Only buttons the message still holds can be pressed, and Always, which
+ * outlives the request, asks first. The agent's words (its title, reason,
+ * command, and a save's title) are drawn without bidi controls or invisible
+ * characters, isolated, and its title quoted, so none reads as the app's.
  */
 export function SecretCard({ card, message }: { card: Wire.SecretCard; message: Message }) {
   const open = !card.decision;
   const [opened, setOpened] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirmation>();
   /** The vault a save goes to, as the owner sees it picked: the agent's until they pick another. */
   const [vault, setVault] = useState(card.save?.vault);
   useEffect(() => setVault(card.save?.vault), [card.request, card.save?.vault]);
@@ -40,8 +44,15 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
     clearTimeout(held.current);
     held.current = setTimeout(() => setPressed((p) => (p === choice.data ? null : p)), PRESS_HOLD_MS);
   };
-  const name = card.requester.name;
+  const name = agentName(card.requester.name);
   const what = secretWhat(card);
+  /** Always makes an allow entry for the item and the project: it asks first, as the chooser does. */
+  const choose = (choice: Choice, scope: Wire.SecretScope) => {
+    const go = () => press(choice, card.save ? vault : undefined);
+    if (scope !== "always") return go();
+    const project = card.requester.project || "its project";
+    setConfirm({ title: `Always allow ${what}?`, message: `Every agent of ${project} reads it without asking until you remove it on the Secrets page.`, confirm: "Always allow", onConfirm: go });
+  };
   const outcome = card.decision ? outcomeWords(card.decision) : "";
   return (
     <section
@@ -56,35 +67,54 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
           <Outcome state={card.decision!.state} />
           <span className="approval-card__outcome">{outcome}</span>
           <KeyRound size={14} className="approval-card__line-icon" aria-hidden />
-          <span className="approval-card__summary">{opened ? secretProvider(card) : `${name} · ${what}`}</span>
+          <span className="approval-card__summary">
+            {opened ? (
+              secretProvider(card)
+            ) : (
+              <>
+                <bdi className="agent-text">{name}</bdi> · <bdi className="agent-text">{what}</bdi>
+              </>
+            )}
+          </span>
           {opened ? <ChevronUp size={14} aria-hidden className="approval-card__chevron" /> : <ChevronDown size={14} aria-hidden className="approval-card__chevron" />}
         </button>
       )}
       {(open || opened) && (
         <div className="approval-card__body">
           <p className="secret-card__headline" data-testid="secret-title">
-            <strong>{name}</strong> {secretVerb(card)} <strong>{what}</strong>
+            <strong>
+              <bdi className="agent-text">{name}</bdi>
+            </strong>{" "}
+            {secretVerb(card)}{" "}
+            <strong>
+              <bdi className="agent-text">{what}</bdi>
+            </strong>
           </p>
           <Details card={card} />
           {card.save && <SaveTo save={card.save} open={open} picked={vault} busy={pressed !== null} onPick={setVault} />}
           {(card.reason || card.command) && (
             <div className="secret-card__words">
-              <span className="secret-card__kicker">In {name}’s words</span>
+              <span className="secret-card__kicker">
+                In <bdi className="agent-text">{agentText(card.requester.name).trim() || "the agent"}</bdi>’s words
+              </span>
               {card.reason && (
-                <p className="secret-card__reason" data-testid="secret-reason">
-                  {card.reason}
+                <p className="secret-card__reason agent-text" dir="auto" data-testid="secret-reason">
+                  {agentText(card.reason)}
                 </p>
               )}
               {card.command && (
                 <div className="approval-card__code">
-                  <pre data-testid="secret-command">{card.command}</pre>
+                  <pre className="agent-text" dir="auto" data-testid="secret-command">
+                    {agentText(card.command)}
+                  </pre>
                 </div>
               )}
             </div>
           )}
-          {open && <Actions card={card} pressed={pressed} button={button} onChoose={(choice) => press(choice, card.save ? vault : undefined)} onDeny={(deny) => press(deny)} />}
+          {open && <Actions card={card} pressed={pressed} button={button} onChoose={choose} onDeny={(deny) => press(deny)} />}
         </div>
       )}
+      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </section>
   );
 }
@@ -129,22 +159,22 @@ function Details({ card }: { card: Wire.SecretCard }) {
   );
 }
 
-/** Where a save goes: while open, a picker of the vaults it may go to, the agent's first chosen. */
+/** Where a save goes: while open, a chip per vault it may go to, the picked one filled, as on iOS; the pick goes with the choice pressed. */
 function SaveTo({ save, open, picked, busy, onPick }: { save: Wire.SecretSave; open: boolean; picked?: string; busy: boolean; onPick: (vault: string) => void }) {
   const current = save.vaults.find((v) => v.id === picked)?.name ?? picked ?? save.vault;
   return (
     <div className="secret-card__save">
       <span className="secret-card__save-label">Save to</span>
       {open && save.vaults.length > 1 ? (
-        <span className="secret-card__picker">
-          <select value={picked} aria-label={`Save to ${current}`} data-testid="secret-vault" disabled={busy} onChange={(e) => onPick(e.target.value)}>
-            {save.vaults.map((v) => (
-              <option key={v.id} value={v.id}>
+        <span className="secret-card__vaults" role="radiogroup" aria-label="Save to">
+          {save.vaults.map((v) => {
+            const on = v.id === picked;
+            return (
+              <button key={v.id} type="button" role="radio" aria-checked={on} className={cx("secret-card__vault-chip", on && "is-on")} disabled={busy} onClick={() => onPick(v.id)} data-testid={`secret-vault-${v.id}`}>
                 {v.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={13} aria-hidden />
+              </button>
+            );
+          })}
         </span>
       ) : (
         <span className="secret-card__vault" data-testid="secret-vault-fixed">
@@ -156,7 +186,7 @@ function SaveTo({ save, open, picked, busy, onPick }: { save: Wire.SecretSave; o
 }
 
 /** The default way to allow beside Deny; the other ways under them. */
-function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.SecretCard; pressed: string | null; button: (data: string) => Choice | undefined; onChoose: (choice: Choice) => void; onDeny: (deny: Choice) => void }) {
+function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.SecretCard; pressed: string | null; button: (data: string) => Choice | undefined; onChoose: (choice: Choice, scope: Wire.SecretScope) => void; onDeny: (deny: Choice) => void }) {
   const choices = card.choices.flatMap((c) => {
     const held = button(c.data);
     return held ? [{ choice: c, button: held }] : [];
@@ -168,7 +198,7 @@ function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.Secre
     <div className="secret-card__actions" role="group" aria-label="Answer">
       <div className="secret-card__row">
         {first && (
-          <Button variant="primary" disabled={pressed !== null} busy={pressed === first.button.data} onClick={() => onChoose(first.button)} className="secret-card__main">
+          <Button variant="primary" disabled={pressed !== null} busy={pressed === first.button.data} onClick={() => onChoose(first.button, first.choice.scope)} className="secret-card__main">
             {first.choice.label}
           </Button>
         )}
@@ -181,7 +211,7 @@ function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.Secre
       {rest.length > 0 && (
         <div className="secret-card__row secret-card__row--more">
           {rest.map((o) => (
-            <Button key={o.choice.data} size="sm" disabled={pressed !== null} busy={pressed === o.button.data} onClick={() => onChoose(o.button)}>
+            <Button key={o.choice.data} size="sm" disabled={pressed !== null} busy={pressed === o.button.data} onClick={() => onChoose(o.button, o.choice.scope)}>
               {o.choice.label}
             </Button>
           ))}

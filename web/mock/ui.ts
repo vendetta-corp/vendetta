@@ -12,7 +12,7 @@ import { overview } from "./agents";
 import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
-import { resetSecrets, secretsAct, secretsContribution, secretsHooks, secretsPage, secretsRoute } from "./secrets";
+import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -200,7 +200,7 @@ export function contributions(): J[] {
     ...diffContributions(),
     ...forgesContributions(),
     ...connections.contributions(),
-    secretsContribution(),
+    ...settingsContributions(),
   ];
 }
 

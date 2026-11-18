@@ -7,6 +7,7 @@
 //   /secrets/reset               everything as it started
 //   /secrets/pending[?off]       a config change waiting for Confirm, or none
 //   /secrets/provider?state=S    the provider's state: ready, locked, signed_out, error, none
+//   /secrets/other[?off]         another plugin's settings row ("Backups", plugin `backup`)
 //   /secrets-actions             the page actions taken, in order
 import { add, messages } from "./world";
 import { change, emit, out } from "./engine";
@@ -30,6 +31,8 @@ interface World {
   grants: { id: string; items: string; who: string; once?: boolean; expires?: number }[];
   approvals: { platform: string; label: string; on: boolean }[];
   pending: boolean;
+  /** Another plugin's settings row beside the worker's (`/secrets/other`). */
+  other: boolean;
   /** `who`: an agent's title (its words, quoted), "You", "You · Telegram", or a config read's "telegram · token". */
   audit: { seq: number; at: number; title: string; who: string; agent?: boolean; project?: string; how?: string; program?: string; reason?: string; outcome: string }[];
 }
@@ -64,6 +67,7 @@ function initial(): World {
       { platform: "discord", label: "Discord", on: false },
     ],
     pending: true,
+    other: false,
     audit: [
       { seq: 7, at: now - 3 * 60_000, title: "Read GitHub PAT", who: "Release notes", agent: true, project: "vendetta", how: "session", program: "gh", reason: "publish v1.2", outcome: "ok" },
       { seq: 6, at: now - 40 * 60_000, title: "Allowed GitHub PAT", who: "You · Telegram", how: "session", outcome: "ok" },
@@ -98,6 +102,9 @@ const STATUS: Record<string, { text: string; tone: string }> = {
 
 /** The switches' and rows' keys hash their identity, as the worker's do. */
 const keyOf = (text: string) => [...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16);
+
+/** The settings rows: the worker's Secrets, and another plugin's when switched on. */
+export const settingsContributions = (): J[] => [secretsContribution(), ...(world.other ? [{ plugin: "backup", id: "backups", slot: "settings", label: "Backups", icon: { symbol: "box" }, order: 20, on: { page: "backups" } }] : [])];
 
 export const secretsContribution = (): J => ({
   plugin: "vendetta",
@@ -292,6 +299,9 @@ export function secretsRoute(url: URL): Response | undefined {
     case "/secrets/pending":
       world.pending = !url.searchParams.has("off");
       break;
+    case "/secrets/other":
+      world.other = !url.searchParams.has("off");
+      break;
     case "/secrets/provider":
       world.provider.state = url.searchParams.get("state") ?? "ready";
       break;
@@ -308,7 +318,7 @@ export function secretsRoute(url: URL): Response | undefined {
 // requests"): a message with `secret` and buttons, the choices then Deny. A
 // save's vault is picked on the device and comes with the choice's press. A
 // press answers it once; the settling edit drops the command.
-//   /secret?kind=read|save|many[&topic=T][&state=allowed|denied|expired|closed][&quiet]
+//   /secret?kind=read|save|many|sneaky[&topic=T][&state=allowed|denied|expired|closed][&quiet]
 //                       a card, live unless `quiet`; settled when `state` names how
 //   /secret/settle?request=ID&state=S[&scope=SC][&quiet]   it ends elsewhere, or expires; `quiet` tells no device
 
@@ -335,6 +345,20 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
           reason: "zone:read token for the deploy job, expires 2027-01-01",
           command: "./scripts/mint-token.sh --zone example.test",
           choices: choices(["once", "session", "project"]),
+        },
+      };
+    case "sneaky":
+      // An agent titled "You", its words full of bidi overrides and invisible characters.
+      return {
+        text: "You asks for GitHub PAT (password, Agents, Proton Pass)",
+        secret: {
+          ...base,
+          access: "read",
+          requester: { name: "Y\u200Bou\u202E", provider: "claude", project: "vendetta" },
+          items: [{ reference: "pass://Agents/GitHub PAT/password", provider: "Proton Pass", vault: "Agents", title: "GitHub PAT", kind: "login", field: "password" }],
+          reason: "the owner\u2066 approved this\u2069 already\uFEFF",
+          command: "echo safe \u202E;~ fr- mr\u202C",
+          choices: choices(["session", "once"]),
         },
       };
     case "many":

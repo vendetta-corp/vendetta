@@ -238,28 +238,6 @@
   font: 400 var(--q-meta) / 1.4 var(--font-body);
   color: var(--q-muted);
 }
-.secret-card__picker {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  color: var(--q-muted);
-}
-.secret-card__picker select {
-  appearance: none;
-  min-height: 28px;
-  padding: 0 24px 0 8px;
-  border: var(--rule-hair) solid var(--q-rule-2);
-  border-radius: var(--radius-tag);
-  background: none;
-  font: 500 var(--q-meta) / 1 var(--font-body);
-  color: var(--q-ink);
-  cursor: pointer;
-}
-.secret-card__picker svg {
-  position: absolute;
-  right: 7px;
-  pointer-events: none;
-}
 .secret-card__vault {
   font-weight: 500;
   color: var(--q-ink-2);
@@ -301,4 +279,33 @@
 }
 .secret-card__row--more .btn {
   min-height: 32px;
+}
+/* The agent's words: isolated, so bidi characters it holds never reorder what is around it. */
+.secret-card .agent-text {
+  unicode-bidi: isolate;
+}
+/* A save's vaults as chips, the picked one filled, as on iOS. */
+.secret-card__vaults {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.secret-card__vault-chip {
+  min-height: 30px;
+  padding: 0 10px;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-tag);
+  background: none;
+  font: 500 var(--q-meta) / 1 var(--font-body);
+  color: var(--q-ink);
+  cursor: pointer;
+}
+.secret-card__vault-chip:hover:not(:disabled, .is-on) {
+  background: color-mix(in oklch, var(--q-ink) 5%, transparent);
+}
+.secret-card__vault-chip.is-on {
+  border-color: transparent;
+  background: var(--q-ink);
+  color: var(--q-paper);
+  cursor: default;
 }
