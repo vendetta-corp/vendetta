@@ -16,7 +16,7 @@ struct Calls {
 }
 
 struct Fixture {
-    served: Mutex<Vec<(String, String)>>,
+    served: Arc<Mutex<Vec<(String, String)>>>,
     /// A slow provider: each reveal takes 300 ms.
     slow: Arc<std::sync::atomic::AtomicBool>,
     state: Arc<Mutex<ProviderState>>,
@@ -145,6 +145,7 @@ struct Setup {
     calls: Arc<Mutex<Calls>>,
     state: Arc<Mutex<ProviderState>>,
     slow: Arc<std::sync::atomic::AtomicBool>,
+    served: Arc<Mutex<Vec<(String, String)>>>,
     config: Arc<Mutex<String>>,
     alerts: Arc<Mutex<Vec<String>>>,
     notices: Arc<Mutex<Vec<(String, String)>>>,
@@ -170,6 +171,7 @@ fn unconfirmed() -> Setup {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let state = Arc::new(Mutex::new(ProviderState::Ready));
     let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let served = Arc::new(Mutex::new(vec![("test".to_owned(), "fake".to_owned())]));
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
     let alerts = Arc::new(Mutex::new(Vec::new()));
     let read = {
@@ -179,7 +181,7 @@ fn unconfirmed() -> Setup {
     let secrets = Secrets::new(
         dir.path().join("secrets"),
         Box::new(Fixture {
-            served: Mutex::new(vec![("test".into(), "fake".into())]),
+            served: served.clone(),
             calls: calls.clone(),
             state: state.clone(),
             slow: slow.clone(),
@@ -200,6 +202,7 @@ fn unconfirmed() -> Setup {
         calls,
         state,
         slow,
+        served,
         config,
         alerts,
         notices,
@@ -1297,4 +1300,31 @@ fn deciding_an_expired_request_writes_nothing() {
     );
     assert!(setup.secrets.policy_view().unwrap().app.allow.is_empty());
     assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_confirmed_provider_stays_confirmed_while_it_restarts() {
+    let setup = setup();
+    // `test` was confirmed; while it is down, a config change is confirmed.
+    *setup.served.lock().unwrap() = Vec::new();
+    *setup.config.lock().unwrap() = CONFIG.replace("GitHub PAT", "Other");
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    // Back up: still trusted, nothing pending.
+    *setup.served.lock().unwrap() = vec![("test".into(), "fake".into())];
+    assert_eq!(setup.secrets.trusted_providers().len(), 1);
+    assert!(
+        setup
+            .secrets
+            .policy_view()
+            .unwrap()
+            .config_pending
+            .is_none()
+    );
 }
