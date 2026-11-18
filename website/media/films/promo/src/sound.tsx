@@ -4,7 +4,7 @@
 import React from "react";
 import { Audio, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 import manifest from "../audio/sfx/audio-manifest.json";
-import { FPS, SHOTS, TOTAL, type ShotName } from "./timeline";
+import { FPS, SHOTS, TOTAL, beatF, type ShotName } from "./timeline";
 import { OPEN_CUES } from "./shots/Open";
 import { LEFT_CUES } from "./shots/Left";
 import { ADDS_CUES } from "./shots/Adds";
@@ -56,8 +56,8 @@ const stops = [0, 1, 2, 3, 4, 5, 6];
 export const SFX: Sfx[] = [
   // open: the letters wipe in; a rise under the breath that peaks as the plunge lands on beat 16.
   s("open", "wipe", F.swish, 0.22, "the headline wipes in"),
-  s("open", "impact", F.riser, 0.5, "rise through the breath and the plunge"),
-  s("open", "impact", F.impact, 0.55, "the plunge lands in the terminal"),
+  s("open", "impact", F.riser, 0.34, "rise through the breath and the plunge"),
+  s("open", "impact", F.impact, 0.4, "the plunge lands in the terminal"),
   // left: one swing per flight, the two takes alternating; a swish as the pan whips away.
   s("left", "flight1", F.whooshA, 0.34, "flight to the Claude Code pane", "peak", 8),
   s("left", "flight2", F.whooshB, 0.34, "flight to the omp pane", "peak", 8),
@@ -65,7 +65,7 @@ export const SFX: Sfx[] = [
   // adds: the phone brakes in and buzzes with the question; the punch on beat 48; the tap.
   s("adds", "questionArrives", F.buzz, 0.55, "the question reaches the phone"),
   s("adds", "punchStart", F.whooshA, 0.36, "the crash zoom leaves"),
-  s("adds", "punch", F.subDrop, 0.42, "the crash zoom lands on the options", "start"),
+  s("adds", "punch", F.subDrop, 0.3, "the crash zoom lands on the options", "start"),
   s("adds", "tap", F.tap, 0.6, "Redis is tapped"),
   s("adds", "pullBack", F.whooshB, 0.2, "the pull back", "peak", 10),
   // harness: each card leaves with a flick and lands as a dealt card; quieter as they come faster.
@@ -80,21 +80,33 @@ export const SFX: Sfx[] = [
     s("apps", `land${k}`, F.softHit, ladder(k, 7, 0.2, 0.13), `slab ${k} lifts`),
   ]),
   // outro: a rise through the gather whose own hit is the mark landing on beat 116; a shimmer under the wordmark.
-  s("outro", "markLand", F.riserHit, 0.6, "rise through the gather, the mark lands"),
+  s("outro", "markLand", F.riserHit, 0.42, "rise through the gather, the mark lands"),
   s("outro", "wordmarkIn", F.shimmer, 0.14, "the wordmark presses in", "start"),
 ];
 
-const BED_VOLUME = 0.5;
+/** Where each sound starts once its own lag and the output offset are taken off. */
+export const SFX_PLACED = SFX.map((x) => ({ ...x, from: Math.max(0, Math.round(x.at - lag(x.file, x.by) - OUTPUT_AUDIO_OFFSET_F)) }));
+/** Actions inside shots that are pinned to a beat, for the check after a render. */
+export const BEAT_ACTIONS = [
+  { what: "crash zoom lands", frame: cue("adds", "punch"), beat: 48 },
+  { what: "first card leaves", frame: cue("harness", "deal0"), beat: 70 },
+  { what: "last card lands", frame: cue("harness", "land8"), beat: 80 },
+  { what: "mark lands", frame: cue("outro", "markLand"), beat: 116 },
+  ...stops.slice(1).map((k) => ({ what: `apps stop ${k} lands`, frame: cue("apps", `land${k}`), beat: 84 + 4 * k })),
+];
+
+const BED_VOLUME = 0.48;
 
 export const Sound: React.FC<{ bgm: boolean; sfx: boolean }> = ({ bgm, sfx }) => {
   const frame = useCurrentFrame();
-  const fade = interpolate(frame, [0, 8, TOTAL - 60, TOTAL - 2], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // The pads before the drums are quiet in the track; they play at full level and come down as the drums enter.
+  const fade = interpolate(frame, [0, 8, beatF(14), beatF(16), TOTAL - 60, TOTAL - 2], [0, 2, 2, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <>
       {bgm && <Audio src={staticFile("promo/audio/bgm.wav")} volume={BED_VOLUME * fade} />}
       {sfx &&
-        SFX.map((x, i) => {
-          const from = Math.max(0, Math.round(x.at - lag(x.file, x.by) - OUTPUT_AUDIO_OFFSET_F));
+        SFX_PLACED.map((x, i) => {
+          const from = x.from;
           const frames = x.frames ?? Math.ceil(measured[x.file].duration_seconds * FPS) + 2;
           return (
             <Sequence key={i} name={x.what} from={from} durationInFrames={Math.min(frames, TOTAL - from)}>

@@ -5,7 +5,7 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
-import { FPS, H, TEXT, TOTAL, W, beatT } from "./src/timeline";
+import { BEAT_INT, FPS, H, SHOTS, SHOT_BEATS, TEXT, TOTAL, W, beatT } from "./src/timeline";
 import { CAPTURES, STILLS } from "./src/lib/Devices";
 
 const HERE = import.meta.dir;
@@ -38,7 +38,7 @@ const stamp = (seconds: number) => {
   const p = (n: number, w = 2) => String(n).padStart(w, "0");
   return `${p(Math.floor(ms / 3_600_000))}:${p(Math.floor(ms / 60_000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
-const remotion = (args: string[]) => execFileSync("nice", ["-n", "15", "bunx", "remotion", ...args, "--concurrency", process.env.FILMS_CONCURRENCY ?? "2", "--log", "error", "--public-dir", PUBLIC], { cwd: FILMS, stdio: "inherit" });
+const remotion = (args: string[]) => execFileSync("nice", ["-n", "15", "bunx", "remotion", ...args, "--concurrency", process.env.FILMS_CONCURRENCY ?? "1", "--log", "error", "--public-dir", PUBLIC], { cwd: FILMS, stdio: "inherit" });
 
 function render() {
   const takes: [string, object][] = [["promo", { bgm: true, sfx: true }], ["promo-nomusic", { bgm: false, sfx: true }]];
@@ -69,5 +69,18 @@ function render() {
   );
 }
 
+/** What sync.py checks a render against: the grid, the cuts and beat-pinned actions, and where the sharp sounds were placed. */
+async function plan() {
+  const { SFX_PLACED, BEAT_ACTIONS } = await import("./src/sound");
+  const cuts = [
+    ...(Object.keys(SHOTS) as (keyof typeof SHOTS)[]).slice(1).map((name) => ({ what: `cut to ${name}`, frame: SHOTS[name].from, beat: SHOT_BEATS[name][0] })),
+    ...BEAT_ACTIONS,
+  ];
+  const sharp = ["fs-623624.mp3", "fs-671375.mp3", "fs-571577.mp3", "fs-653910.mp3"];
+  const probes = SFX_PLACED.filter((x) => sharp.includes(x.file)).filter((x, i, all) => all.findIndex((y) => y.file === x.file) === i || x.file === "fs-571577.mp3").slice(0, 8).map((x) => ({ what: x.what, file: `promo/audio/sfx/${x.file}`, from_frame: x.from }));
+  writeFileSync(join(OUT, "promo.plan.json"), JSON.stringify({ fps: FPS, beat: BEAT_INT, beat0: beatT(0), bed: "promo/audio/bgm.wav", cuts, probes }, null, 1));
+}
+
 prepare();
-if (!process.argv.includes("--prepare")) render();
+if (process.argv.includes("--plan")) await plan();
+else if (!process.argv.includes("--prepare")) render();
