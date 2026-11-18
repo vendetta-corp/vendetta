@@ -4,8 +4,6 @@
 //! in a call's answer: never into a file, an event, a log, or an error.
 
 pub(crate) mod cli;
-// Wired into the worker's own UI once the secrets store lands (secrets-core).
-#[allow(dead_code)]
 pub(crate) mod page;
 pub(crate) mod policy;
 pub(crate) mod providers;
@@ -319,6 +317,7 @@ impl Secrets {
     }
 
     fn changed(&self, changed: &[Changed]) {
+        page::touch(changed);
         if let Some(publish) = self.publish.lock().unwrap().as_ref() {
             publish(&Event::Secrets {
                 changed: changed.to_vec(),

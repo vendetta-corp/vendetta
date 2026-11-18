@@ -254,6 +254,21 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
     Ok(value)
 }
 
+/// The caller check alone of a method the owner and approving plugins call,
+/// for the worker's Secrets page: reading it takes `secret_audit`'s, each
+/// action the check of the method it is.
+pub(crate) fn check(method: &str, who: &Who) -> Result<()> {
+    let role = match method {
+        wire::SECRET_REQUESTS | wire::SECRET_DECIDE | wire::SECRET_GRANTS | wire::SECRET_REVOKE => {
+            Role::Cards
+        }
+        wire::SECRET_AUDIT | wire::SECRET_POLICY => Role::Approver,
+        wire::SECRET_POLICY_SET | wire::SECRET_POLICY_CONFIRM => Role::Apps,
+        _ => bail!("{method} takes no owner check"),
+    };
+    owner_or(method, who, role)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
