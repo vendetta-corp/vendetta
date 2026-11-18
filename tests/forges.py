@@ -431,9 +431,6 @@ def check(control, log):
         meta = [s for s in forge.seen if s.get('meta')]
         assert meta and all(s['auth'] and s['agent'] == 'vendetta-forges' for s in meta), (forge.KIND, meta)
     print('PASS open pulls show CI and review, a requested review is the owner\'s, labels make a facet')
-    snippet = {key: {k: nodes[f'item:{key}'].get(k) for k in ('kicker', 'title', 'spans', 'facets')}
-               for forge in FORGES for key in forge.SPANS}
-    print(json.dumps({'filters': nodes['filters'], 'rows': snippet}, indent=1))
 
     def item_page(key):
         target = nodes[f'item:{key}']['on']['page']
