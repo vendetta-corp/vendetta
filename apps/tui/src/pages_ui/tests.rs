@@ -680,3 +680,83 @@ fn forward_targets_are_the_live_agents_most_recent_first() {
         ["Untitled agent", "Old"]
     );
 }
+
+/// The screen with the secrets requests of `secrets_ui`'s tests read.
+fn with_secrets() -> (Screen, mpsc::SyncSender<Read>, Log) {
+    let (mut screen, sender, log) = screen();
+    sender
+        .send(Read {
+            secrets: Some(crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap()),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    (screen, sender, log)
+}
+
+#[test]
+fn a_secrets_request_shows_on_its_agents_card_and_is_answered_by_number() {
+    let (mut screen, _sender, log) = with_secrets();
+    // Unfocused, the card says what its agent asks for, in place of what it does.
+    let shown = draw(&screen, 140, 30);
+    assert!(shown.contains("Asks for GitHub PAT · password"), "{shown}");
+    assert!(!shown.contains("First worker detail"), "{shown}");
+    assert!(!shown.contains("This session"), "{shown}");
+    screen.view.as_mut().unwrap().focus = Some("agent:one".into());
+    let shown = draw(&screen, 140, 30);
+    for words in [
+        "Agents · Proton Pass",
+        "“publish v1.2”",
+        "$ gh release create v1.2",
+        "1 This session",
+        "2 Once",
+        "3 Project, 8 h",
+        "4 Always",
+        "5 Deny",
+        "1 more request after this",
+    ] {
+        assert!(shown.contains(words), "{words}: {shown}");
+    }
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r1", "allow": true, "scope": "session"})
+    );
+    until(&mut screen, |screen| !screen.decided.is_empty());
+    // Answered here, the agent's next request takes the card.
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("Allowed GitHub PAT for this session."),
+        "{shown}"
+    );
+    assert!(shown.contains("Asks for npm · token"), "{shown}");
+    assert!(!shown.contains("more request"), "{shown}");
+}
+
+#[test]
+fn a_save_goes_to_the_vault_picked_on_its_card() {
+    let (mut screen, _sender, log) = with_secrets();
+    draw(&screen, 140, 30);
+    screen.view.as_mut().unwrap().focus = Some("agent:two".into());
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("Asks to save Cloudflare deploy · password")
+            && shown.contains("to Agents · Proton Pass")
+            && shown.contains("5 Other vault…"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Char('5'));
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("Save Cloudflare deploy to") && shown.contains("Deploys"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Char('2'));
+    assert!(screen.vault_menu.is_none());
+    assert!(draw(&screen, 140, 30).contains("to Deploys · Proton Pass"));
+    press(&mut screen, KeyCode::Char('2'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r2", "allow": true, "scope": "once", "vault": "v2"})
+    );
+}

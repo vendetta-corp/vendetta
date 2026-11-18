@@ -1,0 +1,138 @@
+use super::*;
+use std::sync::Mutex;
+
+/// A read of one item and a save with a vault to pick, as `secret_requests`
+/// lists them.
+pub(crate) fn listed() -> Value {
+    json!({"requests": [
+        {"id": "r1", "access": "read", "at_ms": 1000, "expires_ms": 601_000,
+            "requester": {"kind": "agent", "conversation_key": "c:one", "title": "First worker",
+                "provider": "claude", "project": "web"},
+            "items": [{"reference": "pass://Agents/GitHub PAT/password", "provider": "Proton Pass",
+                "vault": "Agents", "title": "GitHub PAT", "kind": "login", "field": "password"}],
+            "reason": "publish v1.2", "command": "gh release create v1.2",
+            "scopes": ["session", "once", "project", "always"]},
+        {"id": "r2", "access": "save", "at_ms": 2000, "expires_ms": 602_000,
+            "requester": {"kind": "agent", "conversation_key": "c:two", "title": "Second worker",
+                "project": "api"},
+            "save": {"provider": "Proton Pass", "scheme": "pass",
+                "vault": {"id": "v1", "name": "Agents"}, "title": "Cloudflare deploy",
+                "fields": ["password"],
+                "vaults": [{"id": "v1", "name": "Agents"}, {"id": "v2", "name": "Deploys"}]},
+            "scopes": ["session", "once", "project"]},
+        {"id": "r3", "access": "read", "at_ms": 3000, "expires_ms": 603_000,
+            "requester": {"kind": "agent", "conversation_key": "c:one"},
+            "items": [{"reference": "pass://Agents/npm/token", "provider": "Proton Pass",
+                "vault": "Agents", "title": "npm", "kind": "login", "field": "token"}],
+            "scopes": ["session", "once", "project", "always"]},
+    ]})
+}
+
+#[test]
+fn each_asking_agent_shows_its_oldest_request() {
+    let requests = parse(&listed()).unwrap();
+    let asks = asks(&requests, &HashMap::new(), &HashSet::new());
+    let one = &asks["c:one"];
+    assert_eq!(one.request, "r1");
+    assert_eq!(one.headline, "Asks for GitHub PAT · password");
+    assert_eq!(one.place, "Agents · Proton Pass");
+    assert_eq!(one.reason.as_deref(), Some("publish v1.2"));
+    assert_eq!(one.command.as_deref(), Some("gh release create v1.2"));
+    assert_eq!(
+        one.answers,
+        ["This session", "Once", "Project, 8 h", "Always", "Deny"]
+    );
+    assert_eq!(one.more, 1);
+    let two = &asks["c:two"];
+    assert_eq!(two.headline, "Asks to save Cloudflare deploy · password");
+    assert_eq!(two.place, "to Agents · Proton Pass");
+    assert_eq!(
+        two.answers,
+        [
+            "This session",
+            "Once",
+            "Project, 8 h",
+            "Deny",
+            "Other vault…"
+        ]
+    );
+    // The owner's pick shows; a request answered here gives way to the next.
+    let picked = HashMap::from([("r2".to_owned(), "v2".to_owned())]);
+    let answered = HashSet::from(["r1".to_owned()]);
+    let asks = super::asks(&requests, &picked, &answered);
+    assert_eq!(asks["c:two"].place, "to Deploys · Proton Pass");
+    assert_eq!(asks["c:one"].request, "r3");
+    assert_eq!(asks["c:one"].more, 0);
+}
+
+#[test]
+fn time_left_is_in_minutes() {
+    assert_eq!(left(601_000, 1_000), "10 min left");
+    assert_eq!(left(601_000, 541_500), "under a minute left");
+    assert_eq!(left(601_000, 700_000), "expiring");
+}
+
+type Log = std::sync::Arc<Mutex<Vec<(String, Value)>>>;
+
+fn recorder(reply: Result<Value, String>) -> (impl Fn(&str, Value) -> Result<Value, String>, Log) {
+    let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let kept = log.clone();
+    let call = move |method: &str, params: Value| {
+        kept.lock().unwrap().push((method.to_owned(), params));
+        reply.clone()
+    };
+    (call, log)
+}
+
+#[test]
+fn decisions_name_the_scope_and_a_saves_vault() {
+    let requests = parse(&listed()).unwrap();
+    let (call, log) = recorder(Ok(json!({"grant": "g1"})));
+    assert_eq!(
+        decide(&call, &requests[0], Choice::Allow(Scope::Project), None).unwrap(),
+        "Allowed GitHub PAT for web for 8 h."
+    );
+    assert_eq!(
+        log.lock().unwrap()[0],
+        (
+            "secret_decide".into(),
+            json!({"request": "r1", "allow": true, "scope": "project", "minutes": 480})
+        )
+    );
+    let picked = "v2".to_owned();
+    assert_eq!(
+        decide(
+            &call,
+            &requests[1],
+            Choice::Allow(Scope::Once),
+            Some(&picked)
+        )
+        .unwrap(),
+        "Allowed saving Cloudflare deploy to Deploys once."
+    );
+    assert_eq!(
+        log.lock().unwrap()[1].1,
+        json!({"request": "r2", "allow": true, "scope": "once", "vault": "v2"})
+    );
+    assert_eq!(
+        decide(&call, &requests[0], Choice::Deny, None).unwrap(),
+        "Denied GitHub PAT."
+    );
+    assert_eq!(
+        log.lock().unwrap()[2].1,
+        json!({"request": "r1", "allow": false})
+    );
+    // The vault choice picks; it decides nothing.
+    assert!(decide(&call, &requests[1], Choice::Vault, None).is_err());
+    assert_eq!(log.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_refusal_is_worded_for_the_owner() {
+    let requests = parse(&listed()).unwrap();
+    let (call, _) = recorder(Err("secrets_expired: request r1".into()));
+    assert_eq!(
+        decide(&call, &requests[0], Choice::Allow(Scope::Session), None).unwrap_err(),
+        "That request expired before your answer."
+    );
+}

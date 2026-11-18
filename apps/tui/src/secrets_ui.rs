@@ -1,0 +1,265 @@
+//! Secrets in the chooser (docs/dev/plans/secrets.md): an agent's open
+//! request shows on its overview card, whose number keys answer it with
+//! `secret_decide` from the owner's terminal. The request's reason and
+//! command are the agent's words, shown as text; no value reaches the chooser.
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use vendetta_protocol::secrets::{
+    Access, Actor, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest, VaultName,
+};
+
+/// The open requests `secret_requests` lists, oldest first.
+pub(crate) fn parse(reply: &Value) -> Result<Vec<SecretRequest>, String> {
+    serde_json::from_value(reply["requests"].clone())
+        .map_err(|error| format!("The secret requests did not read: {error}"))
+}
+
+/// One of a card's answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Allow(Scope),
+    Deny,
+    /// A save's other vaults, to pick one before allowing.
+    Vault,
+}
+
+/// A request's answers in the card's order: its scopes, the default first,
+/// then Deny, then, for a save with a choice, the vault.
+pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = request.scopes.iter().copied().map(Choice::Allow).collect();
+    choices.push(Choice::Deny);
+    if request
+        .save
+        .as_ref()
+        .is_some_and(|save| save.vaults.len() > 1)
+    {
+        choices.push(Choice::Vault);
+    }
+    choices
+}
+
+fn hours(minutes: u32) -> String {
+    match minutes {
+        minutes if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        minutes => format!("{minutes} min"),
+    }
+}
+
+pub(crate) fn label(choice: Choice) -> String {
+    match choice {
+        Choice::Allow(Scope::Session) => "This session".into(),
+        Choice::Allow(Scope::Once) => "Once".into(),
+        Choice::Allow(Scope::Project) => format!("Project, {}", hours(DEFAULT_PROJECT_MINUTES)),
+        Choice::Allow(Scope::Always) => "Always".into(),
+        Choice::Deny => "Deny".into(),
+        Choice::Vault => "Other vault…".into(),
+    }
+}
+
+/// The conversation that asked, when an agent did.
+pub(crate) fn asker(request: &SecretRequest) -> Option<&str> {
+    match &request.requester {
+        Actor::Agent(agent) => Some(&agent.conversation_key),
+        _ => None,
+    }
+}
+
+/// The vault a save goes to: the owner's pick, else the agent's.
+fn save_vault<'a>(request: &'a SecretRequest, picked: Option<&String>) -> Option<&'a VaultName> {
+    let save = request.save.as_ref()?;
+    picked
+        .and_then(|id| save.vaults.iter().find(|vault| vault.id == *id))
+        .or(Some(&save.vault))
+}
+
+/// What a request asks for, in a few words: the items' titles, or the save.
+fn what(request: &SecretRequest, picked: Option<&String>) -> String {
+    match (&request.access, &request.save) {
+        (Access::Save, Some(save)) => format!(
+            "saving {} to {}",
+            save.title,
+            save_vault(request, picked).map_or("", |vault| vault.name.as_str())
+        ),
+        _ => {
+            let titles: Vec<&str> = request
+                .items
+                .iter()
+                .map(|item| item.title.as_str())
+                .collect();
+            titles.join(", ")
+        }
+    }
+}
+
+/// What an agent's card shows of its oldest open request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Ask {
+    pub request: String,
+    /// "Asks for GitHub PAT · password".
+    pub headline: String,
+    /// "Agents · Proton Pass".
+    pub place: String,
+    pub expires_ms: u64,
+    /// The agent's words.
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    pub answers: Vec<String>,
+    /// The agent's other open requests, answered after this one.
+    pub more: usize,
+}
+
+/// Each asking conversation's card, by its key: its oldest request not yet
+/// answered here.
+pub(crate) fn asks(
+    requests: &[SecretRequest],
+    picked: &HashMap<String, String>,
+    answered: &HashSet<String>,
+) -> HashMap<String, Ask> {
+    let mut asks: HashMap<String, Ask> = HashMap::new();
+    for request in requests {
+        if answered.contains(&request.id) {
+            continue;
+        }
+        let Some(key) = asker(request) else {
+            continue;
+        };
+        if let Some(ask) = asks.get_mut(key) {
+            ask.more += 1;
+            continue;
+        }
+        asks.insert(key.to_owned(), ask(request, picked.get(&request.id)));
+    }
+    asks
+}
+
+fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut seen = Vec::new();
+    for value in values {
+        if !seen.contains(&value) {
+            seen.push(value);
+        }
+    }
+    seen
+}
+
+fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
+    let (headline, place) = match &request.save {
+        Some(save) if request.access == Access::Save => (
+            format!("Asks to save {} · {}", save.title, save.fields.join(", ")),
+            format!(
+                "to {} · {}",
+                save_vault(request, picked).map_or("", |vault| vault.name.as_str()),
+                save.provider
+            ),
+        ),
+        _ => (
+            format!(
+                "Asks for {}",
+                request
+                    .items
+                    .iter()
+                    .map(|item| format!("{} · {}", item.title, item.field))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            unique(request.items.iter().map(|item| item.vault.as_str()))
+                .into_iter()
+                .chain(unique(
+                    request.items.iter().map(|item| item.provider.as_str()),
+                ))
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
+    };
+    Ask {
+        request: request.id.clone(),
+        headline,
+        place,
+        expires_ms: request.expires_ms,
+        reason: request.reason.clone().filter(|reason| !reason.is_empty()),
+        command: request
+            .command
+            .clone()
+            .filter(|command| !command.is_empty()),
+        answers: choices(request).into_iter().map(label).collect(),
+        more: 0,
+    }
+}
+
+/// How long a request has left, in words.
+pub(crate) fn left(expires_ms: u64, now_ms: i64) -> String {
+    let seconds = (i64::try_from(expires_ms).unwrap_or(i64::MAX) - now_ms).max(0) / 1000;
+    match seconds {
+        0 => "expiring".into(),
+        1..60 => "under a minute left".into(),
+        _ => format!("{} min left", (seconds + 59) / 60),
+    }
+}
+
+/// Answers `request` with `choice` through `secret_decide`, a save to the
+/// vault picked here; the words to show when it worked.
+pub(crate) fn decide(
+    call: &dyn Fn(&str, Value) -> Result<Value, String>,
+    request: &SecretRequest,
+    choice: Choice,
+    picked: Option<&String>,
+) -> Result<String, String> {
+    let what = what(request, picked);
+    let (allow, scope) = match choice {
+        Choice::Allow(scope) => (true, Some(scope)),
+        Choice::Deny => (false, None),
+        Choice::Vault => return Err("Pick the vault first.".into()),
+    };
+    let vault = match (allow, save_vault(request, picked)) {
+        (true, Some(vault)) if request.access == Access::Save => Some(vault.id.clone()),
+        _ => None,
+    };
+    let args = DecideArgs {
+        request: request.id.clone(),
+        allow,
+        scope,
+        minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
+        vault,
+    };
+    let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
+    call("secret_decide", params).map_err(|error| refused(&error))?;
+    let project = match &request.requester {
+        Actor::Agent(agent) => agent.project.clone().unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok(match scope {
+        None => format!("Denied {what}."),
+        Some(Scope::Session) => format!("Allowed {what} for this session."),
+        Some(Scope::Once) => format!("Allowed {what} once."),
+        Some(Scope::Project) => format!(
+            "Allowed {what} for {} for {}.",
+            if project.is_empty() {
+                "its project"
+            } else {
+                &project
+            },
+            hours(DEFAULT_PROJECT_MINUTES)
+        ),
+        Some(Scope::Always) => format!(
+            "Allowed {what} in {} without asking; remove it on the Secrets page.",
+            if project.is_empty() {
+                "its project"
+            } else {
+                &project
+            }
+        ),
+    })
+}
+
+/// A decision the worker refused, in the owner's words.
+fn refused(error: &str) -> String {
+    use vendetta_protocol::secrets::ErrorCode;
+    match ErrorCode::of(error) {
+        Some(ErrorCode::Expired) => "That request expired before your answer.".into(),
+        Some(ErrorCode::NotFound) => "That request is no longer open.".into(),
+        _ => format!("The answer was not taken: {error}"),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
