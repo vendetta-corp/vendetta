@@ -112,7 +112,7 @@ pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
     let mut parts = repo.path.splitn(2, '/');
     let owner = http::segment(parts.next().unwrap_or_default());
     let name = http::segment(parts.next().unwrap_or_default());
-    let since = http::format_time(query.closed_since_ms);
+    let since = http::format_time(http::day_start(query.closed_since_ms));
     ["issues", "pulls"]
         .into_iter()
         .flat_map(|kind| {

@@ -337,6 +337,12 @@ pub fn parse_time(text: &str) -> Option<u64> {
     u64::try_from(seconds * 1000 + millis).ok()
 }
 
+/// The start of the UTC day of `ms`: a `since` that stays the same all day
+/// keeps a list's URL, so its ETag can answer 304.
+pub fn day_start(ms: u64) -> u64 {
+    ms - ms % 86_400_000
+}
+
 /// Epoch milliseconds as `2026-11-18T10:20:30Z`.
 pub fn format_time(ms: u64) -> String {
     let seconds = (ms / 1000) as i64;
@@ -427,6 +433,10 @@ mod tests {
         assert_eq!(parse_time("yesterday"), None);
         assert_eq!(format_time(1_794_997_230_999), "2026-11-18T10:20:30Z");
         assert_eq!(format_time(951_782_400_000), "2000-02-29T00:00:00Z");
+        assert_eq!(
+            format_time(day_start(1_794_997_230_999)),
+            "2026-11-18T00:00:00Z"
+        );
     }
 
     #[test]

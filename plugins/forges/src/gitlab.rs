@@ -91,7 +91,7 @@ impl Entry {
 /// since it (the open ones among those are dropped: the first list has them).
 pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
     let project = http::segment(&repo.path);
-    let since = http::format_time(query.closed_since_ms);
+    let since = http::format_time(http::day_start(query.closed_since_ms));
     let order = format!("order_by=updated_at&sort=desc&per_page={PER_PAGE}");
     [
         format!("/projects/{project}/issues?state=opened&{order}"),
