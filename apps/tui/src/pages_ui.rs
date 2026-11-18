@@ -1031,7 +1031,8 @@ impl Screen {
             .is_some_and(|shown| shown.plugin == SETTINGS && shown.page == "requests")
     }
 
-    /// Whether the chooser's own Settings page shows.
+    /// Whether a page of the chooser's own shows.
+    #[cfg(test)]
     fn shows_settings(&self) -> bool {
         self.shown
             .as_ref()
