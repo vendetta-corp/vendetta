@@ -398,6 +398,22 @@ fn read_value(from: Option<impl Read>) -> (Zeroizing<Vec<u8>>, bool) {
     (value, too_large)
 }
 
+/// A value read from `from` (`save` without `--from`: its stdin) to its end: at most
+/// [`MAX_VALUE`] bytes, trailing line breaks dropped, never echoed. [`Error::TooLarge`]
+/// past that, [`Error::Empty`] for nothing.
+pub fn read_secret(from: impl Read) -> Result<Secret, Error> {
+    let (mut value, too_large) = read_value(Some(from));
+    if too_large {
+        return Err(Error::TooLarge("the value".to_owned()));
+    }
+    let kept = trim_line_breaks(&value).len();
+    value.truncate(kept);
+    if value.is_empty() {
+        return Err(Error::Empty);
+    }
+    Ok(Secret(value))
+}
+
 /// Reads a captured command's stderr to its end, keeping the first [`MAX_STDERR`] bytes.
 fn hold(from: Option<impl Read>) -> (Zeroizing<Vec<u8>>, bool) {
     let mut kept = Zeroizing::new(Vec::with_capacity(MAX_STDERR));

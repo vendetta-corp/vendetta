@@ -2,7 +2,7 @@
 //! statuses and signals pass through; captures stay unprinted.
 
 use super::{Shared, contains};
-use crate::{Capture, Error, Exec, MARKER, Secret, exit_with};
+use crate::{Capture, Error, Exec, MARKER, Secret, exit_with, read_secret};
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
@@ -389,4 +389,13 @@ fn run_protects_this_process_and_gives_the_command_its_core_limit() {
         status.success(),
         "not dumpable, no core dumps, and the command kept its own limit"
     );
+}
+
+#[test]
+fn read_secret_takes_a_piped_value_without_its_line_breaks() {
+    let value = read_secret(&b"made-up-value\n"[..]).unwrap();
+    assert!(value.expose() == b"made-up-value");
+    assert!(matches!(read_secret(&b"\n"[..]), Err(Error::Empty)));
+    let large = vec![b'x'; crate::MAX_VALUE + 1];
+    assert!(matches!(read_secret(&large[..]), Err(Error::TooLarge(_))));
 }

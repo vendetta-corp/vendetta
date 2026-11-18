@@ -3848,6 +3848,7 @@ dependencies = [
  "vendetta-provider-omp",
  "vendetta-provider-opencode",
  "vendetta-schedule",
+ "vendetta-secret-exec",
  "vendetta-tmux",
  "vendetta-ui-common",
  "vt100",

@@ -4,11 +4,13 @@
 //! in a call's answer: never into a file, an event, a log, or an error.
 
 pub(crate) mod cli;
+pub(crate) mod exec;
 pub(crate) mod page;
 pub(crate) mod policy;
 pub(crate) mod providers;
 pub(crate) mod requests;
 pub(crate) mod store;
+pub(crate) mod sweep;
 
 use anyhow::{Result, bail, ensure};
 use requests::{Decision, Held, Open, Requests, Resolved};
@@ -827,6 +829,7 @@ impl Secrets {
         let until = Instant::now() + wait;
         if let Some(id) = &ask.request {
             let open = self.own_request(id, |requester| requester_is(requester, agent))?;
+            same_references(&ask.references, &open)?;
             let asked = self.await_decision(open, until, stop);
             return self.still_granted(agent, asked);
         }
@@ -1035,6 +1038,7 @@ impl Secrets {
         let until = Instant::now() + wait;
         let mut asked = if let Some(id) = &ask.request {
             let open = self.own_request(id, |requester| *requester == Actor::Owner)?;
+            same_references(&ask.references, &open)?;
             self.await_decision(open, until, stop)
         } else {
             let items = self.resolve(&ask.references, None, stop)?;
@@ -2051,6 +2055,36 @@ fn subject_is(subject: &Subject, agent: &AgentRef) -> bool {
             agent.project.as_deref() == Some(name.as_str()) && *person == agent.person
         }
     }
+}
+
+/// A call that picks up a request names the references the owner decided on, in any
+/// order: the answer is the request's items, so another reference would get another's
+/// value. The field defaults as a reference reads.
+fn same_references(references: &[SecretRef], open: &Open) -> Result<()> {
+    let key = |reference: &SecretRef| {
+        (
+            reference.scheme().to_owned(),
+            reference.vault().to_owned(),
+            reference.item().to_owned(),
+            reference.field_or_default().to_owned(),
+        )
+    };
+    let mut asked: Vec<_> = references.iter().map(key).collect();
+    let mut decided: Vec<_> = open.items.iter().map(|item| key(&item.reference)).collect();
+    for keys in [&mut asked, &mut decided] {
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    if asked != decided {
+        return Err(error(
+            ErrorCode::NotFound,
+            &format!(
+                "request {} was for other references; name the same ones, or ask anew",
+                open.request.id
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn requester_is(requester: &Actor, agent: &AgentRef) -> bool {
