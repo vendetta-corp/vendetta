@@ -1,6 +1,6 @@
 // The forges plugin's pages against the mock's (docs/dev/forges.md): the Issues
 // page with its badge, filters, and search; an item's page and its way back; Copy link on the
-// clipboard; New agent with the item's draft in its project; and Send to agent,
+// clipboard; its description and comments; New agent with the item's draft in its project; and Send to agent,
 // a dialog of live chats whose pick opens with the draft after its own.
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK } from "./helpers";
@@ -90,6 +90,11 @@ for (const size of [
       await expect(item(page)).toContainText("Issue #412 in me/vendetta · Open");
       await expect(item(page)).toContainText("Opened by ana · assigned to me · bug, web");
       await expect(item(page).getByRole("link", { name: "Open" })).toHaveAttribute("href", URL_412);
+      // The description a line a node, the code fence's line mono; the latest comments, newest last.
+      await expect(item(page).getByText("2. Turn on airplane mode and press Send")).toBeVisible();
+      await expect(item(page).getByText("send failed: connection reset")).toHaveClass(/is-mono/);
+      await expect(item(page)).toContainText("The latest 2 of 5");
+      await expect(item(page)).toContainText("Will open a PR today.");
       await shot(page, `item-${size.name}`);
       await item(page).getByRole("button", { name: "Copy link" }).click();
       await expect(page.locator(".toast")).toHaveText("Copied");
