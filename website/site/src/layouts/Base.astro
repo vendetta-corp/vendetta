@@ -15,7 +15,8 @@ interface Props {
   noindex?: boolean;
 }
 const { title, description, bare = false, noindex = false } = Astro.props;
-const path = Astro.url.pathname.replace(/(.)\/$/, "$1");
+// The build writes install.html; the address is /install.
+const path = Astro.url.pathname.replace(/(^|\/)index\.html$/, "/").replace(/\.html$/, "").replace(/(.)\/$/, "$1");
 const canonical = new URL(path, SITE_URL).href;
 const ogName = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
 const ogImage = new URL(`/og/${ogName}.png`, SITE_URL).href;
