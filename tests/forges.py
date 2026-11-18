@@ -61,6 +61,11 @@ class StandIn(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def handle(self):
+        # The plugin's pooled connection ends with it.
+        with contextlib.suppress(ConnectionResetError):
+            super().handle()
+
     def answer(self, status, value=None, headers=()):
         body = b'' if value is None else json.dumps(value).encode()
         self.send_response(status)
