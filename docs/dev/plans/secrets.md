@@ -44,9 +44,10 @@ the Claude proxy's git hosts, speech, ntfy):
 token = { secret = "pass://Vendetta/Telegram bot" }
 ```
 
-- The plugin's `TokenSource::load` calls `secret_config {path: ["token"]}`. The worker
-  reads that path in the caller's own `[plugins.NAME]` table on disk, so a plugin reads
-  only what its own table names.
+- The plugin's `TokenSource::load` calls `secret_config {reference}` on its own connection
+  to the worker (`VENDETTA_CONTROL_SOCKET`). The worker looks for that reference in the
+  caller's own `[plugins.NAME]` table on disk, so a plugin reads only what its own table
+  names.
 - A reference is used only once the owner confirmed the config that names it at that
   path, with `[secrets]` (Policy): `vendetta secret confirm` in a terminal, or Confirm in
   Settings. Until then `secret_config` answers `secrets_pending` and the owner gets an

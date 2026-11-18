@@ -181,6 +181,7 @@ impl Router {
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
+                | Event::Secrets { .. }
                 | Event::Choosers => {}
             }
         }

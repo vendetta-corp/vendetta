@@ -847,13 +847,13 @@ pub struct PolicyConfirmArgs {
     pub hash: String,
 }
 
-/// `secret_config {path}`: the value of the `{ secret = REF }` at `path` in
-/// the calling plugin's own `[plugins.NAME]` table, such as `["token"]` or
-/// `["hooks", "deploy", "secret"]`.
+/// `secret_config {reference}`: the value of a `{ secret = REF }` that the
+/// calling plugin's own `[plugins.NAME]` table names, at a path the owner
+/// confirmed it at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigSecretArgs {
-    pub path: Vec<String>,
+    pub reference: SecretRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
 }

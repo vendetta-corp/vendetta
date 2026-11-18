@@ -121,6 +121,11 @@ pub enum Event {
     /// The chooser of process `pid` selects the Master: the Master key was
     /// pressed in the viewport it shows in.
     FocusMaster { pid: u32 },
+    /// Secrets changed: reread what `changed` names (docs/protocol.md,
+    /// "Secrets").
+    Secrets {
+        changed: Vec<crate::secrets::Changed>,
+    },
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -156,6 +161,7 @@ impl Event {
             Self::ServiceCall { .. } | Self::ServiceCancelled { .. } => Topic::ServiceCalls,
             Self::Notes => Topic::Notes,
             Self::Choosers | Self::FocusMaster { .. } => Topic::Choosers,
+            Self::Secrets { .. } => Topic::Secrets,
             Self::Resync => Topic::Resync,
         }
     }
@@ -192,6 +198,7 @@ pub enum Topic {
     ServiceCalls,
     Notes,
     Choosers,
+    Secrets,
     Resync,
 }
 

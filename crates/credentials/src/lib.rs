@@ -10,6 +10,7 @@ use std::{
 };
 
 mod secret_ref;
+mod worker;
 
 pub use secret_ref::{DEFAULT_FIELD, SecretRef, SecretSource, service_for, valid_scheme};
 
@@ -21,8 +22,17 @@ const STOP_INTERVAL: Duration = Duration::from_millis(25);
 #[derive(Clone, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum TokenSource {
-    Env { env: String },
-    Command { command: Vec<String> },
+    Env {
+        env: String,
+    },
+    Command {
+        command: Vec<String>,
+    },
+    /// `{ secret = "SCHEME://VAULT/ITEM[/FIELD]" }`: read through the worker
+    /// (`secret_config`), once the owner confirmed the config naming it.
+    Secret {
+        secret: SecretRef,
+    },
 }
 
 impl TokenSource {
@@ -45,6 +55,7 @@ impl TokenSource {
                     "Invalid credential command"
                 );
             }
+            Self::Secret { .. } => {}
         }
         Ok(())
     }
@@ -81,6 +92,7 @@ impl TokenSource {
             Self::Command { command } => {
                 load_command(command, stop, deadline, max_bytes, environment)?
             }
+            Self::Secret { secret } => worker::secret_config(secret, stop, deadline)?,
         };
         check_lookup(stop, deadline)?;
         ensure!(token.len() <= max_bytes, "Credential output exceeds limit");
