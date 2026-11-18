@@ -1643,6 +1643,15 @@ impl Router<'_> {
             .flatten();
         match (manager, self.relay) {
             (Some(()), Some(relay)) => {
+                // Only the owner answers an approval: it alerts them as well as the managers.
+                let (alert, owner) = if kind == relay::Kind::Approval {
+                    (None, alert)
+                } else {
+                    (alert, None)
+                };
+                if let Some(owner) = owner {
+                    self.alert_owner(owner, awaiting);
+                }
                 let event = relay::Event {
                     managers,
                     member: happened.key.clone(),

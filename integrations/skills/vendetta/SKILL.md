@@ -281,7 +281,8 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   Use it for one-off questions the owner will not come back to; never for work
   whose replies they need later.
 - A muted agent (`list` shows `muted: true`) makes no sound for the owner: no
-  alert when it finishes, asks, or needs approval. Its chat still updates.
+  alert when it finishes or asks. A team member's approval still alerts the owner.
+  Its chat still updates.
   `vendetta agent mute KEY` and `unmute KEY` change that.
 
 ### Sharing
@@ -371,8 +372,9 @@ you gets its team updates and may prompt, answer, and mute it; coordinate with t
 others through what it reports rather than undoing their requests. `delete` refuses a
 member another manager leads: release it instead.
 
-A muted agent never alerts the owner. Your muted members' finished turns, questions,
-approvals, errors, and exits reach you instead, batched in a "Vendetta team update"
+A muted agent never alerts the owner, except that a member waiting on approval alerts
+them as well as you: only they answer it. Your muted members' finished turns, questions,
+approvals, errors, and exits reach you, batched in a "Vendetta team update"
 prompt, so you are the owner's news of them:
 
 - Your reply to a team update shows in your chat but alerts nobody, unless you run

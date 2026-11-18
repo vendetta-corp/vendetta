@@ -4,7 +4,8 @@ The notification worker alerts you when an agent finishes a turn, asks a questio
 requests approval, or fails. Routine tool calls and idle sessions don't alert, nor
 do muted agents (`vendetta agent mute`): a muted team member's alerts go to its
 [manager](master.md#managers), whose replies to them alert you only when it flags
-one as needing you. Their own
+one as needing you. A muted member waiting on approval alerts you too, since only you
+can answer it. Their own
 `vendetta alert` and `vendetta timer` still sound. Alerts never send input or approve
 anything.
 

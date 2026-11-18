@@ -52,7 +52,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   alerts the owner nowhere but through its own alerts and timers; a muted member's
   finished turns, questions, approvals, errors, and exit reach each of its managers, one
   notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
-  guards. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
+  guards. A muted member's approval also gives the owner its alert (owner, 2026-11-18:
+  only the owner answers one). An event no manager took gives the owner its alert; none is retried. A manager turn a notice
   starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
   manager flags it during the turn (`vendetta agent notify`); a turn anyone else
   prompts is never quiet. A member's finished turn, question, or error a manager was
