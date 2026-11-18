@@ -13,9 +13,13 @@ public enum UiOn: Equatable, Hashable, Sendable {
     case filter([String: [String]])
     /// A web page outside the app: https, at most `urlMax` characters.
     case url(String)
+    /// Text for the device's clipboard, at most `copyMax` bytes.
+    case copy(String)
 
     /// The longest web link an `on` may open.
     public static let urlMax = 2000
+    /// The most a `copy` puts on the clipboard, in UTF-8 bytes.
+    public static let copyMax = 4096
 
     /// Whether a page may open this web link: https, at most `urlMax` characters.
     public static func webURL(_ value: String) -> Bool {
@@ -24,9 +28,17 @@ public enum UiOn: Equatable, Hashable, Sendable {
         return true
     }
 
+    /// A chat's composer after a `forward`'s draft joined it: the draft
+    /// alone in an empty one, else after what was there, a blank line apart.
+    public static func forwarded(_ draft: String, after existing: String) -> String {
+        var kept = existing
+        while kept.last?.isWhitespace == true { kept.removeLast() }
+        return kept.isEmpty ? draft : kept + "\n\n" + draft
+    }
+
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
-        "chat", "terminal", "new_agent", "schedules", "schedule", "tasks", "task", "project", "settings", "home",
+        "chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home",
     ]
 
     /// A click this app can follow; nil for an unknown kind or route.
@@ -36,6 +48,9 @@ public enum UiOn: Equatable, Hashable, Sendable {
         } else if case .object(let fields) = json, let url = fields["url"] {
             guard let link = url.string, Self.webURL(link) else { return nil }
             self = .url(link)
+        } else if case .object(let fields) = json, let copy = fields["copy"] {
+            guard let text = copy.string, !text.isEmpty, text.utf8.count <= Self.copyMax else { return nil }
+            self = .copy(text)
         } else if let action = json["action"].string {
             self = .action(action)
         } else if case .object(let facets) = json["filter"] {
@@ -47,6 +62,8 @@ public enum UiOn: Equatable, Hashable, Sendable {
             if case .object(let object) = args {
                 for (key, value) in object { if let text = value.string { fields[key] = text } }
             }
+            // A forward carries the words it puts in the chat the owner picks.
+            if name == "forward", fields["draft"]?.isEmpty ?? true { return nil }
             self = .navigate(name, fields)
         } else {
             return nil

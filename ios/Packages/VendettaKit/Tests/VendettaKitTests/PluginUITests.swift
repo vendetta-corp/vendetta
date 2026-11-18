@@ -32,6 +32,50 @@ final class PluginUITests: XCTestCase {
         XCTAssertFalse(list[1].shows(live: false))
     }
 
+    func testCopyForwardAndANewAgentsDraft() throws {
+        XCTAssertEqual(UiOn(["copy": "https://git.example.dev/me/app/issues/1"]), .copy("https://git.example.dev/me/app/issues/1"))
+        XCTAssertNil(UiOn(["copy": ""]), "nothing to copy")
+        XCTAssertNil(UiOn(["copy": 4]))
+        XCTAssertNotNil(UiOn(["copy": .string(String(repeating: "é", count: 2048))]), "4 KiB as UTF-8")
+        XCTAssertNil(UiOn(["copy": .string(String(repeating: "é", count: 2049))]), "past 4 KiB")
+
+        let draft = "Issue #1 in me/app: Crash when the config is empty\nhttps://git.example.dev/me/app/issues/1\n\n"
+        XCTAssertEqual(
+            UiOn(["navigate": ["new_agent": ["project": "app", "draft": .string(draft)]]]),
+            .navigate("new_agent", ["project": "app", "draft": draft]))
+        XCTAssertEqual(UiOn(["navigate": ["forward": ["draft": .string(draft)]]]), .navigate("forward", ["draft": draft]))
+        XCTAssertNil(UiOn(["navigate": ["forward": [:]]]), "a forward without its draft is skipped")
+        XCTAssertNil(UiOn(["navigate": ["forward": ["draft": ""]]]))
+
+        XCTAssertEqual(UiOn.forwarded(draft, after: ""), draft)
+        XCTAssertEqual(UiOn.forwarded(draft, after: " \n"), draft, "a blank draft gives way")
+        XCTAssertEqual(UiOn.forwarded(draft, after: "Look at this too\n"), "Look at this too\n\n" + draft)
+    }
+
+    func testAnItemPageDrawsItsButtonRow() throws {
+        let page = try XCTUnwrap(
+            UiPage.parse(
+                JSON.parse(
+                    """
+                    {"type": "ui_page", "plugin": "forges", "page": "item-0011223344556677", "rev": 1, "title": "Issue #1", "root": "top",
+                     "nodes": {
+                       "top": {"kind": "stack", "axis": "column", "children": ["head", "meta", "actions"]},
+                       "head": {"kind": "header", "title": "Crash when the config is empty", "subtitle": "Issue #1 in me/app · Open"},
+                       "meta": {"kind": "text", "style": "caption", "text": "Opened by me"},
+                       "actions": {"kind": "stack", "axis": "row", "children": ["new", "forward", "copy", "open"]},
+                       "new": {"kind": "button", "label": "New agent", "style": "primary",
+                               "on": {"navigate": {"new_agent": {"project": "app", "draft": "Issue #1"}}}},
+                       "forward": {"kind": "button", "label": "Send to agent", "on": {"navigate": {"forward": {"draft": "Issue #1"}}}},
+                       "copy": {"kind": "button", "label": "Copy link", "style": "ghost", "on": {"copy": "https://git.example.dev/me/app/issues/1"}},
+                       "open": {"kind": "button", "label": "Open", "style": "ghost", "on": {"url": "https://git.example.dev/me/app/issues/1"}}
+                     }}
+                    """)))
+        XCTAssertFalse(page.needsUpdate)
+        for key in ["new", "forward", "copy", "open"] {
+            XCTAssertTrue(UiPage.drawable(try XCTUnwrap(page.nodes[key])), key)
+        }
+    }
+
     func page() throws -> UiPage {
         try XCTUnwrap(
             UiPage.parse(
