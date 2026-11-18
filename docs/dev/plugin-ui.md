@@ -20,7 +20,6 @@ app doesn't know is skipped.
 | `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
 | `connections`, `new_project`, `people` | Connections, New project, People: [Plugin UI: providers](plugin-ui-providers.md) | as there |
 | `settings` | [Settings](plugin-ui-settings.md) | none |
-| later: `project_page`, `chat_header` | as named | the project or the chat |
 
 A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
 
