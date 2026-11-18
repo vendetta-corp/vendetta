@@ -96,20 +96,31 @@ html {
   -webkit-text-size-adjust: 100%;
   scroll-padding-top: calc(var(--s-nav) + 24px);
 }
-/* On a very wide screen the whole page is set larger, so it isn't a thin column. */
-@media (min-width: 2880px) {
-  body {
-    zoom: 1.25;
+/* On a very wide screen the page is set larger, so it isn't a thin column in the middle.
+   The enlarged view is left alone: it measures the screen itself. */
+@media (min-width: 2200px) {
+  body > :not(dialog) {
+    zoom: 1.15;
   }
 }
-@media (min-width: 3840px) {
-  body {
+@media (min-width: 2560px) {
+  body > :not(dialog) {
+    zoom: 1.35;
+  }
+}
+@media (min-width: 2880px) {
+  body > :not(dialog) {
     zoom: 1.5;
   }
 }
+@media (min-width: 3840px) {
+  body > :not(dialog) {
+    zoom: 2;
+  }
+}
 @media (min-width: 4800px) {
-  body {
-    zoom: 1.75;
+  body > :not(dialog) {
+    zoom: 2.5;
   }
 }
 body {

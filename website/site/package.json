@@ -8,6 +8,7 @@
     "build": "node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build && node scripts/media-ranges.mjs",
     "preview": "astro preview --port 4401",
     "check:media": "node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build && node scripts/check-media.mjs",
+    "check:overflow": "node scripts/check-overflow.mjs",
     "og": "node scripts/og.mjs"
   },
   "dependencies": {
