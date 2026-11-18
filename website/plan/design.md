@@ -132,10 +132,15 @@ It stays under 6500 px tall at 1440 wide, with the first capture in the first sc
 ## On a phone
 
 - Nothing scrolls sideways, in the page or in any box, at 360 to 430 wide.
-- A window capture too wide to read gives way to a take made for a phone, or shows one
-  part of itself larger. The hero film has a portrait cut. Under 760 the three-screen
-  capture becomes its three screens, one above the other, each with a label.
-- A phone capture stands whole in a box the width of the column.
+- Under 760 every capture is one made at phone size: the iPhone app, the web client at 390
+  wide, or the chooser's compact layout, named by the desktop capture's manifest (`phone`).
+  A desktop capture is never scaled down to fit. Text inside a capture reads at 11 px or more.
+- Under each such capture, "Desktop view" opens the desktop take in a dialog the size of the
+  screen: fitted first, then pinch, double tap, or the wheel to zoom and a drag to pan.
+  Close, Esc, and Back close it. A phone fetches no desktop media before that.
+- The hero leads with the phone's own screen. The three-screen capture becomes its three
+  screens, one above the other, each with a label.
+- A phone capture stands whole, up to 340 wide. Tiles are one column.
 - Tables become one block per row, commands wrap inside their box, tabs wrap.
 
 ## Other marketing pages

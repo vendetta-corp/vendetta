@@ -76,6 +76,13 @@ home paths, emails, or tokens in any frame.
   `kind`: clip, film, still. `frame`: phone, browser, terminal, none (what chrome the site
   draws around it; captures contain no device frame themselves). Stills use `src` and
   optional `srcLight`.
+- `phone`, optional: the slug of the take made at phone size, which the site shows under
+  760 px in place of this one, with a "Desktop view" control that opens this one enlarged.
+  A list of slugs stacks them, each labelled by its surface. A capture that already reads
+  at phone width names itself, and gets no control. It is set by hand; the capture scripts
+  keep it. A phone take is the native iPhone capture, the web client at 390 wide
+  (`<slug>-web`), or the chooser's compact layout. Where the product has no phone form of
+  a screen, it is the telling part of the desktop capture (`<slug>-part`).
 - The site and docs read the manifests at build. A page asks for a slug; if it has no
   manifest the build prints it in a "missing media" list and the page renders without
   that visual, never with a mock-up. `bun run check:media` in `site/` exits non-zero
@@ -130,6 +137,15 @@ Added by the iPhone capture (`media/capture/ios/README.md`), `"surface": "iphone
   `question-buttons`, `approval`, `working-line`, `voice-note`, `listen`, `marks-video`,
   `cue-sheet`, `new-agent`, `share-project`. The still's files keep the plain name
   (`<slug>-dark.png`, `<slug>-light.png`).
+
+Added as phone takes (`media/capture/web/phone.ts`, `media/capture/terminal/parts.sh`):
+
+- Stills of the web client at 390 wide, `"surface": "web-phone"`: `still-overview-web`,
+  `overview-answer-web`, `queue-web`, `schedule-history-web`, `search-web`, `change-diff-web`,
+  `marks-audio-web`, `webhook-run-web`, `container-project-web`, `team-tree-web`,
+  `plugin-page-web`, `usage-web`, `restore-web`, `still-tasks-web`,
+  `still-settings-people-web`, `screen-browser-web`, `still-chat-web`.
+- Parts of terminal clips: `tab-labels-part`, `chooser-preview-part`.
 
 A capture agent may add slugs; it adds them to this list.
 

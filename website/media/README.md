@@ -10,7 +10,9 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Web stills | `bun media/capture/web/stills.ts [part of a slug]` |
 | Web clips, desktop and phone width | `bun media/capture/web/clips.ts [slug ...]` |
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
+| Web stills at phone size, the phone takes of desktop captures | `bun media/capture/web/phone.ts [part of a slug]` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
+| Parts of terminal clips, for a phone | `sh media/capture/terminal/parts.sh` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
 | Promo | `cd media/films && bun install && bun promo/render.ts` |
 
@@ -38,6 +40,16 @@ and its dev server, drive the client with Playwright in the system's Chrome, and
 - `media/out/web/` (not committed) holds the frames, a contact sheet per clip in `sheets/`
   to look at before publishing, and every text the frames showed in `text/`. A run fails
   when that text holds a real name, host, path, or a test fixture's name.
+
+## Phone takes
+
+Under 760 px the site shows a capture made at phone size, never a desktop one scaled down.
+A desktop capture's manifest names its phone take in `phone` (CONTRACT.md); the field is
+written by hand and the capture scripts keep it. `phone.ts` holds a still of the web client
+at 390×844 @3x for each desktop capture with no clip or native capture at that size; add a
+take there, run it, then name it in the desktop manifest. `DRAFT=DIR` shoots at 1x into DIR
+to look first. `parts.sh` cuts the telling part of a terminal clip whose screen has no
+layout for a phone.
 
 ## Worlds
 
