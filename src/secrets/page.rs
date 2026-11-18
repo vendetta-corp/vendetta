@@ -36,7 +36,10 @@ const ASK_NAME: usize = 100;
 /// How often the loop reads the providers' status: the page's only provider call.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_secs(1);
-/// The loop's heartbeat limit: a provider's status call ends within its 60 s deadline.
+/// Each provider's status read for the page at most: a hung one shows as
+/// Error rather than stalling the loop.
+const STATUS_DEADLINE: Duration = Duration::from_secs(5);
+/// The loop's heartbeat limit: well above a read of every provider.
 const HUNG: Duration = Duration::from_secs(150);
 
 /// A chat plugin that shows approval cards (Telegram, Discord), running.
@@ -674,11 +677,20 @@ fn activity(page: &mut Builder, audit: &AuditAnswer) -> String {
     page.section("activity", "Activity", children)
 }
 
+/// Characters that reorder or hide text: bidirectional controls and
+/// zero-width ones, so an agent's words can't pose as the page's.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
 /// Untrusted or provider text as one line: control characters as spaces,
-/// at most [`LINE`] characters.
+/// invisible ones gone, at most [`LINE`] characters.
 fn line(text: &str) -> String {
     let clean: String = text
         .chars()
+        .filter(|c| !invisible(*c))
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     cut(clean.trim(), LINE)
@@ -776,6 +788,77 @@ pub(crate) fn build(
     Ok((contribution(&input), page(&input)))
 }
 
+/// Runs `work` with a stop flag set after `limit`, unless it ended first.
+fn with_deadline<T>(limit: Duration, work: impl FnOnce(&AtomicBool) -> T) -> T {
+    let stop = AtomicBool::new(false);
+    let done = (Mutex::new(false), std::sync::Condvar::new());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (finished, wake) = &done;
+            let (_finished, waited) = wake
+                .wait_timeout_while(finished.lock().unwrap(), limit, |finished| !*finished)
+                .unwrap();
+            if waited.timed_out() {
+                stop.store(true, Ordering::Release);
+            }
+        });
+        let result = work(&stop);
+        *done.0.lock().unwrap() = true;
+        done.1.notify_all();
+        result
+    })
+}
+
+/// The providers' status as the owner sees it, as `secret_status` reads it,
+/// each provider given `deadline`: one that runs out shows as Error.
+pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<StatusAnswer> {
+    let effective = secrets.policy_view()?.effective;
+    let mut providers = Vec::new();
+    for (scheme, plugin) in secrets.trusted_providers() {
+        let status = with_deadline(deadline, |stop| secrets.providers.status(&scheme, stop))
+            .unwrap_or_else(|error| {
+                let state = match vendetta_protocol::secrets::ErrorCode::of(&format!("{error:#}")) {
+                    Some(vendetta_protocol::secrets::ErrorCode::Locked) => ProviderState::Locked,
+                    Some(vendetta_protocol::secrets::ErrorCode::SignedOut) => {
+                        ProviderState::SignedOut
+                    }
+                    _ => ProviderState::Error,
+                };
+                vendetta_protocol::secrets::ProviderStatus {
+                    name: plugin.clone(),
+                    state,
+                    account: None,
+                    vaults: Vec::new(),
+                }
+            });
+        let agent_vaults = status
+            .vaults
+            .iter()
+            .filter(|vault| {
+                super::policy::agent_sees(
+                    &effective,
+                    &scheme,
+                    &vendetta_protocol::secrets::VaultName {
+                        id: vault.id.clone(),
+                        name: vault.name.clone(),
+                    },
+                )
+            })
+            .map(|vault| vault.id.clone())
+            .collect();
+        providers.push(ProviderSummary {
+            scheme,
+            plugin,
+            status,
+            agent_vaults,
+        });
+    }
+    Ok(StatusAnswer {
+        providers,
+        yolo: effective.yolo,
+    })
+}
+
 /// What the loop last read and built.
 #[derive(Default)]
 struct Cache {
@@ -853,7 +936,6 @@ pub(crate) fn start(
         .name("secrets-page".into())
         .spawn(move || {
             let heartbeat = vendetta_protocol::Heartbeat::new("Secrets page", HUNG);
-            let stop = AtomicBool::new(false);
             let mut read: Option<Instant> = None;
             loop {
                 heartbeat.beat();
@@ -861,7 +943,7 @@ pub(crate) fn start(
                 let due = read.is_none_or(|at| at.elapsed() >= STATUS_EVERY)
                     || PROVIDERS.swap(false, Ordering::AcqRel);
                 if due {
-                    match secrets.status(&Who::Owner, &stop) {
+                    match read_status(secrets, STATUS_DEADLINE) {
                         Ok(status) => cache().lock().unwrap().status = Some(status),
                         Err(error) => eprintln!("The Secrets page's providers: {error:#}"),
                     }
