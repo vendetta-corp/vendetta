@@ -158,11 +158,12 @@ takes `{ env }` or `{ command }`:
 ```toml
 [plugins.telegram]
 token = { secret = "pass://Vendetta/Telegram bot" }   # SCHEME://VAULT/ITEM[/FIELD]
+secret_approvals = true            # approval cards here; [plugins.discord] takes it too
 
 [secrets]
 agent_vaults = ["pass://Agents"]   # vaults agents see; "pass://*" for all; none by default
 yolo = false                       # grant agents' requests without asking
-approvals = { telegram = true, discord = true }
+approvals = { telegram = true, discord = true }   # the apps' switch, per platform
 
 [[secrets.allow]]                  # agents read without asking
 item = "pass://Agents/GitHub PAT"
@@ -172,6 +173,10 @@ projects = ["vendetta"]            # every project when absent
 A new or changed `{ secret }` reference, a changed `command` of a table holding one, a
 looser `[secrets]`, and a provider other than Vendetta's Proton Pass plugin apply once you
 confirm them; tightening applies at once. The worker alerts you when something waits.
+
+Telegram and Discord show agents' approval cards unless their table sets
+`secret_approvals = false` or `approvals` turns that platform off (Settings writes the same
+switch); off in either wins. Both default to on.
 
 ```sh
 vendetta secret confirm       # review and confirm
