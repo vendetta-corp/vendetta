@@ -30,6 +30,7 @@
 //! - [`Capture`]: runs a command and returns its stdout as a [`Secret`] (at most
 //!   [`MAX_VALUE`], trailing line breaks dropped), never printed. Its stderr is held and
 //!   printed with the value redacted once it exits.
+//! - [`read_secret`]: a value piped to `save` on stdin, with the same limits.
 //! - [`sweep_stale`]: removes the private directories of CLIs that are gone (a SIGKILLed
 //!   one leaves its directory); the worker runs it at start and every minute.
 //! - [`Redactor`] and [`redact`]: stream-safe redaction of values and their base64, usable
@@ -51,7 +52,7 @@ mod tests;
 
 pub use dir::{PrivateDir, secrets_root, sweep_stale, sweep_stale_in};
 pub use redact::{MARKER, Patterns, Redactor, redact};
-pub use run::{Capture, Exec};
+pub use run::{Capture, Exec, read_secret};
 pub use signals::exit_with;
 pub use vendetta_protocol::secrets::MAX_VALUE;
 
@@ -135,7 +136,7 @@ pub enum Error {
     Spawn(io::Error),
     /// A captured command failed.
     Exited(ExitStatus),
-    /// A captured command printed nothing.
+    /// A captured command printed nothing, or no value was given.
     Empty,
 }
 
@@ -159,7 +160,7 @@ impl fmt::Display for Error {
             Self::Io(error) => write!(out, "{error}"),
             Self::Spawn(error) => write!(out, "the command did not start: {error}"),
             Self::Exited(status) => write!(out, "the command failed ({status})"),
-            Self::Empty => write!(out, "the command printed nothing"),
+            Self::Empty => write!(out, "the value is empty"),
         }
     }
 }
@@ -174,7 +175,7 @@ impl std::error::Error for Error {
 }
 
 /// A variable name: `[A-Za-z_][A-Za-z0-9_]*`, which also makes a safe file name.
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
