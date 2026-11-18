@@ -134,13 +134,17 @@ struct ChatView: View {
                 ManagerLink(topic: info, part: .manager)
                 Text("·")
             }
-            if !quiet {
+            // A new agent's start stands in for its state, worded and toned as the start bar.
+            if let start = info.startView() {
+                StartMark(view: start, size: 8)
+                if label { Text(start.title).foregroundStyle(start.tone == .quiet ? Quiet.muted : start.tone.ink) }
+            } else if !quiet {
                 StateGlyph(state: state, size: 8)
                     .accessibilityHidden(label)
                 if label { Text(word) }
             }
             if !line.isEmpty {
-                if !quiet { Text("·") }
+                if !quiet || info.starting { Text("·") }
                 Text(line)
             }
             // The provider as its icon, its name for VoiceOver.
@@ -164,7 +168,7 @@ struct ChatView: View {
                 Text(line).accessibilityIdentifier("chat-shared-with")
             }
             // A stopped chat auto-delete will remove says when, as does an idle ephemeral one.
-            if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral {
+            if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral, !info.starting {
                 Text("·")
                 DeletesIn(deletesMs: info.deletesMs)
             }
