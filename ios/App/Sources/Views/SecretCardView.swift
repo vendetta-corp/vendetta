@@ -193,11 +193,10 @@ struct SecretCardView: View {
     /// picked one filled; the pick goes with the choice pressed.
     private func vault(_ save: WireSecretSave) -> some View {
         let current = picked(save)
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        return HStack(spacing: 8) {
             Text("Save to").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
             if open && save.vaults.count > 1 {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                HStack(spacing: 6) {
                         ForEach(save.vaults, id: \.id) { option in
                             let on = option.id == current
                             Button {
@@ -221,9 +220,7 @@ struct SecretCardView: View {
                             .accessibilityAddTraits(on ? .isSelected : [])
                             .accessibilityIdentifier("secret-vault-\(option.id)")
                         }
-                    }
                 }
-                .scrollIndicators(.hidden)
             } else {
                 Text(card.decision?.vault ?? save.vaults.first { $0.id == current }?.name ?? current)
                     .font(Quiet.Fonts.chip).foregroundStyle(Quiet.ink2)
