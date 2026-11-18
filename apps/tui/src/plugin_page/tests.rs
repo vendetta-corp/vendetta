@@ -742,3 +742,177 @@ fn a_long_notice_wraps_under_its_kicker_in_a_document() {
     );
     assert!(shown.contains("revision."), "nothing is cut\n{shown}");
 }
+
+/// The worker's Secrets page as docs/dev/plugin-ui-secrets.md lists it: a
+/// config change waiting, a provider, vault switches (one config's), YOLO
+/// asking first, an allow entry of each kind, a grant, and the activity.
+pub(crate) fn secrets_page() -> Page {
+    let revoke = json!({"label": "Revoke", "on": {"action": "revoke", "args": {"grant": "g1"}},
+        "ask": {"title": "Revoke this grant?",
+            "text": "Release can no longer read GitHub PAT without asking you.",
+            "choices": [{"label": "Revoke", "style": "destructive",
+                "on": {"action": "revoke", "args": {"grant": "g1"}}}]}});
+    let nodes = json!({
+        "top": {"kind": "stack", "children": ["head", "confirm", "providers", "vaults", "free",
+            "grants", "activity"]},
+        "head": {"kind": "header", "title": "Secrets", "subtitle": "Config changes wait for you"},
+        "confirm": {"kind": "section", "title": "Waiting for you",
+            "children": ["confirm:note", "confirm:0", "confirm:button"]},
+        "confirm:note": {"kind": "text", "style": "caption",
+            "text": "config.toml changed what agents and plugins may read. It applies once you confirm."},
+        "confirm:0": {"kind": "toggle_row", "title": "telegram · token",
+            "detail": "pass://Vendetta/Telegram bot"},
+        "confirm:button": {"kind": "button", "label": "Confirm", "style": "primary",
+            "on": {"action": "confirm", "args": {"hash": "h1"}},
+            "ask": {"text": "Plugins read these items, and agents get what the policy allows.",
+                "choices": [{"label": "Confirm", "on": {"action": "confirm", "args": {"hash": "h1"}}}]}},
+        "providers": {"kind": "section", "title": "Password managers", "children": ["provider:pass"]},
+        "provider:pass": {"kind": "toggle_row", "title": "Proton Pass", "detail": "owner@example.test · pass://",
+            "status": "Ready", "tone": "ok"},
+        "vaults": {"kind": "section", "title": "Vaults agents see", "children": ["vault:pass:v1", "vault:pass:v2"]},
+        "vault:pass:v1": {"kind": "toggle_row", "title": "Agents", "detail": "Proton Pass", "value": true,
+            "locked": true, "status": "in config",
+            "on": {"action": "agents_see", "args": {"scheme": "pass", "vault": "v1", "on": false}}},
+        "vault:pass:v2": {"kind": "toggle_row", "title": "Deploys", "detail": "Proton Pass · read only",
+            "value": false, "on": {"action": "agents_see", "args": {"scheme": "pass", "vault": "v2", "on": true}}},
+        "free": {"kind": "section", "title": "Without asking", "children": ["yolo", "allow:a1"]},
+        "yolo": {"kind": "toggle_row", "title": "YOLO",
+            "detail": "Every read and save agents ask for in the vaults they see, without asking you. Still audited.",
+            "value": false, "on": {"action": "yolo", "args": {"on": true}},
+            "ask": {"text": "Agents get every item they ask for in the vaults they see.",
+                "choices": [{"label": "Turn on YOLO", "style": "destructive",
+                    "on": {"action": "yolo", "args": {"on": true}}}]}},
+        "allow:a1": {"kind": "toggle_row", "title": "GitHub PAT",
+            "detail": "pass://Agents/GitHub PAT · vendetta",
+            "actions": [{"label": "Remove", "on": {"action": "allow_remove",
+                "args": {"item": "pass://Agents/GitHub PAT", "projects": ["vendetta"]}}}]},
+        "grants": {"kind": "section", "title": "Grants", "children": ["grant:g1"]},
+        "grant:g1": {"kind": "toggle_row", "title": "GitHub PAT · password",
+            "detail": "Release · this session", "status": "6 h left", "actions": [revoke]},
+        "activity": {"kind": "section", "title": "Activity", "children": ["activity:list"]},
+        "activity:list": {"kind": "list", "empty": "Nothing yet", "children": ["audit:2", "audit:1"]},
+        "audit:2": {"kind": "row", "title": "Release read GitHub PAT", "project": {"name": "vendetta"},
+            "spans": [{"text": "session"}, {"text": "gh"}, {"text": "publish v1.2", "faint": true},
+                {"time": 0, "style": "age"}]},
+        "audit:1": {"kind": "row", "title": "Release was denied npm", "tone": "alarm",
+            "spans": [{"text": "secrets_denied"}]},
+    });
+    Page {
+        rev: 1,
+        title: "Secrets".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    }
+}
+
+#[test]
+fn a_settings_page_draws_its_switches_rows_and_actions() {
+    let mut view = View::new(secrets_page(), Filter::default());
+    let shown = screen(&view, 100, 60);
+    for expected in [
+        "Secrets  Config changes wait for you",
+        "Waiting for you",
+        "telegram · token",
+        "pass://Vendetta/Telegram bot",
+        " Confirm ",
+        "Proton Pass",
+        "Ready",
+        "in config ● On",
+        "○ Off",
+        "YOLO",
+        "Still audited.",
+        "[Remove]",
+        "6 h left [Revoke]",
+        "Release read GitHub PAT",
+        "Release was denied npm",
+    ] {
+        assert!(shown.contains(expected), "{expected}\n{shown}");
+    }
+    // A plain row without actions takes no focus; switches, rows with
+    // actions, and the button do.
+    view.settle();
+    let mut walked = Vec::new();
+    for _ in 0..12 {
+        screen(&view, 100, 60);
+        walked.extend(view.focus.clone());
+        step(&mut view, Direction::Down);
+    }
+    for key in [
+        "confirm:button",
+        "vault:pass:v1",
+        "vault:pass:v2",
+        "yolo",
+        "allow:a1",
+        "grant:g1",
+    ] {
+        assert!(walked.iter().any(|at| at == key), "{key}: {walked:?}");
+    }
+    for key in ["confirm:0", "provider:pass"] {
+        assert!(!walked.iter().any(|at| at == key), "{key}: {walked:?}");
+    }
+}
+
+#[test]
+fn enter_on_a_setting_flips_it_asks_first_or_says_why_not() {
+    let mut view = View::new(secrets_page(), Filter::default());
+    screen(&view, 100, 60);
+    let at = |view: &mut View, key: &str| {
+        view.focus = Some(key.into());
+        view.cursor = None;
+        view.activate()
+    };
+    assert_eq!(
+        at(&mut view, "vault:pass:v2"),
+        Some(Act::Follow(On::Action, "vault:pass:v2".into(), None))
+    );
+    assert_eq!(
+        at(&mut view, "vault:pass:v1"),
+        Some(Act::Say("Agents can't change here: in config.".into()))
+    );
+    let Some(Act::Ask(key, None, ask)) = at(&mut view, "yolo") else {
+        panic!("YOLO asks first");
+    };
+    assert_eq!(key, "yolo");
+    assert_eq!(ask.title, "YOLO");
+    assert_eq!(ask.choices[0].label, "Turn on YOLO");
+    assert!(ask.choices[0].destructive);
+    assert_eq!(ask.choices[0].call, Some(Some(0)));
+    // A row's one action: Remove follows, Revoke asks first.
+    assert_eq!(
+        at(&mut view, "allow:a1"),
+        Some(Act::Follow(On::Action, "allow:a1".into(), Some(0)))
+    );
+    let Some(Act::Ask(_, Some(0), ask)) = at(&mut view, "grant:g1") else {
+        panic!("Revoke asks first");
+    };
+    assert_eq!(ask.title, "Revoke this grant?");
+    assert!(matches!(
+        at(&mut view, "confirm:button"),
+        Some(Act::Ask(_, None, _))
+    ));
+    // On its way, a switch shows busy and takes no second flip.
+    view.busy.insert("vault:pass:v2".into());
+    view.changed();
+    assert!(screen(&view, 100, 60).contains("Deploys"));
+    assert_eq!(
+        at(&mut view, "vault:pass:v2"),
+        Some(Act::Say("Deploys is still changing.".into()))
+    );
+}
+
+#[test]
+fn a_switch_that_confirms_off_asks_before_turning_off() {
+    let mut page = secrets_page();
+    let node = page.nodes.get_mut("vault:pass:v2").unwrap();
+    node["value"] = json!(true);
+    node["confirm_off"] = json!("Agents no longer see Deploys.");
+    let mut view = View::new(page, Filter::default());
+    screen(&view, 100, 60);
+    view.focus = Some("vault:pass:v2".into());
+    let Some(Act::Ask(_, None, ask)) = view.activate() else {
+        panic!("turning off asks");
+    };
+    assert_eq!(ask.title, "Turn off Deploys?");
+    assert_eq!(ask.text, "Agents no longer see Deploys.");
+    assert_eq!(ask.choices[0].call, Some(None));
+}

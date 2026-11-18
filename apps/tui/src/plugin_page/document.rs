@@ -123,7 +123,7 @@ fn plain(text: impl Into<String>, style: Style) -> Row {
 }
 
 /// A row that takes the focus across its width.
-fn focusable(line: Line<'static>, key: &str, item: Option<usize>, width: u16) -> Row {
+pub(super) fn focusable(line: Line<'static>, key: &str, item: Option<usize>, width: u16) -> Row {
     Row {
         line,
         targets: vec![Target {
@@ -232,6 +232,10 @@ impl View {
                 }
             }
             "section" => {
+                // A blank line sets it apart from what comes before.
+                if out.last().is_some_and(|row| row.line.width() > 0) {
+                    out.push(Row::default());
+                }
                 out.push(plain(text(&node["title"]), Style::default().fg(FG).bold()));
                 for child in self.children(node, "children", look) {
                     self.node_rows(&child, width, look, out, depth + 1);
@@ -318,6 +322,7 @@ impl View {
                 self.hunk_rows(key, node, None, width, &HashMap::new(), look, out);
             }
             "thread" => self.thread_rows(node, width, 2, look, out),
+            "toggle_row" => self.toggle_rows(key, node, width, out),
             "usage" => {}
             "filter_bar" if self.narrow.get() => {}
             _ => self.drawn_rows(key, width, look, out),

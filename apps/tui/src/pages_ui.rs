@@ -107,6 +107,110 @@ fn navs(listed: &Value) -> Vec<Nav> {
         .collect()
 }
 
+/// The chooser's own Settings page, by this plugin name: the `settings`
+/// contributions, each a row opening its page.
+const SETTINGS: &str = "";
+
+/// The `settings` contributions with a page, by `order`, as the Settings tab.
+fn settings(listed: &Value) -> Vec<Nav> {
+    let mut entries: Vec<(i64, Nav)> = list(&listed["contributions"])
+        .iter()
+        .filter(|entry| entry["slot"] == "settings")
+        .filter(|entry| {
+            entry["modes"]
+                .as_array()
+                .is_none_or(|modes| modes.iter().any(|mode| mode == "advanced"))
+        })
+        .filter(|entry| entry["on"]["page"].is_string())
+        .map(|entry| {
+            (
+                entry["order"].as_i64().unwrap_or_default(),
+                Nav {
+                    plugin: text(&entry["plugin"]).to_owned(),
+                    id: text(&entry["id"]).to_owned(),
+                    label: text(&entry["label"]).to_owned(),
+                    badge: entry["badge"].as_u64(),
+                    home: false,
+                    on: entry["on"].clone(),
+                },
+            )
+        })
+        .collect();
+    entries.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.id.cmp(&y.id)));
+    entries.into_iter().map(|(_, nav)| nav).collect()
+}
+
+/// The Settings tab: after the plugins' pages, its badge what waits there.
+fn settings_nav(entries: &[Nav]) -> Nav {
+    Nav {
+        plugin: SETTINGS.into(),
+        id: "settings".into(),
+        label: "Settings".into(),
+        badge: Some(entries.iter().filter_map(|entry| entry.badge).sum()),
+        home: false,
+        on: json!({"page": "settings"}),
+    }
+}
+
+/// The Settings page: a row per contribution, its badge beside it.
+fn settings_page(entries: &[Nav]) -> Page {
+    let mut nodes = serde_json::Map::new();
+    nodes.insert(
+        "top".into(),
+        json!({"kind": "stack", "children": ["head", "entries"]}),
+    );
+    nodes.insert(
+        "head".into(),
+        json!({"kind": "header", "title": "Settings"}),
+    );
+    let keys: Vec<String> = (0..entries.len())
+        .map(|at| format!("settings:{at}"))
+        .collect();
+    nodes.insert(
+        "entries".into(),
+        json!({"kind": "list", "children": keys, "empty": "No plugin offers settings"}),
+    );
+    for (key, entry) in keys.iter().zip(entries) {
+        // The label leads, as a document's row puts its first part; the
+        // badge follows it.
+        let mut spans = vec![json!({"text": entry.label})];
+        spans.extend(
+            entry
+                .badge
+                .filter(|badge| *badge > 0)
+                .map(|badge| json!({"text": badge.to_string(), "tone": "ask"})),
+        );
+        nodes.insert(
+            key.clone(),
+            json!({"kind": "row", "label": entry.label, "spans": spans, "on": entry.on}),
+        );
+    }
+    Page {
+        rev: 0,
+        title: "Settings".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(Value::Object(nodes)).unwrap_or_default(),
+    }
+}
+
+/// A plugin call on its way: whose, the switch it flips, and its answer.
+type Call = (
+    String,
+    Option<String>,
+    mpsc::Receiver<Result<Value, String>>,
+);
+
+/// An `ask` waiting for the owner: on which node and action, and the
+/// choice selected.
+struct Asking {
+    plugin: String,
+    page: Option<String>,
+    node: String,
+    item: Option<usize>,
+    ask: plugin_page::Ask,
+    selected: usize,
+}
+
 /// A `chat_menu` contribution: a plugin's item in an agent's actions, for
 /// live agents, ended ones, or both.
 #[derive(Clone, Debug, PartialEq)]
@@ -386,8 +490,12 @@ pub(crate) struct Screen {
     reading: Option<(String, mpsc::Receiver<Result<Answers, String>>)>,
     answering: Option<mpsc::Receiver<(String, Result<String, String>)>>,
     answered: HashMap<String, Instant>,
-    /// The plugin calls waiting: whose, and their answer.
-    calls: Vec<(String, mpsc::Receiver<Result<Value, String>>)>,
+    /// The plugin calls waiting: whose, the switch they flip, and their
+    /// answer.
+    calls: Vec<Call>,
+    /// The `settings` contributions, the Settings tab's rows.
+    settings: Vec<Nav>,
+    asking: Option<Asking>,
     /// The open secrets requests, each asking agent's oldest on its card.
     secrets: Vec<SecretRequest>,
     asks: HashMap<String, crate::secrets_ui::Ask>,
@@ -481,6 +589,8 @@ impl Screen {
             answering: None,
             answered: HashMap::new(),
             calls: Vec::new(),
+            settings: Vec::new(),
+            asking: None,
             secrets: Vec::new(),
             asks: HashMap::new(),
             vaults: HashMap::new(),
@@ -516,6 +626,15 @@ impl Screen {
             self.error = read.error;
             if let Some(listed) = read.contributions {
                 self.navs = navs(&listed);
+                self.settings = settings(&listed);
+                if !self.settings.is_empty() {
+                    self.navs.push(settings_nav(&self.settings));
+                }
+                if self.shows_settings()
+                    && let Some(view) = &mut self.view
+                {
+                    view.set_page(settings_page(&self.settings));
+                }
                 self.chat_items = chat_items(&listed);
                 if self.shown.is_none() || self.gone {
                     self.open_home();
@@ -670,19 +789,33 @@ impl Screen {
         self.load_wanted();
         let mut follow = None;
         let mut failures = Vec::new();
+        let mut settled = Vec::new();
         self.calls
-            .retain(|(plugin, receiver)| match receiver.try_recv() {
+            .retain(|(plugin, switch, receiver)| match receiver.try_recv() {
                 Ok(Ok(reply)) => {
                     follow = Some((plugin.clone(), reply));
+                    settled.extend(switch.clone());
                     false
                 }
                 Ok(Err(error)) => {
                     failures.push(error);
+                    settled.extend(switch.clone());
                     false
                 }
                 Err(mpsc::TryRecvError::Empty) => true,
-                Err(mpsc::TryRecvError::Disconnected) => false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    settled.extend(switch.clone());
+                    false
+                }
             });
+        if !settled.is_empty()
+            && let Some(view) = &mut self.view
+        {
+            for key in settled {
+                view.busy.remove(&key);
+            }
+            view.changed();
+        }
         if let Some(error) = failures.pop() {
             self.status = Some((error, true));
         }
@@ -709,7 +842,11 @@ impl Screen {
             .navs
             .iter()
             .find(|nav| nav.home && nav.on["page"].is_string())
-            .or_else(|| self.navs.iter().find(|nav| nav.on["page"].is_string()))
+            .or_else(|| {
+                self.navs
+                    .iter()
+                    .find(|nav| nav.on["page"].is_string() && nav.plugin != SETTINGS)
+            })
             .cloned();
         match home {
             Some(nav) => self.show(&nav.plugin, text(&nav.on["page"])),
@@ -735,8 +872,20 @@ impl Screen {
         self.gone = false;
         self.answers = None;
         self.answered.clear();
+        if shown.plugin == SETTINGS {
+            *self.wanted.lock().unwrap() = None;
+            self.view = Some(View::new(settings_page(&self.settings), Filter::default()));
+            return;
+        }
         *self.wanted.lock().unwrap() = Some(shown);
         let _ = self.refresh.try_send(());
+    }
+
+    /// Whether the chooser's own Settings page shows.
+    fn shows_settings(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.plugin == SETTINGS)
     }
 
     fn filter_key(shown: &Shown) -> String {
@@ -1006,6 +1155,10 @@ impl Screen {
         }
         if self.vault_menu.is_some() {
             self.vault_key(key, keys);
+            return Outcome::Stay;
+        }
+        if self.asking.is_some() {
+            self.ask_key(key, action);
             return Outcome::Stay;
         }
         if let Some((_, on, node)) = &self.confirm {
@@ -1316,6 +1469,77 @@ impl Screen {
                 self.mark();
                 Outcome::Stay
             }
+            Act::Ask(node, item, ask) => {
+                self.asking = Some(Asking {
+                    page: self.shown.as_ref().map(|shown| shown.page.clone()),
+                    plugin,
+                    node,
+                    item,
+                    ask,
+                    selected: 0,
+                });
+                Outcome::Stay
+            }
+            Act::Say(words) => {
+                self.status = Some((words, true));
+                Outcome::Stay
+            }
+            Act::Menu => {
+                self.open_menu(None);
+                Outcome::Stay
+            }
+        }
+    }
+
+    /// Keys on an open `ask`: the arrows and Enter, or a choice's number;
+    /// Esc cancels.
+    fn ask_key(&mut self, key: KeyEvent, action: Option<Action>) {
+        let Some(asking) = &mut self.asking else {
+            return;
+        };
+        let count = asking.ask.choices.len();
+        let picked = match (key.code, action) {
+            (KeyCode::Char(digit @ '1'..='9'), _)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                Some(usize::from(digit as u8 - b'1'))
+            }
+            (_, Some(Action::Confirm)) => Some(asking.selected),
+            (_, Some(Action::Down | Action::NextProject)) if count > 0 => {
+                asking.selected = (asking.selected + 1) % count;
+                None
+            }
+            (_, Some(Action::Up | Action::PreviousProject)) if count > 0 => {
+                asking.selected = (asking.selected + count - 1) % count;
+                None
+            }
+            (_, Some(Action::Cancel | Action::Quit)) => {
+                self.asking = None;
+                None
+            }
+            _ => None,
+        };
+        let Some(index) = picked else {
+            return;
+        };
+        let Some(asking) = self.asking.take() else {
+            return;
+        };
+        let Some(choice) = asking.ask.choices.get(index) else {
+            self.asking = Some(asking);
+            return;
+        };
+        if let Some(sent) = choice.call {
+            let params = plugin_page::call_params(
+                &asking.plugin,
+                asking.page.as_deref(),
+                &asking.node,
+                asking.item,
+                sent,
+            );
+            self.call(&asking.plugin, params);
         }
     }
 
@@ -1323,6 +1547,17 @@ impl Screen {
     /// filter.
     fn follow(&mut self, plugin: &str, on: On, node: &str, item: Option<usize>) -> Outcome {
         match on {
+            On::Page(page) if plugin == SETTINGS => {
+                let entry = node
+                    .strip_prefix("settings:")
+                    .and_then(|at| at.parse::<usize>().ok())
+                    .and_then(|at| self.settings.get(at))
+                    .cloned();
+                if let Some(entry) = entry {
+                    self.open_page(&entry.plugin, &page);
+                }
+                Outcome::Stay
+            }
             On::Page(page) => {
                 self.open_page(plugin, &page);
                 Outcome::Stay
@@ -1377,9 +1612,13 @@ impl Screen {
                     self.find_chat(topic);
                     Outcome::Stay
                 }
+                Route::Settings if !self.settings.is_empty() => {
+                    self.open_page(SETTINGS, "settings");
+                    Outcome::Stay
+                }
                 Route::Settings => {
                     self.status = Some((
-                        "Settings are in the apps; here they are config.toml.".into(),
+                        "No plugin offers settings here; the rest is config.toml.".into(),
                         false,
                     ));
                     Outcome::Stay
@@ -1388,13 +1627,22 @@ impl Screen {
         }
     }
 
+    /// Calls a node's action; a switch flipped shows busy until it answers.
     fn call(&mut self, plugin: &str, params: Value) {
+        let switch = self.view.as_mut().and_then(|view| {
+            let key = params["node"].as_str()?.to_owned();
+            let node = view.node(&key)?;
+            (node["kind"] == "toggle_row" && params["item"].is_null()).then_some(())?;
+            view.busy.insert(key.clone());
+            view.changed();
+            Some(key)
+        });
         let worker = self.worker.clone();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = sender.send(worker.call("ui_call", params));
         });
-        self.calls.push((plugin.to_owned(), receiver));
+        self.calls.push((plugin.to_owned(), switch, receiver));
     }
 
     /// A page opened from the one shown, which Esc comes back to as it was
@@ -1423,6 +1671,13 @@ impl Screen {
         self.answers = None;
         self.answered.clear();
         self.composer = None;
+        if shown.plugin == SETTINGS {
+            *self.wanted.lock().unwrap() = None;
+            if let Some(view) = &mut self.view {
+                view.set_page(settings_page(&self.settings));
+            }
+            return true;
+        }
         *self.wanted.lock().unwrap() = Some(shown);
         let _ = self.refresh.try_send(());
         true
@@ -1967,9 +2222,17 @@ impl Screen {
             Item::Own(action) => self.act(action),
             Item::Plugin(index, on) => {
                 let plugin = self.shown.as_ref().map(|shown| shown.plugin.clone());
-                match (plugin, key) {
-                    (Some(plugin), Some(key)) => self.follow(&plugin, on, &key, Some(index)),
-                    _ => Outcome::Stay,
+                let (Some(plugin), Some(key)) = (plugin, key) else {
+                    return Outcome::Stay;
+                };
+                // An action that asks first asks.
+                match self
+                    .view
+                    .as_ref()
+                    .and_then(|view| view.action_act(&key, index))
+                {
+                    Some(act @ Act::Ask(..)) => self.run(act),
+                    _ => self.follow(&plugin, on, &key, Some(index)),
                 }
             }
             Item::Chat(index) => {
@@ -2160,7 +2423,7 @@ impl Screen {
                     .map_err(|error| format!("The color was not saved: {error}")),
             );
         });
-        self.calls.push((String::new(), receiver));
+        self.calls.push((String::new(), None, receiver));
         let _ = self.refresh.try_send(());
     }
 
@@ -2172,6 +2435,7 @@ impl Screen {
             || self.picker.is_some()
             || self.confirm.is_some()
             || self.vault_menu.is_some()
+            || self.asking.is_some()
             || self.composer.is_some()
             || self.sending.is_some()
             || self.forward.is_some()
@@ -2338,6 +2602,9 @@ impl Screen {
         if let Some((_, menu)) = &self.vault_menu {
             menu.draw(frame, keys);
         }
+        if let Some(asking) = &self.asking {
+            plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected);
+        }
         if self.help {
             draw_help(frame, keys);
         }
@@ -2357,7 +2624,18 @@ impl Screen {
             .view
             .as_ref()
             .is_some_and(|view| takes_marks(&view.page));
-        let mut hints = vec![(Action::Confirm, "open"), (Action::Search, "search")];
+        // What Enter does on the focused node.
+        let focused = self
+            .view
+            .as_ref()
+            .and_then(|view| view.node(view.focus.as_deref()?));
+        let enter = match focused {
+            Some(node) if node["kind"] == "toggle_row" && !node["on"].is_null() => "switch",
+            Some(node) if node["kind"] == "toggle_row" => "act",
+            Some(node) if node["kind"] == "button" => "press",
+            _ => "open",
+        };
+        let mut hints = vec![(Action::Confirm, enter), (Action::Search, "search")];
         if marks {
             hints.push((Action::Mark, "mark"));
             if self

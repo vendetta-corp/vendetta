@@ -760,3 +760,137 @@ fn a_save_goes_to_the_vault_picked_on_its_card() {
         json!({"request": "r2", "allow": true, "scope": "once", "vault": "v2"})
     );
 }
+
+/// The `ui_call`s made so far, by the node each names.
+fn ui_calls(log: &Log) -> Vec<Value> {
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "ui_call")
+        .map(|(_, params)| params.clone())
+        .collect()
+}
+
+fn call_for(screen: &mut Screen, log: &Log, node: &str) -> Value {
+    for _ in 0..200 {
+        screen.poll();
+        if let Some(call) = ui_calls(log).into_iter().find(|call| call["node"] == node) {
+            return call;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("no ui_call for {node}: {:?}", ui_calls(log));
+}
+
+#[test]
+fn the_settings_tab_lists_the_settings_pages_and_their_switches_act() {
+    let (mut screen, sender, log) = screen();
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff", "on": {"page": "changes"}},
+                {"plugin": "vendetta", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "icon": {"symbol": "key"}, "badge": 1, "on": {"page": "secrets"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    // Settings is the last tab, its badge what waits there.
+    let shown = draw(&screen, 120, 40);
+    assert!(shown.contains("Diff  Settings 1"), "{shown}");
+    press(&mut screen, KeyCode::BackTab);
+    assert!(screen.shows_settings());
+    // The chooser's own page: nothing to read from the worker.
+    assert_eq!(*screen.wanted.lock().unwrap(), None);
+    screen.settle();
+    let shown = draw(&screen, 120, 40);
+    assert!(
+        shown.contains("Settings") && shown.contains("Secrets 1"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Enter);
+    let secrets = Shown {
+        plugin: "vendetta".into(),
+        page: "secrets".into(),
+    };
+    assert_eq!(*screen.wanted.lock().unwrap(), Some(secrets.clone()));
+    sender
+        .send(Read {
+            page: Some((secrets, Ok(Some(crate::plugin_page::tests::secrets_page())))),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    assert!(draw(&screen, 120, 40).contains("Vaults agents see"));
+    // A switch flips through its action.
+    screen.view.as_mut().unwrap().focus = Some("vault:pass:v2".into());
+    assert!(draw(&screen, 120, 40).contains("Enter\u{a0}switch"));
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        call_for(&mut screen, &log, "vault:pass:v2"),
+        json!({"plugin": "vendetta", "page": "secrets", "node": "vault:pass:v2"})
+    );
+    until(&mut screen, |screen| screen.calls.is_empty());
+    assert!(screen.view.as_ref().unwrap().busy.is_empty());
+    // YOLO asks first, and the choice is sent by its number.
+    screen.view.as_mut().unwrap().focus = Some("yolo".into());
+    press(&mut screen, KeyCode::Enter);
+    let shown = draw(&screen, 120, 40);
+    assert!(
+        shown.contains("Agents get every item they ask for") && shown.contains("1 Turn on YOLO"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        call_for(&mut screen, &log, "yolo"),
+        json!({"plugin": "vendetta", "page": "secrets", "node": "yolo", "choice": 0})
+    );
+    // A row's action from the actions menu asks first too; Esc sends nothing.
+    screen.view.as_mut().unwrap().focus = Some("grant:g1".into());
+    press(&mut screen, KeyCode::Char('a'));
+    assert!(draw(&screen, 120, 40).contains("Revoke"));
+    press(&mut screen, KeyCode::Enter);
+    assert!(draw(&screen, 120, 40).contains("Revoke this grant?"));
+    press(&mut screen, KeyCode::Esc);
+    assert!(screen.asking.is_none());
+    press(&mut screen, KeyCode::Enter);
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        call_for(&mut screen, &log, "grant:g1"),
+        json!({"plugin": "vendetta", "page": "secrets", "node": "grant:g1", "item": 0,
+            "choice": 0})
+    );
+    // Esc goes back to the Settings list.
+    press(&mut screen, KeyCode::Esc);
+    assert!(screen.shows_settings());
+    assert!(draw(&screen, 120, 40).contains("Secrets 1"));
+}
+
+#[test]
+fn a_settings_route_opens_the_settings_tab() {
+    let (mut screen, sender, _log) = screen();
+    let route = plugin_page::on(&json!({"navigate": {"settings": {}}})).unwrap();
+    screen.follow("dashboard", route.clone(), "", None);
+    assert!(!screen.shows_settings());
+    assert!(draw(&screen, 120, 30).contains("No plugin offers settings here"));
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "vendetta", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "on": {"page": "secrets"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    screen.follow("dashboard", route, "", None);
+    assert!(screen.shows_settings());
+    // Esc goes back to the page it came from.
+    press(&mut screen, KeyCode::Esc);
+    assert!(!screen.shows_settings());
+}
