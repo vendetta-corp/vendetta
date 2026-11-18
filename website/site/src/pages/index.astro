@@ -13,10 +13,9 @@ import { releases } from "../data/changelog";
 const page = Astro.url.pathname;
 const tourFilm = hasMedia("tour", page);
 
-// The promo film once it is made; until then the hero loop. Each has a portrait cut for a phone.
+// The promo film once it is made; until then the hero loop. Its manifest names what a phone shows in its place.
 const film = mediaReady("promo") ? "promo" : "hero";
 const filmShown = hasMedia(film, page);
-const filmTall = filmShown && mediaReady(`${film}-vertical`) ? `${film}-vertical` : undefined;
 
 const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI", "Aider"];
 
@@ -24,9 +23,9 @@ const apps = [
   { slug: "voice-note", title: "Voice notes", pos: "50% 66%" },
   { slug: "listen", title: "Listen to a reply", pos: "50% 80%" },
   { slug: "marks-video", title: "Marks on a video frame", pos: "50% 25%" },
-  { slug: "change-diff", title: "Diffs you can mark", pos: "60% 70%", zoom: 2 },
+  { slug: "change-diff-web", title: "Diffs you can mark", pos: "50% 62%" },
   { slug: "page-pinned", title: "Pages in the chat", pos: "50% 30%" },
-  { slug: "schedule-history", title: "Schedules", pos: "85% 12%", zoom: 2 },
+  { slug: "schedule-history-web", title: "Schedules", pos: "50% 86%" },
   { slug: "alert-timer", title: "Alerts and timers", pos: "50% 72%" },
   { slug: "share-sheet", title: "The share sheet" },
   { slug: "working-line", title: "The step it's on", pos: "50% 84%" },
@@ -58,8 +57,7 @@ const latest = releases.slice(0, 3);
     </div>
     {filmShown && (
       <div class="col wide hero-film rise" style="--i:3">
-        <Media slug={film} mode="loop" eager class={filmTall ? "on-wide" : undefined} sizes="(max-width: 1264px) 100vw, 1200px" />
-        {filmTall && <Media slug={filmTall} mode="loop" eager class="on-phone" sizes="(max-width: 700px) 340px, 1px" />}
+        <Media slug={film} mode="loop" eager sizes="(max-width: 1264px) 100vw, 1200px" />
       </div>
     )}
     <div class="col works">
@@ -70,7 +68,7 @@ const latest = releases.slice(0, 3);
     </div>
   </section>
 
-  <Section title="Your agents are where you left them." slug="still-agent-terminal" focus={{ zoom: 1.3, pos: "0 0", crop: "1 / 1" }} crop="16 / 9">
+  <Section title="Your agents are where you left them." slug="still-agent-terminal" crop="16 / 9">
     <p>They keep running on your computer, in the terminal you started them in, with their own logins and settings.</p>
   </Section>
 
@@ -78,7 +76,7 @@ const latest = releases.slice(0, 3);
     <p>Vendetta finds your agents in the process list and wraps none of them. One key opens the chooser and shows which agent is waiting.</p>
   </Section>
 
-  <Section title="Use any agent you like." slug="still-overview" focus={{ zoom: 2.3, pos: "47% 40%" }} link={{ href: docs("start/install"), label: "What each provider reports" }}>
+  <Section title="Use any agent you like." slug="still-overview" link={{ href: docs("start/install"), label: "What each provider reports" }}>
     <p>Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider show side by side on one board, each signed in the way you set it up.</p>
   </Section>
 
@@ -91,14 +89,6 @@ const latest = releases.slice(0, 3);
 
   <Section title="One conversation on every screen." slug="one-conversation" wide>
     <p>The terminal, a browser, the iPhone and its lock screen, Telegram, Discord, and the desktop HUD show the same conversation. A prompt typed in one is in the others when you look.</p>
-    <Fragment slot="visual">
-      <div class="conv-wide"><Media slug="one-conversation" mode="loop" sizes="(max-width: 759px) 1px, (max-width: 1264px) 100vw, 1200px" /></div>
-      <div class="conv-stack">
-        <Media slug="agent-question" still caption="Your terminal" sizes="100vw" />
-        <Media slug="question-arrives" still caption="Your iPhone" />
-        <div class="focus" style="--zoom:1.3;--pos:100% 42%;--part:4 / 3"><Media slug="question-elsewhere" still caption="A browser" sizes="200vw" /></div>
-      </div>
-    </Fragment>
   </Section>
 
   <Section title="Run it alone, or with the people you add.">
@@ -141,11 +131,6 @@ const latest = releases.slice(0, 3);
   .hero-film {
     margin-top: 48px;
   }
-  /* The portrait cut stands in the middle of a phone's screen, whole. */
-  .hero-film :global(.on-phone) {
-    width: min(100%, 340px);
-    margin-inline: auto;
-  }
   .works {
     margin-top: 40px;
   }
@@ -154,27 +139,6 @@ const latest = releases.slice(0, 3);
   }
   .works .ruled span {
     justify-content: center;
-  }
-  /* The three screens side by side from 760 px; under it, one above the other. */
-  .conv-stack {
-    display: none;
-  }
-  .conv-stack > :global(* + *) {
-    margin-top: 20px;
-  }
-  @media (max-width: 759px) {
-    .conv-wide {
-      display: none;
-    }
-    .conv-stack {
-      display: block;
-    }
-    .conv-stack :global(.media-phone) {
-      border: 1px solid var(--color-rule);
-      border-radius: var(--radius-card);
-      background: var(--color-paper-2);
-      padding: 24px 16px 12px;
-    }
   }
   .changes :global(a) {
     align-items: flex-start;

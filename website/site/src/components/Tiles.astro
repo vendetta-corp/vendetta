@@ -3,7 +3,7 @@
 // with text, a sentence and a link too. Items with no capture follow as a ruled list.
 import Media from "./Media.astro";
 import Arrow from "./Arrow.astro";
-import { getMedia } from "../lib/media";
+import { getMedia, phoneTakes } from "../lib/media";
 export interface Tile {
   slug?: string;
   title: string;
@@ -24,13 +24,16 @@ const shown = items.filter((item) => media(item)).slice(0, max);
 const listed = max ? [] : items.filter((item) => !media(item));
 const texted = shown.some((item) => item.text);
 // A phone shows the lower part of its screen, where a chat's newest turn is; a window its top left.
-const pos = (item: Tile) => item.pos ?? (media(item)!.frame === "phone" ? "50% 78%" : "0 0");
-const sizes = `(max-width: 700px) ${texted ? "100vw" : "50vw"}, (max-width: 1000px) 50vw, ${Math.round(1200 / n)}px`;
+const at = (frame: string, kind: string) => (frame !== "phone" ? "0 0" : kind === "still" ? "50% 10%" : "50% 78%");
+const pos = (item: Tile) => item.pos ?? at(media(item)!.frame, media(item)!.kind);
+// Under 760 px the tile shows the capture's phone take, from its top when that is a still.
+const phonePos = (item: Tile) => { const take = phoneTakes(media(item)!, page)[0]; return take ? `;--pos-phone:${at(take.frame, take.kind)}` : ""; };
+const sizes = `(max-width: 759px) 100vw, (max-width: 1000px) 50vw, ${Math.round(1200 / n)}px`;
 ---
 {shown.length > 0 && (
   <ul class:list={["tiles", texted && "texted"]} style={`--n:${Math.min(n, shown.length)}${crop ? `;--crop:${crop}` : ""}`}>
     {shown.map((item, i) => (
-      <li class="tile" data-group={item.group} style={`--pos:${pos(item)}${item.zoom ? `;--zoom:${item.zoom}` : ""}`}>
+      <li class="tile" data-group={item.group} style={`--pos:${pos(item)}${phonePos(item)}${item.zoom ? `;--zoom:${item.zoom}` : ""}`}>
         <Media slug={item.slug!} eager={eager && i === 0} sizes={sizes} still={stills} />
         <div class="tile-text">
           <h3>{item.title}</h3>
