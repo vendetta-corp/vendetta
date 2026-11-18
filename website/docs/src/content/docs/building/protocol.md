@@ -112,6 +112,7 @@ connections always scan afresh.
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
+| `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -227,7 +228,8 @@ beneath every one of its `managers`, marking there the others it has.
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managers, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own; one whose `managers` name others is in their teams too. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
-| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models, efforts, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models (`[harnesses.PROVIDER] models`, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), its efforts lowest first (none for OpenCode), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
+| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models, efforts, live, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models (`[harnesses.PROVIDER] models`, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), its efforts lowest first (none for OpenCode), `live` when a running agent of it takes another model and effort (`set_agent_choice`), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
+| `set_agent_choice {id or conversation_key, model?, effort?}` | Moves a running agent to another model, effort, or both, checked as `create_agent`'s are, through its provider's own commands behind `send_message`'s guards: never into an open question or approval. Claude's Mod runs `/model` then `/effort`, queued behind a running turn; OMP takes `/switch` then `/effort` typed, only while idle. The saved launch a restore repeats takes them, unless the agent runs under a session profile or Vendetta did not launch it. `{id, changed: true, queued, model?, effort?, saved, save_error?}`, or `{id, changed: false, rejected: true, reason, message}` (`working` for OMP mid-turn), changing nothing. Owner and supervised plugins only; refused across a share. The agent's `agent_info` shows the new pair once the provider records it. |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this computer: a project machine's agent cannot read them, so it is refused there, as a chat's send of a document is, before the machine starts. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master's project and `placement: "terminal"`. |
@@ -1079,6 +1081,135 @@ and the hub's own operations as the `personal-hub` service:
 Reminders and captures are its `master` schedules with this `guard`; it reads each
 finished run back from `schedule_snapshot`, tells the hub, and removes a schedule once
 settled. A run whose outcome is uncertain stays blocked, never replayed.
+
+## Secrets
+
+A password manager plugin serves the worker the items it reaches; the worker decides who
+gets which value and the owner approves. The design is [Secrets](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/secrets.md);
+types are `vendetta-protocol`'s `secrets` module, references `vendetta-credentials`'
+`SecretRef`.
+
+A reference is `SCHEME://VAULT/ITEM[/FIELD]`: the scheme names the provider, VAULT and
+ITEM are names or the provider's ids, FIELD defaults to `password`, and `%2F` and `%25`
+write `/` and `%` in a part (each part 1 to 256 bytes, no control characters, 1,024 in
+all). A name matching more than one vault or item is `secrets_ambiguous`, never the first.
+A reference names a secret and may be shown; a value never is.
+
+### Providers
+
+A plugin serving scheme `S` serves the service `secrets-S`, every method declared with
+`callers: []`, so only the worker calls it. At most one plugin per scheme
+(`service_taken`).
+
+| Method | Result |
+|---|---|
+| `status {}` | `{name, state, account?, vaults: [{id, name, writable}]}`: `state` `ready`, `locked`, `signed_out`, or `error`; every vault its session reaches. |
+| `search {query, vaults?, limit}` | `{items: [item]}`: items whose title matches (a provider may match usernames and URLs too), in those vault ids (all without `vaults`, none with an empty list), at most `limit`. |
+| `describe {reference}` | `{item, field}`: the item a reference names and the field it reads. A provider may leave checking the field to `reveal`, which answers `secrets_no_field`. |
+| `reveal {vault, item, field, reason}` | `{value}`, by the ids `describe` gave. `reason` is the provider's audit context, such as Proton Pass's `PROTON_PASS_AGENT_REASON`. |
+| `save {vault, title, username?, urls?, fields: {NAME: value}, note?, reason}` | `{item}`: a new item in vault id `vault`; never changes an existing one. `note` is non-secret provenance. |
+
+An item: `{id, vault: {id, name}, title, kind, fields: [NAME], username?, urls?}`,
+metadata alone: never a value or a note's text. Errors start with a code:
+`secrets_locked`, `secrets_signed_out`, `secrets_not_found`, `secrets_ambiguous`,
+`secrets_no_field`, `secrets_read_only`, `secrets_too_large` (a value over 16 KiB), or
+`secrets_failed`, worded without the provider's output. A provider never writes a value
+to disk or a log, and may hold one in memory at most 5 minutes.
+
+### Methods
+
+Every value goes from the worker to its caller in that call's answer and nowhere else:
+not an event, a link other than a machine's or a person's own (below), or a file.
+
+| Method | Caller | Result |
+|---|---|---|
+| `secret_status {}` | any | `{providers: [{scheme, plugin, status, agent_vaults: [id]}], yolo}`. An agent sees only the vaults `agent_vaults` names. |
+| `secret_search {query, scheme?, limit?}` | agents, the owner | `{items: [{reference, item}]}`, at most 50: an agent's only in its visible vaults. No approval; not audited. |
+| `secret_request {references, reason?, command?, wait_ms?, request?}` | agents | `{state, request?, granted?}`: asks for a read grant without any value. `state` `granted`, `pending` (with `request`, still open), `denied`, or `expired`. `granted` `{by: grant, grant}`, `{by: allow}`, `{by: yolo}`. Waits `wait_ms` (90 s by default, at most 10 min) for the owner; `request` waits on an open one of this caller's again. At most 8 references. |
+| `secret_reveal {references, reason?, command?, wait_ms?, request?}` | agents, the owner | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted; the owner's own calls are `{by: owner}`, never asked. `vendetta secret exec` calls it. |
+| `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner | `{reference, item, granted}`: a new item, asked for as a read is unless `save_vaults` names the vault or YOLO is on; the vault must be one agents see. The values wait in the worker's memory while the owner decides, never longer than the request. |
+| `secret_requests {}` | the owner, supervised plugins | `{requests: [request]}`, oldest first: the approval cards. |
+| `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, supervised plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
+| `secret_grants {}` | the owner, supervised plugins; agents their own | `{grants: [grant]}`. |
+| `secret_revoke {grant}` | the owner, supervised plugins; an agent its own | `{}`. |
+| `secret_audit {before?, limit?}` | the owner, supervised plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
+| `secret_policy {}` | the owner, supervised plugins | `{effective, config, app, config_pending?}`: policies (below). |
+| `secret_policy_set {policy}` | the owner, supervised plugins | Replaces the apps' part: `{}`. |
+| `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` and its `{ secret }` references as `config_pending` showed them; `changed` when the config differs. |
+| `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. Waits for the provider to declare its service (30 s by default). |
+
+"Agents" are callers with an agent of this worker among them and their ancestors, the
+nearest one the requester; a call from no agent that is not the owner's is refused.
+Agents inside a machine, and a person's agents, are below.
+
+A request: `{id, access, at_ms, expires_ms, requester, items?, save?, reason?, command?,
+scopes}`. `access` `read` or `save`; `requester` `{kind: agent, conversation_key, title?,
+provider?, project?, machine?, person?}`; each item
+`{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
+name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
+instead (visible to agents and writable, the agent's first); `reason` the agent's words, untrusted, at most 200 characters; `command`
+the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
+`session` (the requesting conversation, across resumes, until deleted), `once` (one call),
+`project` (every agent of its project, for `minutes`), `always` (an allow entry for the
+item and project, reads only). A request expires
+after 10 minutes.
+
+A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
+`subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
+names only its vault). Grants are kept in `secrets/grants.json` (0600) and end at
+`expires_ms`, with their conversation's deletion, or by `secret_revoke`; a `once` grant
+ends at its call. A conversation grant follows its conversation as teams do: from the
+process key to the conversation key once the provider names one, and across resumes; a new
+conversation in the same process (Claude's `/clear`) has none.
+
+An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, reason?,
+outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
+`policy`; `actor` a requester, `{kind: plugin, name, path}` (a config reference), or
+`{kind: owner}`; `program` the file name `exec` ran,
+never its arguments; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+the newest 10,000.
+
+A policy, config's `[secrets]` or the apps' part, which add up:
+
+```toml
+[secrets]
+yolo = false                                  # grant every request; still audited
+agent_vaults = ["pass://Agents"]              # vaults agents see; "pass://*" for all
+save_vaults = ["pass://Agents"]               # saves there need no approval
+
+[[secrets.allow]]                             # read without asking
+item = "pass://Agents/GitHub PAT"             # every field, or the one named
+projects = ["vendetta"]                       # every project when absent
+```
+
+Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them: a
+change that loosens `[secrets]` (YOLO on, a vault, an allow entry) or adds or changes a
+reference waits in `config_pending` and alerts the owner; one that only tightens applies at
+once. The owner confirms in a terminal (`vendetta secret confirm`) or Settings.
+
+YOLO grants every read and save an agent asks for in a vault `agent_vaults` names, and
+saves only into those the provider's session writes; it widens no visibility and confirms
+no config reference.
+
+Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
+`secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's
+reference outside its visible vaults is `secrets_not_found`, with no card.
+
+Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, `grants`,
+`audit`, `policy`, and `providers`.
+
+### Machines and people
+
+A machine's agent calls its machine's worker, which passes `secret_*` calls to the host
+as [`host_call`](#project-machines)s; the host decides for the machine's key, its project
+the container project, and answers values over the link into the machine, where `exec`
+puts them in the command's environment. The vault and its provider never run in a machine.
+
+A person's worker serves secrets from their own provider plugin, as the owner's does. For
+a scheme none of theirs serves, it uses what the admin shares with them over their link
+(`admin_secret_status`, `admin_secret_search`, `admin_secret_reveal`, `admin_secret_save`):
+only the vaults the admin shares with them (`vendetta instance add/update --secret-vaults`), decided on the person's side by the person,
+and audited on both with the person's name (`requester.person`).
 
 ## Claude proxy
 

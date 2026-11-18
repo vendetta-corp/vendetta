@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -36,6 +36,7 @@ plugin can ask but never decide.
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](/using/overview/#in-the-apps) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](/using/changes/) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
+| `proton-pass` | Your Proton Pass vaults for [secrets](/building/protocol/#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
 
 `./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -222,6 +223,59 @@ machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets th
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
 With `host` set, the same holds for that server: its web and git at `https://HOST`, its API
 at `https://HOST/api/v3`, and the OAuth App made there.
+
+### Proton Pass
+
+```toml
+[plugins.proton-pass]
+# pass_cli = "~/.local/bin/pass-cli"   # default: pass-cli on PATH, else this
+# keyring = { application = "vendetta", credential = "proton-pass" }  # its token's attributes in your keyring
+```
+
+The plugin serves the worker your Proton Pass vaults as `secrets-pass`, so references are
+`pass://VAULT/ITEM[/FIELD]` ([protocol](/building/protocol/#secrets)). It runs
+[pass-cli](https://protonpass.github.io/pass-cli/) with a token of its own, read from your
+GNOME keyring, in its own session under `~/.local/state/vendetta/proton-pass`; your own
+pass-cli session is never touched.
+
+Make the token once, from a pass-cli you are signed in to, and store it without showing it:
+
+```sh
+pass-cli agent create vendetta --expiration 1y --vault Agents | jq -r .token \
+  | secret-tool store --label "Vendetta Proton Pass" application vendetta credential proton-pass
+pass-cli agent access grant vendetta --vault-name Agents --role editor   # a vault agents save to
+```
+
+`--vault` gives it a vault to read (repeat it for more, or grant one later with `pass-cli
+agent access grant`); saving needs `editor`. Grant it only the vaults Vendetta needs: any
+program you run, agents included, can read the token from your keyring and reach those
+vaults itself, outside Vendetta's approvals and audit. An agent token has Proton Pass log
+each read and save with the reason Vendetta gives; a personal access token (`pass-cli pat
+create`, then `pass-cli pat access grant`) works too, without that log. Before it expires, run
+`pass-cli agent renew vendetta --expiration 1y --output json | jq -r .token` into the same
+`secret-tool store`; the plugin signs in with the new one when its session next ends.
+
+- Before work it checks that the login keyring is unlocked and that its session holds
+  (`pass-cli info`). When pass-cli says the session ended (they last two hours), it signs
+  in again with the keyring's token, in a new session folder, the token in pass-cli's
+  environment, never its arguments. It never logs out, signs in any other way, or keeps
+  pass-cli's key anywhere but the keyring over D-Bus. pass-cli keys its keyring entry by
+  session folder, so your own sessions keep theirs. One risk remains: when pass-cli finds
+  one of the plugin's sessions unusable it clears that session's entry and also the old
+  shared `cli-local-key` entry, which only a session not opened since pass-cli moved to
+  per-session entries still reads.
+- Every reveal reads the value from pass-cli, after checking the keyring and the session,
+  so Proton Pass logs each one. Values pass through pipes only, are kept in no file, and
+  are zeroed in the plugin's memory once answered; vault and item lists are kept for five
+  minutes.
+- A locked keyring is `secrets_locked`; no token in the keyring, or one Proton Pass refuses,
+  is `secrets_signed_out`. pass-cli's own output is never shown or logged.
+- Search matches item titles. A name that matches two vaults or items is refused; use the
+  id `vendetta secret search` prints. A field's name goes to pass-cli as given; a field the
+  item lacks is `secrets_no_field` when it is read, not when it is requested.
+- A save makes a login item: `password` is its password, any other field a hidden field,
+  and the note is set after, in pass-cli's arguments, where any program of yours can see
+  it: keep notes free of secrets.
 
 ### Providers
 

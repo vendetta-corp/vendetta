@@ -106,7 +106,9 @@ The flame beside it makes the chat ephemeral: it is deleted after it has been id
 Agent or Manager, the provider, the model, and the effort, or leave the provider's own.
 **To Master** sends the text to the Master's chat instead and opens it. A new
 manager's team runs on `[harnesses.PROVIDER] team`'s model and effort unless it picks
-others; change them from the manager's chat. Choosing chats and then New Manager opens
+others; change them from the manager's chat. A running Claude or OMP agent switches
+model or effort from its chat's Usage & Context: Claude waits for a running turn to end,
+OMP takes it only while idle, and later restores keep the new pair. Choosing chats and then New Manager opens
 the manager's sheet with them as its team. An ephemeral chat shows a flame by its name
 and, while idle, when it goes; **Make Ephemeral** or **Not Ephemeral** in its menu
 changes it, and keeping a chat ends it.
