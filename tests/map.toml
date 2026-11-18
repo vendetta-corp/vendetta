@@ -689,6 +689,11 @@ paths = ["src/plugins/services.rs", "src/scheduling.rs"]
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/proton_pass.py"
+paths = ["plugins/proton-pass/**", "src/plugins/services.rs"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/ntfy.py"
 paths = ["plugins/ntfy/**", "src/worker/alerts.rs", "src/worker/notifications.rs"]
 before = ["itest"]

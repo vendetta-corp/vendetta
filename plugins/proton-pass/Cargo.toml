@@ -1,0 +1,24 @@
+[package]
+name = "vendetta-proton-pass"
+version = "0.1.0"
+edition = "2024"
+description = "Proton Pass for Vendetta's secrets: serves the worker the items pass-cli reaches, as secrets-pass"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-proton-pass"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true
