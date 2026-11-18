@@ -1120,14 +1120,14 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_reveal {references, reason?, command?, wait_ms?, request?}` | agents, the owner | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted; the owner's own calls are `{by: owner}`, never asked. `vendetta secret exec` calls it. |
 | `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner | `{reference, item, granted}`: a new item, asked for as a read is unless `save_vaults` names the vault or YOLO is on; the vault must be one agents see. The values wait in the worker's memory while the owner decides, never longer than the request. |
 | `secret_requests {}` | the owner, supervised plugins | `{requests: [request]}`, oldest first: the approval cards. |
-| `secret_decide {request, allow, scope?, minutes?}` | the owner, supervised plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days). |
+| `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, supervised plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
 | `secret_grants {}` | the owner, supervised plugins; agents their own | `{grants: [grant]}`. |
 | `secret_revoke {grant}` | the owner, supervised plugins; an agent its own | `{}`. |
 | `secret_audit {before?, limit?}` | the owner, supervised plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
 | `secret_policy {}` | the owner, supervised plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, supervised plugins | Replaces the apps' part: `{}`. |
-| `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` as `config_pending` showed it; `changed` when it differs. |
-| `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now. A reference that table has not used before asks the owner first (scope `always`). Waits for the provider to declare its service (30 s by default). |
+| `secret_policy_confirm {hash}` | the owner | Applies config's `[secrets]` and its `{ secret }` references as `config_pending` showed them; `changed` when the config differs. |
+| `secret_config {path, wait_ms?}` | supervised plugins | `{value}`: the `{ secret = REF }` at `path` in the caller's own `[plugins.NAME]` table, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. Waits for the provider to declare its service (30 s by default). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
 nearest one the requester; a call from no agent that is not the owner's is refused.
@@ -1135,25 +1135,28 @@ Agents inside a machine, and a person's agents, are below.
 
 A request: `{id, access, at_ms, expires_ms, requester, items?, save?, reason?, command?,
 scopes}`. `access` `read` or `save`; `requester` `{kind: agent, conversation_key, title?,
-provider?, project?, machine?, person?}` or `{kind: plugin, name, path}`; each item
-`{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault, title,
-fields: [NAME]}`; `reason` the agent's words, untrusted, at most 200 characters; `command`
+provider?, project?, machine?, person?}`; each item
+`{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
+name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
+instead (visible to agents and writable, the agent's first); `reason` the agent's words, untrusted, at most 200 characters; `command`
 the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
 `session` (the requesting conversation, across resumes, until deleted), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
-item and project, reads only). A plugin's request offers `always` alone. A request expires
+item and project, reads only). A request expires
 after 10 minutes.
 
 A grant: `{id, subject, access, scope, items, created_ms, expires_ms?, request}`,
-`subject` `{kind: conversation, key}`, `{kind: project, name, person?}`, or `{kind: plugin,
-name, path}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
+`subject` `{kind: conversation, key}` or `{kind: project, name, person?}`; each item `{scheme, vault_id, vault, item_id?, title?, field?}` (a save grant
 names only its vault). Grants are kept in `secrets/grants.json` (0600) and end at
 `expires_ms`, with their conversation's deletion, or by `secret_revoke`; a `once` grant
-ends at its call.
+ends at its call. A conversation grant follows its conversation as teams do: from the
+process key to the conversation key once the provider names one, and across resumes; a new
+conversation in the same process (Claude's `/clear`) has none.
 
 An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, reason?,
 outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
-`policy`; `actor` a requester or `{kind: owner}`; `program` the file name `exec` ran,
+`policy`; `actor` a requester, `{kind: plugin, name, path}` (a config reference), or
+`{kind: owner}`; `program` the file name `exec` ran,
 never its arguments; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
@@ -1170,9 +1173,14 @@ item = "pass://Agents/GitHub PAT"             # every field, or the one named
 projects = ["vendetta"]                       # every project when absent
 ```
 
-Config's `[secrets]` applies once the owner confirms it: a change that loosens it
-(YOLO on, a vault, an allow entry) waits in `config_pending` and alerts the owner; one that
-only tightens applies at once.
+Config's `[secrets]` and its `{ secret }` references apply once the owner confirms them: a
+change that loosens `[secrets]` (YOLO on, a vault, an allow entry) or adds or changes a
+reference waits in `config_pending` and alerts the owner; one that only tightens applies at
+once. The owner confirms in a terminal (`vendetta secret confirm`) or Settings.
+
+YOLO grants every read and save an agent asks for in a vault `agent_vaults` names, and
+saves only into those the provider's session writes; it widens no visibility and confirms
+no config reference.
 
 Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
 `secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's

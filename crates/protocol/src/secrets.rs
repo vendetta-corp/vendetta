@@ -514,9 +514,13 @@ pub struct RequestedItem {
 pub struct SaveTarget {
     pub provider: String,
     pub scheme: String,
-    pub vault: String,
+    /// The vault the agent named.
+    pub vault: VaultName,
     pub title: String,
     pub fields: Vec<String>,
+    /// The vaults the owner may pick instead: those agents see that the
+    /// provider's session writes, the agent's first.
+    pub vaults: Vec<VaultName>,
 }
 
 /// Who asked or acted.
@@ -563,6 +567,9 @@ pub struct DecideArgs {
     /// A `project` grant's minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<u32>,
+    /// A save's vault, by id, one of its `save.vaults`; the agent's when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -598,10 +605,6 @@ pub enum Subject {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         person: Option<String>,
-    },
-    Plugin {
-        name: String,
-        path: Vec<String>,
     },
 }
 
@@ -800,8 +803,9 @@ pub struct PolicyView {
     pub config: Policy,
     /// What the apps set (`secrets/policy.json`).
     pub app: Policy,
-    /// Config's `[secrets]` as it reads now, when it differs from the
-    /// confirmed one and loosens it: waits for `secret_policy_confirm`.
+    /// The config as it reads now, when its `[secrets]` loosens the confirmed
+    /// one or it names a `{ secret }` reference the confirmed one did not:
+    /// waits for `secret_policy_confirm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_pending: Option<PendingConfig>,
 }
@@ -811,6 +815,21 @@ pub struct PolicyView {
 pub struct PendingConfig {
     pub hash: String,
     pub policy: Policy,
+    /// Every `{ secret = REF }` in the config as it reads now; those not in
+    /// the confirmed config are `new`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<ConfigReference>,
+}
+
+/// A `{ secret = REF }` at `path` in `[plugins.PLUGIN]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigReference {
+    pub plugin: String,
+    pub path: Vec<String>,
+    pub reference: SecretRef,
+    #[serde(default)]
+    pub new: bool,
 }
 
 /// `secret_policy_set {policy}`: replaces the app's part.
@@ -820,8 +839,8 @@ pub struct PolicySetArgs {
     pub policy: Policy,
 }
 
-/// `secret_policy_confirm {hash}`: applies config's `[secrets]` as
-/// `config_pending` showed it.
+/// `secret_policy_confirm {hash}`: applies config's `[secrets]` and its
+/// `{ secret }` references as `config_pending` showed them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PolicyConfirmArgs {

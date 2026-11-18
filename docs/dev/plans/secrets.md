@@ -47,9 +47,12 @@ token = { secret = "pass://Vendetta/Telegram bot" }
 - The plugin's `TokenSource::load` calls `secret_config {path: ["token"]}`. The worker
   reads that path in the caller's own `[plugins.NAME]` table on disk, so a plugin reads
   only what its own table names.
-- First use of a reference at a path asks the owner (a card, scope `always`); after that,
-  restarts read it silently. An agent that edits `config.toml` to point a plugin at
-  another item only raises a card.
+- A reference is used only once the owner confirmed the config that names it at that
+  path, with `[secrets]` (Policy): `vendetta secret confirm` in a terminal, or Confirm in
+  Settings. Until then `secret_config` answers `secrets_pending` and the owner gets an
+  alert. Restarts and reloads of a confirmed config read silently. An agent that edits
+  `config.toml` to point a plugin at another item only raises an alert. This needs no
+  approval card, so phase 1 does without them.
 - Provider not up yet: the worker holds the call until `secrets-SCHEME` appears (30 s),
   then `secrets_unavailable`. Locked or signed out: `secrets_locked`/`secrets_signed_out`.
   The plugin treats any of these as today's failed credential command: it fails and the
@@ -76,13 +79,24 @@ vendetta secret grants | revoke ID | status
   transcript, so there is no `get`.
 - `exec` calls `secret_reveal`; the CLI process gets the values from the worker over the
   control socket (same user, in memory), and runs the command with them in its environment
-  (`--env`), on its stdin (`--stdin`), or in a 0600 file in a private 0700 directory removed
-  when it exits (`--file`, the variable set to its path). The child's stdout and stderr pass
-  through the CLI, which replaces each exact value (and its base64) with `[secret]`. Exits
-  with the child's status. A value never appears in argv.
+  (`--env`), on its stdin (`--stdin`), or in a 0600 file (`--file`, the variable set to its
+  path). Exits with the child's status. A value never appears in argv.
+- `--file` writes into `$XDG_RUNTIME_DIR/vendetta/secrets/exec-PID-START/` (tmpfs, 0700,
+  this user's, gone at logout or reboot), removed when the child exits. A SIGKILLed CLI
+  leaves it: the worker removes each directory whose CLI (pid and start time) is gone, at
+  start and every minute. Inside a machine the same holds under the container's runtime
+  directory, swept by its worker.
+- Redaction: the child's stdout and stderr pass through the CLI, which replaces each value
+  and its standard and URL-safe base64 with `[secret]`. It is stream-safe: after each read
+  the CLI writes everything except a tail that is a prefix of some pattern, holds that tail
+  for the next read, and flushes it at EOF; a value split across reads is still caught.
+  Output that cannot start a match goes out at once, so only a possible prefix (at most a
+  value's length less one byte) is ever held. Cost: one Aho-Corasick pass over the output
+  (linear in its bytes, a few patterns per value) and the pipe in place of a TTY, so the
+  child sees no terminal. It catches accidents; a value transformed any other way passes.
 - `save` reads the value from stdin, or with `--from -- CMD` from that command's stdout,
   which the CLI captures and never prints, so a freshly minted token never passes through
-  the agent. It makes a new item; changing an existing one is not offered (pass-cli has no
+  the agent. The owner may put it in another vault than `--vault` (below). It makes a new item; changing an existing one is not offered (pass-cli has no
   stdin update).
 - Waiting: calls wait 90 s for the owner (`--wait`, up to 10 min). Undecided, the CLI
   prints the request id and exits 75; running it again with `--request ID` picks the
@@ -104,6 +118,13 @@ Grants are per item and field (a save grant per vault), kept in `secrets/grants.
 (0600): subject, items by id with titles for display, scope, times. No value. Expired and
 deleted conversations' grants are pruned each minute.
 
+- Worker restart: grants are on disk and stay; open requests are memory only and end
+  (their CLIs get `secrets_expired` and may ask again), as do saves' held values.
+- Rekeying: a session grant follows its conversation the way teams do
+  (`src/agents/teams.rs`): kept by process key until the provider names a conversation,
+  then moved to it, and carried across resumes. Claude's `/clear` starts a new conversation
+  in the same process; it gets no grant, since the owner approved the earlier task.
+
 ## Policy
 
 Config `[secrets]` and the apps' settings (`secrets/policy.json`) have one shape and add up:
@@ -121,12 +142,15 @@ projects = ["vendetta"]                 # every project when absent
 
 - Visibility: agents search and request only in `agent_vaults`. Outside them, a request is
   refused without a card and answers as not found.
-- YOLO: every request in a visible vault is granted at once, audited as `yolo`; values
-  still go only through `exec`. Visibility still applies.
-- Config's `[secrets]` loosening (YOLO on, a vault or allow entry added) applies only once
-  the owner confirms it (`secret_policy_confirm`, an alert and a Confirm button in Settings),
-  as a project file's trust does; tightening applies at once. An agent can write
-  `config.toml`; it cannot turn YOLO on through it.
+- YOLO: every read and every save an agent asks for is granted at once, audited as `yolo`,
+  only in vaults `agent_vaults` names (saves only into those the provider's session
+  writes). It widens no visibility and confirms no config reference; `pass://*` plus YOLO
+  is everything. Values still go only through `exec`.
+- Config's `[secrets]` loosening (YOLO on, a vault or allow entry added), and any new or
+  changed `{ secret }` reference, applies only once the owner confirms it
+  (`secret_policy_confirm`, an alert and a Confirm button in Settings), as a project file's
+  trust does; tightening applies at once. An agent can write `config.toml`; it cannot turn
+  YOLO on or point a plugin at an item through it.
 - The apps show config's entries read-only, marked "in config", beside their own.
 
 ## Approval card
@@ -139,8 +163,9 @@ chooser card, with an alert:
 > `gh release create v1.2`
 > [This session] [Once] [Project, 8 h] [Always] [Deny]
 
-A save: "asks to save **Cloudflare deploy** (password) to Agents". A plugin: "Telegram's
-config reads **Telegram bot**", with [Allow] [Deny]. The reason and command are the agent's,
+A save: "asks to save **Cloudflare deploy** (password) to [Agents ▾]", the vault a picker
+of those agents see that the provider's session writes, the agent's chosen first; the
+owner's pick goes in `secret_decide {vault}`. The reason and command are the agent's,
 shown as plain text and marked as its words; the command is memory only. Decisions are the
 owner's: `secret_decide` from the owner's terminal or a supervised plugin (messaging acting
 for a paired device), like `trust_project`. An undecided card expires in 10 minutes.
@@ -206,8 +231,8 @@ Values pass through pipes only. `status` lists shares with role (Editor and abov
 
 1. **Core, plugin, config**: provider contract, `plugins/proton-pass`, the worker's store
    (grants, audit, policy, requests), `secret_config`, `TokenSource::Secret`,
-   `vendetta secret status/search/requests/decide/grants/revoke/audit`. Approvals from the
-   owner's terminal only.
+   `vendetta secret status/search/confirm/grants/revoke/audit`. Config references are
+   confirmed with the config, so no card is needed yet.
 2. **Agents**: `request`, `exec`, `save`, decision notices; cards in the chooser and
    messaging (app plugin frames, Telegram and Discord buttons); the `vendetta` skill, and
    the `proton-pass` skill pointing agents at `vendetta secret`.
