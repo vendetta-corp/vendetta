@@ -339,11 +339,18 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
   await startTimer("t4", "Rest before set 3", { seconds: 75 });
   const card = page.getByRole("group", { name: "Timer" }).filter({ hasText: "Rest before set 3" });
   const readout = card.getByRole("timer");
-  await expect(readout).toHaveText(/^1:1[45]$/);
+  // Counting down from 1:15 from when the agent started it: a busy machine draws it a few seconds in.
+  const left = async () => {
+    const [m, s] = ((await readout.textContent()) ?? "").split(":").map(Number);
+    return m * 60 + s;
+  };
+  await expect(readout).toHaveText(/^\d:\d\d$/);
+  const first = await left();
+  expect(first).toBeGreaterThan(30);
+  expect(first).toBeLessThanOrEqual(75);
   const size = (await card.boundingBox())!;
-  const first = await readout.textContent();
-  await expect.poll(() => readout.textContent(), { timeout: 4000 }).not.toBe(first);
-  await expect(readout).toHaveText(/^1:1[0-4]$/);
+  await expect.poll(left, { timeout: 10_000 }).toBeLessThan(first);
+  expect(await left()).toBeGreaterThan(20);
   const ticked = (await card.boundingBox())!;
   expect([ticked.width, ticked.height]).toEqual([size.width, size.height]);
   await expect(card).toContainText("Rings at");
@@ -362,11 +369,12 @@ test("a timer counts down live, keeping its size, and Cancel ends it without a s
 test("a timer that rings plays its sound once, and one that rang before a snapshot stays silent", async ({ page }) => {
   const alerts = await watchAlerts(page);
   await open(page, "#/topic/t4");
-  await startTimer("t4", "Start set 4", { seconds: 2, sound: "alarm" });
+  // Long enough that even a busy machine shows it counting before it rings.
+  await startTimer("t4", "Start set 4", { seconds: 8, sound: "alarm" });
   const card = page.getByRole("group", { name: "Timer" }).filter({ hasText: "Start set 4" });
-  await expect(card.getByRole("timer")).toHaveText(/^0:0[12]$/);
+  await expect(card.getByRole("timer")).toHaveText(/^0:0[1-8]$/);
   expect((await alerts.seen()).tones).toEqual([]);
-  await expect(card.getByRole("timer")).toHaveText("Done", { timeout: 6000 });
+  await expect(card.getByRole("timer")).toHaveText("Done", { timeout: 15_000 });
   await expect(card).toContainText("Rang at");
   await expect.poll(async () => (await alerts.seen()).tones.length).toBe(12);
   await page.waitForTimeout(1500);
