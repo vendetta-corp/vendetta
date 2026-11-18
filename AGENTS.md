@@ -40,7 +40,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
 | people, instances, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
-| plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; the Secrets settings page, `src/secrets/page.rs`, also `docs/dev/plugin-ui-secrets.md` |
+| plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `src/secrets/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md` and `docs/dev/plugin-ui.md` |
 
