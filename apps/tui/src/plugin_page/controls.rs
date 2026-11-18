@@ -294,7 +294,12 @@ pub(crate) fn call_params(
 }
 
 /// The ask's text and its choices by number, as a modal.
-pub(crate) fn draw_ask(frame: &mut Frame, keys: &crate::keys::Keys, ask: &Ask, selected: usize) {
+pub(crate) fn draw_ask(
+    frame: &mut Frame,
+    keys: &crate::keys::Keys,
+    ask: &Ask,
+    selected: Option<usize>,
+) {
     use crate::keys::Action;
     let screen = frame.area();
     let width = dialog::width_for(screen.width, 64);
@@ -315,7 +320,7 @@ pub(crate) fn draw_ask(frame: &mut Frame, keys: &crate::keys::Keys, ask: &Ask, s
         lines.push(Line::default());
     }
     for (index, choice) in ask.choices.iter().enumerate() {
-        let active = index == selected;
+        let active = selected == Some(index);
         let line = Line::from(vec![
             Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
             Span::styled(format!("{} ", index + 1), Style::default().fg(BLUE).bold()),

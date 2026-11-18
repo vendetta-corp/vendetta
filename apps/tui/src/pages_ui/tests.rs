@@ -870,6 +870,12 @@ fn the_settings_tab_lists_the_settings_pages_and_their_switches_act() {
         shown.contains("Agents get every item they ask for") && shown.contains("1 Turn on YOLO"),
         "{shown}"
     );
+    // Nothing is selected when the first choice is destructive: Enter, Enter
+    // turns nothing on.
+    assert_eq!(screen.asking.as_ref().unwrap().selected, None);
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.asking.is_some());
+    assert!(!ui_calls(&log).iter().any(|call| call["node"] == "yolo"));
     press(&mut screen, KeyCode::Char('1'));
     assert_eq!(
         call_for(&mut screen, &log, "yolo"),
@@ -1050,5 +1056,103 @@ fn a_request_arriving_just_before_a_key_takes_none() {
     assert_eq!(
         wait(&log, "secret_decide"),
         json!({"request": "r1", "allow": true, "scope": "session"})
+    );
+}
+
+#[test]
+fn an_ask_closes_when_its_node_changes() {
+    let (mut screen, sender, log) = screen();
+    let secrets = Shown {
+        plugin: "vendetta".into(),
+        page: "secrets".into(),
+    };
+    screen.open_page("vendetta", "secrets");
+    sender
+        .send(Read {
+            page: Some((
+                secrets.clone(),
+                Ok(Some(crate::plugin_page::tests::secrets_page())),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    draw(&screen, 120, 40);
+    screen.view.as_mut().unwrap().focus = Some("yolo".into());
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.asking.is_some());
+    // YOLO turns on elsewhere before the owner picks.
+    let mut page = crate::plugin_page::tests::secrets_page();
+    let yolo = page.nodes.get_mut("yolo").unwrap();
+    yolo["value"] = json!(true);
+    yolo["on"] = json!({"action": "yolo", "args": {"on": false}});
+    yolo.as_object_mut().unwrap().remove("ask");
+    sender
+        .send(Read {
+            page: Some((secrets, Ok(Some(page)))),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    assert!(screen.asking.is_none());
+    assert!(draw(&screen, 120, 40).contains("That changed while you were asked"));
+    press(&mut screen, KeyCode::Char('1'));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(ui_calls(&log).is_empty(), "{:?}", ui_calls(&log));
+}
+
+#[test]
+fn another_plugins_settings_entry_names_it() {
+    let (mut screen, sender, _log) = screen();
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "vendetta", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "on": {"page": "secrets"}},
+                {"plugin": "mimic", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "on": {"page": "secrets"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    press(&mut screen, KeyCode::BackTab);
+    let shown = draw(&screen, 120, 30);
+    assert!(shown.contains("Secrets from mimic"), "{shown}");
+    assert!(!shown.contains("from vendetta"), "{shown}");
+}
+
+#[test]
+fn a_tenth_vault_is_picked_with_the_arrows() {
+    let (mut screen, sender, log) = screen();
+    let mut requests = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed()).unwrap();
+    let save = requests[1].save.as_mut().unwrap();
+    save.vaults = (1..=10)
+        .map(|n| vendetta_protocol::secrets::VaultName {
+            id: format!("v{n}"),
+            name: format!("Vault {n}"),
+        })
+        .collect();
+    sender
+        .send(Read {
+            secrets: Some(requests),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    draw(&screen, 140, 40);
+    screen.view.as_mut().unwrap().focus = Some("agent:two".into());
+    press(&mut screen, KeyCode::Char('5'));
+    assert!(draw(&screen, 140, 40).contains("Vault 10"));
+    press(&mut screen, KeyCode::End);
+    press(&mut screen, KeyCode::Enter);
+    assert!(draw(&screen, 140, 40).contains("to Vault 10"));
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r2", "allow": true, "scope": "session", "vault": "v10"})
     );
 }
