@@ -1,5 +1,5 @@
 // A new agent's start in its chat and its row, only as the kit's `start_view` words it.
-import { Loader2, RotateCw, TriangleAlert } from "lucide-react";
+import { Loader2, RotateCw, SquareTerminal, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type StartView, startView } from "../kit/start";
 import type * as Wire from "../kit/wire";
@@ -43,6 +43,12 @@ export function StartCard({ topic, start }: { topic: string; start: Wire.Start }
         <span className="start__title">{view.title}</span>
         {view.detail && <span className="start__detail">{view.detail}</span>}
       </div>
+      {view.phase === "needs_you" && (
+        // Its terminal holds the prompt: a read-only look at it, beside where to answer.
+        <Button size="sm" variant="secondary" icon={<SquareTerminal size={14} />} onClick={() => store.inspect(topic)}>
+          Open terminal
+        </Button>
+      )}
       {view.retry && (
         <Button size="sm" variant="secondary" icon={retrying ? undefined : <RotateCw size={14} />} busy={retrying} title="Starts the agent again in this chat" onClick={() => void store.retryStart(topic)}>
           Retry
