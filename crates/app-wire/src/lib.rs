@@ -393,6 +393,176 @@ pub struct Approval {
     pub decision: Option<ApprovalDecision>,
 }
 
+/// What a secret request asks for: to read items, or to save a new one.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretAccess {
+    Read,
+    Save,
+}
+
+/// How long the owner's yes lasts.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretScope {
+    /// The requesting conversation, across resumes, until deleted (7 days at most).
+    Session,
+    /// The one call.
+    Once,
+    /// Every agent of its project, for 8 hours.
+    Project,
+    /// Every agent of its project, until the owner removes it in Settings.
+    Always,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretRequesterKind {
+    Agent,
+    /// A plugin reading a `{ secret }` reference in its own config table.
+    Plugin,
+}
+
+/// Who asks.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRequester {
+    pub kind: SecretRequesterKind,
+    /// The agent's title, or the plugin's name.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The container machine the agent runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// The person whose agent it is, for a vault the admin shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// A plugin's config path, such as `["token"]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
+}
+
+/// An item a read asks for, as its password manager describes it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretItem {
+    /// `SCHEME://VAULT/ITEM/FIELD`.
+    pub reference: String,
+    /// The password manager as the owner knows it: "Proton Pass".
+    pub provider: String,
+    pub vault: String,
+    pub title: String,
+    /// `login`, `note`, `card`, `ssh_key`, `custom`, or the provider's own.
+    pub kind: String,
+    pub field: String,
+}
+
+/// A vault the owner may save into instead of the agent's.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretVault {
+    pub id: String,
+    pub name: String,
+    /// The button that picks it.
+    pub data: String,
+}
+
+/// What a save writes, and where.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretSave {
+    pub provider: String,
+    /// The new item's title.
+    pub title: String,
+    /// The fields it writes, by name, such as `password`.
+    pub fields: Vec<String>,
+    /// The vault it goes to now, by id: the agent's, or the owner's pick.
+    pub vault: String,
+    /// The vaults the owner may pick, the agent's first.
+    pub vaults: Vec<SecretVault>,
+}
+
+/// One way to allow, as a button.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretChoice {
+    pub scope: SecretScope,
+    /// "This session", "Once", "Project, 8 h", "Always"; "Allow" for a plugin.
+    pub label: String,
+    pub data: String,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretState {
+    Allowed,
+    Denied,
+    /// Undecided for 10 minutes.
+    Expired,
+    /// Decided elsewhere, in a way this card cannot tell, or ended undecided
+    /// (the worker restarted).
+    Closed,
+}
+
+/// How a secret request ended.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretDecision {
+    pub state: SecretState,
+    /// An allowed request's scope, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SecretScope>,
+    /// The vault an allowed save went to, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<String>,
+}
+
+/// An agent's or plugin's request for a password manager's secret, on the
+/// message holding its buttons. Never a value.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretCard {
+    /// The worker's request ID.
+    pub request: String,
+    pub access: SecretAccess,
+    pub requester: SecretRequester,
+    /// What a read asks for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<SecretItem>,
+    /// What a save writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save: Option<SecretSave>,
+    /// The agent's words, untrusted: shown as plain text, marked as its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The command it will run, cut to 200 characters; the agent's words too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// When it expires undecided.
+    pub expires_ms: Millis,
+    /// The ways to allow, the first the default.
+    pub choices: Vec<SecretChoice>,
+    /// Deny's button.
+    pub deny: String,
+    /// Absent while open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<SecretDecision>,
+}
+
 /// An agent's plan as the strip and the card show it: its Progress.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,6 +729,9 @@ pub struct Message {
     /// A permission dialog, on the message holding its buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Approval>,
+    /// A request for a secret, on the message holding its buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretCard>,
     /// The agent waits for a typed reply to this message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply_prompt: bool,
@@ -2235,7 +2408,7 @@ pub fn button_role(text: &str, data: &str) -> Option<ButtonRole> {
     } else if lower == "cancel"
         || lower == "no"
         || data.ends_with(":no")
-        || (data.starts_with("a:") && data.ends_with(":deny"))
+        || ((data.starts_with("a:") || data.starts_with("k:")) && data.ends_with(":deny"))
     {
         Some(ButtonRole::Cancel)
     } else {
@@ -2270,6 +2443,7 @@ impl Message {
             question: None,
             answered: None,
             approval: None,
+            secret: None,
             reply_prompt: false,
             reply_to: None,
             blobs: Vec::new(),
@@ -2551,6 +2725,39 @@ mod tests {
     }
 
     #[test]
+    fn secret_cards_keep_their_wire_shape() {
+        let card = serde_json::json!({
+            "request": "r1", "access": "save", "expires_ms": 600000,
+            "requester": {"kind": "agent", "name": "Release", "provider": "claude",
+                          "project": "vendetta"},
+            "save": {"provider": "Proton Pass", "title": "Cloudflare deploy",
+                     "fields": ["password"], "vault": "v1",
+                     "vaults": [{"id": "v1", "name": "Agents", "data": "k:t:v:0"},
+                                {"id": "v2", "name": "Work", "data": "k:t:v:1"}]},
+            "reason": "deploy the site",
+            "choices": [{"scope": "session", "label": "This session", "data": "k:t:session"},
+                        {"scope": "once", "label": "Once", "data": "k:t:once"}],
+            "deny": "k:t:deny",
+            "decision": {"state": "allowed", "scope": "session", "vault": "Work"}});
+        let parsed: SecretCard = serde_json::from_value(card.clone()).unwrap();
+        assert_eq!(parsed.access, SecretAccess::Save);
+        assert_eq!(parsed.requester.kind, SecretRequesterKind::Agent);
+        assert_eq!(parsed.choices[1].scope, SecretScope::Once);
+        assert_eq!(
+            parsed.decision.as_ref().unwrap().state,
+            SecretState::Allowed
+        );
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), card);
+        let plugin: SecretRequester = serde_json::from_value(serde_json::json!({
+            "kind": "plugin", "name": "telegram", "path": ["token"]}))
+        .unwrap();
+        assert_eq!(plugin.path, ["token"]);
+        let _ = (SecretState::Denied, SecretState::Expired, SecretState::Closed);
+        let _ = (SecretScope::Project, SecretScope::Always, SecretAccess::Read);
+        let _: Option<SecretItem> = None;
+    }
+
+    #[test]
     fn titles_drop_markers_icons_and_the_project() {
         assert_eq!(
             clean_title("vendetta / ✳ Fix it", Some("vendetta")),
@@ -2571,5 +2778,7 @@ mod tests {
             Some(ButtonRole::Cancel)
         );
         assert_eq!(button_role("1", "q:1:0:pick-0:0"), None);
+        assert_eq!(button_role("Deny", "k:1:deny"), Some(ButtonRole::Cancel));
+        assert_eq!(button_role("Once", "k:1:once"), None);
     }
 }
