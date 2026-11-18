@@ -79,6 +79,16 @@ struct SettingsView: View {
                 note(model.simple ? "People are yours to manage as this computer's admin." : "People and the Claude login are yours to manage as this computer's admin.")
             }
 
+            // The `settings` slot after the app's own entries, by order: each a
+            // row opening its page, such as the worker's Secrets.
+            let slot = model.uiSlot("settings")
+            if !slot.isEmpty {
+                Color.clear.frame(height: Quiet.Metrics.sectionAbove).quietSettingsRow(separator: false)
+                ForEach(slot) { entry in
+                    SettingsSlotRow(entry: entry).quietSettingsRow()
+                }
+            }
+
             SectionLabel(title: "Look").quietSettingsRow(separator: false)
             Picker(selection: $appearance) {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0) }
@@ -260,6 +270,52 @@ struct SettingsView: View {
         case .waiting: Label("Reconnecting…", systemImage: "wifi.exclamationmark").foregroundStyle(Quiet.ask)
         case .refused(_, let message): Label(message, systemImage: "lock.slash").foregroundStyle(Quiet.alarm)
         case .idle: Label("Idle", systemImage: "pause.circle").foregroundStyle(Quiet.muted)
+        }
+    }
+}
+
+/// A `settings` contribution: a row that opens its page, or runs what it names,
+/// with its badge, such as a change waiting for the owner.
+struct SettingsSlotRow: View {
+    @Environment(AppModel.self) private var model
+    var entry: UiContribution
+
+    var body: some View {
+        Group {
+            if case .page(let page) = entry.on {
+                NavigationLink(value: Route.plugin(plugin: entry.plugin, page: page)) { label }
+            } else {
+                Button { model.run(entry) } label: { label.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .accessibilityIdentifier("settings-ui-\(entry.plugin)-\(entry.name)")
+    }
+
+    private var label: some View {
+        HStack(spacing: 8) {
+            SettingsLabel(entry.label, symbol: UiSymbol.system(entry.symbol), color: .gray)
+            // Vendetta's own settings stand as its own; any other plugin's say whose.
+            if entry.plugin != "vendetta" {
+                Text(verbatim: "from \(SecretWords.isolated(entry.plugin))")
+                    .font(Quiet.Fonts.meta)
+                    .foregroundStyle(Quiet.muted)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("settings-ui-from-\(entry.plugin)")
+            }
+            Spacer(minLength: 0)
+            if entry.badge > 0 {
+                // Something there waits for the owner: a count in the asking tone.
+                Text(entry.badge > 99 ? "99+" : "\(entry.badge)")
+                    .font(Quiet.Fonts.count)
+                    .monospacedDigit()
+                    .foregroundStyle(Quiet.ask)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                    .fixedSize()
+                    .accessibilityLabel("\(entry.badge) waiting")
+            }
         }
     }
 }

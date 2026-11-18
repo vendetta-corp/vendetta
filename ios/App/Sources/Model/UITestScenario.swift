@@ -642,7 +642,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": .string(reply.format), "text": .string(reply.text),
             ]])
         case "press":
-            if pressApproval(frame["data"].string ?? "") {
+            if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
             } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
                 press(frame["data"].string ?? "", on: frame["message"].string ?? "")
             }
