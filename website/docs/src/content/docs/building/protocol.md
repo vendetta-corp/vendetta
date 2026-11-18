@@ -874,7 +874,7 @@ action by its `id`, a secret flow's `submit` with `context.secret`, a source's l
 
 What supervised plugins put into the apps as data: contributions to slots (the
 sidebar, a chat's menu) and pages of keyed nodes the apps draw with their own pieces.
-The node kinds, slots, and the dashboard's page are in [Plugin UI](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui.md);
+The node kinds, slots, and the dashboard's page are in [Plugin UI](/building/plugin-ui/);
 the worker checks only bounds and structure, so new kinds need no core change.
 
 | Method | Caller | Result |

@@ -140,6 +140,8 @@ function placeLink(target: string, page: string, dropped: Map<string, string>): 
     images.add(image[1]!);
     return `../../../assets/product/${image[1]}`;
   }
+  // Written by hand here, so a link to the product's file goes to this site's page.
+  if (posix.normalize(path) === "dev/plugin-ui.md") return "/building/plugin-ui/";
   const slug = PAGES[posix.normalize(path)];
   if (slug) {
     const keep = fragment && fragment !== dropped.get(posix.normalize(path)) ? `#${fragment}` : "";

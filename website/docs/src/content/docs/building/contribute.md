@@ -48,8 +48,8 @@ Every area has a file with its rules, notes on its files, and its tests. `AGENTS
 | The worker, the control socket, plugin supervision, `crates/protocol` | `docs/dev/worker.md` |
 | Agents, control methods, projects, schedules, webhooks | `docs/dev/agents.md` |
 | The chooser | `docs/dev/chooser.md` |
-| The app transport, `web/`, `ios/` | `docs/dev/apps.md` and `plugins/messaging/AGENTS.md` |
-| Messaging, Telegram, Discord | `plugins/messaging/AGENTS.md` |
+| The app transport, `web/`, `ios/` | `docs/dev/apps.md` and `crates/chat-router/AGENTS.md` |
+| Telegram, Discord | `crates/chat-router/AGENTS.md`, then `plugins/telegram/AGENTS.md` or `plugins/discord/AGENTS.md` |
 | Hosts and keys | `crates/host/AGENTS.md` |
 | Plugin UI | `docs/dev/plugin-ui.md` |
 | The Claude integration | `integrations/claude/AGENTS.md` |

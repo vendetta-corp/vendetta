@@ -12,13 +12,13 @@ A plugin publishes UI as data. The apps draw it with their own pieces, and none 
 ## How it flows
 
 ```text
-plugin ──ui_set_page──▶ worker ──ui event──▶ messaging ──ui_page / ui_patch──▶ app
-app ──ui_action──▶ messaging ──ui_call──▶ worker ──ui_call event──▶ plugin
+plugin ──ui_set_page──▶ worker ──ui event──▶ app plugin ──ui_page / ui_patch──▶ app
+app ──ui_action──▶ app plugin ──ui_call──▶ worker ──ui_call event──▶ plugin
 ```
 
 - **The plugin** sends the whole page every time. It never diffs.
 - **The worker** checks bounds and structure, compares the page node by node, and keeps the last 64 patches.
-- **Messaging** carries patches to the devices that have the page open.
+- **The app plugin** carries patches to the devices that have the page open.
 - **The app** applies each patch. A key is a node's identity: the same key in another place is the same node, moved.
 - **The chooser** reads pages from the worker directly with `ui_page`, and acts with `ui_call`.
 
@@ -31,7 +31,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | Slot | Where it shows | Context sent with a click |
 | --- | --- | --- |
 | `nav` | The sidebar on the web, the tab bar or sidebar on iOS, tabs in the chooser's Advanced mode | none |
-| `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
+| `chat_menu` | A chat's actions menu | `{topic}`; the app plugin adds `conversation_key` |
 | `connections` | Settings → Connections | `{secret}` from a secret flow |
 | `new_project` | New project, one source per contribution | `{query?, cursor?}` |
 | `people` | The admin's People screen | none |
@@ -53,6 +53,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | `home` | `nav` only. The desktop's main area shows this page when no chat is open. The first such contribution wins. |
 | `modes` | `simple`, `advanced`; both when absent. |
 | `order` | Sorts within a slot, then by id. |
+| `inline` | `people` only: `true` draws its page on the People screen itself. |
 | `when` | `chat_menu` only: `{live: bool}` narrows which chats show it. |
 | `on` | What a click does. |
 
@@ -186,7 +187,7 @@ An app skips a node of a kind or route it doesn't know, with its subtree. New ki
 
 - Only supervised plugins publish. A plugin named `vendetta` is refused: that name is the worker's own UI.
 - Any of your callers may call an action, agents included. `ui_take` names the `caller`, with `owner` true for a supervised plugin or a process no agent runs. A plugin that changes what only you decide refuses a caller without `owner`.
-- Messaging checks that an action's `topic` is one of this person's chats before it passes the call on.
+- The app plugin checks that an action's `topic` is one of this person's chats before it passes the call on.
 - Text in a page is drawn as plain text, never as Markdown or markup. Agent text in a page is untrusted.
 
 ## Pages to read

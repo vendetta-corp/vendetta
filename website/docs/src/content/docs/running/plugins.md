@@ -226,7 +226,7 @@ at `https://HOST/api/v3`, and the OAuth App made there.
 ### Providers
 
 A plugin can be a **provider**: something a person connects (an account, a key) which
-then serves the rest of Vendetta. It shows itself with [plugin UI](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui.md): a
+then serves the rest of Vendetta. It shows itself with [plugin UI](/building/plugin-ui/): a
 `connections` contribution whose page holds a `provider` node (status, a connect flow, its
 actions), and a `new_project` contribution for a project source; devices and `vendetta
 providers` act on them with `ui_call`, which the plugin reads with `ui_take` and answers
@@ -268,7 +268,7 @@ device's.
   "n1": {"kind": "row", "title": "Ship it", "on": {"navigate": {"tasks": {}}}}}}}
 ```
 
-[Plugin UI](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui.md) lists the slots, layouts, and elements; [the
+[Plugin UI](/building/plugin-ui/) lists the slots, layouts, and elements; [the
 protocol](/building/protocol/#plugin-ui) the methods; `tests/plugin_ui.py` runs a scripted one, and
 [plugins/dashboard](https://github.com/vendetta-sh/vendetta/blob/main/plugins/dashboard/src/page.rs) is the Overview.
 
