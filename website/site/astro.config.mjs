@@ -28,7 +28,8 @@ function mediaReport() {
 export default defineConfig({
   site: "https://vendetta.sh",
   trailingSlash: "ignore",
-  build: { format: "directory" },
+  // page.html, so Pages serves /install itself, matching the canonical URLs, instead of redirecting to /install/.
+  build: { format: "file" },
   devToolbar: { enabled: false },
   integrations: [mediaReport()],
   vite: { server: { fs: { allow: [".."] } } },
