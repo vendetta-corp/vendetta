@@ -28,7 +28,7 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | ←/→, h/l | The card at the same place in the next lane that has cards; narrow, the next lane |
 | Home / End, PageUp / PageDown | The lane's first or last card / five cards on; on a page without lanes, its top or bottom / a screenful |
 | Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part; fold or open a diff's file |
-| 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies; or its agent's request for a secret, by scope or Deny |
+| 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies; a request for a secret the same way: 1 this session, 2 denies, 3 once, 4 the project for 8 h, 5 always (asks first). A card that just changed takes no number for a second |
 | / | Search the page; Enter keeps the search, Esc clears it |
 | f | The filters: Enter or Space picks an option, Ctrl+u clears them all |
 | i | Message the agent, with the same guards as the apps |
@@ -48,8 +48,8 @@ its card when selected; anything else opens in its pane.
 
 An agent asking for a password manager's item (`vendetta secret exec`) shows it
 on its card: the item, field, vault, and provider, and selected, the agent's
-reason and command and the answers: This session, Once, Project (8 h), Always,
-and Deny. A save names its vault; Other vault… picks another. The agent's other
+reason and command and the answers: This session, Deny, Once, Project (8 h), and
+Always, which asks first. A save names its vault; Other vault… picks another. The agent's other
 requests follow once this one is answered. With the mouse, click to
 select, click a selected card to open it, and right-click a card for its actions.
 

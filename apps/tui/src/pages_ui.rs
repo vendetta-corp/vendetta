@@ -33,13 +33,17 @@ use vendetta_kit::{
     page_marks,
     ui::{Filter, Page, Patch},
 };
-use vendetta_protocol::secrets::SecretRequest;
+use vendetta_protocol::secrets::{Scope, SecretRequest};
 use vendetta_ui_common::icons::IconSet;
 use vendetta_ui_common::team;
 
 /// A card answered here stays hidden while the page still asks for its
 /// answers, this long at most.
 const RESTORE: Duration = Duration::from_secs(8);
+
+/// A card whose secrets request changed takes no number key this long, so a
+/// press meant for what was there never answers what just came.
+const HOLD: Duration = Duration::from_secs(1);
 
 /// What an entry opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -506,6 +510,10 @@ pub(crate) struct Screen {
     deciding: Option<mpsc::Receiver<(String, Result<String, String>)>>,
     /// A save's vault being picked: the request, and its vaults.
     vault_menu: Option<(String, dialog::Menu<String>)>,
+    /// Each card's request (none: its own answers) and when it last changed.
+    changed: HashMap<String, (Option<String>, Instant)>,
+    /// A request waiting for the owner to confirm Always.
+    always: Option<String>,
     chat_items: Vec<ChatItem>,
     /// The pages opened from others, each as it was left, for Esc.
     back: Vec<(Shown, Option<View>)>,
@@ -597,6 +605,8 @@ impl Screen {
             decided: HashMap::new(),
             deciding: None,
             vault_menu: None,
+            changed: HashMap::new(),
+            always: None,
             chat_items: Vec::new(),
             back: Vec::new(),
             composer: None,
@@ -1014,6 +1024,13 @@ impl Screen {
         let Some(agent) = self.chosen() else {
             return;
         };
+        if self.held(&agent.conversation_key) {
+            self.status = Some((
+                format!("{}'s card just changed; read it, then answer.", agent.title),
+                true,
+            ));
+            return;
+        }
         if let Some(ask) = self.asks.get(&agent.conversation_key) {
             let request = ask.request.clone();
             return self.decide(&request, n);
@@ -1060,8 +1077,39 @@ impl Screen {
         {
             self.vault_menu = None;
         }
+        if self
+            .always
+            .as_ref()
+            .is_some_and(|id| !listed.contains(id.as_str()))
+        {
+            self.always = None;
+        }
         let decided: HashSet<String> = self.decided.keys().cloned().collect();
         self.asks = crate::secrets_ui::asks(&self.secrets, &self.vaults, &decided);
+        // A card whose request came, went, or gave way to another holds its
+        // keys a moment.
+        let now = Instant::now();
+        for (key, ask) in &self.asks {
+            let shown = self.changed.get(key).and_then(|(id, _)| id.as_deref());
+            if shown != Some(ask.request.as_str()) {
+                self.changed
+                    .insert(key.clone(), (Some(ask.request.clone()), now));
+            }
+        }
+        for (key, (id, at)) in &mut self.changed {
+            if id.is_some() && !self.asks.contains_key(key) {
+                (*id, *at) = (None, now);
+            }
+        }
+        self.changed
+            .retain(|_, (id, at)| id.is_some() || at.elapsed() < HOLD);
+    }
+
+    /// Whether the card of `conversation` changed too lately to answer.
+    fn held(&self, conversation: &str) -> bool {
+        self.changed
+            .get(conversation)
+            .is_some_and(|(_, at)| at.elapsed() < HOLD)
     }
 
     /// Answers a secrets request with its `n`th choice; the vault choice
@@ -1100,10 +1148,20 @@ impl Screen {
             self.vault_menu = Some((id.to_owned(), menu));
             return;
         }
-        let picked = self.vaults.get(id).cloned();
+        if choice == crate::secrets_ui::Choice::Allow(Scope::Always) {
+            self.always = Some(id.to_owned());
+            return;
+        }
+        self.send_decision(request, choice);
+    }
+
+    /// Sends the owner's answer to `request`, a save's to the vault picked
+    /// here.
+    fn send_decision(&mut self, request: SecretRequest, choice: crate::secrets_ui::Choice) {
+        let id = request.id.clone();
+        let picked = self.vaults.get(&id).cloned();
         let worker = self.worker.clone();
         let (sender, receiver) = mpsc::channel();
-        let id = id.to_owned();
         std::thread::spawn(move || {
             let call = |method: &str, params: Value| worker.call(method, params);
             let result = crate::secrets_ui::decide(&call, &request, choice, picked.as_ref());
@@ -1159,6 +1217,25 @@ impl Screen {
         }
         if self.asking.is_some() {
             self.ask_key(key, action);
+            return Outcome::Stay;
+        }
+        if let Some(id) = self.always.clone() {
+            match action {
+                Some(Action::Confirm) => {
+                    self.always = None;
+                    let request = self.secrets.iter().find(|r| r.id == id).cloned();
+                    if let Some(request) = request
+                        && self.deciding.is_none()
+                    {
+                        self.send_decision(
+                            request,
+                            crate::secrets_ui::Choice::Allow(Scope::Always),
+                        );
+                    }
+                }
+                Some(Action::Cancel | Action::Quit) => self.always = None,
+                _ => {}
+            }
             return Outcome::Stay;
         }
         if let Some((_, on, node)) = &self.confirm {
@@ -2436,6 +2513,7 @@ impl Screen {
             || self.confirm.is_some()
             || self.vault_menu.is_some()
             || self.asking.is_some()
+            || self.always.is_some()
             || self.composer.is_some()
             || self.sending.is_some()
             || self.forward.is_some()
@@ -2601,6 +2679,14 @@ impl Screen {
         }
         if let Some((_, menu)) = &self.vault_menu {
             menu.draw(frame, keys);
+        }
+        if let Some(request) = self
+            .always
+            .as_ref()
+            .and_then(|id| self.secrets.iter().find(|r| r.id == *id))
+        {
+            let (title, text) = crate::secrets_ui::always_question(request);
+            dialog::confirm(frame, keys, &title, &text, 0);
         }
         if let Some(asking) = &self.asking {
             plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected);

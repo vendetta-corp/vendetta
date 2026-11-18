@@ -40,7 +40,7 @@ fn each_asking_agent_shows_its_oldest_request() {
     assert_eq!(one.command.as_deref(), Some("gh release create v1.2"));
     assert_eq!(
         one.answers,
-        ["This session", "Once", "Project, 8 h", "Always", "Deny"]
+        ["This session", "Deny", "Once", "Project, 8 h", "Always…"]
     );
     assert_eq!(one.more, 1);
     let two = &asks["c:two"];
@@ -50,9 +50,9 @@ fn each_asking_agent_shows_its_oldest_request() {
         two.answers,
         [
             "This session",
+            "Deny",
             "Once",
             "Project, 8 h",
-            "Deny",
             "Other vault…"
         ]
     );

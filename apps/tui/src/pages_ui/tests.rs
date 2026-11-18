@@ -681,7 +681,8 @@ fn forward_targets_are_the_live_agents_most_recent_first() {
     );
 }
 
-/// The screen with the secrets requests of `secrets_ui`'s tests read.
+/// The screen with the secrets requests of `secrets_ui`'s tests read, as
+/// they stand a while later, when the cards take keys.
 fn with_secrets() -> (Screen, mpsc::SyncSender<Read>, Log) {
     let (mut screen, sender, log) = screen();
     sender
@@ -691,7 +692,32 @@ fn with_secrets() -> (Screen, mpsc::SyncSender<Read>, Log) {
         })
         .unwrap();
     screen.poll();
+    settled(&mut screen);
     (screen, sender, log)
+}
+
+/// The cards' changes as if they came a while ago.
+fn settled(screen: &mut Screen) {
+    let then = Instant::now() - HOLD * 2;
+    for (_, at) in screen.changed.values_mut() {
+        *at = then;
+    }
+}
+
+/// `secrets_ui`'s first request, asked by `conversation`.
+fn request_from(conversation: &str) -> vendetta_protocol::secrets::SecretRequest {
+    let mut request = crate::secrets_ui::parse(&crate::secrets_ui::tests::listed())
+        .unwrap()
+        .remove(0);
+    let vendetta_protocol::secrets::Actor::Agent(agent) = &mut request.requester else {
+        panic!("an agent asks");
+    };
+    agent.conversation_key = conversation.into();
+    request
+}
+
+fn called(log: &Log, method: &str) -> bool {
+    log.lock().unwrap().iter().any(|(m, _)| m == method)
 }
 
 #[test]
@@ -710,10 +736,10 @@ fn a_secrets_request_shows_on_its_agents_card_and_is_answered_by_number() {
         "“publish v1.2”",
         "$ gh release create v1.2",
         "1 This session",
-        "2 Once",
-        "3 Project, 8 h",
-        "4 Always",
-        "5 Deny",
+        "2 Deny",
+        "3 Once",
+        "4 Project, 8 h",
+        "5 Always…",
         "1 more request after this",
     ] {
         assert!(shown.contains(words), "{words}: {shown}");
@@ -755,7 +781,7 @@ fn a_save_goes_to_the_vault_picked_on_its_card() {
     press(&mut screen, KeyCode::Char('2'));
     assert!(screen.vault_menu.is_none());
     assert!(draw(&screen, 140, 30).contains("to Deploys · Proton Pass"));
-    press(&mut screen, KeyCode::Char('2'));
+    press(&mut screen, KeyCode::Char('3'));
     assert_eq!(
         wait(&log, "secret_decide"),
         json!({"request": "r2", "allow": true, "scope": "once", "vault": "v2"})
@@ -894,4 +920,135 @@ fn a_settings_route_opens_the_settings_tab() {
     // Esc goes back to the page it came from.
     press(&mut screen, KeyCode::Esc);
     assert!(!screen.shows_settings());
+}
+
+#[test]
+fn always_asks_first_and_deny_is_two_as_on_an_approval() {
+    let (mut screen, _sender, log) = with_secrets();
+    draw(&screen, 140, 30);
+    screen.view.as_mut().unwrap().focus = Some("agent:one".into());
+    press(&mut screen, KeyCode::Char('5'));
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("Always allow GitHub PAT?")
+            && shown.contains("Every agent of web reads it without asking"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Esc);
+    assert!(screen.always.is_none());
+    assert!(!called(&log, "secret_decide"));
+    press(&mut screen, KeyCode::Char('5'));
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r1", "allow": true, "scope": "always"})
+    );
+    // 2 denies, here the save on the other card.
+    until(&mut screen, |screen| screen.deciding.is_none());
+    screen.view.as_mut().unwrap().focus = Some("agent:two".into());
+    press(&mut screen, KeyCode::Char('2'));
+    let decisions = || -> Vec<Value> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == "secret_decide")
+            .map(|(_, params)| params.clone())
+            .collect()
+    };
+    for _ in 0..200 {
+        if decisions().len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(decisions()[1], json!({"request": "r2", "allow": false}));
+}
+
+#[test]
+fn a_request_on_a_card_with_an_approval_takes_its_keys_and_gives_them_back() {
+    let (mut screen, sender, log) = screen();
+    let mut page = crate::plugin_page::tests::dashboard();
+    page.nodes.get_mut("agent:ask").unwrap()["agent"]["state"] = json!("approval");
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "dashboard".into(),
+                    page: "overview".into(),
+                },
+                Ok(Some(page)),
+            )),
+            secrets: Some(vec![request_from("c:ask")]),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    draw(&screen, 140, 30);
+    screen.settle();
+    assert_eq!(screen.focus().as_deref(), Some("agent:ask"));
+    until(&mut screen, |screen| screen.answers.is_some());
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("2 Deny") && !shown.contains("Approve Bash"),
+        "{shown}"
+    );
+    // 2 denies the request, never the approval.
+    press(&mut screen, KeyCode::Char('2'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r1", "allow": false})
+    );
+    until(&mut screen, |screen| screen.deciding.is_none());
+    assert!(!called(&log, "answer_agent_approval"));
+    // Gone, the request gives the card back to the approval, after a moment.
+    sender
+        .send(Read {
+            secrets: Some(Vec::new()),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    assert!(draw(&screen, 140, 30).contains("1 Approve Bash"));
+    press(&mut screen, KeyCode::Char('1'));
+    assert!(draw(&screen, 140, 30).contains("card just changed"));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!called(&log, "answer_agent_approval"));
+    settled(&mut screen);
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        wait(&log, "answer_agent_approval"),
+        json!({"id": "a1", "approval_id": "a1", "allow": true})
+    );
+}
+
+#[test]
+fn a_request_arriving_just_before_a_key_takes_none() {
+    let (mut screen, sender, log) = screen();
+    draw(&screen, 140, 30);
+    screen.settle();
+    assert_eq!(screen.focus().as_deref(), Some("agent:ask"));
+    until(&mut screen, |screen| screen.answers.is_some());
+    assert!(draw(&screen, 140, 30).contains("1 Yes"));
+    // The owner reads the question and presses 1 as a request comes.
+    sender
+        .send(Read {
+            secrets: Some(vec![request_from("c:ask")]),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    press(&mut screen, KeyCode::Char('1'));
+    let shown = draw(&screen, 140, 30);
+    assert!(shown.contains("card just changed"), "{shown}");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!called(&log, "secret_decide"));
+    assert!(!called(&log, "answer_agent_question"));
+    // Once it has been there a moment, the keys answer it.
+    settled(&mut screen);
+    press(&mut screen, KeyCode::Char('1'));
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r1", "allow": true, "scope": "session"})
+    );
 }
