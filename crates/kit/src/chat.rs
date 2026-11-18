@@ -182,6 +182,9 @@ pub enum Effect {
     SendFailed {
         client_id: String,
         message: String,
+        /// The refusal's code, as the frame named it: `starting` says to
+        /// queue the message instead.
+        reason: Option<String>,
     },
     /// A new agent message, live.
     Incoming {
@@ -469,7 +472,12 @@ impl Chat {
                     m.error = Some(message.clone());
                     m.refusal = refusal;
                 });
-                vec![Effect::SendFailed { client_id, message }]
+                let reason = text(frame, "reason").filter(|reason| !reason.is_empty());
+                vec![Effect::SendFailed {
+                    client_id,
+                    message,
+                    reason,
+                }]
             }
             "features" => {
                 if self.newer(frame)

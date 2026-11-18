@@ -2200,6 +2200,10 @@ public struct KitEffect {
     public var id: String?
     public var clientId: String?
     public var message: String?
+    /**
+     * A `send_failed`'s refusal code, such as `starting`.
+     */
+    public var reason: String?
     public var device: String?
     public var token: String?
     public var project: String?
@@ -2207,13 +2211,17 @@ public struct KitEffect {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(kind: String, index: UInt32?, topic: String?, id: String?, clientId: String?, message: String?, device: String?, token: String?, project: String?, by: String?) {
+    public init(kind: String, index: UInt32?, topic: String?, id: String?, clientId: String?, message: String?, 
+        /**
+         * A `send_failed`'s refusal code, such as `starting`.
+         */reason: String?, device: String?, token: String?, project: String?, by: String?) {
         self.kind = kind
         self.index = index
         self.topic = topic
         self.id = id
         self.clientId = clientId
         self.message = message
+        self.reason = reason
         self.device = device
         self.token = token
         self.project = project
@@ -2246,6 +2254,9 @@ extension KitEffect: Equatable, Hashable {
         if lhs.message != rhs.message {
             return false
         }
+        if lhs.reason != rhs.reason {
+            return false
+        }
         if lhs.device != rhs.device {
             return false
         }
@@ -2268,6 +2279,7 @@ extension KitEffect: Equatable, Hashable {
         hasher.combine(id)
         hasher.combine(clientId)
         hasher.combine(message)
+        hasher.combine(reason)
         hasher.combine(device)
         hasher.combine(token)
         hasher.combine(project)
@@ -2290,6 +2302,7 @@ public struct FfiConverterTypeKitEffect: FfiConverterRustBuffer {
                 id: FfiConverterOptionString.read(from: &buf), 
                 clientId: FfiConverterOptionString.read(from: &buf), 
                 message: FfiConverterOptionString.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
                 device: FfiConverterOptionString.read(from: &buf), 
                 token: FfiConverterOptionString.read(from: &buf), 
                 project: FfiConverterOptionString.read(from: &buf), 
@@ -2304,6 +2317,7 @@ public struct FfiConverterTypeKitEffect: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.id, into: &buf)
         FfiConverterOptionString.write(value.clientId, into: &buf)
         FfiConverterOptionString.write(value.message, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
         FfiConverterOptionString.write(value.device, into: &buf)
         FfiConverterOptionString.write(value.token, into: &buf)
         FfiConverterOptionString.write(value.project, into: &buf)
