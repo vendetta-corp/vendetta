@@ -198,6 +198,13 @@ def main():
             assert reader.config(TELEGRAM_REF).get('error', '').startswith('secrets_pending')
             confirm()
             assert reader.config(TELEGRAM_REF).get('sha256') == sha(fake.value(TELEGRAM_REF))
+            # Back to the command later checks start from, once the plugin has restarted with it.
+            before = reader.pid()
+            world.write_config(ntfy_table + table)
+            reader.wait_started(after=before)
+            if world.owner('secret_policy').get('config_pending'):
+                confirm()
+            assert reader.config(TELEGRAM_REF).get('sha256') == sha(fake.value(TELEGRAM_REF))
         world.check("a reference is confirmed with its plugin's command: a changed command waits again",
                     changed_command_waits)
 
@@ -265,18 +272,24 @@ def main():
 
         def provider_not_up():
             (world.vault / 'hold').write_text('')
-            for pid in world.plugins(str(world.vault) + '\0'):
-                os.kill(pid, signal.SIGTERM)
-            wait(lambda: 'secrets-test' not in [service['name'] for service in world.owner('services')['services']],
-                 'the stand-in did not go', timeout=30)
-            started = time.monotonic()
-            gone = reader.config(BANK_REF, wait_ms=1500)
-            assert gone.get('error', '').startswith('secrets_unavailable'), gone
-            assert 1.2 < time.monotonic() - started < 15
-            threading.Timer(1.5, lambda: (world.vault / 'hold').unlink(missing_ok=True)).start()
-            answer = reader.config(BANK_REF, wait_ms=20000)
-            assert answer.get('sha256') == sha(fake.value(BANK_REF)), \
-                world.redact(answer)
+            try:
+                for pid in world.plugins(str(world.vault) + '\0'):
+                    os.kill(pid, signal.SIGTERM)
+                wait(lambda: 'secrets-test' not in [service['name'] for service in
+                                                     world.owner('services')['services']],
+                     'the stand-in did not go', timeout=30)
+                started = time.monotonic()
+                gone = reader.config(BANK_REF, wait_ms=1500)
+                assert gone.get('error', '').startswith('secrets_unavailable'), gone
+                assert 1.2 < time.monotonic() - started < 15
+                threading.Timer(1.5, lambda: (world.vault / 'hold').unlink(missing_ok=True)).start()
+                answer = reader.config(BANK_REF, wait_ms=20000)
+                assert answer.get('sha256') == sha(fake.value(BANK_REF)), \
+                    world.redact(answer)
+            finally:
+                # The stand-in back and serving, whatever failed, so no later check confirms without it.
+                (world.vault / 'hold').unlink(missing_ok=True)
+                wait(lambda: (world.vault / 'ready').exists(), 'the stand-in did not come back', timeout=60)
         world.check('a provider not up yet is waited for, then secrets_unavailable', provider_not_up)
 
         settled = ntfy_table + reader.table(token=TELEGRAM_REF, hooks=BANK_REF)
