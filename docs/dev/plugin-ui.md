@@ -184,7 +184,10 @@ columns from 100 columns, else one under tabs, and a page without lanes as one
 scrolling column; Advanced mode's `nav` entries as tabs; `chat_menu` in an agent card's
 actions, with its `conversation_key`. `chat` and `terminal` open the agent bound to the
 topic (asking the plugins that serve `bound_topics`) in its pane; `settings` and `url`
-say where to go, since a terminal has neither. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+say where to go, since a terminal has neither. `copy` writes OSC 52 (plain, and wrapped
+for tmux's passthrough) and says "Copied"; `new_agent`'s `draft` is the launch dialog's
+First message, focused; `forward` lists the live agents to pick from (typing narrows),
+then opens the Message prompt with `draft`, sent with `send_message` on Enter. It skips `usage`, `connections`, `new_project`, `people`, and animation.
 
 ## Providers
 

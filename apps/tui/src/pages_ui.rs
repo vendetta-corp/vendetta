@@ -60,8 +60,11 @@ pub(crate) enum Outcome {
     Open(Entry),
     /// The tree's stop, close, rename, schedule, or mute for this entry.
     Act(Action, Entry),
-    /// The launch dialog, in this project.
-    NewAgent(Option<String>),
+    /// The launch dialog, in this project, its first message this draft.
+    NewAgent {
+        project: Option<String>,
+        draft: Option<String>,
+    },
     Schedules,
     Tasks,
     /// A project in the tree, and its `vendetta.toml` when it waits on you.
@@ -172,6 +175,15 @@ enum Worker {
 }
 
 impl Worker {
+    /// Puts `text` on the terminal's clipboard; the test worker records it.
+    fn copy(&self, text: &str) {
+        match self {
+            Self::Socket(_) => crate::clipboard::copy(text),
+            #[cfg(test)]
+            Self::Log(log, _) => log.lock().unwrap().push(("copy".into(), json!(text))),
+        }
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         match self {
             Self::Socket(socket) => crate::server::shared(socket)
@@ -377,6 +389,8 @@ pub(crate) struct Screen {
     back: Vec<(Shown, Option<View>)>,
     composer: Option<Composer>,
     sending: Option<Sending>,
+    /// A page's draft on its way to an agent the owner picks.
+    forward: Option<forward::Forward>,
     /// A chat's agent being found, from its topic.
     routing: Option<mpsc::Receiver<Result<Entry, String>>>,
     prompt: Option<Prompt>,
@@ -457,6 +471,7 @@ impl Screen {
             back: Vec::new(),
             composer: None,
             sending: None,
+            forward: None,
             routing: None,
             prompt: None,
             menu: None,
@@ -598,6 +613,9 @@ impl Screen {
                 }
                 Err(error) => self.status = Some((error, true)),
             }
+        }
+        if let Some(forward) = &mut self.forward {
+            forward.poll();
         }
         if let Some(outcome) = self.poll_marks() {
             return Some(outcome);
@@ -840,6 +858,9 @@ impl Screen {
     pub(crate) fn paste(&mut self, pasted: &str) {
         if let Some(prompt) = self.prompt.as_mut().filter(|p| p.sending.is_none()) {
             prompt.text.push_str(&dialog::pasted_line(pasted));
+        } else if let Some(forward) = &mut self.forward {
+            forward.query.push_str(&dialog::pasted_line(pasted));
+            forward.selected = 0;
         } else if let Some(view) = self.view.as_mut().filter(|view| view.searching) {
             let mut filter = view.filter.clone();
             filter.query.push_str(&dialog::pasted_line(pasted));
@@ -875,6 +896,23 @@ impl Screen {
         }
         if self.prompt.is_some() {
             self.prompt_key(key, action);
+            return Outcome::Stay;
+        }
+        if let Some(forward) = &mut self.forward {
+            match forward.key(key, action) {
+                forward::Picked::Stay => {}
+                forward::Picked::Cancel => self.forward = None,
+                forward::Picked::Agent(agent) => {
+                    let draft = self.forward.take().map(|forward| forward.draft);
+                    self.prompt = Some(Prompt {
+                        process_key: agent.process_key,
+                        pid: agent.pid,
+                        title: agent.title,
+                        text: draft.unwrap_or_default(),
+                        sending: None,
+                    });
+                }
+            }
             return Outcome::Stay;
         }
         if self.composer.is_some() {
@@ -1164,6 +1202,14 @@ impl Screen {
                 self.status = Some((format!("Open it in a browser: {url}"), false));
                 Outcome::Stay
             }
+            On::Copy(copied) => {
+                self.worker.copy(&copied);
+                self.status = Some((
+                    format!("Copied {}", dialog::head(&dialog::one_line(&copied), 80)),
+                    false,
+                ));
+                Outcome::Stay
+            }
             On::Filter(facets) => {
                 if let Some(view) = &mut self.view {
                     view.pick(&facets);
@@ -1184,7 +1230,11 @@ impl Screen {
                 Outcome::Stay
             }
             On::Navigate(route) => match route {
-                Route::NewAgent(project) => Outcome::NewAgent(project),
+                Route::NewAgent { project, draft } => Outcome::NewAgent { project, draft },
+                Route::Forward(draft) => {
+                    self.forward = Some(forward::Forward::open(&self.worker, draft));
+                    Outcome::Stay
+                }
                 Route::Schedules => Outcome::Schedules,
                 Route::Schedule(id) => Outcome::Open(Entry::Schedule(id)),
                 Route::Tasks => Outcome::Tasks,
@@ -1994,6 +2044,7 @@ impl Screen {
             || self.confirm.is_some()
             || self.composer.is_some()
             || self.sending.is_some()
+            || self.forward.is_some()
         {
             return Outcome::Stay;
         }
@@ -2144,6 +2195,9 @@ impl Screen {
         }
         if let Some(picker) = &self.picker {
             draw_picker(frame, keys, picker);
+        }
+        if let Some(forward) = &self.forward {
+            forward.draw(frame, keys);
         }
         if self.filtering.is_some() {
             self.draw_filter(frame, keys);
@@ -3056,7 +3110,8 @@ fn draw_prompt(frame: &mut Frame, keys: &Keys, area: Rect, prompt: &Prompt) {
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     let room = usize::from(inner.width.saturating_sub(2));
-    let shown = dialog::tail(&prompt.text, room);
+    let flat = dialog::one_line(&prompt.text);
+    let shown = dialog::tail(&flat, room);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::raw(" "),
@@ -3319,5 +3374,6 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
+mod forward;
 #[cfg(test)]
 mod tests;

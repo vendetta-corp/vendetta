@@ -2,6 +2,7 @@
 //! through its control socket, and of the terminal hosts, through theirs.
 
 mod chooser_layout;
+mod clipboard;
 mod config;
 mod dialog;
 mod graphics;

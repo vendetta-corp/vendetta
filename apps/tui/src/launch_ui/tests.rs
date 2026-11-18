@@ -579,3 +579,57 @@ fn cancelled_review_and_uncertain_result_do_not_dispatch() {
     ));
     assert!(dialog.receiver.is_none());
 }
+
+#[test]
+fn a_pages_draft_is_a_new_agents_first_message() {
+    let draft = "Issue #12 in me/app: Crash\nhttps://git.example.dev/me/app/issues/12\n\n";
+    let mut dialog = Dialog::new("app".into(), "/tmp".into(), vec![]).with_draft(draft.into());
+    // The first message is asked, focused, the draft in it to finish.
+    assert_eq!(dialog.input(), Input::Request);
+    for c in "fix it".chars() {
+        press(&mut dialog, KeyCode::Char(c));
+    }
+    let args = dialog.arguments().unwrap();
+    assert_eq!(
+        args["prompt"],
+        "Issue #12 in me/app: Crash\nhttps://git.example.dev/me/app/issues/12\n\nfix it"
+    );
+    assert!(args.get("task").is_none() && args.get("manager").is_none());
+    let shown = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(shown.contains("First message"), "{shown}");
+    // As a manager, the same words are its request.
+    let typed = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Type);
+    dialog.field = typed.unwrap();
+    press(&mut dialog, KeyCode::Right);
+    let args = dialog.arguments().unwrap();
+    assert!(args["task"].as_str().unwrap().ends_with("fix it"));
+    assert!(args.get("prompt").is_none());
+    // Without a draft, an agent's launch asks no first message.
+    let plain = Dialog::new("app".into(), "/tmp".into(), vec![]);
+    assert!(!plain.inputs().contains(&Input::Request));
+    // A terminal window's launch takes none.
+    let window = Dialog::new(String::new(), "/tmp".into(), vec![])
+        .in_terminal()
+        .with_draft(draft.into());
+    assert!(!window.inputs().contains(&Input::Request));
+    assert!(window.arguments().unwrap().get("prompt").is_none());
+}
+
+#[test]
+fn a_first_message_not_sent_is_said() {
+    let launched = launched(
+        &serde_json::json!({"target": "$1:@1.%1", "server_key": "k",
+            "prompted": false, "prompt_error": "it never took input"}),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert!(
+        launched
+            .warning
+            .unwrap()
+            .contains("your first message was not sent: it never took input")
+    );
+}

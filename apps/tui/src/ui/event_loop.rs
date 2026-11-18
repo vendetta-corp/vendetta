@@ -792,11 +792,11 @@ fn overview_outcome(
         }
         Outcome::Act(action, entry) => app.overview_action(action, entry, hosts.socket()),
         // The launch dialog, over the overview, in the project the page named.
-        Outcome::NewAgent(project) => {
+        Outcome::NewAgent { project, draft } => {
             if let Some(project) = project {
                 app.select_session(&project);
             }
-            keys::new_agent(app, launch_host)?;
+            keys::new_agent(app, launch_host, draft)?;
         }
         Outcome::Schedules => app.open_schedule_list(hosts.socket()),
         Outcome::Tasks => app.open_tasks(hosts.socket(), false),

@@ -93,6 +93,11 @@ paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/tmux_forges.py"
+paths = ["apps/tui/src/plugin_page.rs", "apps/tui/src/plugin_page/**", "apps/tui/src/pages_ui.rs", "apps/tui/src/pages_ui/**", "apps/tui/src/clipboard.rs", "apps/tui/src/launch_ui.rs", "plugins/forges/**", "crates/forge/**"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/tmux_session_ui.py"
 paths = ["apps/tui/src/session_ui.rs", "apps/tui/src/dialog.rs", "src/hosts/host.rs", "crates/tmux/**"]
 before = ["itest"]

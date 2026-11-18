@@ -41,12 +41,21 @@ fn launched(
     value: &serde_json::Value,
     open_machine: impl FnOnce(&str) -> anyhow::Result<crate::host::TerminalRef>,
 ) -> anyhow::Result<Launched> {
-    let warning = (value["briefed"] == false).then(|| {
-        let reason = value["brief_error"].as_str().unwrap_or("no reason given");
-        format!(
-            "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
-        )
-    });
+    let warning = (value["briefed"] == false)
+        .then(|| {
+            let reason = value["brief_error"].as_str().unwrap_or("no reason given");
+            format!(
+                "The manager started, but it did not take its brief: {reason}. Tell it what to do from its terminal or chat; nothing was retried."
+            )
+        })
+        .or_else(|| {
+            (value["prompted"] == false).then(|| {
+                let reason = value["prompt_error"].as_str().unwrap_or("no reason given");
+                format!(
+                    "The agent started, but your first message was not sent: {reason}. Send it from its terminal or chat; nothing was retried."
+                )
+            })
+        });
     if value["placement"] == "terminal" {
         return Ok(Launched {
             receipt: None,
@@ -218,8 +227,11 @@ pub struct Dialog {
     server: String,
     /// The tagged agents the new manager manages; with any, it is a manager.
     members: Vec<Member>,
-    /// The owner's request, which the new manager's brief carries.
+    /// The owner's request, which the new manager's brief carries, or an
+    /// agent's first message when a page gave it a draft.
     task: String,
+    /// A page's draft opened it: an agent's first message is asked too.
+    first: bool,
     receiver: Option<mpsc::Receiver<Result<Launched, String>>>,
     error: String,
     /// What went wrong after the launch, which still happened.
@@ -259,6 +271,7 @@ impl Dialog {
             manager: false,
             members: Vec::new(),
             task: String::new(),
+            first: false,
             receiver: None,
             error: String::new(),
             warning: String::new(),
@@ -299,6 +312,27 @@ impl Dialog {
     }
 
     /// Whether this launch starts a manager.
+    /// Opened with a page's `draft` (`new_agent`): the first message,
+    /// focused, starts as it, for the owner to finish. An agent in a
+    /// terminal window or a shared project takes no first message here.
+    pub fn with_draft(mut self, draft: String) -> Self {
+        self.first = true;
+        self.task = draft;
+        if let Some(index) = self
+            .inputs()
+            .iter()
+            .position(|input| *input == Input::Request)
+        {
+            self.field = index;
+        }
+        self
+    }
+
+    /// An ordinary agent's launch that sends its first message.
+    fn prompts(&self) -> bool {
+        self.first && !self.manager && !self.terminal && self.shared.is_none()
+    }
+
     pub fn manager(&self) -> bool {
         self.manager
     }
@@ -378,7 +412,7 @@ impl Dialog {
                 inputs.push(Input::TeamEffort);
             }
         }
-        if self.manager {
+        if self.manager || self.prompts() {
             inputs.push(Input::Request);
         }
         inputs
@@ -477,6 +511,16 @@ impl Dialog {
                 );
                 value["task"] = task.into();
             }
+        } else if self.prompts() {
+            let prompt = self.task.trim();
+            if !prompt.is_empty() {
+                anyhow::ensure!(
+                    prompt.len() <= MAX_TASK,
+                    "The first message is at most {} KiB",
+                    MAX_TASK / 1024
+                );
+                value["prompt"] = prompt.into();
+            }
         }
         Ok(value)
     }
@@ -563,7 +607,8 @@ impl Dialog {
                     Ok(arguments) => {
                         let (sender, receiver) = mpsc::channel();
                         let hosts = hosts.clone();
-                        let manager = self.manager;
+                        // A first message waits for the agent to take input too.
+                        let manager = self.manager || arguments.get("prompt").is_some();
                         let server = self.server.clone();
                         self.dispatched = true;
                         self.receiver = Some(receiver);
@@ -707,6 +752,11 @@ impl Dialog {
             fallback.model.as_deref(),
             focused.is_some_and(|index| inputs[index] == Input::TeamModel),
         );
+        let request = if self.manager {
+            "Request"
+        } else {
+            "First message"
+        };
         let fields: Vec<_> = inputs
             .iter()
             .enumerate()
@@ -741,9 +791,9 @@ impl Dialog {
                 Input::TeamModel => dialog::Field::text("Team model", &self.team_model),
                 Input::TeamEffort => dialog::Field::choice("Team effort", &team_effort),
                 Input::Request if self.task.is_empty() && focused != Some(index) => {
-                    dialog::Field::fixed("Request", "optional: what it should do first")
+                    dialog::Field::fixed(request, "optional: what it should do first")
                 }
-                Input::Request => dialog::Field::text("Request", &self.task),
+                Input::Request => dialog::Field::text(request, &self.task),
             })
             .collect();
         let mut members = Vec::new();
@@ -766,6 +816,9 @@ impl Dialog {
             Some((
                 if self.manager {
                     "Starting the manager; it gets its brief once it takes input, within 30 seconds…"
+                        .to_owned()
+                } else if self.prompts() && !self.task.trim().is_empty() {
+                    "Launching; it gets your first message once it takes input, within 30 seconds…"
                         .to_owned()
                 } else {
                     "Launching; waiting for its receipt…".to_owned()
@@ -792,11 +845,16 @@ impl Dialog {
         } else if self.confirming {
             Some((
                 format!(
-                    "Starts {provider} in {}. {} confirms.",
+                    "Starts {provider} in {}{}. {} confirms.",
                     if self.terminal {
                         "a new terminal window"
                     } else {
                         "the project's Agents window"
+                    },
+                    if self.prompts() && !self.task.trim().is_empty() {
+                        ", then sends it your first message"
+                    } else {
+                        ""
                     },
                     keys.label(Action::Confirm)
                 ),

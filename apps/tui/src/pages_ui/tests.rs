@@ -6,7 +6,8 @@ type Log = Arc<Mutex<Vec<(String, Value)>>>;
 fn agents() -> Value {
     json!({"agents": [
         {"id": "a1", "process_key": "p:ask", "pid": 100, "state": "input"},
-        {"id": "a2", "process_key": "p:one", "pid": 100, "state": "running"},
+        {"id": "a2", "process_key": "p:one", "pid": 100, "state": "running",
+            "title": "Second", "project": "app", "updated_ms": 2},
     ]})
 }
 
@@ -167,7 +168,10 @@ fn a_card_opens_its_pane_and_takes_the_trees_actions() {
     screen.view.as_mut().unwrap().focus = Some("new".into());
     assert!(matches!(
         press(&mut screen, KeyCode::Enter),
-        Outcome::NewAgent(None)
+        Outcome::NewAgent {
+            project: None,
+            draft: None
+        }
     ));
     // A notice opens its schedule.
     screen.view.as_mut().unwrap().focus = Some("notice:a".into());
@@ -552,4 +556,127 @@ fn a_chat_route_opens_the_agent_bound_to_that_chat() {
         })
     );
     assert!(chat_agent(&worker, "56").is_err());
+}
+
+/// A forge item's page, as `vendetta-forges` builds it.
+fn item_page() -> Page {
+    let draft = "Issue #12 in me/app: Crash on start\nhttps://git.example.dev/me/app/issues/12\n\n";
+    Page {
+        rev: 1,
+        title: "Crash on start".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(json!({
+            "top": {"kind": "stack", "children": ["head", "actions"]},
+            "head": {"kind": "header", "title": "Crash on start", "subtitle": "Issue #12 in me/app · Open"},
+            "actions": {"kind": "stack", "axis": "row", "children": ["new", "forward", "copy"]},
+            "new": {"kind": "button", "label": "New agent", "style": "primary",
+                "on": {"navigate": {"new_agent": {"project": "app", "draft": draft}}}},
+            "forward": {"kind": "button", "label": "Send to agent",
+                "on": {"navigate": {"forward": {"draft": draft}}}},
+            "copy": {"kind": "button", "label": "Copy link",
+                "on": {"copy": "https://git.example.dev/me/app/issues/12"}},
+        }))
+        .unwrap(),
+    }
+}
+
+fn show_item(screen: &mut Screen, sender: &mpsc::SyncSender<Read>) {
+    screen.open_page("forges", "item-1");
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "forges".into(),
+                    page: "item-1".into(),
+                },
+                Ok(Some(item_page())),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+}
+
+#[test]
+fn an_items_buttons_copy_start_an_agent_and_forward_its_draft() {
+    let (mut screen, sender, log) = screen();
+    show_item(&mut screen, &sender);
+    let drawn = draw(&screen, 120, 20);
+    assert!(
+        drawn.contains("New agent")
+            && drawn.contains("Send to agent")
+            && drawn.contains("Copy link"),
+        "{drawn}"
+    );
+    // Copy: to the clipboard, and said.
+    screen.view.as_mut().unwrap().focus = Some("copy".into());
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "copy"),
+        json!("https://git.example.dev/me/app/issues/12")
+    );
+    assert!(draw(&screen, 120, 20).contains("Copied https://git.example.dev/me/app/issues/12"));
+    // New agent: the launch dialog in its project, the draft its first message.
+    screen.view.as_mut().unwrap().focus = Some("new".into());
+    match press(&mut screen, KeyCode::Enter) {
+        Outcome::NewAgent { project, draft } => {
+            assert_eq!(project.as_deref(), Some("app"));
+            assert!(
+                draft
+                    .unwrap()
+                    .starts_with("Issue #12 in me/app: Crash on start\n")
+            );
+        }
+        _ => panic!("not the launch dialog"),
+    }
+    // Forward: the live agents to pick, then the message, the draft first.
+    screen.view.as_mut().unwrap().focus = Some("forward".into());
+    press(&mut screen, KeyCode::Enter);
+    until(&mut screen, |screen| {
+        screen
+            .forward
+            .as_ref()
+            .is_some_and(|forward| forward.agents.is_some())
+    });
+    let drawn = draw(&screen, 120, 20);
+    assert!(
+        drawn.contains("Send to agent") && drawn.contains("Second"),
+        "{drawn}"
+    );
+    // Typing narrows the list; Enter picks.
+    for character in "sec".chars() {
+        press(&mut screen, KeyCode::Char(character));
+    }
+    assert_eq!(screen.forward.as_ref().unwrap().shown().len(), 1);
+    press(&mut screen, KeyCode::Enter);
+    assert!(screen.forward.is_none());
+    let prompt = screen.prompt.as_ref().unwrap();
+    assert_eq!(prompt.title, "Second");
+    assert!(prompt.text.ends_with("issues/12\n\n"));
+    let drawn = draw(&screen, 120, 20);
+    assert!(drawn.contains("Message Second"), "{drawn}");
+    for character in "fix it".chars() {
+        press(&mut screen, KeyCode::Char(character));
+    }
+    press(&mut screen, KeyCode::Enter);
+    let sent = wait(&log, "send_message");
+    assert_eq!(sent["id"], "a2");
+    assert_eq!(
+        sent["text"],
+        "Issue #12 in me/app: Crash on start\nhttps://git.example.dev/me/app/issues/12\n\nfix it"
+    );
+}
+
+#[test]
+fn forward_targets_are_the_live_agents_most_recent_first() {
+    let listed = json!({"agents": [
+        {"process_key": "p:old", "pid": 1, "title": "Old", "project": "a", "state": "idle", "updated_ms": 5},
+        {"process_key": "", "pid": 2, "title": "No process"},
+        {"process_key": "p:new", "pid": 3, "title": "", "project": "b", "state": "running", "updated_ms": 9},
+    ]});
+    let targets = forward::targets(&listed);
+    assert_eq!(
+        targets.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(),
+        ["Untitled agent", "Old"]
+    );
 }

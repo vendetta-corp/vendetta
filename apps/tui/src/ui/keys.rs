@@ -611,7 +611,7 @@ pub(super) fn event(
                 Err(error) => app.error = error.to_string(),
             }
         }
-        Some(Action::NewAgent) => new_agent(app, launch_host)?,
+        Some(Action::NewAgent) => new_agent(app, launch_host, None)?,
         Some(Action::Tag) => {
             if let Some(row) = app.rows.get(app.selected)
                 && (row.pane.is_some() || row.hostless().is_some())
@@ -696,7 +696,12 @@ pub(super) fn event(
 
 /// The launch dialog: for the tagged agents' new manager, where the first
 /// runs, else where the selection is.
-pub(super) fn new_agent(app: &mut App, launch_host: &Option<String>) -> Result<()> {
+/// The launch dialog; a page's `draft` starts its first message.
+pub(super) fn new_agent(
+    app: &mut App,
+    launch_host: &Option<String>,
+    draft: Option<String>,
+) -> Result<()> {
     // Tagged agents get a new manager; it starts where the first one runs.
     let team = app.tagged_team_agents();
     let in_terminal = launch_host.is_none() && crate::launch_options::terminal();
@@ -756,6 +761,9 @@ pub(super) fn new_agent(app: &mut App, launch_host: &Option<String>) -> Result<(
                 })
                 .collect(),
         );
+    }
+    if let Some(draft) = draft {
+        dialog = dialog.with_draft(draft);
     }
     dialog.seed_provider(provider);
     app.launch_dialog = Some(dialog);

@@ -273,7 +273,10 @@ fn what_enter_does_follows_the_node() {
     assert_eq!(
         view.activate(),
         Some(Act::Follow(
-            On::Navigate(Route::NewAgent(None)),
+            On::Navigate(Route::NewAgent {
+                project: None,
+                draft: None
+            }),
             "new".into(),
             None
         ))
