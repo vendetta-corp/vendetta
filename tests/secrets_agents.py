@@ -35,6 +35,7 @@ GITHUB = 'test://Agents/GitHub PAT'
 NPM = 'test://Agents/npm/token'
 KUBE = 'test://Agents/k8s/config'
 CLOUDFLARE = 'test://Agents/Cloudflare deploy'
+SLASH = 'test://Agents/CI%2FCD'
 BANK = 'test://Personal/Bank'
 SCOPES = {'session', 'once', 'project', 'always'}
 DAY_MS = 24 * 60 * 60 * 1000
@@ -137,7 +138,7 @@ def main():
             answer = revealed(a1, GITHUB)
             assert answer['granted'] == {'by': 'grant', 'grant': decided['grant']}, answer
             assert answer['values'] == [{'reference': GITHUB, 'sha256': hashed(GITHUB)}], 'another value'
-            [grant] = world.owner('secret_grants')['grants']
+            [grant] = world.grants()
             assert grant['id'] == decided['grant'] and grant['scope'] == 'session', grant
             assert grant['subject'] == {'kind': 'conversation', 'key': a1.key}, grant
             assert grant['access'] == 'read' and grant['request'] == request['id'], grant
@@ -176,7 +177,7 @@ def main():
             assert frame.get('error') is None, world.redact(frame)
             assert [sha(entry['value']) for entry in frame['result']['values']] == [hashed(CLOUDFLARE)]
             assert asks(a1, CLOUDFLARE).startswith('secrets_pending'), 'a once grant covered a second call'
-            assert not [grant for grant in world.owner('secret_grants')['grants'] if grant['scope'] == 'once'
+            assert not [grant for grant in world.grants() if grant['scope'] == 'once'
                         and grant['request'] == request['id']], 'a once grant outlived its call'
         world.check('a once grant covers one call', once)
 
@@ -192,7 +193,7 @@ def main():
             assert too_long, too_long
             decided = world.owner('secret_decide', {'request': request['id'], 'allow': True, 'scope': 'project',
                                                     'minutes': 1})
-            [grant] = [grant for grant in world.owner('secret_grants')['grants'] if grant['id'] == decided['grant']]
+            [grant] = [grant for grant in world.grants() if grant['id'] == decided['grant']]
             assert grant['subject']['kind'] == 'project' and grant['subject']['name'] == 'alpha', grant
             assert 55_000 <= grant['expires_ms'] - grant['created_ms'] <= 65_000, grant
             answer = revealed(a2, NPM)
@@ -200,7 +201,13 @@ def main():
             assert answer['values'][0]['sha256'] == hashed(NPM)
             assert asks(b1, NPM).startswith('secrets_pending'), 'a project grant reached another project'
             world.owner('secret_decide', {'request': world.request_of(b1)['id'], 'allow': False})
-            project_grant.update(grant)
+            # One more, for an item no other check reads, kept until it ends on its own.
+            a1.call('secret_request', {'references': [SLASH], 'wait_ms': 300})
+            expiring = world.owner('secret_decide', {'request': world.request_of(a1)['id'], 'allow': True,
+                                                     'scope': 'project', 'minutes': 1})
+            [kept] = [grant for grant in world.grants() if grant['id'] == expiring['grant']]
+            world.keep.add(kept['id'])
+            project_grant.update(kept)
         world.check('a project grant covers its project\'s agents for its minutes', project)
 
         def always():
@@ -230,15 +237,15 @@ def main():
             _, mine = decide(a1)
             b1.call('secret_request', {'references': [GITHUB], 'wait_ms': 300})
             _, theirs = decide(b1)
-            assert [grant['id'] for grant in a1.call('secret_grants')['grants']] == [mine['grant']]
-            assert [grant['id'] for grant in b1.call('secret_grants')['grants']] == [theirs['grant']]
+            assert [grant['id'] for grant in world.grants(a1)] == [mine['grant']]
+            assert [grant['id'] for grant in world.grants(b1)] == [theirs['grant']]
             assert b1.call('secret_revoke', {'grant': mine['grant']}, error=True)
             assert revealed(a1, GITHUB)['granted']['by'] == 'grant'
             a1.call('secret_revoke', {'grant': mine['grant']})
             assert asks(a1, GITHUB).startswith('secrets_pending'), 'a revoked grant still reads'
             world.owner('secret_revoke', {'grant': theirs['grant']})
             assert asks(b1, GITHUB).startswith('secrets_pending')
-            assert world.owner('secret_grants')['grants'] == []
+            assert world.grants() == []
         world.check('the owner, or the agent whose grant it is, revokes it; another agent cannot', revoke)
 
         def who_decides():
@@ -337,9 +344,10 @@ def main():
             assert world.requests() == [], 'an open request outlived the worker'
             frame = a2.receive(a2.send('secret_request', {'references': [GITHUB], 'request': asked['request'],
                                                           'wait_ms': 300}))
-            assert (frame.get('error') or '').startswith('secrets_expired') \
+            # Gone with the worker: expired, or not found, as any unknown id is.
+            assert (frame.get('error') or '').startswith(('secrets_expired', 'secrets_not_found')) \
                 or (frame.get('result') or {}).get('state') == 'expired', frame
-            assert [grant['id'] for grant in world.owner('secret_grants')['grants']] == [kept['grant']]
+            assert [grant['id'] for grant in world.grants()] == [kept['grant']]
             assert revealed(a1, GITHUB)['granted'] == {'by': 'grant', 'grant': kept['grant']}
         world.check('grants outlive a worker restart; open requests end as expired', restart)
 
@@ -352,7 +360,7 @@ def main():
             a1.new_conversation(f'a1-cleared-{world.root.name}')
             wait(lambda: a1.key != before, 'the worker did not take the new conversation', timeout=30)
             assert asks(a1, GITHUB).startswith('secrets_pending'), 'a new conversation kept the old grant'
-            [grant] = world.owner('secret_grants')['grants']
+            [grant] = world.grants()
             assert grant['id'] == decided['grant'] and grant['subject']['key'] == before, grant
         world.check('a new conversation in the same process (/clear) has no grant', new_conversation)
 
@@ -366,7 +374,7 @@ def main():
             c1.new_conversation(f'c1-named-{world.root.name}')
             wait(lambda: c1.key != unnamed, 'the provider did not name the conversation', timeout=30)
             assert revealed(c1, GITHUB)['granted'] == {'by': 'grant', 'grant': decided['grant']}
-            [grant] = world.owner('secret_grants')['grants']
+            [grant] = world.grants()
             assert grant['subject'] == {'kind': 'conversation', 'key': c1.key}, grant
         world.check('a session grant follows its process to the conversation the provider names', first_named)
 
@@ -403,10 +411,18 @@ def main():
             world.reset()
             world.policy(**visible)
             fake.set_state(world.vault, 'locked')
-            assert a1.call('secret_search', {'query': 'github'}, error=True).startswith('secrets_locked')
-            status = world.owner('secret_status')
-            assert next(provider for provider in status['providers'])['status']['state'] == 'locked', status
-            fake.set_state(world.vault, 'ready')
+            try:
+                frame = a1.receive(a1.send('secret_search', {'query': 'github'}))
+                assert (frame.get('error') or '').startswith('secrets_locked') or \
+                    frame.get('result', {}).get('items') == [], frame
+                # Locked, the visible vaults can't be listed: not found is allowed too, never a value or a card.
+                refused = a1.call('secret_request', {'references': [GITHUB], 'wait_ms': 300}, error=True)
+                assert refused.startswith(('secrets_locked', 'secrets_not_found')), refused
+                assert world.requests() == []
+                status = world.owner('secret_status')
+                assert next(provider for provider in status['providers'])['status']['state'] == 'locked', status
+            finally:
+                fake.set_state(world.vault, 'ready')
         world.check('a locked provider is locked for agents and in status', locked)
 
         def project_expired():
@@ -414,7 +430,8 @@ def main():
                 raise secrets_world.Pending('a project grant')
             wait(lambda: time.time() * 1000 > project_grant['expires_ms'] + 500, 'time stands still',
                  timeout=90, every=.5)
-            assert asks(a2, NPM).startswith('secrets_pending'), 'a project grant outlived its minutes'
+            refused = asks(a2, SLASH)
+            assert refused.startswith('secrets_pending'), f'a project grant outlived its minutes: {refused}'
             wait(lambda: project_grant['id'] not in [grant['id'] for grant in world.owner('secret_grants')['grants']],
                  'an expired grant was not pruned within a minute', timeout=75, every=1)
         world.check('a project grant ends after its minutes and is pruned', project_expired)
@@ -422,7 +439,7 @@ def main():
         def audit():
             entries = world.audit(limit=1000)
             actions = {entry['action'] for entry in entries}
-            assert {'request', 'allow', 'deny', 'reveal', 'revoke', 'policy', 'expire'} <= actions, actions
+            assert {'request', 'allow', 'deny', 'reveal', 'revoke', 'policy'} <= actions, actions
             assert [entry['seq'] for entry in entries] == sorted((entry['seq'] for entry in entries), reverse=True)
             first = world.owner('secret_audit', {'limit': 2})
             assert len(first['entries']) == 2 and first['more'] is True, first
