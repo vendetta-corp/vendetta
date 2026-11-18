@@ -1073,3 +1073,126 @@ fn search_prints_ids_where_names_repeat() {
     );
     assert!(references.contains(&"test://Private/i-bank2".to_owned()));
 }
+
+#[test]
+fn a_request_id_reads_only_while_its_grant_stands() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    // Once: one read, then the request id reads no more.
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    setup.secrets.reveal(&me, &again, &stop()).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&me, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    // Session, revoked: the request id reads no more at once.
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    setup.secrets.reveal(&me, &again, &stop()).unwrap();
+    setup.secrets.revoke(&Who::Owner, &grant).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&me, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert_eq!(setup.calls.lock().unwrap().reveal, 2);
+    // The owner's card allows one read.
+    let pending = setup
+        .secrets
+        .reveal(&Who::Owner, &ask("test://Private/Bank"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    decide(&setup, &id, true, None);
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Private/Bank")
+    };
+    setup.secrets.reveal(&Who::Owner, &again, &stop()).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&Who::Owner, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+}
+
+#[test]
+fn two_surfaces_deciding_one_card_leave_one_outcome() {
+    let setup = Arc::new(setup());
+    for _ in 0..20 {
+        let id = setup
+            .secrets
+            .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+            .unwrap()
+            .request
+            .unwrap();
+        let deciders: Vec<_> = [true, false, true]
+            .into_iter()
+            .map(|allow| {
+                let (setup, id) = (setup.clone(), id.clone());
+                std::thread::spawn(move || {
+                    setup.secrets.decide(
+                        &Who::Owner,
+                        &DecideArgs {
+                            request: id,
+                            allow,
+                            scope: Some(Scope::Project),
+                            minutes: None,
+                            vault: None,
+                        },
+                    )
+                })
+            })
+            .collect();
+        let decided = deciders
+            .into_iter()
+            .map(|decider| decider.join().unwrap())
+            .filter(Result::is_ok)
+            .count();
+        assert_eq!(decided, 1);
+        let open = setup.secrets.requests.get(&id).unwrap();
+        let grants = setup.secrets.grants(&Who::Owner).unwrap();
+        match open.decision {
+            Some(Decision::Allowed(_)) => assert_eq!(grants.len(), 1),
+            _ => assert!(grants.is_empty()),
+        }
+        for grant in grants {
+            setup.secrets.revoke(&Who::Owner, &grant.id).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_saves_reference_uses_the_id_where_its_title_repeats() {
+    let setup = setup();
+    let (reference, item, _) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Bank"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), format!("test://Private/{}", item.id));
+    let (reference, _, _) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Fresh"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), "test://Private/Fresh");
+}

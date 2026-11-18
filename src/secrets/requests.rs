@@ -64,6 +64,8 @@ pub(crate) struct Open {
     pub vault: Option<VaultName>,
     /// Calls waiting on it now: a decision with none gets the agent a notice.
     pub waiting: usize,
+    /// A once decision was used.
+    pub used: bool,
 }
 
 #[derive(Default)]
@@ -155,6 +157,18 @@ impl Requests {
     }
 
     /// Waits until `id` is settled, `until`, or `stop`: its decision, if any.
+    /// Marks an allowed request used: true the first time only.
+    pub(crate) fn use_once(&self, id: &str) -> bool {
+        let mut open = self.open.lock().unwrap();
+        match open.get_mut(id) {
+            Some(found) if !found.used => {
+                found.used = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A save's values, taken once to be saved.
     pub(crate) fn take_held(&self, id: &str) -> Option<Held> {
         self.open.lock().unwrap().get_mut(id)?.held.take()
@@ -209,6 +223,7 @@ mod tests {
             held: None,
             vault: None,
             waiting: 0,
+            used: false,
         }
     }
 
