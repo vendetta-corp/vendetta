@@ -113,7 +113,7 @@ that are the owner's; `on_demand: ["item-"]`.
 | `top` | `stack`: `head`, `filters`, `notices`, `open`, `closed` |
 | `head` | `header` "Issues and pull requests", subtitle "12 open · 3 yours", search, trailing `refresh` |
 | `refresh` | `button` "Refresh", ghost, `{action: "refresh"}` → notice "Refreshing" |
-| `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` (`assigned`, `authored`) |
+| `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` "Role" (`assigned`, `authored`) |
 | `notices` | `list` `notices` of `notice:N`: a host or repo that failed, in words, `alarm`, → settings |
 | `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first |
 | `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, search title/path/reference/author, `{page: "item-HASH"}` |

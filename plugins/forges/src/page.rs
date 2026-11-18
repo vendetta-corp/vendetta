@@ -161,7 +161,7 @@ pub fn build(view: &View) -> (Value, usize) {
             chips(&[("issue", kind_label(ItemKind::Issue)), ("pull", kind_label(ItemKind::Pull))])},
         {"id": "state", "label": "State", "style": "chips", "options":
             chips(&[("open", "Open"), ("closed", "Closed"), ("merged", "Merged")])},
-        {"id": "mine", "label": "Mine", "style": "chips", "options":
+        {"id": "mine", "label": "Role", "style": "chips", "options":
             chips(&[("assigned", "Assigned to me"), ("authored", "Opened by me")])},
     ]}));
     let mut notices = Vec::new();
