@@ -158,6 +158,8 @@ const SHIPPED: [(&str, Manifest); 20] = [
         },
     ),
     ("github", NONE),
+    // The `pass` secrets provider (docs/dev/plans/secrets.md).
+    ("proton-pass", NONE),
     ("dashboard", NONE),
     (
         "diff",
@@ -180,7 +182,6 @@ const SHIPPED: [(&str, Manifest); 20] = [
     ),
     (SPEECH, NONE),
     ("personal-hub", HOST_ONLY),
-    ("proton-pass", NONE),
     (
         "tui",
         Manifest {
