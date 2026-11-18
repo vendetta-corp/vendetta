@@ -21,27 +21,27 @@
    "file": "promo/audio/sfx/fs-476836.mp3",
    "offset_ms": 0.0,
    "offset_frames": 0.0,
-   "score": 0.6867355704307556
+   "score": 0.6867760419845581
   },
   {
    "what": "the crash zoom lands on the options",
    "file": "promo/audio/sfx/fs-671375.mp3",
    "offset_ms": -0.083333333332547,
    "offset_frames": -0.00249999999997641,
-   "score": 0.6499173641204834
+   "score": 0.6500677466392517
   },
   {
    "what": "rise through the gather, the mark lands",
    "file": "promo/audio/sfx/fs-757581.mp3",
    "offset_ms": 0.0,
    "offset_frames": 0.0,
-   "score": 0.41575655341148376
+   "score": 0.39977195858955383
   }
  ],
  "bed": {
   "offset_ms": 0.0,
   "offset_frames": 0.0,
-  "score": 0.9876342415809631
+  "score": 0.9695872664451599
  },
  "grid": {
   "designed": {
@@ -49,11 +49,11 @@
    "beat0": -0.0033
   },
   "measured": {
-   "T": 0.46149807974118967,
-   "beat0": 0.005610717918513157,
-   "bpm": 130.01137520149226,
-   "kicks_used": 52,
-   "mean_residual_ms": 6.393753919471709
+   "T": 0.46148333647941275,
+   "beat0": 0.00590828651743649,
+   "bpm": 130.0155287463487,
+   "kicks_used": 57,
+   "mean_residual_ms": 7.138096128167285
   }
  },
  "cuts": [
@@ -61,99 +61,100 @@
    "what": "cut to left",
    "frame": 221,
    "beat": 16,
-   "error_frames_vs_grid": -0.6873998133264436
+   "error_frames_vs_grid": -0.6892501056412215
   },
   {
    "what": "cut to adds",
    "frame": 554,
    "beat": 40,
-   "error_frames_vs_grid": 0.03398277301691621
+   "error_frames_vs_grid": 0.04274762918161201
   },
   {
    "what": "cut to harness",
    "frame": 831,
    "beat": 60,
-   "error_frames_vs_grid": 0.1351349283030956
+   "error_frames_vs_grid": 0.15274574153394838
   },
   {
    "what": "cut to apps",
    "frame": 1163,
    "beat": 84,
-   "error_frames_vs_grid": -0.14348248535348773
+   "error_frames_vs_grid": -0.11525652364326788
   },
   {
    "what": "cut to outro",
    "frame": 1551,
    "beat": 112,
-   "error_frames_vs_grid": 0.19813053204742914
+   "error_frames_vs_grid": 0.23874083365001297
   },
   {
    "what": "crash zoom lands",
    "frame": 665,
    "beat": 48,
-   "error_frames_vs_grid": 0.27444363513144054
+   "error_frames_vs_grid": 0.2867468741225565
   },
   {
    "what": "first card leaves",
    "frame": 969,
    "beat": 70,
-   "error_frames_vs_grid": -0.3142889940538396
+   "error_frames_vs_grid": -0.2922552022901215
   },
   {
    "what": "last card lands",
    "frame": 1108,
    "beat": 80,
-   "error_frames_vs_grid": 0.23628708358927497
+   "error_frames_vs_grid": 0.26274385388617816
   },
   {
    "what": "mark lands",
    "frame": 1606,
    "beat": 116,
-   "error_frames_vs_grid": -0.18163903689554672
+   "error_frames_vs_grid": -0.13925954387964623
   },
   {
    "what": "apps stop 1 lands",
    "frame": 1218,
    "beat": 88,
-   "error_frames_vs_grid": -0.5232520542960373
+   "error_frames_vs_grid": -0.4932569011727139
   },
   {
    "what": "apps stop 2 lands",
    "frame": 1274,
    "beat": 92,
-   "error_frames_vs_grid": 0.09697837676114318
+   "error_frames_vs_grid": 0.1287427212977832
   },
   {
    "what": "apps stop 3 lands",
    "frame": 1329,
    "beat": 96,
-   "error_frames_vs_grid": -0.2827911921818327
+   "error_frames_vs_grid": -0.24925765623208918
   },
   {
    "what": "apps stop 4 lands",
    "frame": 1385,
    "beat": 100,
-   "error_frames_vs_grid": 0.33743923887556093
+   "error_frames_vs_grid": 0.37274196623840794
   },
   {
    "what": "apps stop 5 lands",
    "frame": 1440,
    "beat": 104,
-   "error_frames_vs_grid": -0.04233033006720177
+   "error_frames_vs_grid": -0.005258411291038101
   },
   {
    "what": "apps stop 6 lands",
    "frame": 1495,
    "beat": 108,
-   "error_frames_vs_grid": -0.4220998990099645
+   "error_frames_vs_grid": -0.38325878882048414
   }
  ],
  "summary": {
-  "max_abs_cut_error_frames": 0.6873998133264436,
-  "mean_abs_cut_error_frames": 0.26064535819394763
+  "max_abs_cut_error_frames": 0.6892501056412215,
+  "mean_abs_cut_error_frames": 0.25681751685873877
  },
  "level": {
-  "sample_peak_dbfs": 1.4548469654225054,
-  "rms_dbfs": -15.867803573608398
+  "sample_peak_dbfs_per_channel": -0.42081837738652267,
+  "mono_sum_peak_dbfs": 2.2190399169921875,
+  "rms_dbfs": -15.69286823272705
  }
 }

@@ -19,49 +19,53 @@ Vendetta adds to your workflow. Nothing is wrapped or replaced.
 The question it asked is on your phone. Answer it there.
 
 6
+00:00:28,151 --> 00:00:32,075
+It doesn't depend on one harness
+
+7
 00:00:32,675 --> 00:00:38,767
 Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side
 
-7
+8
 00:00:38,883 --> 00:00:51,691
 The apps go far beyond chatting and approving
 
-8
+9
 00:00:38,998 --> 00:00:40,290
 Voice notes
 
-9
+10
 00:00:40,613 --> 00:00:42,136
 Listen
 
-10
+11
 00:00:42,460 --> 00:00:43,983
 Marks on a video frame
 
-11
+12
 00:00:44,306 --> 00:00:45,829
 Diffs
 
-12
+13
 00:00:46,152 --> 00:00:47,675
 Pages
 
-13
+14
 00:00:47,998 --> 00:00:49,521
 Schedules
 
-14
+15
 00:00:49,844 --> 00:00:51,691
 Timers
 
-15
+16
 00:00:53,998 --> 00:01:03,691
 Vendetta
 
-16
+17
 00:00:55,845 --> 00:01:03,691
 Free and open source. Runs on your computer.
 
-17
+18
 00:00:57,229 --> 00:01:03,691
 vendetta.sh

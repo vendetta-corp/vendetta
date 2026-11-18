@@ -4,9 +4,9 @@
 // Magnification is the CSS `zoom` property, never transform scale, so Chromium rasterises the
 // tilted layer at its enlarged size and text stays sharp.
 import React from "react";
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { EASE, mix } from "./look";
-import { H, W } from "../timeline";
+import { H as WIDE_H, W as WIDE_W } from "../timeline";
 
 export interface CamKey {
   frame: number;
@@ -44,7 +44,7 @@ export function camAt(keys: CamKey[], frame: number, ease: (t: number) => number
 }
 
 /** The zoom at which a page `pageW` wide fills the frame, and its centre. */
-export const fill = (pageW: number, pageH: number) => ({ cx: pageW / 2, cy: pageH / 2, zoom: Math.max(W / pageW, H / pageH) });
+export const fill = (pageW: number, pageH: number, w = WIDE_W, h = WIDE_H) => ({ cx: pageW / 2, cy: pageH / 2, zoom: Math.max(w / pageW, h / pageH) });
 
 export const PageCam: React.FC<{
   /** The page texture under public/, or nothing for a plane made only of children. */
@@ -62,6 +62,8 @@ export const PageCam: React.FC<{
   children?: React.ReactNode;
 }> = ({ src, pageW, pageH, keys, cam, bg = "transparent", pageFilter, pageOpacity = 1, ease, children }) => {
   const frame = useCurrentFrame();
+  // The frame's own size, so the same camera works in the wide film and the tall one.
+  const { width: W, height: H } = useVideoConfig();
   const c = cam ?? camAt(keys!, frame, ease);
   return (
     <AbsoluteFill style={{ overflow: "hidden", backgroundColor: bg }}>

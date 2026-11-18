@@ -9,6 +9,19 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// One render at a time on this machine: every run takes the same lock, and waits while memory is short.
+if (!process.env.FILMS_LOCKED) {
+  const { spawnSync } = await import("node:child_process");
+  const lock = resolve(here, "../out/.render.lock");
+  mkdirSync(resolve(here, "../out"), { recursive: true });
+  const r = spawnSync("flock", [lock, process.execPath, ...process.argv.slice(1)], { stdio: "inherit", env: { ...process.env, FILMS_LOCKED: "1" } });
+  process.exit(r.status ?? 1);
+}
+{
+  const { readFileSync } = await import("node:fs");
+  const available = () => Number(/MemAvailable:\s+(\d+)/.exec(readFileSync("/proc/meminfo", "utf8"))[1]) / 1048576;
+  while (available() < 8) await new Promise((r) => setTimeout(r, 20000));
+}
 const films = resolve(here, "..");
 const [id, spec, scaleArg] = process.argv.slice(2);
 const scale = Number(scaleArg ?? 0.5);
