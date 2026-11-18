@@ -120,6 +120,14 @@ fn row(item: &Item, project: Option<&String>, account: Option<&str>) -> Value {
         "search": [item.title, item.repo.path, item.reference(), item.author],
         "on": {"page": item_page(item)},
     });
+    let (new_agent, forward, copy) = ons(item, project);
+    let named = format!("{} {}", item.kind_word(), item.reference());
+    node["actions"] = json!([
+        {"label": "New agent", "icon": {"symbol": "plus"}, "on": new_agent,
+            "aria": format!("New agent for {named}")},
+        {"label": "Send to agent", "on": forward, "aria": format!("Send {named} to an agent")},
+        {"label": "Copy link", "on": copy, "aria": format!("Copy the link to {named}")},
+    ]);
     if let Some(project) = project {
         facets["project"] = json!([project]);
         node["project"] = json!({"name": project});
@@ -248,14 +256,25 @@ pub fn build(view: &View) -> (Value, usize) {
     )
 }
 
-/// One item's page: what it is, what the owner can do with it, and its
-/// description and latest comments as `shown`.
-pub fn item(item: &Item, project: Option<&String>, shown: Shown) -> Value {
+/// What the owner can do with an item, on its row and its page: a new agent
+/// in its project with its draft, a forward with the draft, a copy of its link.
+fn ons(item: &Item, project: Option<&String>) -> (Value, Value, Value) {
     let draft = item.draft();
     let mut new_agent = json!({"draft": draft});
     if let Some(project) = project {
         new_agent["project"] = json!(project);
     }
+    (
+        json!({"navigate": {"new_agent": new_agent}}),
+        json!({"navigate": {"forward": {"draft": draft}}}),
+        json!({"copy": item.url}),
+    )
+}
+
+/// One item's page: what it is, what the owner can do with it, and its
+/// description and latest comments as `shown`.
+pub fn item(item: &Item, project: Option<&String>, shown: Shown) -> Value {
+    let (new_agent, forward, copy) = ons(item, project);
     let mut meta = vec![format!("Opened by {}", item.author)];
     if !item.assignees.is_empty() {
         meta.push(format!("assigned to {}", item.assignees.join(", ")));
@@ -279,11 +298,10 @@ pub fn item(item: &Item, project: Option<&String>, shown: Shown) -> Value {
         "actions": {"kind": "stack", "axis": "row",
             "children": ["new", "forward", "copy", "open"]},
         "new": {"kind": "button", "label": "New agent", "icon": {"symbol": "plus"},
-            "style": "primary", "on": {"navigate": {"new_agent": new_agent}}},
+            "style": "primary", "on": new_agent},
         "forward": {"kind": "button", "label": "Send to agent", "style": "secondary",
-            "on": {"navigate": {"forward": {"draft": draft}}}},
-        "copy": {"kind": "button", "label": "Copy link", "style": "ghost",
-            "on": {"copy": item.url}},
+            "on": forward},
+        "copy": {"kind": "button", "label": "Copy link", "style": "ghost", "on": copy},
         "open": {"kind": "button", "label": "Open", "style": "ghost", "on": {"url": item.url}},
     }});
     let nodes = page["nodes"].as_object_mut().expect("nodes");
@@ -452,6 +470,32 @@ mod tests {
         assert_eq!(nodes["filters"]["facets"][0]["options"][0]["value"], "app");
         assert_eq!(nodes["notices"]["children"], json!(["notice:0"]));
         assert!(mr["on"]["page"].as_str().unwrap().starts_with(ITEM_PREFIX));
+        let item = fake
+            .items
+            .iter()
+            .find(|item| item.reference() == "!2")
+            .unwrap();
+        let labels: Vec<_> = mr["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["label"])
+            .collect();
+        assert_eq!(labels, ["New agent", "Send to agent", "Copy link"]);
+        assert_eq!(
+            mr["actions"][0]["on"]["navigate"]["new_agent"]["project"],
+            "app"
+        );
+        assert_eq!(
+            mr["actions"][0]["on"]["navigate"]["new_agent"]["draft"],
+            item.draft()
+        );
+        assert_eq!(
+            mr["actions"][1]["on"]["navigate"]["forward"]["draft"],
+            item.draft()
+        );
+        assert_eq!(mr["actions"][2]["on"]["copy"], item.url);
+        assert_eq!(mr["actions"][2]["aria"], "Copy the link to MR !2");
         let labels = &nodes["filters"]["facets"][4];
         assert_eq!(labels["id"], "label");
         let values: Vec<&str> = labels["options"]
