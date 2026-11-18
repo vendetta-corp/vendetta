@@ -261,9 +261,10 @@ There is no App Store build of the iPhone app yet;
 - **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
   once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
   Telegram, Discord, agents, the Master, and schedules never answer one.
-- **Agents Vendetta starts run in YOLO mode by default.** Tools are auto-approved, and
-  Codex runs without its sandbox. Use it only in projects you trust, or
-  [change the arguments](docs/agents.md#launch-arguments). Agents you start by hand keep
+- **Agents Vendetta starts ask for approval.** Each provider uses its own approval
+  mode, and Codex keeps its sandbox. Agents in a [machine](docs/machines.md) run without
+  prompts, inside their container. To run host agents without asking (YOLO), set
+  [their arguments](docs/agents.md#launch-arguments). Agents you start by hand keep
   their own settings.
 - **Nothing uncertain is repeated.** If a prompt, launch, or deletion may or may not have
   happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.
