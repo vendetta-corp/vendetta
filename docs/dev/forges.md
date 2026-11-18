@@ -13,8 +13,9 @@ copied, sent to an agent, or made into a new agent's first message.
 | `plugins/github` | Keeps the github.com connection (device flow, `github/account.json`). Serves service `github`, method `token` (callers `plugin`; it refuses any caller but plugin `forges`): `{token, host, account}`. |
 
 Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
-`token` (a `vendetta_credentials::TokenSource`: `{command}`, `{env}`, and `{secret}` once the
-secrets work lands) and kept in its memory. A GitHub host without `token` asks the github
+`token` (a `vendetta_credentials::TokenSource`: `{command}` or `{env}`; `{secret =
+"pass://…"}` as soon as `TokenSource` takes `SecretSource`, which is on main as a config
+shape, not yet a token form) and kept in its memory. A GitHub host without `token` asks the github
 plugin's `token` service on start, after a `401`, and when the github plugin's provider state
 changes; it never stores it. No token, header, or response body reaches a log, the page, or
 state. Each person's worker runs its own copy with their own connections.
@@ -71,7 +72,7 @@ rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimi
   `Unauthorized` asks for the account (and GitHub's token) again. `NotFound` empties it.
 - Refresh (the page's button) reads every repo not read in the last 30 s and not backing
   off, and reads the projects' remotes again (else every 10 min).
-- At most 64 repos. The cache is memory only; a restart reads everything once.
+- At most 64 repos, and 1,500 rows on the page (open items first). The cache is memory only; a restart reads everything once.
 
 ## Projects and repos
 
