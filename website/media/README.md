@@ -11,6 +11,7 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Web clips, desktop and phone width | `bun media/capture/web/clips.ts [slug ...]` |
 | What the worlds' agents send (a screenshot, a rough cut, a sound) | `bun media/capture/web/assets.ts` |
 | Web stills at phone size, the phone takes of desktop captures | `bun media/capture/web/phone.ts [part of a slug]` |
+| Secrets, forges, and the model switcher, desktop and phone | `bun media/capture/web/latest.ts [part of a slug]` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
 | Promo | `cd media/films && bun install && bun promo/render.ts` |
@@ -26,6 +27,8 @@ and its dev server, drive the client with Playwright in the system's Chrome, and
   `~/projects/vendetta-wt/site-media` (`VENDETTA_WEB` names its `web/` folder). It needs
   `bun install --frozen-lockfile --ignore-scripts` and the kit built (`sh scripts/kit.sh`,
   or `src/kit/wasm` copied from a checkout at the same commit).
+- `latest.ts` needs the mock of the current product: the worktree `~/projects/vendetta-wt/site-media2`
+  (branch `site-media2`: main with the two capture commits), named with `VENDETTA_WEB`.
 - Ports 8851 (mock) and 5251 (dev server); `MEDIA_MOCK_PORT` and `MEDIA_WEB_PORT` change them,
   so two runs can go at once.
 - Chrome shows the client at `workstation.example.ts.net:8743`, mapped to the dev server.
