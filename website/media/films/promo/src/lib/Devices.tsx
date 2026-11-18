@@ -8,10 +8,10 @@ import { FPS } from "../timeline";
 /** The captures the film uses (site/public/media, staged under public/media), with their pixel sizes and lengths. */
 export const CAPTURES = {
   // Native iPhone captures.
-  "question-arrives": { file: "media/question-arrives.mp4", w: 1206, h: 2622, seconds: 11.9, marks: { asked: 2.3, tapped: 6.7, answered: 6.85 } },
-  "voice-note": { file: "media/voice-note.mp4", w: 1206, h: 2622, seconds: 9 },
-  listen: { file: "media/listen.mp4", w: 1206, h: 2622, seconds: 8.5 },
-  "marks-video": { file: "media/marks-video.mp4", w: 1206, h: 2622, seconds: 11 },
+  "question-arrives": { file: "media/question-arrives.mp4", w: 1206, h: 2622, seconds: 11.9, marks: { asked: 2.3, tapped: 6.7, answered: 6.85 }, dissolves: [[69, 74], [201, 206], [249, 254]] },
+  "voice-note": { file: "media/voice-note.mp4", w: 1206, h: 2622, seconds: 9, dissolves: [[105, 110]] },
+  listen: { file: "media/listen.mp4", w: 1206, h: 2622, seconds: 8.5, dissolves: [[60, 65], [105, 110]] },
+  "marks-video": { file: "media/marks-video.mp4", w: 1206, h: 2622, seconds: 11, dissolves: [[54, 59], [90, 95], [126, 131], [204, 209], [234, 239]] },
   // The web client: at phone width, and two focused desktop views.
   "page-pinned-web": { file: "media/page-pinned-web.mp4", w: 1170, h: 2532, seconds: 9.73 },
   "change-diff": { file: "media/change-diff.mp4", w: 1838, h: 1400, seconds: 14.53 },
@@ -35,8 +35,11 @@ export type CaptureName = keyof typeof CAPTURES;
 export const Clip: React.FC<{ name: CaptureName; at: number; style?: React.CSSProperties }> = ({ name, at, style }) => {
   const c = CAPTURES[name];
   const last = Math.round(c.seconds * FPS) - 2;
+  let f = Math.min(last, Math.max(0, Math.round(at * FPS)));
+  // The iPhone takes cross-fade between their states; the film jumps each fade in one frame so no frame shows two states.
+  for (const [a, b] of ("dissolves" in c ? c.dissolves : []) as readonly (readonly [number, number])[]) if (f > a && f < b) f = f - a < b - f ? a : b;
   return (
-    <Freeze frame={Math.min(last, Math.max(0, Math.round(at * FPS)))}>
+    <Freeze frame={f}>
       <OffthreadVideo src={staticFile(c.file)} muted style={{ width: "100%", height: "100%", display: "block", objectFit: "cover", ...style }} />
     </Freeze>
   );

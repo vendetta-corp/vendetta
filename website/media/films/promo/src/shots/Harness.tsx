@@ -5,9 +5,9 @@ import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } f
 import { C, EASE, SANS, ramp } from "../lib/look";
 import { PageCam, type CamState } from "../lib/PageCam";
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
-import layout from "../../../public/promo/textures/dev/layout.json";
+import layout from "../../assets/textures/promo/layout.json";
 
-const TEX = "promo/textures/dev";
+const TEX = "promo/textures/promo";
 const PAGE_W = layout.pageW;
 const PAGE_H = layout.pageH;
 const END = dur("harness");

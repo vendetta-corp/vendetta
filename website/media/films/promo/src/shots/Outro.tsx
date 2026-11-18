@@ -176,7 +176,7 @@ const Body: React.FC<{ el: El }> = ({ el }) => {
         </Phone>
       );
     default:
-      return <Img src={staticFile(`promo/textures/dev/${el.file}`)} style={{ width: el.w, height: el.h, display: "block", borderRadius: 8 }} />;
+      return <Img src={staticFile(`promo/textures/promo/${el.file}`)} style={{ width: el.w, height: el.h, display: "block", borderRadius: 8 }} />;
   }
 };
 

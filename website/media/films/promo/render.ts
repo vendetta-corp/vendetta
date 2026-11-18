@@ -2,7 +2,7 @@
 //   --prepare   only stage fonts, captures, textures, and audio under public/ (for stills and the studio)
 //   --draft     half size into out/, nothing published
 // Two masters from one timeline: with the music bed, and without it but with the sounds.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { BEAT_INT, FPS, H, SHOTS, SHOT_BEATS, TEXT, TOTAL, W, beatT } from "./src/timeline";
@@ -76,9 +76,11 @@ async function plan() {
     ...(Object.keys(SHOTS) as (keyof typeof SHOTS)[]).slice(1).map((name) => ({ what: `cut to ${name}`, frame: SHOTS[name].from, beat: SHOT_BEATS[name][0] })),
     ...BEAT_ACTIONS,
   ];
-  const sharp = ["fs-623624.mp3", "fs-671375.mp3", "fs-571577.mp3", "fs-653910.mp3"];
-  const probes = SFX_PLACED.filter((x) => sharp.includes(x.file)).filter((x, i, all) => all.findIndex((y) => y.file === x.file) === i || x.file === "fs-571577.mp3").slice(0, 8).map((x) => ({ what: x.what, file: `promo/audio/sfx/${x.file}`, from_frame: x.from }));
-  writeFileSync(join(OUT, "promo.plan.json"), JSON.stringify({ fps: FPS, beat: BEAT_INT, beat0: beatT(0), bed: "promo/audio/bgm.wav", cuts, probes }, null, 1));
+  // Probes: sounds loud and sharp enough to find again in the mix.
+  const sharp = ["fs-671375.mp3", "fs-476836.mp3", "fs-757581.mp3"];
+  const probes = SFX_PLACED.filter((x) => sharp.includes(x.file)).map((x) => ({ what: x.what, file: `promo/audio/sfx/${x.file}`, from_frame: x.from }));
+  const remotion = JSON.parse(readFileSync(join(FILMS, "node_modules/remotion/package.json"), "utf8")).version;
+  writeFileSync(join(OUT, "promo.plan.json"), JSON.stringify({ pipeline: { remotion, audio: "AAC, 48 kHz, stereo", container: "mp4, re-encoded by ffmpeg libx264 + aac for publishing", method: "normalised cross-correlation of the bed and of sharp effects against the published file" }, fps: FPS, beat: BEAT_INT, beat0: beatT(0), bed: "promo/audio/bgm.wav", cuts, probes }, null, 1));
 }
 
 prepare();

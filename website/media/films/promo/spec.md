@@ -37,7 +37,7 @@ every 0.46155 s. `analysis/bed/grid_drift.json` holds the candidates and the acc
 | Beats | Time | Music | Film |
 | --- | --- | --- | --- |
 | 0–16 | 0–7.4 s | Pads, no drums; a rise in the last bar | open |
-| 16–48 | 7.4–22.2 s | Drums in; a build in the last bar | left, the first half of adds |
+| 16–48 | 7.4–22.2 s | Drums in; a build in the last bar | left, the wide of adds |
 | 48–112 | 22.2–51.7 s | Full mix; one thinner bar at 80–84 | the answer, harness, apps |
 | 112–116 | 51.7–53.5 s | Thinner bar | outro gathers |
 | 116–128 | 53.5–59.1 s | Full mix | the mark lands and holds |
@@ -53,6 +53,6 @@ materials are the product's.
 | open | `opening/text-as-mask` | Thick headline cut as a window onto the moving product, the breath before the plunge, the exponential zoom through a letter | Day paper stage, Plex Sans, the real chooser inside the letters |
 | left | `camera/terminal-3d` | Terminal windows at different places in one dark space, the camera flying window to window with a pull-out on the way, each window alive when the camera arrives | The windows are captures: the chooser, a Claude Code pane, an omp pane that asks its question as the camera rests on it. Nothing is typed by the film |
 | adds | `transition/shot-transitions` (whip-pan) into `camera/crash-zoom-punch` | A pan that brakes hard on the new subject; a wide hold, a six-frame punch to the target, a long hold on the close-up | The target is the answer options in the native iPhone capture; the tap happens in the close-up |
-| harness | `ui-entrance/deck-deal-flyin` | Stack close-up with an orbit, the light moving to the board, cards dealt faster and faster into their real slots, the camera rising to a full board, half a second of rest | The `dev` world's nine agent cards, run by three different harnesses, into the real overview's lanes |
+| harness | `ui-entrance/deck-deal-flyin` | Stack close-up with an orbit, the light moving to the board, cards dealt faster and faster into their real slots, the camera rising to a full board, half a second of rest | The `promo` world's nine agent cards, run by six different harnesses, into the real overview's lanes |
 | apps | `camera/depth-layer-moves` (multiplane) | A rail of layers at three depths sliding at three speeds, the hero lifting when the rail stops | Seven stops on the bar lines, each a capture that plays while it is lifted |
 | outro | `outro/outro-group-photo-launch` | One element from each shown point flying in around the mark, crane, stage light, the hold | Neutral light and dust; the VT monogram, the wordmark, one line, the address |

@@ -18,7 +18,7 @@ your computer".
 | Length, frame | 63.7 s, 1920×1080, 30 fps |
 | Language | English, in the landing page's words |
 | Sound | Music bed with cuts on its beats, a few CC0 sounds; a second master without the music |
-| Data | Demo worlds only (`dev`: Mara, atlas-api, atlas-web, infra; `family` for the page). The capture's leak check runs on every texture |
+| Data | Demo worlds only (`promo`, the `dev` world with its agents spread over six harnesses: Mara, atlas-api, atlas-web, infra; `family` for the page). The capture's leak check runs on every texture |
 
 ## Must show
 

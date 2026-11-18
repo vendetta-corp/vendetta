@@ -45,12 +45,18 @@ const IN_END = 18;
 const BREATH0 = localBeat("open", 12);
 const BREATH_LEN = 10;
 const RUSH0 = BREATH0 + 12;
+const NAME = TEXT.wordmark.text;
+const MARK_FS = 48;
+const MARK_H = (0.698 * MARK_FS * 64) / 36; // the monogram, sized so its letters are as tall as the word's capitals
 const HEAD = TEXT.headline.text.slice("Remote control ".length); // "for the agents on your computer"
 
 export const OPEN_CUES: Record<string, number> = { wipe: 2, breath: BREATH0, plunge: RUSH0, impact: LAST + 1 };
 
 const swift = Easing.bezier(0.4, 0, 0.2, 1);
 const driftEase = Easing.bezier(0.3, 0, 0.7, 1);
+const dollyEase = Easing.bezier(0.3, 0.15, 0.6, 0.9);
+const DOLLY = 0.055; // the camera closes in on the lockup through the hold
+const about = (v: number, c: number, k: number) => c + (v - c) * k;
 const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
 // ── The capture inside the letters. During the drift it is 1.16x its final size and placed so
@@ -60,8 +66,8 @@ const CH = STILLS.chooser;
 const COVER_H = (W * CH.h) / CH.w;
 const COVER_TOP = (H - COVER_H) / 2;
 const S0 = 1.16;
-const DRIFT_FROM = 96;
-const DRIFT_TO = -330;
+const DRIFT_FROM = 250;
+const DRIFT_TO = -270;
 const DRIFT_TOP = 96;
 
 const Letters: React.FC<{ fill: string; stroke: string; wipe: number[] }> = ({ fill, stroke, wipe }) => (
@@ -87,11 +93,17 @@ export const Open: React.FC = () => {
   // Breath, then the rush: log-space t^1.8, so every frame multiplies the scale by more than the last.
   const breath = ramp(f, BREATH0, BREATH0 + BREATH_LEN, swift);
   const rush = Math.pow(interpolate(f, [RUSH0, LAST], [0, 1], CLAMP), 1.8);
-  const s0 = introS * (1 - 0.035 * breath);
+  // The hold is a slow dolly-in about the frame's centre: the letters grow 5.5%, the subline a
+  // little more and the lockup above a little less, so the three slide against each other.
+  const dollyT = ramp(f, 10, RUSH0, dollyEase);
+  const dolly = 1 + DOLLY * dollyT;
+  const ox = about(ORIGIN_X, W / 2, dolly);
+  const oy = about(ORIGIN_Y, H / 2, dolly);
+  const s0 = introS * dolly * (1 - 0.035 * breath);
   const maskS = s0 * Math.pow(MAX_S / s0, rush);
-  const cdx = (W / 2 - ORIGIN_X) * rush;
-  const cdy = (H / 2 - ORIGIN_Y) * rush;
-  const maskT = `translate(${(cdx + ORIGIN_X).toFixed(3)} ${(cdy + ORIGIN_Y).toFixed(3)}) scale(${maskS.toFixed(5)}) translate(${-ORIGIN_X} ${-ORIGIN_Y})`;
+  const cdx = (W / 2 - ox) * rush;
+  const cdy = (H / 2 - oy) * rush;
+  const maskT = `translate(${(cdx + ox).toFixed(3)} ${(cdy + oy).toFixed(3)}) scale(${maskS.toFixed(5)}) translate(${-ORIGIN_X} ${-ORIGIN_Y})`;
 
   // The capture: drift, then land on the cover pose (expo-out from the start of the rush, exact on the last frame).
   const drift = ramp(f, 6, RUSH0 + 10, driftEase);
@@ -105,6 +117,8 @@ export const Open: React.FC = () => {
   const sub = ramp(f, 12, 32, EASE.out);
   const out = 1 - ramp(f, BREATH0, BREATH0 + 10, EASE.in);
   const paper = f < LAST;
+  const markK = 1 + DOLLY * 0.55 * dollyT;
+  const subK = 1 + DOLLY * 1.25 * dollyT;
 
   return (
     <AbsoluteFill style={{ background: "#0f1014", overflow: "hidden" }}>
@@ -157,12 +171,16 @@ export const Open: React.FC = () => {
 
       {out > 0 && (
         <>
-          <div style={{ position: "absolute", top: 118, width: "100%", display: "flex", justifyContent: "center", opacity: eyebrow * out, transform: `translateY(${((1 - eyebrow) * 10).toFixed(2)}px)` }}>
-            <Logo height={50} ink={C.dayInk} cursor={C.cursorDay} />
+          <div style={{ position: "absolute", top: about(104, H / 2, markK) - 6 * dollyT, width: "100%", display: "flex", justifyContent: "center", opacity: eyebrow * out, transform: `translateY(${((1 - eyebrow) * 10).toFixed(2)}px)` }}>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 18 * markK }}>
+              <Logo height={MARK_H * markK} ink={C.dayInk} cursor={C.cursorDay} />
+              {/* Cap height and baseline of the word match the monogram's letters (36 and 50 of its 64). */}
+              <div style={{ fontFamily: SANS, fontWeight: 500, fontSize: MARK_FS * markK, lineHeight: 1, letterSpacing: "-0.01em", color: C.dayInk, marginTop: ((MARK_H * 50) / 64 - 0.875 * MARK_FS) * markK }}>{NAME}</div>
+            </div>
           </div>
           <div
             style={{
-              position: "absolute", top: LINES[1].base + 62, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: 68, lineHeight: 1.1,
+              position: "absolute", top: about(LINES[1].base + 62, H / 2, subK) + 8 * dollyT, width: "100%", textAlign: "center", fontFamily: SANS, fontWeight: 500, fontSize: 68 * subK, lineHeight: 1.1,
               letterSpacing: "-0.015em", color: C.dayInk, opacity: sub * out, transform: `translateY(${((1 - sub) * 16).toFixed(2)}px)`,
             }}
           >

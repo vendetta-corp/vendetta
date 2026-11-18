@@ -3,7 +3,7 @@
 //! where "Redis" is tapped. Motion from shot-transitions (whip-brake) and crash-zoom-punch (rebound).
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
-import { CAPTURES, Clip, Phone, phoneH } from "../lib/Devices";
+import { Clip, Phone, phoneH } from "../lib/Devices";
 import { C, EASE, SANS, Stage, clamp01, mix, ramp } from "../lib/look";
 import { FPS, TEXT, dur, localBeat, textSpan } from "../timeline";
 
@@ -11,13 +11,14 @@ const END = dur("adds");
 const HIT = localBeat("adds", 48); // the punch lands on the beat
 const PUSH = HIT - 6;
 const WIND = PUSH - 10;
-const TAP = HIT + 23; // finger down; the capture answers three frames later
+const TAP = HIT + 46; // finger down; the capture answers two frames later
+const ANSWERED = TAP + 2;
+const ASKED = 38; // the question card arrives in the wide
 const PULL = END - 42;
-const MARKS = CAPTURES["question-arrives"].marks;
 
 export const ADDS_CUES: Record<string, number> = {
   brakeIn: 0,
-  questionArrives: Math.round((MARKS.asked - 2.0) * FPS),
+  questionArrives: ASKED,
   punchStart: PUSH,
   punch: HIT,
   tap: TAP,
@@ -37,9 +38,9 @@ const TAP_AT = { x: 236 * K, y: 1458 * K }; // the "Redis" row, inside the scree
 
 const REST = 1000 / SW; // the screen 1000 px wide in the close-up: under the capture's 1206
 const PEAK = REST * 1.05;
-const Z_WIDE = 920 / PH;
+const Z_WIDE = 940 / PH;
 const Z_END = 1000 / PH;
-const WIDE = { x: 596, y: 548 };
+const WIDE = { x: 622, y: 548 };
 const CLOSE = { x: 592, y: 540 };
 const LAST = { x: 930, y: 545 };
 
@@ -52,9 +53,11 @@ const lin = (f: number, a: number, b: number) => clamp01((f - a) / (b - a));
 /** The camera as the phone's scale, the screen position of TARGET, and the phone's turn. */
 const camAt = (f: number) => {
   const wind = ramp(f, WIND, PUSH, EASE.inOut);
-  const z0 = Z_WIDE * mix(1, 1.07, lin(f, 0, PUSH)) * mix(1, 0.965, wind);
-  const rot0 = mix(17, 3, EASE.inOut(lin(f, -40, PUSH + 20))) + 9 * Math.exp(-Math.max(0, f) / 6) + 1.2 * wind;
-  const wx = WIDE.x + brake(f);
+  // The wide is one arc: the phone turns toward the camera, comes closer and slides, all on one curve.
+  const arc = EASE.inOut(lin(f, -34, PUSH + 26));
+  const z0 = Z_WIDE * mix(0.985, 1.115, arc) * mix(1, 0.965, wind);
+  const rot0 = mix(21, 4, arc) + 1.2 * wind;
+  const wx = WIDE.x - 64 * arc + brake(f);
   const wy = WIDE.y + (TARGET.y - CENTRE.y) * z0;
   if (f < PUSH) return { zoom: z0, sx: wx, sy: wy, rot: rot0, k: 0 };
   if (f < HIT) {
@@ -76,8 +79,17 @@ const camAt = (f: number) => {
   };
 };
 
-/** The capture's own time: the question arrives as the phone settles, waits, and is answered in the close-up at real speed. */
-const clipAt = (f: number) => (f < HIT - 20 ? Math.min(2.0 + f / FPS, 4.0) : MARKS.tapped + (f - TAP - 1) / FPS);
+/**
+ * The capture's frame for a frame of the shot, at real speed. The capture cross-dissolves between its
+ * states (frames 69-75, 201-206, 249-254); each dissolve is jumped in one frame so no two states blend.
+ */
+const clipFrame = (f: number) => {
+  if (f < PUSH - 12) return f < ASKED ? 68 - (ASKED - 1 - f) : Math.min(76 + (f - ASKED), 150);
+  if (f < ANSWERED) return 200 - (ANSWERED - 1 - f);
+  const c = 207 + (f - ANSWERED);
+  return c >= 249 ? c + 7 : c;
+};
+const clipAt = (f: number) => clipFrame(f) / FPS;
 
 const World: React.FC<{ f: number; frame: number }> = ({ f, frame }) => {
   const { zoom, sx, sy, rot } = camAt(f);
@@ -173,10 +185,10 @@ export const Adds: React.FC = () => {
       {/* The selling point, standing in the phone's space. */}
       {frame >= adds.from - 1 && frame <= adds.to && (
         <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
-          <div style={{ position: "absolute", left: 900, top: 356, transformOrigin: "0 50%", transform: `translateX(${(-14 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.9).toFixed(3)}deg)` }}>
+          <div style={{ position: "absolute", left: 900, top: 356, transformOrigin: "0 50%", transform: `translateX(${(-14 * lin(frame, adds.from, adds.to)).toFixed(2)}px) rotateY(${(-cam.rot * 0.5).toFixed(3)}deg)` }}>
             <Lines frame={frame} lines={A.slice(0, 2)} from={adds.from} to={adds.to} size={92} />
             <div style={{ height: 30 }} />
-            <Lines frame={frame} lines={A.slice(2)} from={adds.from + 50} to={adds.to} size={64} color={C.ink2} />
+            <Lines frame={frame} lines={A.slice(2)} from={adds.from + 17} to={adds.to} size={64} color={C.ink2} />
           </div>
         </AbsoluteFill>
       )}
@@ -203,12 +215,12 @@ export const Adds: React.FC = () => {
       {flash > 0.01 && <div style={{ position: "absolute", inset: 0, mixBlendMode: "screen", background: `radial-gradient(ellipse 60% 70% at 30% 50%, rgba(238,238,239,${(0.1 * flash).toFixed(3)}), rgba(238,238,239,0) 80%)` }} />}
 
       {/* The proof's line, standing beside the card in the phone's space. */}
-      {frame >= answer.from - 1 && frame <= answer.to && (
+      {frame >= HIT && frame <= answer.to && (
         <AbsoluteFill style={{ perspective: 2000, perspectiveOrigin: "50% 50%" }}>
           <div style={{ position: "absolute", left: 1196, top: 318, transformOrigin: "0 50%", transform: `translateX(${(70 * pull - 16 * lin(frame, answer.from, PULL)).toFixed(2)}px) rotateY(${(-cam.rot * 2).toFixed(3)}deg)` }}>
-            <Lines frame={frame} lines={Q.slice(0, 3)} from={answer.from} to={answer.to} step={2} size={86} />
+            <Lines frame={frame} lines={Q.slice(0, 3)} from={HIT} to={answer.to} step={2} size={86} />
             <div style={{ height: 28 }} />
-            <Lines frame={frame} lines={Q.slice(3)} from={answer.from + 18} to={answer.to} size={64} color={C.ink2} />
+            <Lines frame={frame} lines={Q.slice(3)} from={HIT + 16} step={2} to={answer.to} size={64} color={C.ink2} />
           </div>
         </AbsoluteFill>
       )}
