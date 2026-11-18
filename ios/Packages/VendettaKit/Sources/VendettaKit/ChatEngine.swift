@@ -142,7 +142,8 @@ extension ChatState {
             case "connected": effects.append(.connected)
             case "resynced": effects.append(.resynced)
             case "sent": effects.append(.sent(clientId: effect.clientId ?? "", id: effect.id ?? ""))
-            case "send_failed": effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? ""))
+            case "send_failed":
+                effects.append(.sendFailed(clientId: effect.clientId ?? "", message: effect.message ?? "", reason: effect.reason))
             case "incoming":
                 if let message = find(effect.topic, id: effect.id ?? "") { effects.append(.incoming(message)) }
             case "alerted":

@@ -639,6 +639,11 @@ final class ChatStateTests: XCTestCase {
         state.addOutgoing(clientId: "c3", topic: "t1", text: "x")
         let effects = state.apply(frame(#"{"type":"send_failed","client_id":"c3","message":"Unknown topic"}"#))
         XCTAssertEqual(effects, [.sendFailed(clientId: "c3", message: "Unknown topic")])
+        // A send to a starting chat says so, for the app to queue it instead.
+        state.addOutgoing(clientId: "c4", topic: "t1", text: "y")
+        let starting = state.apply(
+            frame(#"{"type":"send_failed","client_id":"c4","reason":"starting","message":"The agent is still starting"}"#))
+        XCTAssertEqual(starting, [.sendFailed(clientId: "c4", message: "The agent is still starting", reason: "starting")])
         XCTAssertEqual(state.messages["t1"]?.last?.delivery, .failed)
         state.discard(clientId: "c3")
         XCTAssertNil(state.messages["t1"]?.first { $0.clientId == "c3" })
