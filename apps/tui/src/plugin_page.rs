@@ -302,6 +302,8 @@ pub(crate) struct Look<'a> {
     pub answers: Option<Vec<String>>,
     /// Cards answered here, hidden until the page moves them on.
     pub answered: &'a HashSet<String>,
+    /// Each asking agent's open secrets request, by its conversation.
+    pub asks: &'a HashMap<String, crate::secrets_ui::Ask>,
 }
 
 impl Look<'_> {
@@ -1415,6 +1417,11 @@ impl View {
 
     fn card_height(&self, key: &str, node: &Value, look: &Look) -> u16 {
         let agent = &node["agent"];
+        if let Some(ask) = look.asks.get(text(&agent["conversation_key"])) {
+            // Its title, its project and provider, the request, and a gap.
+            let more = if self.focused(key) { ask_rows(ask) } else { 0 };
+            return 2 + 1 + more + 1;
+        }
         let detail = u16::from(!detail_of(agent).is_empty());
         let answers = u16::from(self.focused(key) && look.answers.is_some());
         // Its title, its project and provider, what it does, and a gap.
@@ -1482,7 +1489,9 @@ impl View {
         }
         let mut lines = vec![Line::from(first), Line::from(second)];
         let detail = detail_of(agent);
-        if !detail.is_empty() {
+        if let Some(ask) = look.asks.get(text(&agent["conversation_key"])) {
+            ask_lines(&mut lines, ask, focused, width, look);
+        } else if !detail.is_empty() {
             lines.push(Line::styled(
                 format!(
                     " {}",
@@ -1497,7 +1506,10 @@ impl View {
                 ),
             ));
         }
-        if focused && let Some(answers) = &look.answers {
+        if focused
+            && !look.asks.contains_key(text(&agent["conversation_key"]))
+            && let Some(answers) = &look.answers
+        {
             let mut spans = vec![Span::raw(" ")];
             for (index, answer) in answers.iter().enumerate() {
                 spans.push(Span::styled(
@@ -1759,6 +1771,98 @@ pub(crate) struct Facet {
     pub id: String,
     pub label: String,
     pub options: Vec<(String, String)>,
+}
+
+/// A secrets request's answers per row on its card.
+const ASK_ANSWERS_PER_ROW: usize = 2;
+
+/// The rows a focused card's request takes below its headline: where, the
+/// agent's reason and command, its answers, and how many more wait.
+fn ask_rows(ask: &crate::secrets_ui::Ask) -> u16 {
+    let answers = ask.answers.len().div_ceil(ASK_ANSWERS_PER_ROW);
+    (1 + usize::from(ask.reason.is_some())
+        + usize::from(ask.command.is_some())
+        + answers
+        + usize::from(ask.more > 0)) as u16
+}
+
+/// An agent's open secrets request on its card: unfocused, what it asks
+/// for; focused, also where, the agent's words, and the answers by number.
+fn ask_lines(
+    lines: &mut Vec<Line<'static>>,
+    ask: &crate::secrets_ui::Ask,
+    focused: bool,
+    width: usize,
+    look: &Look,
+) {
+    let icon = look.icons.get(Icon::Secret);
+    lines.push(Line::from(vec![
+        Span::styled(format!(" {icon} "), Style::default().fg(YELLOW)),
+        Span::styled(
+            dialog::head(
+                &dialog::one_line(&ask.headline),
+                width.saturating_sub(dialog::width(icon) + 2),
+            ),
+            Style::default().fg(YELLOW).bold(),
+        ),
+    ]));
+    if !focused {
+        return;
+    }
+    let indent = dialog::width(icon) + 2;
+    let room = width.saturating_sub(indent);
+    let pad = " ".repeat(indent);
+    let left = crate::secrets_ui::left(ask.expires_ms, look.now.timestamp_millis());
+    lines.push(Line::styled(
+        format!(
+            "{pad}{}",
+            dialog::head(&dialog::one_line(&format!("{} · {left}", ask.place)), room)
+        ),
+        Style::default().fg(MUTED),
+    ));
+    // The agent's own words: quoted, and its command as a command.
+    if let Some(reason) = &ask.reason {
+        lines.push(Line::from(vec![
+            Span::raw(pad.clone()),
+            Span::styled(
+                dialog::head(&format!("“{}”", dialog::one_line(reason)), room),
+                Style::default().fg(FG).italic(),
+            ),
+        ]));
+    }
+    if let Some(command) = &ask.command {
+        lines.push(Line::from(vec![
+            Span::raw(pad.clone()),
+            Span::styled("$ ", Style::default().fg(MUTED)),
+            Span::styled(
+                dialog::head(&dialog::one_line(command), room.saturating_sub(2)),
+                Style::default().fg(FG),
+            ),
+        ]));
+    }
+    for (row, answers) in ask.answers.chunks(ASK_ANSWERS_PER_ROW).enumerate() {
+        let mut spans = vec![Span::raw(" ")];
+        for (index, answer) in answers.iter().enumerate() {
+            let number = row * ASK_ANSWERS_PER_ROW + index + 1;
+            spans.push(Span::styled(
+                format!("{number}"),
+                Style::default().fg(BLUE).bold(),
+            ));
+            let color = if answer == "Deny" { RED } else { FG };
+            spans.push(Span::styled(
+                format!(" {answer}  "),
+                Style::default().fg(color),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    if ask.more > 0 {
+        let plural = if ask.more == 1 { "" } else { "s" };
+        lines.push(Line::styled(
+            format!("{pad}{} more request{plural} after this", ask.more),
+            Style::default().fg(MUTED),
+        ));
+    }
 }
 
 /// What a card says it does: its question or approval, the tool it runs,

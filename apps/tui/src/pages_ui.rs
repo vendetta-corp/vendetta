@@ -33,6 +33,7 @@ use vendetta_kit::{
     page_marks,
     ui::{Filter, Page, Patch},
 };
+use vendetta_protocol::secrets::SecretRequest;
 use vendetta_ui_common::icons::IconSet;
 use vendetta_ui_common::team;
 
@@ -160,6 +161,8 @@ struct Read {
     page: Option<(Shown, Result<Option<Page>, String>)>,
     colors: Option<Value>,
     teams: Option<team::Roster>,
+    /// The open secrets requests, oldest first.
+    secrets: Option<Vec<SecretRequest>>,
     error: Option<String>,
 }
 
@@ -209,6 +212,7 @@ impl Worker {
                     "read_agent_approval" => json!({"id": params["id"], "approval": {
                         "id": "a1", "tool": "Bash", "input": "cargo test"}}),
                     "ui_call" => json!({"notice": "Done"}),
+                    "secret_decide" => json!({"grant": "g1"}),
                     _ => json!({}),
                 })
             }
@@ -384,6 +388,16 @@ pub(crate) struct Screen {
     answered: HashMap<String, Instant>,
     /// The plugin calls waiting: whose, and their answer.
     calls: Vec<(String, mpsc::Receiver<Result<Value, String>>)>,
+    /// The open secrets requests, each asking agent's oldest on its card.
+    secrets: Vec<SecretRequest>,
+    asks: HashMap<String, crate::secrets_ui::Ask>,
+    /// A save's vault the owner picked here, by request.
+    vaults: HashMap<String, String>,
+    /// Requests answered here, hidden until the worker drops them.
+    decided: HashMap<String, Instant>,
+    deciding: Option<mpsc::Receiver<(String, Result<String, String>)>>,
+    /// A save's vault being picked: the request, and its vaults.
+    vault_menu: Option<(String, dialog::Menu<String>)>,
     chat_items: Vec<ChatItem>,
     /// The pages opened from others, each as it was left, for Esc.
     back: Vec<(Shown, Option<View>)>,
@@ -467,6 +481,12 @@ impl Screen {
             answering: None,
             answered: HashMap::new(),
             calls: Vec::new(),
+            secrets: Vec::new(),
+            asks: HashMap::new(),
+            vaults: HashMap::new(),
+            decided: HashMap::new(),
+            deciding: None,
+            vault_menu: None,
             chat_items: Vec::new(),
             back: Vec::new(),
             composer: None,
@@ -517,6 +537,10 @@ impl Screen {
             }
             if let Some(teams) = read.teams {
                 self.teams = teams;
+            }
+            if let Some(secrets) = read.secrets {
+                self.secrets = secrets;
+                self.ask_again();
             }
             if let Some((shown, page)) = read.page
                 && Some(&shown) == self.shown.as_ref()
@@ -602,6 +626,17 @@ impl Screen {
         {
             self.answers = Some((key.clone(), answers));
             self.reading = None;
+        }
+        if let Some(Ok((request, result))) = self.deciding.as_ref().map(mpsc::Receiver::try_recv) {
+            self.deciding = None;
+            match result {
+                Ok(notice) => {
+                    self.decided.insert(request, Instant::now());
+                    self.status = Some((notice, false));
+                }
+                Err(error) => self.status = Some((error, true)),
+            }
+            self.ask_again();
         }
         if let Some(Ok((key, result))) = self.answering.as_ref().map(mpsc::Receiver::try_recv) {
             self.answering = None;
@@ -741,6 +776,7 @@ impl Screen {
             colors: &self.colors,
             answers,
             answered,
+            asks: &self.asks,
         }
     }
 
@@ -823,11 +859,16 @@ impl Screen {
         self.reading = Some((key, receiver));
     }
 
-    /// Answers the focused card with its `n`th answer, once.
+    /// Answers the focused card with its `n`th answer, once: its agent's
+    /// open secrets request first, else its question or approval.
     fn answer(&mut self, n: usize) {
         let Some(agent) = self.chosen() else {
             return;
         };
+        if let Some(ask) = self.asks.get(&agent.conversation_key) {
+            let request = ask.request.clone();
+            return self.decide(&request, n);
+        }
         let answers = match &self.answers {
             Some((key, Ok(answers))) if *key == agent.key => answers.clone(),
             _ => {
@@ -851,6 +892,90 @@ impl Screen {
             let _ = sender.send((key, send_answer(&worker, &agent, &answers, n)));
         });
         self.answering = Some(receiver);
+    }
+
+    // MARK: Secrets
+
+    /// The cards' requests again, from what the worker lists and what was
+    /// answered here; a request answered here stays hidden while the worker
+    /// still lists it, this long at most.
+    fn ask_again(&mut self) {
+        let listed: HashSet<&str> = self.secrets.iter().map(|r| r.id.as_str()).collect();
+        self.decided
+            .retain(|id, at| listed.contains(id.as_str()) && at.elapsed() < RESTORE);
+        self.vaults.retain(|id, _| listed.contains(id.as_str()));
+        if self
+            .vault_menu
+            .as_ref()
+            .is_some_and(|(id, _)| !listed.contains(id.as_str()))
+        {
+            self.vault_menu = None;
+        }
+        let decided: HashSet<String> = self.decided.keys().cloned().collect();
+        self.asks = crate::secrets_ui::asks(&self.secrets, &self.vaults, &decided);
+    }
+
+    /// Answers a secrets request with its `n`th choice; the vault choice
+    /// opens the save's vaults instead.
+    fn decide(&mut self, id: &str, n: usize) {
+        let Some(request) = self.secrets.iter().find(|r| r.id == id).cloned() else {
+            return;
+        };
+        let choices = crate::secrets_ui::choices(&request);
+        let Some(&choice) = choices.get(n) else {
+            return;
+        };
+        if self.deciding.is_some() {
+            return;
+        }
+        if choice == crate::secrets_ui::Choice::Vault {
+            let Some(save) = &request.save else {
+                return;
+            };
+            let current = self.vaults.get(id).unwrap_or(&save.vault.id).clone();
+            let items = save
+                .vaults
+                .iter()
+                .zip('1'..='9')
+                .map(|(vault, key)| {
+                    dialog::Item::new(key, vault.name.clone(), vault.id.clone())
+                        .checked(vault.id == current)
+                })
+                .collect();
+            let mut menu = dialog::Menu::new(format!("Save {} to", save.title), items);
+            menu.selected = save
+                .vaults
+                .iter()
+                .position(|vault| vault.id == current)
+                .unwrap_or_default();
+            self.vault_menu = Some((id.to_owned(), menu));
+            return;
+        }
+        let picked = self.vaults.get(id).cloned();
+        let worker = self.worker.clone();
+        let (sender, receiver) = mpsc::channel();
+        let id = id.to_owned();
+        std::thread::spawn(move || {
+            let call = |method: &str, params: Value| worker.call(method, params);
+            let result = crate::secrets_ui::decide(&call, &request, choice, picked.as_ref());
+            let _ = sender.send((id, result));
+        });
+        self.deciding = Some(receiver);
+    }
+
+    fn vault_key(&mut self, key: KeyEvent, keys: &Keys) {
+        let Some((id, menu)) = &mut self.vault_menu else {
+            return;
+        };
+        match menu.key(key, keys) {
+            dialog::Pick::Chosen(vault) => {
+                self.vaults.insert(id.clone(), vault);
+                self.vault_menu = None;
+                self.ask_again();
+            }
+            dialog::Pick::Closed => self.vault_menu = None,
+            dialog::Pick::None => {}
+        }
     }
 
     // MARK: Keys
@@ -877,6 +1002,10 @@ impl Screen {
             if matches!(action, Some(Action::Cancel | Action::Help | Action::Quit)) {
                 self.help = false;
             }
+            return Outcome::Stay;
+        }
+        if self.vault_menu.is_some() {
+            self.vault_key(key, keys);
             return Outcome::Stay;
         }
         if let Some((_, on, node)) = &self.confirm {
@@ -2042,6 +2171,7 @@ impl Screen {
             || self.prompt.is_some()
             || self.picker.is_some()
             || self.confirm.is_some()
+            || self.vault_menu.is_some()
             || self.composer.is_some()
             || self.sending.is_some()
             || self.forward.is_some()
@@ -2204,6 +2334,9 @@ impl Screen {
         }
         if let Some((question, _, _)) = &self.confirm {
             dialog::confirm(frame, keys, question, "", 0);
+        }
+        if let Some((_, menu)) = &self.vault_menu {
+            menu.draw(frame, keys);
         }
         if self.help {
             draw_help(frame, keys);
@@ -2575,6 +2708,7 @@ fn watch(
     let mut watcher: Option<crate::server::Server> = None;
     let mut held: Option<(Shown, Page)> = None;
     let (mut contributions, mut page, mut colors, mut teams) = (true, true, true, true);
+    let mut secrets = true;
     let mut last_teams = Instant::now() - Duration::from_secs(10);
     while !stop.load(Ordering::Acquire) {
         if watcher.as_ref().is_none_or(crate::server::Server::closed) {
@@ -2586,12 +2720,13 @@ fn watch(
                     Topic::History,
                     Topic::Teams,
                     Topic::Canvas,
+                    Topic::Secrets,
                     Topic::Resync,
                 ],
             ) {
                 Ok(connection) => {
                     watcher = Some(connection);
-                    (contributions, page, colors, teams) = (true, true, true, true);
+                    (contributions, page, colors, teams, secrets) = (true, true, true, true, true);
                     held = None;
                 }
                 Err(error) => {
@@ -2650,10 +2785,18 @@ fn watch(
             last_teams = Instant::now();
             read.teams = roster(&call);
         }
+        if secrets {
+            secrets = false;
+            // A worker without secrets, or one that refuses, keeps the last.
+            read.secrets = call("secret_requests", json!({}))
+                .and_then(|reply| crate::secrets_ui::parse(&reply))
+                .ok();
+        }
         let sent = read.contributions.is_some()
             || read.page.is_some()
             || read.colors.is_some()
             || read.teams.is_some()
+            || read.secrets.is_some()
             || read.error.is_some();
         if sent {
             if sender.send(read).is_err() {
@@ -2667,8 +2810,9 @@ fn watch(
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
-                // The clock-driven parts: who manages whom, and the colours.
-                (teams, colors) = (true, true);
+                // The clock-driven parts: who manages whom, the colours, and
+                // requests that expired.
+                (teams, colors, secrets) = (true, true, true);
                 break;
             }
             if refresh.try_recv().is_ok() {
@@ -2687,8 +2831,14 @@ fn watch(
                     colors = true;
                     break;
                 }
+                Ok(Some(Event::Secrets { changed })) => {
+                    if changed.contains(&vendetta_protocol::secrets::Changed::Requests) {
+                        secrets = true;
+                        break;
+                    }
+                }
                 Ok(Some(Event::Resync)) => {
-                    (contributions, page, colors, teams) = (true, true, true, true);
+                    (contributions, page, colors, teams, secrets) = (true, true, true, true, true);
                     held = None;
                     break;
                 }
@@ -3311,7 +3461,7 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         ),
         (
             "1-9".to_owned(),
-            "Answer the selected card's question or approval",
+            "Answer the selected card's question, approval, or request for a secret",
         ),
         (keys.label(Action::Search), "Search the page; Esc clears it"),
         (

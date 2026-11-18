@@ -54,6 +54,8 @@ fn look<'a>(
     colors: &'a HashMap<(String, Option<String>), u8>,
     answered: &'a HashSet<String>,
 ) -> Look<'a> {
+    static ASKS: std::sync::LazyLock<HashMap<String, crate::secrets_ui::Ask>> =
+        std::sync::LazyLock::new(HashMap::new);
     Look {
         icons,
         now: Utc::now(),
@@ -61,6 +63,7 @@ fn look<'a>(
         colors,
         answers: None,
         answered,
+        asks: &ASKS,
     }
 }
 
