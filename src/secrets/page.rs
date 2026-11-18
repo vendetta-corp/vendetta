@@ -618,7 +618,11 @@ fn outcome_word(outcome: &str) -> String {
 
 fn activity_row(entry: &AuditEntry) -> Value {
     let mut spans = vec![actor_span(&entry.actor)];
+    // The owner's own read: "You" already says how.
+    let yours = matches!(entry.actor, Actor::Owner)
+        || matches!(&entry.actor, Actor::Plugin { path, .. } if path.is_empty());
     match (&entry.granted, entry.scope) {
+        (Some(GrantedBy::Owner), _) if yours => {}
         (Some(granted), scope) => spans.push(json!({"text": granted_word(granted, scope)})),
         (None, Some(scope)) => spans.push(json!({"text": scope_word(scope)})),
         (None, None) => {}

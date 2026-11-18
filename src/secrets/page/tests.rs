@@ -425,6 +425,23 @@ fn approval_switches_add_up_with_config_and_config_off_locks() {
 }
 
 #[test]
+fn the_owners_own_read_says_you_once() {
+    let entry: AuditEntry = from(json!({"seq": 9, "at_ms": NOW, "action": "reveal",
+        "outcome": "ok", "actor": {"kind": "owner"}, "granted": {"by": "owner"},
+        "items": [{"scheme": "pass", "vault": "Agents", "title": "GitHub PAT"}],
+        "program": "gh"}));
+    assert_eq!(
+        activity_row(&entry)["spans"],
+        json!([{"text": "You"}, {"text": "gh", "mono": true}, {"time": NOW, "style": "age"}])
+    );
+    // An agent's read still says how it was let through.
+    let mut agent = entry.clone();
+    agent.actor = from(json!({"kind": "agent", "conversation_key": "c", "title": "Release"}));
+    agent.granted = Some(GrantedBy::Yolo);
+    assert_eq!(activity_row(&agent)["spans"][1], json!({"text": "YOLO"}));
+}
+
+#[test]
 fn activity_titles_hold_none_of_an_agents_words() {
     let page = Drawn::new(false).page();
     let nodes = &page["nodes"];
