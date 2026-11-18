@@ -21,10 +21,8 @@ enum SecretWords {
         return titles.isEmpty ? "a secret" : "\(titles.count) secrets"
     }
 
-    /// Between who asks and what: a plugin reads its own config's reference.
     static func verb(_ card: WireSecretCard) -> String {
-        if card.access == .save { return "asks to save" }
-        return card.requester.kind == .plugin ? "reads" : "asks for"
+        card.access == .save ? "asks to save" : "asks for"
     }
 
     /// The password manager the card is about.
@@ -32,20 +30,13 @@ enum SecretWords {
         card.save?.provider ?? card.items?.first?.provider ?? "Secret"
     }
 
-    /// Who asks, beyond their name: the agent's provider, project, machine,
-    /// and person; a plugin's config key.
+    /// Who asks, beyond the agent's name: its provider, project, machine, and person.
     static func requester(_ requester: WireSecretRequester) -> String {
         var parts: [String] = []
-        switch requester.kind {
-        case .agent:
-            if let provider = requester.provider, !provider.isEmpty { parts.append(ProviderIcon.name(provider)) }
-            if let project = requester.project, !project.isEmpty { parts.append(project) }
-            if let machine = requester.machine, !machine.isEmpty { parts.append("in \(machine)") }
-            if let person = requester.person, !person.isEmpty { parts.append("\(person)'s agent") }
-        case .plugin:
-            parts.append("Plugin")
-            if let path = requester.path, !path.isEmpty { parts.append("config \(path.joined(separator: "."))") }
-        }
+        if let provider = requester.provider, !provider.isEmpty { parts.append(ProviderIcon.name(provider)) }
+        if let project = requester.project, !project.isEmpty { parts.append(project) }
+        if let machine = requester.machine, !machine.isEmpty { parts.append("in \(machine)") }
+        if let person = requester.person, !person.isEmpty { parts.append("\(person)'s agent") }
         return parts.joined(separator: " · ")
     }
 
@@ -78,9 +69,9 @@ enum SecretWords {
     }
 }
 
-/// An agent's or a plugin's request for a secret: who asks, what for, the
-/// agent's own words and command marked as its own, a save's vault picker,
-/// and the ways to allow beside Deny. Once decided it folds to one line
+/// An agent's request for a secret: who asks, what for, its own words and
+/// command marked as its own, a save's vault picker, and the ways to allow
+/// beside Deny. Once decided it folds to one line
 /// saying how it ended, which opens on a tap. Never shows a value: the
 /// request holds none.
 struct SecretCardView: View {
@@ -89,8 +80,10 @@ struct SecretCardView: View {
     let card: WireSecretCard
     let message: Message
     @State private var opened = false
-    /// A choice or vault pressed, until the card changes.
+    /// A choice pressed, until the card changes.
     @State private var pressed: String?
+    /// The vault a save goes to, picked here; the agent's until then.
+    @State private var vault: String?
 
     private var open: Bool { card.decision == nil }
     /// A button the message still holds, by its data: only those can be pressed.
@@ -191,38 +184,49 @@ struct SecretCardView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Where a save goes: a picker of the vaults it may go to while open.
+    /// The vault a save goes to, the one the agent named until another is picked.
+    private func picked(_ save: WireSecretSave) -> String {
+        vault.flatMap { id in save.vaults.contains { $0.id == id } ? id : nil } ?? save.vault
+    }
+
+    /// Where a save goes: while open, each vault it may go to as a chip, the
+    /// picked one filled; the pick goes with the choice pressed.
     private func vault(_ save: WireSecretSave) -> some View {
-        let current = save.vaults.first { $0.id == save.vault }?.name ?? save.vault
-        let pickable = open && save.vaults.count > 1 && save.vaults.contains { button($0.data) != nil }
-        return HStack(spacing: 8) {
+        let current = picked(save)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("Save to").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-            if pickable {
-                Menu {
-                    ForEach(save.vaults, id: \.id) { vault in
-                        Button {
-                            if let choice = button(vault.data) { press(choice) }
-                        } label: {
-                            if vault.id == save.vault { Label(vault.name, systemImage: "checkmark") } else { Text(vault.name) }
+            if open && save.vaults.count > 1 {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(save.vaults, id: \.id) { option in
+                            let on = option.id == current
+                            Button {
+                                Haptics.select()
+                                vault = option.id
+                            } label: {
+                                Text(option.name)
+                                    .font(Quiet.Fonts.chip)
+                                    .foregroundStyle(on ? Quiet.paper : Quiet.ink)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 30)
+                                    .background(on ? Quiet.ink : Color.clear, in: RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous)
+                                            .strokeBorder(on ? Color.clear : Quiet.rule2))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(pressed != nil)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                            .accessibilityIdentifier("secret-vault-\(option.id)")
                         }
-                        .disabled(button(vault.data) == nil)
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(current).font(Quiet.Fonts.chip).foregroundStyle(Quiet.ink).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Quiet.muted)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 28)
-                    .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius, style: .continuous).strokeBorder(Quiet.rule2))
-                    .fixedSize()
-                    .contentShape(Rectangle())
                 }
-                .disabled(pressed != nil)
-                .accessibilityLabel("Save to \(current)")
-                .accessibilityIdentifier("secret-vault")
+                .scrollIndicators(.hidden)
             } else {
-                Text(current).font(Quiet.Fonts.chip).foregroundStyle(Quiet.ink2)
+                Text(card.decision?.vault ?? save.vaults.first { $0.id == current }?.name ?? current)
+                    .font(Quiet.Fonts.chip).foregroundStyle(Quiet.ink2)
                     .accessibilityIdentifier("secret-vault-fixed")
             }
         }
@@ -363,9 +367,11 @@ struct SecretCardView: View {
         withAnimation(.quietMotion) { opened.toggle() }
     }
 
+    /// A choice or Deny; a save's choice carries the vault picked here.
     private func press(_ button: Choice) {
         pressed = button.data
-        model.press(button, on: message)
+        let choice = card.choices.contains { $0.data == button.data }
+        model.press(button, on: message, vault: choice ? card.save.map(picked) : nil)
         // A press the server answers only with a toast must not lock the card.
         Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
