@@ -8,8 +8,9 @@ outside them is not found with no card; a request shows the owner what the
 card needs and waits for their decision; each scope covers whom it says
 (`session` one conversation, `once` one call, `project` its project for its
 minutes, `always` an allow entry); grants are revoked by the owner or their
-agent alone; only the owner and `approves_secrets` plugins decide, never an
-agent, a script, or a plugin whose table claims the role; YOLO grants at once
+agent alone; an agent or a script never decides, and no agent waits on
+another's request (tests/secrets_roles.py checks plugins); a provider that is
+down fails a call within one wait; YOLO grants at once
 in visible vaults only; the owner's own reveal needs no card; limits hold;
 grants outlive a restart and open requests do not; a new conversation in the
 same process has no grant; the audit records each step, newest first, with no
@@ -18,7 +19,9 @@ value anywhere; and the `secrets` event says what changed.
 Usage: tests/secrets_agents.py
 """
 import json
+import os
 from pathlib import Path
+import signal
 import sys
 import time
 
@@ -44,12 +47,9 @@ def hashed(reference):
 
 def main():
     world = secrets_world.World('secrets-agents')
-    approver = secrets_world.PluginCaller(world, 'approver')
-    world.write_config(approver.table(extra='approves_secrets = true\n'))
     code = 1
     try:
         world.start()
-        approver.wait_started()
         a1 = world.agent('a1', 'alpha')
         a2 = world.agent('a2', 'alpha')
         b1 = world.agent('b1', 'beta')
@@ -251,12 +251,17 @@ def main():
                                    ('secret_policy_set', {'policy': {'yolo': True}})):
                 assert a1.call(method, params, error=True), method
                 assert world.script(method, params).get('error'), method
-                frame = approver.call(method, params)
-                assert frame.get('error'), f'a plugin whose table claims approves_secrets called {method}'
             assert world.owner('secret_policy')['effective']['yolo'] is False
             assert [open_request['id'] for open_request in world.requests()] == [request['id']]
-            world.owner('secret_decide', {'request': request['id'], 'allow': False})
-        world.check('only the owner decides: not an agent, a script, or a plugin whose table claims the role',
+            # Another agent cannot wait on it, or learn the decision.
+            stolen = b1.receive(b1.send('secret_request', {'references': [GITHUB], 'request': request['id'],
+                                                           'wait_ms': 300}))
+            assert (stolen.get('error') or '').startswith('secrets_not_found'), stolen
+            world.owner('secret_decide', {'request': request['id'], 'allow': True, 'scope': 'once'})
+            stolen = b1.receive(b1.send('secret_reveal', {'references': [GITHUB], 'request': request['id'],
+                                                          'wait_ms': 300}))
+            assert (stolen.get('error') or '').startswith('secrets_not_found'), world.redact(stolen)
+        world.check('only the owner decides, not an agent or a script; no agent uses another\'s request',
                     who_decides)
 
         def yolo():
@@ -364,6 +369,35 @@ def main():
             [grant] = world.owner('secret_grants')['grants']
             assert grant['subject'] == {'kind': 'conversation', 'key': c1.key}, grant
         world.check('a session grant follows its process to the conversation the provider names', first_named)
+
+        def provider_down():
+            world.reset()
+            world.policy(**visible)
+            (world.vault / 'hold').write_text('')
+            try:
+                for pid in world.plugins(str(world.vault) + '\0'):
+                    os.kill(pid, signal.SIGTERM)
+                wait(lambda: 'secrets-test' not in [service['name'] for service in
+                                                     world.owner('services')['services']],
+                     'the stand-in did not stop', timeout=30)
+                many = [GITHUB, NPM, KUBE, CLOUDFLARE, 'test://Agents/CI%2FCD',
+                        'test://Agents/Deploy key/private_key', 'test://v-agents/i-github',
+                        'test://v-agents/i-npm/token']
+                started = time.monotonic()
+                waiting = a1.send('secret_request', {'references': many, 'wait_ms': 300})
+                time.sleep(2)
+                quick = time.monotonic()
+                world.owner('secret_status')
+                assert time.monotonic() - quick < 5, 'the worker stalled while a provider was down'
+                frame = a1.receive(waiting, timeout=200)
+                took = time.monotonic() - started
+                assert (frame.get('error') or '').startswith('secrets_unavailable'), frame
+                assert took < 60, f'resolving 8 references with no provider took {took:.0f} s'
+            finally:
+                (world.vault / 'hold').unlink(missing_ok=True)
+                wait(lambda: (world.vault / 'ready').exists(), 'the stand-in did not come back', timeout=60)
+        world.check('with the provider down, a call naming 8 references fails within one wait, '
+                    'and the worker keeps answering', provider_down)
 
         def locked():
             world.reset()

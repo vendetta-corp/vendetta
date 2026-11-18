@@ -7,9 +7,10 @@ Checks: `--env`, `--stdin`, and `--file` hand the command its value and no
 argv holds it; the command's output has each value, split across writes or
 in base64, replaced by `[secret]`, and its exit status comes back; `--file`'s
 folder and file are private and gone when the command ends, and the worker
-sweeps one a killed CLI left; an undecided call exits 75 with the request id
+sweeps one a killed CLI left, never following a link; an undecided call exits 75 with the request id
 and `--request` picks the decision up; a denied one runs nothing; `save` puts
 a value from stdin or `--from` into a vault without it reaching the agent,
+minting once even when `--request` picks the decision up,
 asking the owner unless `save_vaults` names the vault, and the owner may pick
 another vault; a read-only vault refuses; the owner's own exec needs no card;
 a script's is refused; and no value is kept anywhere.
@@ -36,7 +37,8 @@ CLOUDFLARE = 'test://Agents/Cloudflare deploy'
 SAVED = 'vt-fixture-saved-Nb6Tx1Kw8Pz3Rd5Q'
 PICKED = 'vt-fixture-picked-Ue2Hm9Ls4Wc7Jy0V'
 MINTED = 'vt-fixture-minted-Vg5Cq0Xn3Bt8Ma6K'
-NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED}
+MINTED_TWICE = 'vt-fixture-minted-once-Sd8Fh2Jk5Lq1'
+NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED, 'minted-once': MINTED_TWICE}
 PENDING_EXIT = 75
 
 # Prints each value in the ways a command leaks one, then what it can see.
@@ -80,6 +82,16 @@ print(json.dumps({"path": path, "dir": oct(os.stat(os.path.dirname(path)).st_mod
 time.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 0)
 '''
 
+# Mints a token as a real command would: from somewhere of its own (a file
+# here), never its arguments; counts its runs.
+MINT = r'''
+import pathlib, sys
+source, runs = map(pathlib.Path, sys.argv[1:3])
+with open(runs, "a") as log:
+    log.write("ran\n")
+sys.stdout.write(source.read_text())
+'''
+
 MARK = r'''
 import pathlib, sys
 pathlib.Path(sys.argv[1]).write_text("ran")
@@ -95,7 +107,7 @@ def main():
         scripts = world.root / 'bin'
         scripts.mkdir()
         for name, text in (('show_env.py', SHOW_ENV), ('show_stdin.py', SHOW_STDIN), ('show_file.py', SHOW_FILE),
-                           ('mark.py', MARK)):
+                           ('mark.py', MARK), ('mint.py', MINT)):
             (scripts / name).write_text(text)
         python = sys.executable
         secrets_dir = world.root / 'run' / 'vendetta' / 'secrets'
@@ -106,7 +118,7 @@ def main():
         def clean(result, *labels):
             """No fixture or new value, or its base64, in a command's output."""
             text = (result['stdout'] + result['stderr']).encode()
-            found = [label for label, secret in {**fake.values(), **NEW}.items()
+            found = [label for label, secret in {**fake.values(), **NEW, 'marker': fake.MARKER}.items()
                      if any(form in text for form in fake.forms(secret))]
             assert not found, f'{found} reached the agent'
 
@@ -164,6 +176,11 @@ def main():
             stale = [secrets_dir / 'exec-4194300-1', secrets_dir / f'exec-{os.getpid()}-1']
             for path in (alive, *stale):
                 path.mkdir(mode=0o700)
+            # A link in the folder's place: the sweep may remove the link, never what it points at.
+            canary = world.root / 'canary'
+            canary.mkdir()
+            (canary / 'kept').write_text('canary')
+            (secrets_dir / 'exec-1-1').symlink_to(canary, target_is_directory=True)
             os.kill(cli, signal.SIGKILL)
             for pid in a1.processes(str(scripts / 'show_file.py')):
                 os.kill(pid, signal.SIGKILL)
@@ -172,8 +189,11 @@ def main():
             wait(lambda: not folder.exists() and not any(path.exists() for path in stale),
                  'the worker did not sweep a folder whose CLI is gone', timeout=90, every=1)
             assert alive.exists(), 'the sweep removed a running CLI\'s folder'
+            assert (canary / 'kept').read_text() == 'canary', 'the sweep followed a link'
             alive.rmdir()
-        world.check("the worker sweeps the folder a killed CLI left, and no running one's", sweep)
+            (secrets_dir / 'exec-1-1').unlink(missing_ok=True)
+        world.check("the worker sweeps the folder a killed CLI left, no running one's, and never "
+                    'follows a link', sweep)
 
         def pending_then_request():
             world.reset()
@@ -262,15 +282,34 @@ def main():
 
         def save_from():
             world.reset()
-            world.policy(agent_vaults=['test://Agents'], save_vaults=['test://Agents'])
-            result = a1.cli('save', '--vault', 'Agents', '--title', 'Minted', '--from', '--', python, '-c',
-                            f'print({MINTED!r})')
+            world.policy(agent_vaults=['test://Agents', 'test://Personal'], save_vaults=['test://Agents'])
+            source, runs = world.root / 'mint-source', world.root / 'mint-runs'
+            source.write_text(MINTED + '\n')
+            result = a1.cli('save', '--vault', 'Agents', '--title', 'Minted', '--from', '--', python,
+                            scripts / 'mint.py', source, runs)
             clean(result)
             assert result['code'] == 0 and 'test://Agents/Minted' in result['stdout'], result
             [saved] = [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Minted']
             assert saved['args']['fields']['password']['sha256'] in (sha(MINTED), sha(MINTED + '\n')), \
                 'the provider got another value'
-        world.check('save --from keeps a minted value from the agent', save_from)
+            # Asked for, then picked up with --request: the command mints once.
+            source.write_text(MINTED_TWICE + '\n')
+            runs.unlink()
+            mint = ['save', '--vault', 'Personal', '--title', 'Minted once', '--from', '--', python,
+                    scripts / 'mint.py', source, runs]
+            result = a1.cli(mint[0], '--wait', '1', *mint[1:])
+            clean(result)
+            assert result['code'] == PENDING_EXIT, result
+            [request] = world.requests()
+            world.owner('secret_decide', {'request': request['id'], 'allow': True})
+            result = a1.cli(mint[0], '--request', request['id'], *mint[1:])
+            clean(result)
+            assert result['code'] == 0 and 'test://Personal/Minted once' in result['stdout'], result
+            assert runs.read_text().count('ran') == 1, 'the minting command ran again for --request'
+            [saved] = [call for call in fake.calls(world.vault, 'save') if call['args']['title'] == 'Minted once']
+            assert saved['args']['fields']['password']['sha256'] in (sha(MINTED_TWICE), sha(MINTED_TWICE + '\n'))
+        world.check('save --from keeps a minted value from the agent, and --request never mints again',
+                    save_from)
 
         def owner_gate():
             world.reset()

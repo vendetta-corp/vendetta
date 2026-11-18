@@ -388,8 +388,11 @@ class World:
         self.vault.mkdir()
         self.config = self.root / 'config.toml'
         self.log = self.root / 'worker.log'
+        # No session bus and no Proton Pass settings: nothing here can reach
+        # the owner's password manager, whatever starts.
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith(('TMUX', 'VENDETTA')) and not key.lower().endswith('_proxy')}
+                    if not key.startswith(('TMUX', 'VENDETTA', 'PROTON_PASS'))
+                    and key != 'DBUS_SESSION_BUS_ADDRESS' and not key.lower().endswith('_proxy')}
         self.env.update(XDG_STATE_HOME=str(self.root / 'state'), XDG_RUNTIME_DIR=str(self.root / 'run'),
                         XDG_CONFIG_HOME=str(self.root / 'config'), VENDETTA_CONFIG=str(self.config))
         self.write_config(config)
@@ -424,6 +427,8 @@ class World:
             if (not self.started) if trust is None else trust:
                 with contextlib.suppress(Pending):
                     self.trust()
+        services = [service['name'] for service in self.owner('services')['services']]
+        assert 'secrets-pass' not in services, 'a real Proton Pass provider runs in a test'
         self.started = True
 
     def trust(self, scheme=fake.SCHEME):
@@ -559,7 +564,13 @@ class World:
             print(f'PASS {name}')
 
     def summary(self):
+        """1 when a check failed, or when one is pending, unless
+        SECRETS_ALLOW_PENDING=1 lets that through while core is built: a
+        renamed method must not pass by turning a check pending."""
         print(f'{len(self.passed)} passed, {len(self.pending)} pending, {len(self.failed)} failed')
+        if self.pending and os.environ.get('SECRETS_ALLOW_PENDING') != '1':
+            print('Pending checks fail; SECRETS_ALLOW_PENDING=1 allows them while core is built', file=sys.stderr)
+            return 1
         return 1 if self.failed else 0
 
 
