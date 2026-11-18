@@ -1,11 +1,12 @@
 //! Process-local overrides for managed native launches, never running agents.
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use vendetta_protocol::Provider;
 
-use crate::agents::providers::LAUNCHABLE;
+use crate::agents::providers::{LAUNCHABLE, registry};
+use vendetta_provider::{Unattended, valid_model};
 
 #[derive(Clone, Debug)]
 pub(super) struct Harness {
@@ -31,23 +32,20 @@ struct Overrides {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct Configuration {
     default: Option<String>,
-    codex: Overrides,
-    omp: Overrides,
-    claude: Overrides,
-    opencode: Overrides,
+    /// `[harnesses.PROVIDER]`, one per launchable provider.
+    #[serde(flatten)]
+    providers: BTreeMap<String, Overrides>,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
     /// Provider preselected for new launches when none is explicitly chosen.
     pub(crate) default: Provider,
-    pub(super) codex: Harness,
-    pub(super) omp: Harness,
-    pub(super) claude: Harness,
-    pub(super) opencode: Harness,
+    /// Each launchable provider's harness.
+    harnesses: BTreeMap<Provider, Harness>,
 }
 
 impl Default for Settings {
@@ -61,30 +59,27 @@ impl Settings {
     /// The host's agents use each provider's own approvals, Codex its sandbox.
     /// A machine's run without prompts: the container is their boundary.
     fn defaults(machine: bool) -> Self {
-        let harness = |args: &[&str], environment: &[&str]| Harness {
-            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-            environment: environment
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect(),
-            models: None,
-            team: Choice::default(),
-        };
-        let yolo = |args: &[&str]| harness(if machine { args } else { &[] }, &[]);
+        let owned = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+        let harnesses = LAUNCHABLE
+            .into_iter()
+            .map(|provider| {
+                let unattended = if machine {
+                    registry::plugin(provider).unattended()
+                } else {
+                    Unattended::default()
+                };
+                let harness = Harness {
+                    args: owned(unattended.arguments),
+                    environment: owned(unattended.environment),
+                    models: None,
+                    team: Choice::default(),
+                };
+                (provider, harness)
+            })
+            .collect();
         Self {
             default: Provider::Claude,
-            codex: yolo(&["--dangerously-bypass-approvals-and-sandbox"]),
-            omp: yolo(&["--approval-mode=yolo"]),
-            claude: yolo(&["--dangerously-skip-permissions"]),
-            // OPENCODE_PERMISSION is JSON, including the string's quotes.
-            opencode: harness(
-                &[],
-                if machine {
-                    &["OPENCODE_PERMISSION=\"allow\""]
-                } else {
-                    &[]
-                },
-            ),
+            harnesses,
         }
     }
 }
@@ -93,27 +88,27 @@ impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
-        if let Some(default) = configuration.default {
-            settings.default = LAUNCHABLE
+        let launchable = |name: &str| {
+            LAUNCHABLE
                 .into_iter()
-                .find(|provider| *provider == default.as_str())
-                .ok_or_else(|| {
-                    D::Error::custom(format!(
-                        "harnesses.default must be one of {}",
-                        LAUNCHABLE.map(Provider::as_str).join(", ")
-                    ))
-                })?;
+                .find(|provider| *provider == name)
+                .ok_or_else(|| LAUNCHABLE.map(Provider::as_str).join(", "))
+        };
+        if let Some(default) = configuration.default {
+            settings.default = launchable(&default).map_err(|names| {
+                D::Error::custom(format!("harnesses.default must be one of {names}"))
+            })?;
         }
-        for (provider, harness, overrides) in [
-            (Provider::Codex, &mut settings.codex, configuration.codex),
-            (Provider::Omp, &mut settings.omp, configuration.omp),
-            (Provider::Claude, &mut settings.claude, configuration.claude),
-            (
-                Provider::OpenCode,
-                &mut settings.opencode,
-                configuration.opencode,
-            ),
-        ] {
+        for (name, overrides) in configuration.providers {
+            let provider = launchable(&name).map_err(|names| {
+                D::Error::custom(format!(
+                    "unknown harness {name:?}: harnesses take default and one of {names}"
+                ))
+            })?;
+            let harness = settings
+                .harnesses
+                .get_mut(&provider)
+                .expect("every launchable provider has a harness");
             if let Some(args) = overrides.args {
                 if args.iter().any(|arg| arg.contains('\0')) {
                     return Err(D::Error::custom(format!(
@@ -157,19 +152,9 @@ impl Harness {
     /// The models offered when creating an agent: the configured ones, else
     /// what the provider's own picker offers, read now.
     fn offered(&self, provider: Provider) -> Vec<String> {
-        use crate::agents::providers::models;
-        if let Some(models) = &self.models {
-            return models.clone();
-        }
-        let folder = |variable, default| models::folder(&self.environment, variable, default);
-        match provider {
-            Provider::Claude => folder("CLAUDE_CONFIG_DIR", ".claude")
-                .map(|config| models::claude(&config))
-                .unwrap_or_default(),
-            Provider::Codex => folder("CODEX_HOME", ".codex")
-                .map(|home| models::codex(&home))
-                .unwrap_or_default(),
-            _ => Vec::new(),
+        match &self.models {
+            Some(models) => models.clone(),
+            None => registry::plugin(provider).models(&self.environment),
         }
     }
 }
@@ -183,13 +168,9 @@ pub(crate) struct LaunchPolicy<'a> {
 
 impl Settings {
     fn harness(&self, provider: Provider) -> Result<&Harness> {
-        Ok(match provider {
-            Provider::Codex => &self.codex,
-            Provider::Omp => &self.omp,
-            Provider::Claude => &self.claude,
-            Provider::OpenCode => &self.opencode,
-            _ => bail!("Unsupported launch provider: {provider}"),
-        })
+        self.harnesses
+            .get(&provider)
+            .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))
     }
 
     pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy<'_>> {
@@ -243,82 +224,16 @@ fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
 }
 
-/// The efforts a provider's launch takes, lowest first; none for OpenCode.
-pub(super) fn efforts(provider: Provider) -> &'static [&'static str] {
-    match provider {
-        Provider::Claude => &["low", "medium", "high", "xhigh", "max"],
-        Provider::Codex => &["minimal", "low", "medium", "high", "xhigh"],
-        Provider::Omp => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-        _ => &[],
-    }
-}
-
-fn valid_model(model: &str) -> bool {
-    !model.trim().is_empty()
-        && model.len() <= 256
-        && !model.starts_with('-')
-        && !model.chars().any(|c| c.is_control() || c.is_whitespace())
-}
-
 /// The provider flags that start a launch on `choice`'s model and effort.
 /// They are part of the launch a restore repeats.
 pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
-    anyhow::ensure!(
-        LAUNCHABLE.contains(&provider),
-        "Unsupported launch provider: {provider}"
-    );
-    let mut arguments = Vec::new();
-    if let Some(model) = &choice.model {
-        anyhow::ensure!(
-            valid_model(model),
-            "model must be one word of at most 256 bytes, not starting with -"
-        );
-        arguments.push(format!("--model={model}"));
-    }
-    if let Some(effort) = &choice.effort {
-        let efforts = efforts(provider);
-        anyhow::ensure!(!efforts.is_empty(), "{provider} takes no effort at launch");
-        anyhow::ensure!(
-            efforts.contains(&effort.as_str()),
-            "{provider}'s effort is one of {}",
-            efforts.join(", ")
-        );
-        match provider {
-            Provider::Claude => arguments.push(format!("--effort={effort}")),
-            Provider::Codex => {
-                arguments.push(format!("--config=model_reasoning_effort=\"{effort}\""))
-            }
-            Provider::Omp => arguments.push(format!("--thinking={effort}")),
-            _ => unreachable!("only providers with efforts"),
-        }
-    }
-    Ok(arguments)
+    registry::plugin(provider).launch_arguments(choice.model.as_deref(), choice.effort.as_deref())
 }
 
 /// The provider's own commands that move a running agent to `choice`'s
 /// model, then its effort, as typed; checked as a launch's are.
 pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
-    anyhow::ensure!(
-        provider.changes_model_live(),
-        "{provider} cannot change a running agent's model or effort"
-    );
-    anyhow::ensure!(
-        choice.model.is_some() || choice.effort.is_some(),
-        "Give a model, an effort, or both"
-    );
-    // The launch's checks, so a live change takes what a launch takes.
-    arguments(provider, choice)?;
-    let mut commands = Vec::new();
-    if let Some(model) = &choice.model {
-        commands.push(match provider {
-            Provider::Omp => format!("/switch {model}"),
-            _ => format!("/model {model}"),
-        });
-    }
-    if let Some(effort) = &choice.effort {
-        commands.push(format!("/effort {effort}"));
-    }
-    Ok(commands)
+    registry::plugin(provider).live_commands(choice.model.as_deref(), choice.effort.as_deref())
 }
 
 /// What an agent its manager creates runs with, each part on its own: what
@@ -360,11 +275,12 @@ pub(crate) fn options() -> serde_json::Value {
         .into_iter()
         .filter_map(|provider| {
             let harness = settings.harness(provider).ok()?;
+            let plugin = registry::plugin(provider);
             Some(serde_json::json!({
                 "provider": provider.as_str(),
                 "models": harness.offered(provider),
-                "efforts": efforts(provider),
-                "live": provider.changes_model_live(),
+                "efforts": plugin.efforts(),
+                "live": plugin.capabilities().changes_model_live,
                 "team": {"model": harness.team.model, "effort": harness.team.effort},
             }))
         })
@@ -463,12 +379,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            settings.claude.models.as_deref(),
+            settings.harness(Provider::Claude).unwrap().models.as_deref(),
             Some(&["opus".to_owned()][..])
         );
-        assert_eq!(settings.claude.team.effort.as_deref(), Some("high"));
-        assert_eq!(settings.codex.team.model.as_deref(), Some("gpt-5.5"));
-        assert_eq!(Settings::default().claude.models, None);
+        assert_eq!(settings.harness(Provider::Claude).unwrap().team.effort.as_deref(), Some("high"));
+        assert_eq!(settings.harness(Provider::Codex).unwrap().team.model.as_deref(), Some("gpt-5.5"));
+        assert_eq!(Settings::default().harness(Provider::Claude).unwrap().models, None);
         for bad in [
             "[claude]\nteam = { effort = \"minimal\" }",
             "[opencode]\nteam = { effort = \"high\" }",

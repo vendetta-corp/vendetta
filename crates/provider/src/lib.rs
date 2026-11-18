@@ -57,6 +57,15 @@ pub struct Capabilities {
     pub defers_baseline: bool,
     /// Atomically rewrites earlier transcript records during a live turn.
     pub rewrites_transcripts: bool,
+    /// Moves a running agent to another model or effort with its own commands.
+    pub changes_model_live: bool,
+}
+
+/// The arguments and environment that start an agent without approval prompts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unattended {
+    pub arguments: &'static [&'static str],
+    pub environment: &'static [&'static str],
 }
 
 impl Capabilities {
@@ -82,6 +91,7 @@ impl Capabilities {
             session_profiles: provider.has_session_profiles(),
             defers_baseline: matches!(provider, Provider::Omp | Provider::Claude),
             rewrites_transcripts: matches!(provider, Provider::Omp),
+            changes_model_live: provider.changes_model_live(),
         }
     }
 }
@@ -167,6 +177,36 @@ pub trait ProviderPlugin: Send + Sync {
             arguments.extend(self.effort_argument(effort));
         }
         Ok(arguments)
+    }
+
+    /// The provider's own commands that move a running agent to `model`, then
+    /// `effort`, as typed; checked as a launch's are.
+    fn live_commands(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+        let provider = self.id();
+        ensure!(
+            self.capabilities().changes_model_live,
+            "{provider} cannot change a running agent's model or effort"
+        );
+        ensure!(
+            model.is_some() || effort.is_some(),
+            "Give a model, an effort, or both"
+        );
+        // The launch's checks, so a live change takes what a launch takes.
+        self.launch_arguments(model, effort)?;
+        let mut commands = Vec::new();
+        commands.extend(model.map(|model| self.model_command(model)));
+        commands.extend(effort.map(|effort| format!("/effort {effort}")));
+        Ok(commands)
+    }
+
+    /// The command that moves a running agent to `model`.
+    fn model_command(&self, model: &str) -> String {
+        format!("/model {model}")
+    }
+
+    /// How a launch runs without approval prompts, as a machine's agents do.
+    fn unattended(&self) -> Unattended {
+        Unattended::default()
     }
 
     /// What its own model picker offers, given a launch's environment assignments.

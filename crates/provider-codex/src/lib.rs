@@ -4,8 +4,6 @@
 mod commands;
 mod models;
 
-pub use models::listed as listed_models;
-
 use anyhow::Result;
 use serde_json::Value;
 use std::{
@@ -15,7 +13,7 @@ use std::{
 use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, Provider};
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, complete_line, fallback_id, header_identity, safe_session_id,
+    SessionLayout, TurnEvent, Unattended, complete_line, fallback_id, header_identity, safe_session_id,
 };
 
 pub struct Codex;
@@ -67,6 +65,13 @@ impl ProviderPlugin for Codex {
 
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--config=model_reasoning_effort=\"{effort}\""))
+    }
+
+    fn unattended(&self) -> Unattended {
+        Unattended {
+            arguments: &["--dangerously-bypass-approvals-and-sandbox"],
+            environment: &[],
+        }
     }
 
     fn models(&self, environment: &[String]) -> Vec<String> {

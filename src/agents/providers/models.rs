@@ -86,8 +86,6 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<(String, Stri
 }
 
 pub(crate) use vendetta_provider::config_folder as folder;
-/// `harnesses` reads Codex's picker here until it asks the registry.
-pub(crate) use vendetta_provider_codex::listed_models as codex;
 
 #[cfg(test)]
 mod tests {
