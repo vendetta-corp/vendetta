@@ -81,9 +81,8 @@ and `required: true`.
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
 
-- A row's `actions` act on that row without opening it: a trailing menu on a focused
-  or hovered row, the same menu from a long press or a swipe where narrow. Each runs its
-  `on` (`copy`, `navigate`, `url`, `page`, or a plugin call naming its place as `item`);
+- A row's `actions` act on that row without opening it, in a menu of the row's. Each runs
+  its `on` (`copy`, `navigate`, `url`, `page`, or a plugin call naming its place as `item`);
   one the app cannot follow is left out, keeping the others' places. `aria` is its
   accessible name when the label alone does not say which row.
 - `ask`: a question before acting, [Plugin UI: providers](plugin-ui-providers.md#ask).
