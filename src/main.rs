@@ -13,6 +13,7 @@ mod people;
 mod plugins;
 mod projects;
 mod scheduling;
+mod secrets;
 mod worker;
 
 use vendetta_media as media;
@@ -180,6 +181,12 @@ enum Action {
     /// admin's proxy socket, which runs it as the admin.
     #[command(hide = true)]
     McpBridge { socket: PathBuf },
+    /// Secrets from your password manager: providers, search, requests,
+    /// grants, the audit, and confirming the config's secrets.
+    Secret {
+        #[command(subcommand)]
+        command: secrets::cli::Command,
+    },
     /// Check config.toml, or have the worker apply it now.
     Config {
         #[command(subcommand)]
@@ -395,6 +402,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Machine { command }) = cli.command {
         return people::machines::cli::command(cli.config, command);
+    }
+    if let Some(Action::Secret { command }) = cli.command {
+        return secrets::cli::command(command);
     }
     if let Some(Action::Share { command }) = cli.command {
         return people::peers::cli::command(command);

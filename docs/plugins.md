@@ -418,6 +418,10 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
 | `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
+`approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
+call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others
+[Secrets](protocol.md#secrets) lists) for a paired device. No table grants it.
+
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
 ([Configuration](configuration.md#configuration)). Check the plugin's state:

@@ -538,6 +538,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             server.agent_watcher(),
             server.owner_alert(),
         )?;
+        crate::secrets::start(server.owner_alert())?;
     }
     let directory = history::directory();
     let heartbeat =

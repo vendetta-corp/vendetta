@@ -1,0 +1,1426 @@
+//! Secrets (docs/dev/plans/secrets.md; docs/protocol.md, "Secrets"): the
+//! worker's policy, grants, approval requests, and audit, over the password
+//! managers plugins serve as `secrets-SCHEME`. Values pass through here only
+//! in a call's answer: never into a file, an event, a log, or an error.
+
+pub(crate) mod cli;
+pub(crate) mod policy;
+pub(crate) mod providers;
+pub(crate) mod requests;
+pub(crate) mod store;
+
+use anyhow::{Result, bail, ensure};
+use requests::{Decision, Open, Requests, Resolved};
+use std::{
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicBool},
+    time::{Duration, Instant},
+};
+use store::Store;
+use vendetta_protocol::{
+    Event,
+    secrets::{
+        Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
+        DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode, Found, Grant,
+        GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES, MAX_SEARCH,
+        MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
+        ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
+        RevealedValue, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
+        StatusAnswer, Subject,
+    },
+};
+
+/// A session grant's longest life (the owner's, 2026-11-18).
+pub(crate) const SESSION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// How long `secret_config` waits for its provider by default, and at most.
+pub(crate) const CONFIG_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_CONFIG_WAIT: Duration = Duration::from_secs(60);
+/// Search results when the caller names no limit.
+const SEARCH_DEFAULT: usize = 20;
+/// A request's command as shown, at most.
+const MAX_COMMAND: usize = 200;
+
+/// Who calls, as the control server found from the kernel's peer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Who {
+    /// The owner's terminal (the owner gate), or the worker itself.
+    Owner,
+    /// A supervised plugin: whether it holds `approves_secrets`, and whether
+    /// it is the app plugin as well, which alone sets or confirms policy.
+    Plugin {
+        name: String,
+        approves: bool,
+        apps: bool,
+    },
+    /// The nearest agent of this worker's among the caller and its ancestors.
+    Agent(AgentRef),
+}
+
+/// What the worker asks its providers: `providers.rs` for the plugins
+/// serving `secrets-SCHEME`; a fixture in tests.
+pub(crate) trait Providers: Send + Sync {
+    /// Each scheme served, with its plugin.
+    fn served(&self) -> Vec<(String, String)>;
+    fn status(&self, scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus>;
+    fn search(&self, scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult>;
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        wait: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Described>;
+    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue>;
+}
+
+struct Served;
+
+impl Providers for Served {
+    fn served(&self) -> Vec<(String, String)> {
+        providers::served()
+    }
+    fn status(&self, scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
+        providers::status(scheme, stop)
+    }
+    fn search(&self, scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult> {
+        providers::search(scheme, args, stop)
+    }
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        wait: Duration,
+        stop: &AtomicBool,
+    ) -> Result<Described> {
+        providers::describe(reference, wait, stop)
+    }
+    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue> {
+        Ok(providers::reveal(scheme, args, stop)?.value)
+    }
+}
+
+type Publish = Box<dyn Fn(&Event) + Send + Sync>;
+type Alert = Arc<dyn Fn(&str, &str) + Send + Sync>;
+type ReadConfig = Box<dyn Fn() -> Result<policy::FromConfig> + Send + Sync>;
+
+pub(crate) struct Secrets {
+    store: Mutex<Option<Store>>,
+    dir: std::path::PathBuf,
+    requests: Requests,
+    providers: Box<dyn Providers>,
+    config: ReadConfig,
+    publish: Mutex<Option<Publish>>,
+    alert: Mutex<Option<Alert>>,
+    /// The pending config hash the owner was last alerted of.
+    alerted: Mutex<Option<String>>,
+}
+
+/// The worker's.
+pub(crate) fn worker() -> &'static Secrets {
+    static SECRETS: OnceLock<Secrets> = OnceLock::new();
+    SECRETS.get_or_init(|| {
+        Secrets::new(
+            vendetta_protocol::state_directory().join("secrets"),
+            Box::new(Served),
+            Box::new(policy::read_config),
+        )
+    })
+}
+
+/// Where the worker's secrets events go: its control server.
+pub(crate) fn install(publish: Publish) {
+    *worker().publish.lock().unwrap() = Some(publish);
+}
+
+/// Runs the worker's upkeep: each minute, ends requests and grants past
+/// their time; every few seconds, alerts the owner of config secrets
+/// waiting for confirmation.
+pub(crate) fn start(alert: Alert) -> Result<()> {
+    *worker().alert.lock().unwrap() = Some(alert);
+    std::thread::Builder::new()
+        .name("vendetta-secrets".into())
+        .spawn(|| {
+            let mut last_prune = Instant::now() - Duration::from_secs(120);
+            loop {
+                if last_prune.elapsed() >= Duration::from_secs(60) {
+                    worker().upkeep(now_ms());
+                    last_prune = Instant::now();
+                }
+                worker().check_pending();
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        })?;
+    Ok(())
+}
+
+/// Process keys whose provider named their conversation: their grants follow.
+pub(crate) fn renamed(pairs: &[(String, String)]) {
+    if pairs.is_empty() {
+        return;
+    }
+    let secrets = worker();
+    let changed = secrets
+        .with_store(|store| {
+            let changed = store.rename(pairs);
+            if changed {
+                store.save_grants()?;
+            }
+            Ok(changed)
+        })
+        .unwrap_or(false);
+    if changed {
+        secrets.changed(&[Changed::Grants]);
+    }
+}
+
+/// Deleted conversations, or ended unnamed processes: their grants end.
+pub(crate) fn forget(gone: impl Fn(&str) -> bool) {
+    let secrets = worker();
+    let changed = secrets
+        .with_store(|store| {
+            let changed = store.prune(now_ms(), &gone);
+            if changed {
+                store.save_grants()?;
+            }
+            Ok(changed)
+        })
+        .unwrap_or(false);
+    if changed {
+        secrets.changed(&[Changed::Grants]);
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// A new id: `prefix` and 16 random hex digits.
+fn new_id(prefix: &str) -> String {
+    let mut bytes = [0u8; 8];
+    let read = std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut bytes));
+    if read.is_err() {
+        bytes = (now_ms() ^ u64::from(std::process::id()) << 40).to_be_bytes();
+    }
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{prefix}{hex}")
+}
+
+fn error(code: ErrorCode, words: &str) -> anyhow::Error {
+    providers::coded(code, words)
+}
+
+/// At most `max` characters, control characters as spaces.
+fn cut(text: &str, max: usize) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// What a read call asks: `secret_request` and `secret_reveal`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ask {
+    pub references: Vec<SecretRef>,
+    pub reason: Option<String>,
+    pub command: Vec<String>,
+    pub wait_ms: Option<u64>,
+    pub request: Option<String>,
+    /// The owner's terminal: read outside the vaults agents see without a card.
+    pub any_vault: bool,
+}
+
+/// What became of an [`Ask`].
+#[derive(Clone, Debug)]
+pub(crate) struct Asked {
+    pub state: RequestState,
+    pub request: Option<String>,
+    pub granted: Option<GrantedBy>,
+    pub items: Vec<Resolved>,
+}
+
+impl Secrets {
+    pub(crate) fn new(
+        dir: std::path::PathBuf,
+        providers: Box<dyn Providers>,
+        config: ReadConfig,
+    ) -> Self {
+        Self {
+            store: Mutex::new(None),
+            dir,
+            requests: Requests::default(),
+            providers,
+            config,
+            publish: Mutex::new(None),
+            alert: Mutex::new(None),
+            alerted: Mutex::new(None),
+        }
+    }
+
+    fn with_store<T>(&self, work: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        let mut store = self.store.lock().unwrap();
+        if store.is_none() {
+            *store = Some(Store::open(&self.dir)?);
+        }
+        work(store.as_mut().unwrap())
+    }
+
+    fn changed(&self, changed: &[Changed]) {
+        if let Some(publish) = self.publish.lock().unwrap().as_ref() {
+            publish(&Event::Secrets {
+                changed: changed.to_vec(),
+            });
+        }
+    }
+
+    fn alert(&self, title: &str, text: &str) {
+        let alert = self.alert.lock().unwrap().clone();
+        if let Some(alert) = alert {
+            alert(title, text);
+        }
+    }
+
+    fn audit(&self, store: &mut Store, entry: AuditEntry) {
+        if let Err(error) = store.audit(entry) {
+            eprintln!("Secrets audit not written: {error:#}");
+        }
+    }
+
+    fn entry(action: AuditAction, actor: Actor, outcome: &str) -> AuditEntry {
+        AuditEntry {
+            seq: 0,
+            at_ms: now_ms(),
+            action,
+            actor,
+            items: Vec::new(),
+            granted: None,
+            scope: None,
+            program: None,
+            reason: None,
+            person: None,
+            outcome: outcome.to_owned(),
+        }
+    }
+
+    /// Config's secrets as the file reads now, with config's part as far as
+    /// confirmed, the apps' part, and what waits.
+    pub(crate) fn policy_view(&self) -> Result<PolicyView> {
+        // An unreadable config grants nothing of its own.
+        let current = (self.config)().unwrap_or_default();
+        self.with_store(|store| {
+            Ok(PolicyView {
+                config: policy::tightened(&current.policy, &store.confirmed.policy),
+                app: store.app.clone(),
+                effective: policy::merged(
+                    &policy::tightened(&current.policy, &store.confirmed.policy),
+                    &store.app,
+                ),
+                config_pending: policy::pending(&current, &store.confirmed, &self.claims(&current)),
+            })
+        })
+    }
+
+    /// Each provider serving now, with the command its table runs.
+    fn claims(&self, current: &policy::FromConfig) -> Vec<ProviderClaim> {
+        self.providers
+            .served()
+            .into_iter()
+            .map(|(scheme, plugin)| ProviderClaim {
+                command: current.command(&plugin),
+                scheme,
+                plugin,
+            })
+            .collect()
+    }
+
+    /// The providers trusted now, by scheme and plugin: Vendetta's own Proton
+    /// Pass as shipped, and those the owner confirmed. An impostor serving a
+    /// scheme first is never called with a reference or a value.
+    pub(crate) fn trusted_providers(&self) -> Vec<(String, String)> {
+        let current = (self.config)().unwrap_or_default();
+        let claims = self.claims(&current);
+        let confirmed = self
+            .with_store(|store| Ok(store.confirmed.providers.clone()))
+            .unwrap_or_default();
+        claims
+            .into_iter()
+            .filter(|claim| policy::provider_trusted(claim, &confirmed))
+            .map(|claim| (claim.scheme, claim.plugin))
+            .collect()
+    }
+
+    /// Refuses a scheme no trusted provider serves now.
+    fn trusted(&self, scheme: &str) -> Result<()> {
+        if self
+            .trusted_providers()
+            .iter()
+            .any(|(served, _)| served == scheme)
+        {
+            return Ok(());
+        }
+        if self
+            .providers
+            .served()
+            .iter()
+            .any(|(served, _)| served == scheme)
+        {
+            return Err(error(
+                ErrorCode::Unavailable,
+                &format!(
+                    "the provider of {scheme} waits for the owner's `vendetta secret confirm`"
+                ),
+            ));
+        }
+        Err(error(
+            ErrorCode::Unavailable,
+            &format!("no plugin serves secrets-{scheme}"),
+        ))
+    }
+
+    /// Whether messaging plugin `platform` shows and decides approval cards:
+    /// off in config's `[secrets]`, the apps' part, or its own table's
+    /// `secret_approvals` wins.
+    pub(crate) fn approvals_on(&self, platform: &str) -> bool {
+        let current = (self.config)().unwrap_or_default();
+        !current.approvals_off.iter().any(|off| off == platform)
+            && self
+                .effective()
+                .is_ok_and(|policy| policy::approvals_on(&policy, platform))
+    }
+
+    fn effective(&self) -> Result<Policy> {
+        Ok(self.policy_view()?.effective)
+    }
+
+    /// Alerts the owner once for each new pending config.
+    pub(crate) fn check_pending(&self) {
+        let Ok(view) = self.policy_view() else {
+            return;
+        };
+        let hash = view
+            .config_pending
+            .as_ref()
+            .map(|pending| pending.hash.clone());
+        let mut alerted = self.alerted.lock().unwrap();
+        if *alerted == hash {
+            return;
+        }
+        alerted.clone_from(&hash);
+        drop(alerted);
+        self.changed(&[Changed::Policy]);
+        if hash.is_some() {
+            self.alert(
+                "Vendetta secrets",
+                "The config's secrets changed; confirm with `vendetta secret confirm`",
+            );
+        }
+    }
+
+    /// Ends requests and grants past their time.
+    pub(crate) fn upkeep(&self, now_ms: u64) {
+        let expired = self.requests.expire(now_ms);
+        let pruned = self
+            .with_store(|store| {
+                for open in &expired {
+                    let mut entry = Self::entry(
+                        AuditAction::Expire,
+                        open.request.requester.clone(),
+                        ErrorCode::Expired.as_str(),
+                    );
+                    entry.items = audit_items(&open.items);
+                    self.audit(store, entry);
+                }
+                let pruned = store.prune(now_ms, |_| false);
+                if pruned {
+                    store.save_grants()?;
+                }
+                Ok(pruned)
+            })
+            .unwrap_or(false);
+        let mut changed = Vec::new();
+        if !expired.is_empty() {
+            changed.extend([Changed::Requests, Changed::Audit]);
+        }
+        if pruned {
+            changed.push(Changed::Grants);
+        }
+        if !changed.is_empty() {
+            self.changed(&changed);
+        }
+    }
+
+    // ---- Methods ----
+
+    pub(crate) fn status(&self, who: &Who, stop: &AtomicBool) -> Result<StatusAnswer> {
+        let effective = self.effective()?;
+        let mut providers = Vec::new();
+        for (scheme, plugin) in self.trusted_providers() {
+            let mut status = self
+                .providers
+                .status(&scheme, stop)
+                .unwrap_or_else(|error| {
+                    let state = match ErrorCode::of(&format!("{error:#}")) {
+                        Some(ErrorCode::Locked) => ProviderState::Locked,
+                        Some(ErrorCode::SignedOut) => ProviderState::SignedOut,
+                        _ => ProviderState::Error,
+                    };
+                    ProviderStatus {
+                        name: plugin.clone(),
+                        state,
+                        account: None,
+                        vaults: Vec::new(),
+                    }
+                });
+            let visible = |vault: &vendetta_protocol::secrets::Vault| {
+                policy::selects(
+                    &effective.agent_vaults,
+                    &scheme,
+                    &vendetta_protocol::secrets::VaultName {
+                        id: vault.id.clone(),
+                        name: vault.name.clone(),
+                    },
+                )
+            };
+            let agent_vaults: Vec<String> = status
+                .vaults
+                .iter()
+                .filter(|vault| visible(vault))
+                .map(|vault| vault.id.clone())
+                .collect();
+            if matches!(who, Who::Agent(_)) {
+                status.vaults.retain(|vault| visible(vault));
+                status.account = None;
+            }
+            providers.push(ProviderSummary {
+                scheme,
+                plugin,
+                status,
+                agent_vaults,
+            });
+        }
+        Ok(StatusAnswer {
+            providers,
+            yolo: effective.yolo,
+        })
+    }
+
+    pub(crate) fn search(
+        &self,
+        who: &Who,
+        query: &str,
+        scheme: Option<&str>,
+        limit: Option<usize>,
+        stop: &AtomicBool,
+    ) -> Result<Vec<Found>> {
+        let limit = limit.unwrap_or(SEARCH_DEFAULT);
+        ensure!(
+            (1..=MAX_SEARCH).contains(&limit),
+            "limit is 1 to {MAX_SEARCH}"
+        );
+        ensure!(
+            !query.trim().is_empty() && query.len() <= 256,
+            "Search for 1 to 256 bytes"
+        );
+        let effective = self.effective()?;
+        let mut found = Vec::new();
+        for (served, _) in self.trusted_providers() {
+            if scheme.is_some_and(|scheme| scheme != served) {
+                continue;
+            }
+            let vaults = match who {
+                Who::Agent(_) => {
+                    let selectors: Vec<_> = effective
+                        .agent_vaults
+                        .iter()
+                        .filter(|selector| selector.scheme == served)
+                        .collect();
+                    if selectors.is_empty() {
+                        continue;
+                    }
+                    if selectors.iter().any(|selector| selector.vault.is_none()) {
+                        None
+                    } else {
+                        let status = self.providers.status(&served, stop)?;
+                        let ids: Vec<String> = status
+                            .vaults
+                            .iter()
+                            .filter(|vault| {
+                                selectors.iter().any(|selector| {
+                                    selector.vault.as_deref() == Some(vault.name.as_str())
+                                        || selector.vault.as_deref() == Some(vault.id.as_str())
+                                })
+                            })
+                            .map(|vault| vault.id.clone())
+                            .collect();
+                        if ids.is_empty() {
+                            continue;
+                        }
+                        Some(ids)
+                    }
+                }
+                _ => None,
+            };
+            let result = self.providers.search(
+                &served,
+                &SearchArgs {
+                    query: query.to_owned(),
+                    vaults: vaults.clone(),
+                    limit,
+                },
+                stop,
+            )?;
+            for item in result.items {
+                // A provider's answer outside the vaults asked for never reaches an agent.
+                if let Some(ids) = &vaults
+                    && !ids.contains(&item.vault.id)
+                {
+                    continue;
+                }
+                if let Ok(reference) = SecretRef::new(&served, &item.vault.name, &item.title, None)
+                {
+                    found.push(Found { reference, item });
+                }
+            }
+        }
+        found.truncate(limit);
+        Ok(found)
+    }
+
+    /// Resolves an agent's references through their providers, refusing as
+    /// not found any outside the vaults agents see.
+    fn resolve(
+        &self,
+        references: &[SecretRef],
+        effective: Option<&Policy>,
+        stop: &AtomicBool,
+    ) -> Result<Vec<Resolved>> {
+        ensure!(
+            (1..=MAX_REFERENCES).contains(&references.len()),
+            "Name 1 to {MAX_REFERENCES} references"
+        );
+        let mut resolved = Vec::new();
+        for reference in references {
+            self.trusted(reference.scheme())?;
+            // An agent's reference is resolved in the vaults it sees alone,
+            // so no answer tells of an item elsewhere.
+            let asked = match effective {
+                None => reference.clone(),
+                Some(effective) => self.within_visible(reference, effective, stop)?,
+            };
+            let described = self.providers.describe(&asked, Duration::ZERO, stop)?;
+            if let Some(effective) = effective
+                && !policy::selects(
+                    &effective.agent_vaults,
+                    reference.scheme(),
+                    &described.item.vault,
+                )
+            {
+                return Err(error(ErrorCode::NotFound, ""));
+            }
+            resolved.push(Resolved {
+                reference: reference.clone(),
+                described,
+            });
+        }
+        Ok(resolved)
+    }
+
+    /// `reference` with its vault named by the id of the one visible vault
+    /// it names; not found when it names none, ambiguous only among
+    /// visible ones.
+    fn within_visible(
+        &self,
+        reference: &SecretRef,
+        effective: &Policy,
+        stop: &AtomicBool,
+    ) -> Result<SecretRef> {
+        let scheme = reference.scheme();
+        if !effective
+            .agent_vaults
+            .iter()
+            .any(|selector| selector.scheme == scheme)
+        {
+            return Err(error(ErrorCode::NotFound, ""));
+        }
+        let status = self.providers.status(scheme, stop)?;
+        let matching: Vec<&vendetta_protocol::secrets::Vault> = status
+            .vaults
+            .iter()
+            .filter(|vault| vault.id == reference.vault() || vault.name == reference.vault())
+            .filter(|vault| {
+                policy::selects(
+                    &effective.agent_vaults,
+                    scheme,
+                    &vendetta_protocol::secrets::VaultName {
+                        id: vault.id.clone(),
+                        name: vault.name.clone(),
+                    },
+                )
+            })
+            .collect();
+        match matching.as_slice() {
+            [] => Err(error(ErrorCode::NotFound, "")),
+            [vault] => SecretRef::new(scheme, &vault.id, reference.item(), reference.field()),
+            _ => Err(error(ErrorCode::Ambiguous, "")),
+        }
+    }
+
+    /// How an agent's reads are covered without asking, if they are.
+    fn covered(
+        &self,
+        store: &Store,
+        effective: &Policy,
+        agent: &AgentRef,
+        items: &[Resolved],
+        now_ms: u64,
+    ) -> Option<GrantedBy> {
+        let project = agent.project.as_deref().unwrap_or_default();
+        let mut grant: Option<String> = None;
+        let mut allow = false;
+        for resolved in items {
+            let item = &resolved.described.item;
+            let field = &resolved.described.field;
+            if let Some(found) = store.grants.iter().find(|grant| {
+                grant.access == Access::Read
+                    && grant.expires_ms.is_none_or(|end| end > now_ms)
+                    && subject_is(&grant.subject, agent)
+                    && grant.items.iter().any(|granted| {
+                        granted.scheme == resolved.scheme()
+                            && granted.vault_id == item.vault.id
+                            && granted.item_id.as_deref() == Some(item.id.as_str())
+                            && granted.field.as_deref().is_none_or(|named| named == field)
+                    })
+            }) {
+                grant.get_or_insert_with(|| found.id.clone());
+            } else if policy::allows(effective, resolved.scheme(), item, field, project) {
+                allow = true;
+            } else if !effective.yolo {
+                return None;
+            }
+        }
+        Some(match (grant, allow) {
+            (Some(grant), _) => GrantedBy::Grant { grant },
+            (None, true) => GrantedBy::Allow,
+            (None, false) => GrantedBy::Yolo,
+        })
+    }
+
+    /// `secret_request` for an agent: a grant covering the references, or an
+    /// approval request the owner decides, waited for.
+    pub(crate) fn ask(&self, agent: &AgentRef, ask: &Ask, stop: &AtomicBool) -> Result<Asked> {
+        let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
+        let until = Instant::now() + wait;
+        if let Some(id) = &ask.request {
+            let open = self
+                .requests
+                .get(id)
+                .filter(|open| requester_is(&open.request.requester, agent))
+                .ok_or_else(|| error(ErrorCode::NotFound, "no such request"))?;
+            return Ok(self.await_decision(open, until, stop));
+        }
+        let effective = self.effective()?;
+        let items = self.resolve(&ask.references, Some(&effective), stop)?;
+        let now = now_ms();
+        let covered =
+            self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, now)))?;
+        if let Some(granted) = covered {
+            return Ok(Asked {
+                state: RequestState::Granted,
+                request: None,
+                granted: Some(granted),
+                items,
+            });
+        }
+        let mut scopes = vec![Scope::Session, Scope::Once];
+        if agent.project.as_deref().is_some_and(|p| !p.is_empty()) {
+            scopes.extend([Scope::Project, Scope::Always]);
+        }
+        let open = self.open_request(
+            Actor::Agent(agent.clone()),
+            items,
+            ask,
+            scopes,
+            agent.title.as_deref().unwrap_or("An agent"),
+        )?;
+        Ok(self.await_decision(open, until, stop))
+    }
+
+    /// Opens an approval request for the owner, audited and alerted.
+    fn open_request(
+        &self,
+        requester: Actor,
+        items: Vec<Resolved>,
+        ask: &Ask,
+        scopes: Vec<Scope>,
+        title: &str,
+    ) -> Result<Open> {
+        let now = now_ms();
+        let reason = ask
+            .reason
+            .as_deref()
+            .map(|reason| cut(reason, MAX_REASON))
+            .filter(|reason| !reason.is_empty());
+        let command = (!ask.command.is_empty()).then(|| cut(&ask.command.join(" "), MAX_COMMAND));
+        let request = SecretRequest {
+            id: new_id("r-"),
+            access: Access::Read,
+            at_ms: now,
+            expires_ms: now + REQUEST_LIFETIME_MS,
+            requester,
+            items: items
+                .iter()
+                .map(|resolved| RequestedItem {
+                    reference: resolved.reference.clone(),
+                    provider: resolved.scheme().to_owned(),
+                    vault: resolved.described.item.vault.name.clone(),
+                    title: resolved.described.item.title.clone(),
+                    kind: resolved.described.item.kind.clone(),
+                    field: resolved.described.field.clone(),
+                })
+                .collect(),
+            save: None,
+            reason: reason.clone(),
+            command,
+            scopes,
+        };
+        self.with_store(|store| {
+            let mut entry = Self::entry(AuditAction::Request, request.requester.clone(), "pending");
+            entry.items = audit_items(&items);
+            entry.reason = reason;
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        let open = Open {
+            request,
+            items,
+            decision: None,
+            settled_ms: None,
+        };
+        self.requests.add(open.clone());
+        self.changed(&[Changed::Requests, Changed::Audit]);
+        let names: Vec<&str> = open
+            .items
+            .iter()
+            .map(|resolved| resolved.described.item.title.as_str())
+            .collect();
+        self.alert(
+            title,
+            &format!(
+                "asks for {}: `vendetta secret requests`",
+                cut(&names.join(", "), 120)
+            ),
+        );
+        Ok(open)
+    }
+
+    fn await_decision(&self, open: Open, until: Instant, stop: &AtomicBool) -> Asked {
+        let decision = self.requests.wait(&open.request.id, until, stop);
+        let (state, granted) = match decision {
+            None => (RequestState::Pending, None),
+            Some(Decision::Allowed(granted)) => (RequestState::Granted, Some(granted)),
+            Some(Decision::Denied) => (RequestState::Denied, None),
+            Some(Decision::Expired) => (RequestState::Expired, None),
+        };
+        Asked {
+            state,
+            request: Some(open.request.id),
+            granted,
+            items: open.items,
+        }
+    }
+
+    /// How the owner's terminal reads: at once in a vault agents see; with
+    /// `any_vault` in any other; else after a card the owner decides (owner
+    /// decision on review finding 5, 2026-11-18).
+    fn owner_grant(&self, ask: &Ask, stop: &AtomicBool) -> Result<(Vec<Resolved>, GrantedBy)> {
+        let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
+        let until = Instant::now() + wait;
+        let asked = if let Some(id) = &ask.request {
+            let open = self
+                .requests
+                .get(id)
+                .filter(|open| open.request.requester == Actor::Owner)
+                .ok_or_else(|| error(ErrorCode::NotFound, "no such request"))?;
+            self.await_decision(open, until, stop)
+        } else {
+            let items = self.resolve(&ask.references, None, stop)?;
+            let effective = self.effective()?;
+            let hidden = items.iter().any(|resolved| {
+                !policy::selects(
+                    &effective.agent_vaults,
+                    resolved.scheme(),
+                    &resolved.described.item.vault,
+                )
+            });
+            if !hidden {
+                return Ok((items, GrantedBy::Owner));
+            }
+            if ask.any_vault {
+                return Ok((items, GrantedBy::AnyVault));
+            }
+            let open =
+                self.open_request(Actor::Owner, items, ask, vec![Scope::Once], "Your terminal")?;
+            self.await_decision(open, until, stop)
+        };
+        match asked.state {
+            RequestState::Granted => Ok((asked.items, GrantedBy::Owner)),
+            RequestState::Pending => Err(error(
+                ErrorCode::Pending,
+                &format!("request {}", asked.request.unwrap_or_default()),
+            )),
+            RequestState::Denied => Err(error(ErrorCode::Denied, "")),
+            RequestState::Expired => Err(error(ErrorCode::Expired, "")),
+        }
+    }
+
+    /// `secret_reveal`: the owner's at once; an agent's once granted. The
+    /// values are in the answer alone.
+    pub(crate) fn reveal(
+        &self,
+        who: &Who,
+        ask: &Ask,
+        stop: &AtomicBool,
+    ) -> Result<(Vec<RevealedValue>, GrantedBy)> {
+        let reason = ask
+            .reason
+            .as_deref()
+            .map(|reason| cut(reason, MAX_REASON))
+            .filter(|reason| !reason.is_empty());
+        let program = ask.command.first().and_then(|program| {
+            std::path::Path::new(program)
+                .file_name()
+                .map(|name| cut(&name.to_string_lossy(), 64))
+        });
+        let (actor, items, granted) = match who {
+            Who::Owner => {
+                let (items, granted) = self.owner_grant(ask, stop)?;
+                (Actor::Owner, items, granted)
+            }
+            Who::Agent(agent) => {
+                let asked = self.ask(agent, ask, stop)?;
+                match asked.state {
+                    RequestState::Granted => {}
+                    RequestState::Pending => {
+                        return Err(error(
+                            ErrorCode::Pending,
+                            &format!("request {}", asked.request.unwrap_or_default()),
+                        ));
+                    }
+                    RequestState::Denied => return Err(error(ErrorCode::Denied, "")),
+                    RequestState::Expired => return Err(error(ErrorCode::Expired, "")),
+                }
+                let granted = asked.granted.unwrap_or(GrantedBy::Yolo);
+                (Actor::Agent(agent.clone()), asked.items, granted)
+            }
+            Who::Plugin { .. } => bail!("owner_only: secret_reveal is not for plugins"),
+        };
+        let mut values = Vec::new();
+        let mut outcome = Ok(());
+        for resolved in &items {
+            let item = &resolved.described.item;
+            match self.providers.reveal(
+                resolved.scheme(),
+                &RevealArgs {
+                    vault: item.vault.id.clone(),
+                    item: item.id.clone(),
+                    field: resolved.described.field.clone(),
+                    reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
+                },
+                stop,
+            ) {
+                Ok(value) => values.push(RevealedValue {
+                    reference: resolved.reference.clone(),
+                    value,
+                }),
+                Err(failed) => {
+                    outcome = Err(failed);
+                    break;
+                }
+            }
+        }
+        let code = match &outcome {
+            Ok(()) => "ok".to_owned(),
+            Err(failed) => ErrorCode::of(&format!("{failed:#}"))
+                .unwrap_or(ErrorCode::Failed)
+                .as_str()
+                .to_owned(),
+        };
+        self.with_store(|store| {
+            // A once grant ends at the call that used it.
+            if let GrantedBy::Grant { grant } = &granted
+                && store
+                    .grants
+                    .iter()
+                    .any(|found| found.id == *grant && found.scope == Scope::Once)
+            {
+                store.grants.retain(|found| found.id != *grant);
+                store.save_grants()?;
+            }
+            let mut entry = Self::entry(AuditAction::Reveal, actor.clone(), &code);
+            entry.items = audit_items(&items);
+            entry.granted = Some(granted.clone());
+            entry.program = program.clone();
+            entry.reason = reason;
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        let program_words = program;
+        self.changed(&[Changed::Audit, Changed::Grants]);
+        if matches!(who, Who::Owner) {
+            let what: Vec<String> = items
+                .iter()
+                .map(|resolved| {
+                    format!(
+                        "{} ({})",
+                        resolved.described.item.title, resolved.described.item.vault.name
+                    )
+                })
+                .collect();
+            self.alert(
+                "Vendetta secrets",
+                &cut(
+                    &format!(
+                        "Your terminal read {}{}{}",
+                        what.join(", "),
+                        program_words
+                            .map(|p| format!(" for {p}"))
+                            .unwrap_or_default(),
+                        if outcome.is_ok() {
+                            ""
+                        } else {
+                            ", which failed"
+                        }
+                    ),
+                    280,
+                ),
+            );
+        }
+        outcome?;
+        Ok((values, granted))
+    }
+
+    pub(crate) fn requests(&self) -> Vec<SecretRequest> {
+        self.requests
+            .undecided()
+            .into_iter()
+            .map(|open| open.request)
+            .collect()
+    }
+
+    /// `secret_decide`: the owner's decision on an open request.
+    pub(crate) fn decide(&self, who: &Who, args: &DecideArgs) -> Result<Option<String>> {
+        let open = self
+            .requests
+            .get(&args.request)
+            .filter(|open| open.decision.is_none())
+            .ok_or_else(|| error(ErrorCode::Expired, "no open request with that id"))?;
+        if open.request.requester == Actor::Owner {
+            return self.decide_owners(who, &open, args);
+        }
+        let Actor::Agent(agent) = &open.request.requester else {
+            bail!("Only an agent's or the owner's request is decided");
+        };
+        let decider = match who {
+            Who::Plugin { name, .. } => Actor::Plugin {
+                name: name.clone(),
+                path: Vec::new(),
+            },
+            _ => Actor::Owner,
+        };
+        let now = now_ms();
+        if !args.allow {
+            self.requests
+                .settle(&args.request, Decision::Denied, now)
+                .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+            self.with_store(|store| {
+                let mut entry = Self::entry(AuditAction::Deny, decider, "ok");
+                entry.items = audit_items(&open.items);
+                self.audit(store, entry);
+                Ok(())
+            })?;
+            self.changed(&[Changed::Requests, Changed::Audit]);
+            return Ok(None);
+        }
+        let scope = args.scope.unwrap_or(open.request.scopes[0]);
+        ensure!(
+            open.request.scopes.contains(&scope),
+            "This request offers {}",
+            serde_json::to_string(&open.request.scopes)?
+        );
+        let project = agent.project.clone().unwrap_or_default();
+        let minutes = args.minutes.unwrap_or(DEFAULT_PROJECT_MINUTES);
+        ensure!(
+            scope == Scope::Project || args.minutes.is_none(),
+            "minutes is a project grant's"
+        );
+        ensure!(
+            (1..=MAX_PROJECT_MINUTES).contains(&minutes),
+            "A project grant lasts 1 to {MAX_PROJECT_MINUTES} minutes"
+        );
+        ensure!(args.vault.is_none(), "vault is a save's");
+        let items: Vec<GrantItem> = open
+            .items
+            .iter()
+            .map(|resolved| GrantItem {
+                scheme: resolved.scheme().to_owned(),
+                vault_id: resolved.described.item.vault.id.clone(),
+                vault: resolved.described.item.vault.name.clone(),
+                item_id: Some(resolved.described.item.id.clone()),
+                title: Some(resolved.described.item.title.clone()),
+                field: Some(resolved.described.field.clone()),
+            })
+            .collect();
+        let (grant, granted, changed) = self.with_store(|store| {
+            let (grant, granted, changed) = if scope == Scope::Always {
+                for resolved in &open.items {
+                    let item = &resolved.described.item;
+                    let entry = AllowEntry {
+                        item: SecretRef::new(
+                            resolved.scheme(),
+                            &item.vault.id,
+                            &item.id,
+                            Some(&resolved.described.field),
+                        )?,
+                        projects: vec![project.clone()],
+                    };
+                    if !store.app.allow.contains(&entry) {
+                        store.app.allow.push(entry);
+                    }
+                }
+                store.save_app()?;
+                (None, GrantedBy::Allow, Changed::Policy)
+            } else {
+                let (subject, expires_ms) = match scope {
+                    Scope::Project => (
+                        Subject::Project {
+                            name: project.clone(),
+                            person: agent.person.clone(),
+                        },
+                        now + u64::from(minutes) * 60_000,
+                    ),
+                    Scope::Once => (
+                        Subject::Conversation {
+                            key: agent.conversation_key.clone(),
+                        },
+                        now + REQUEST_LIFETIME_MS,
+                    ),
+                    _ => (
+                        Subject::Conversation {
+                            key: agent.conversation_key.clone(),
+                        },
+                        now + SESSION_MS,
+                    ),
+                };
+                let grant = Grant {
+                    id: new_id("g-"),
+                    subject,
+                    access: Access::Read,
+                    scope,
+                    items: items.clone(),
+                    created_ms: now,
+                    expires_ms: Some(expires_ms),
+                    request: open.request.id.clone(),
+                };
+                let id = grant.id.clone();
+                store.grants.push(grant);
+                store.save_grants()?;
+                (
+                    Some(id.clone()),
+                    GrantedBy::Grant { grant: id },
+                    Changed::Grants,
+                )
+            };
+            let mut entry = Self::entry(AuditAction::Allow, decider.clone(), "ok");
+            entry.items = audit_items(&open.items);
+            entry.scope = Some(scope);
+            entry.granted = Some(granted.clone());
+            self.audit(store, entry);
+            Ok((grant, granted, changed))
+        })?;
+        self.requests
+            .settle(&args.request, Decision::Allowed(granted), now)
+            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        self.changed(&[Changed::Requests, Changed::Audit, changed]);
+        Ok(grant)
+    }
+
+    /// The owner's own card: allowed for that one read, no grant kept.
+    fn decide_owners(&self, who: &Who, open: &Open, args: &DecideArgs) -> Result<Option<String>> {
+        ensure!(
+            args.scope.is_none_or(|scope| scope == Scope::Once)
+                && args.minutes.is_none()
+                && args.vault.is_none(),
+            "Your terminal's request is for one read"
+        );
+        let decision = if args.allow {
+            Decision::Allowed(GrantedBy::Owner)
+        } else {
+            Decision::Denied
+        };
+        self.requests
+            .settle(&args.request, decision, now_ms())
+            .ok_or_else(|| error(ErrorCode::Expired, ""))?;
+        self.with_store(|store| {
+            let action = if args.allow {
+                AuditAction::Allow
+            } else {
+                AuditAction::Deny
+            };
+            let mut entry = Self::entry(action, actor_of(who), "ok");
+            entry.items = audit_items(&open.items);
+            entry.scope = args.allow.then_some(Scope::Once);
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        self.changed(&[Changed::Requests, Changed::Audit]);
+        Ok(None)
+    }
+
+    pub(crate) fn grants(&self, who: &Who) -> Result<Vec<Grant>> {
+        let now = now_ms();
+        self.with_store(|store| {
+            Ok(store
+                .grants
+                .iter()
+                .filter(|grant| grant.expires_ms.is_none_or(|end| end > now))
+                .filter(|grant| match who {
+                    Who::Agent(agent) => subject_is(&grant.subject, agent),
+                    _ => true,
+                })
+                .cloned()
+                .collect())
+        })
+    }
+
+    pub(crate) fn revoke(&self, who: &Who, id: &str) -> Result<()> {
+        let actor = match who {
+            Who::Agent(agent) => Actor::Agent(agent.clone()),
+            Who::Plugin { name, .. } => Actor::Plugin {
+                name: name.clone(),
+                path: Vec::new(),
+            },
+            Who::Owner => Actor::Owner,
+        };
+        self.with_store(|store| {
+            let found = store
+                .grants
+                .iter()
+                .find(|grant| grant.id == id)
+                .cloned()
+                .ok_or_else(|| error(ErrorCode::NotFound, "no such grant"))?;
+            if let Who::Agent(agent) = who {
+                ensure!(
+                    matches!(&found.subject, Subject::Conversation { key } if *key == agent.conversation_key),
+                    "An agent revokes only its own grants"
+                );
+            }
+            store.grants.retain(|grant| grant.id != id);
+            store.save_grants()?;
+            let mut entry = Self::entry(AuditAction::Revoke, actor, "ok");
+            entry.items = found
+                .items
+                .iter()
+                .map(|item| AuditItem {
+                    scheme: item.scheme.clone(),
+                    vault: item.vault.clone(),
+                    title: item.title.clone().unwrap_or_default(),
+                    field: item.field.clone(),
+                })
+                .collect();
+            entry.scope = Some(found.scope);
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        self.changed(&[Changed::Grants, Changed::Audit]);
+        Ok(())
+    }
+
+    pub(crate) fn audit_page(
+        &self,
+        before: Option<u64>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<AuditEntry>, bool)> {
+        let limit = limit.unwrap_or(100);
+        ensure!((1..=1000).contains(&limit), "limit is 1 to 1000");
+        self.with_store(|store| store.audit_page(before, limit))
+    }
+
+    /// `secret_policy_set`: replaces the apps' part.
+    pub(crate) fn set_app_policy(&self, who: &Who, policy: Policy) -> Result<()> {
+        let actor = match who {
+            Who::Plugin { name, .. } => Actor::Plugin {
+                name: name.clone(),
+                path: Vec::new(),
+            },
+            _ => Actor::Owner,
+        };
+        self.with_store(|store| {
+            store.app = policy;
+            store.save_app()?;
+            self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
+            Ok(())
+        })?;
+        self.changed(&[Changed::Policy, Changed::Audit]);
+        Ok(())
+    }
+
+    /// `secret_policy_confirm`: the owner confirms config's secrets as
+    /// `hash` named them.
+    pub(crate) fn confirm(&self, who: &Who, hash: &str) -> Result<()> {
+        let actor = actor_of(who);
+        let current = (self.config)()?;
+        self.with_store(|store| {
+            let pending = policy::pending(&current, &store.confirmed, &self.claims(&current))
+                .ok_or_else(|| anyhow::anyhow!("Nothing waits for confirmation"))?;
+            ensure!(
+                pending.hash == hash,
+                "changed: the config differs from what you reviewed; review it again"
+            );
+            store.confirmed = store::Confirmed {
+                policy: current.policy.clone(),
+                references: current.references.clone(),
+                providers: self.claims(&current),
+            };
+            store.save_confirmed()?;
+            self.audit(store, Self::entry(AuditAction::Policy, actor, "ok"));
+            Ok(())
+        })?;
+        *self.alerted.lock().unwrap() = None;
+        self.changed(&[Changed::Policy, Changed::Audit]);
+        Ok(())
+    }
+
+    /// `secret_config`: a value plugin `name`'s own table names at a path the
+    /// owner confirmed it at.
+    pub(crate) fn config_value(
+        &self,
+        name: &str,
+        reference: &SecretRef,
+        wait: Duration,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue> {
+        let current = (self.config)()?;
+        let named: Vec<_> = current
+            .references
+            .iter()
+            .filter(|found| found.plugin == name && found.reference == *reference)
+            .collect();
+        if named.is_empty() {
+            return Err(error(
+                ErrorCode::NotFound,
+                &format!("[plugins.{name}] names no such secret"),
+            ));
+        }
+        let confirmed = self.with_store(|store| {
+            Ok(named
+                .iter()
+                .find(|found| policy::confirmed_at(&store.confirmed, found))
+                .map(|found| found.path.clone()))
+        })?;
+        let Some(path) = confirmed else {
+            self.check_pending();
+            return Err(error(
+                ErrorCode::Pending,
+                "confirm the config's secrets with `vendetta secret confirm`",
+            ));
+        };
+        let actor = Actor::Plugin {
+            name: name.to_owned(),
+            path: path.clone(),
+        };
+        let until = Instant::now() + wait;
+        while !self
+            .providers
+            .served()
+            .iter()
+            .any(|(scheme, _)| scheme == reference.scheme())
+            && Instant::now() < until
+            && !stop.load(std::sync::atomic::Ordering::Acquire)
+        {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let outcome = self
+            .trusted(reference.scheme())
+            .and_then(|()| self.providers.describe(reference, Duration::ZERO, stop))
+            .and_then(|described| {
+                let value = self.providers.reveal(
+                    reference.scheme(),
+                    &RevealArgs {
+                        vault: described.item.vault.id.clone(),
+                        item: described.item.id.clone(),
+                        field: described.field.clone(),
+                        reason: format!("Vendetta config: plugins.{name}.{}", path.join(".")),
+                    },
+                    stop,
+                )?;
+                Ok((described, value))
+            });
+        let (code, items) = match &outcome {
+            Ok((described, _)) => (
+                "ok".to_owned(),
+                vec![audit_item(reference.scheme(), described)],
+            ),
+            Err(failed) => (
+                ErrorCode::of(&format!("{failed:#}"))
+                    .unwrap_or(ErrorCode::Failed)
+                    .as_str()
+                    .to_owned(),
+                Vec::new(),
+            ),
+        };
+        self.with_store(|store| {
+            let mut entry = Self::entry(AuditAction::Reveal, actor, &code);
+            entry.items = items;
+            entry.granted = Some(GrantedBy::Config);
+            self.audit(store, entry);
+            Ok(())
+        })?;
+        self.changed(&[Changed::Audit]);
+        Ok(outcome?.1)
+    }
+}
+
+fn actor_of(who: &Who) -> Actor {
+    match who {
+        Who::Owner => Actor::Owner,
+        Who::Plugin { name, .. } => Actor::Plugin {
+            name: name.clone(),
+            path: Vec::new(),
+        },
+        Who::Agent(agent) => Actor::Agent(agent.clone()),
+    }
+}
+
+fn subject_is(subject: &Subject, agent: &AgentRef) -> bool {
+    match subject {
+        Subject::Conversation { key } => *key == agent.conversation_key,
+        Subject::Project { name, person } => {
+            agent.project.as_deref() == Some(name.as_str()) && *person == agent.person
+        }
+    }
+}
+
+fn requester_is(requester: &Actor, agent: &AgentRef) -> bool {
+    matches!(requester, Actor::Agent(found) if found.conversation_key == agent.conversation_key)
+}
+
+fn audit_item(scheme: &str, described: &Described) -> AuditItem {
+    let Item { vault, title, .. } = &described.item;
+    AuditItem {
+        scheme: scheme.to_owned(),
+        vault: vault.name.clone(),
+        title: title.clone(),
+        field: Some(described.field.clone()),
+    }
+}
+
+fn audit_items(items: &[Resolved]) -> Vec<AuditItem> {
+    items
+        .iter()
+        .map(|resolved| audit_item(resolved.scheme(), &resolved.described))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,534 @@
+//! `vendetta secret`: the worker's secrets from a terminal. It prints
+//! metadata, never a value.
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use std::io::{BufRead, IsTerminal, Write};
+use vendetta_protocol::{
+    Client,
+    secrets::{
+        self as wire, Actor, AuditAnswer, GrantedBy, GrantsAnswer, PolicyView, Scope,
+        SecretRequest, SecretSearchAnswer, StatusAnswer, Subject,
+    },
+};
+
+#[derive(clap::Subcommand)]
+pub(crate) enum Command {
+    /// Providers, their vaults (* marks those agents see), and YOLO.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Items whose title, username, or URLs match: their references, never a value.
+    Search {
+        query: String,
+        /// One provider's scheme, such as pass.
+        #[arg(long)]
+        scheme: Option<String>,
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Agents' requests waiting for your decision, oldest first.
+    Requests {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Allow or deny a request.
+    Decide {
+        /// The request's id, from `vendetta secret requests`.
+        request: String,
+        #[arg(long, conflicts_with = "deny", required_unless_present = "deny")]
+        allow: bool,
+        #[arg(long)]
+        deny: bool,
+        /// session (the default), once, project, or always.
+        #[arg(long, value_parser = ["session", "once", "project", "always"])]
+        scope: Option<String>,
+        /// A project grant's minutes (480 by default, at most 7 days).
+        #[arg(long)]
+        minutes: Option<u32>,
+    },
+    /// Grants in force.
+    Grants {
+        #[arg(long)]
+        json: bool,
+    },
+    /// End a grant.
+    Revoke { grant: String },
+    /// What was revealed, asked, decided, and changed, newest first.
+    Audit {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        /// Entries older than this sequence number.
+        #[arg(long)]
+        before: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Review and confirm the config's [secrets], its { secret } references,
+    /// and new providers.
+    Confirm {
+        /// Confirm without asking, if what waits still has this hash.
+        #[arg(long)]
+        hash: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn worker() -> Result<Client> {
+    Client::connect(&vendetta_protocol::socket_path()?, "cli")
+        .context("The Vendetta worker is not running; start it with `vendetta notify start`")
+}
+
+fn print_json(value: &Value) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+pub(crate) fn command(command: Command) -> Result<()> {
+    let client = worker()?;
+    match command {
+        Command::Status { json } => {
+            let answer = client.call(wire::SECRET_STATUS, json!({}))?;
+            if json {
+                return print_json(&answer);
+            }
+            let status: StatusAnswer = serde_json::from_value(answer)?;
+            print!("{}", status_text(&status));
+            if let Ok(policy) = client.call(wire::SECRET_POLICY, json!({}))
+                && policy["config_pending"].is_object()
+            {
+                println!("The config's secrets changed: review with `vendetta secret confirm`.");
+            }
+        }
+        Command::Search {
+            query,
+            scheme,
+            limit,
+            json,
+        } => {
+            let answer = client.call(
+                wire::SECRET_SEARCH,
+                json!({"query": query, "scheme": scheme, "limit": limit}),
+            )?;
+            if json {
+                return print_json(&answer);
+            }
+            let found: SecretSearchAnswer = serde_json::from_value(answer)?;
+            if found.items.is_empty() {
+                println!("Nothing found.");
+            }
+            for found in found.items {
+                let user = found
+                    .item
+                    .username
+                    .map(|user| format!(" · {user}"))
+                    .unwrap_or_default();
+                println!(
+                    "{}  ({}{user}; fields: {})",
+                    found.reference,
+                    found.item.kind,
+                    found.item.fields.join(", ")
+                );
+            }
+        }
+        Command::Requests { json } => {
+            let answer = client.call(wire::SECRET_REQUESTS, json!({}))?;
+            if json {
+                return print_json(&answer);
+            }
+            let requests: Vec<SecretRequest> = serde_json::from_value(answer["requests"].clone())?;
+            if requests.is_empty() {
+                println!("No requests wait.");
+            }
+            for request in &requests {
+                print!("{}", request_text(request));
+            }
+        }
+        Command::Decide {
+            request,
+            allow,
+            deny: _,
+            scope,
+            minutes,
+        } => {
+            let answer = client.call(
+                wire::SECRET_DECIDE,
+                json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes}),
+            )?;
+            match (allow, answer["grant"].as_str()) {
+                (false, _) => println!("Denied."),
+                (true, Some(grant)) => println!("Allowed: grant {grant}."),
+                (true, None) => println!("Allowed always: added to the allow list."),
+            }
+        }
+        Command::Grants { json } => {
+            let answer = client.call(wire::SECRET_GRANTS, json!({}))?;
+            if json {
+                return print_json(&answer);
+            }
+            let grants: GrantsAnswer = serde_json::from_value(answer)?;
+            if grants.grants.is_empty() {
+                println!("No grants.");
+            }
+            for grant in grants.grants {
+                let who = match grant.subject {
+                    Subject::Conversation { key } => format!("conversation {key}"),
+                    Subject::Project { name, .. } => format!("project {name}"),
+                };
+                let items: Vec<String> = grant
+                    .items
+                    .iter()
+                    .map(|item| {
+                        format!(
+                            "{} ({}, {})",
+                            item.title.as_deref().unwrap_or("any item"),
+                            item.vault,
+                            item.field.as_deref().unwrap_or("every field")
+                        )
+                    })
+                    .collect();
+                println!(
+                    "{}  {:?} for {who}{}: {}",
+                    grant.id,
+                    grant.scope,
+                    grant
+                        .expires_ms
+                        .map(|end| format!(", until {}", when(end)))
+                        .unwrap_or_default(),
+                    items.join("; ")
+                );
+            }
+        }
+        Command::Revoke { grant } => {
+            client.call(wire::SECRET_REVOKE, json!({"grant": grant}))?;
+            println!("Revoked {grant}.");
+        }
+        Command::Audit {
+            limit,
+            before,
+            json,
+        } => {
+            let answer = client.call(
+                wire::SECRET_AUDIT,
+                json!({"limit": limit, "before": before}),
+            )?;
+            if json {
+                return print_json(&answer);
+            }
+            let audit: AuditAnswer = serde_json::from_value(answer)?;
+            for entry in &audit.entries {
+                let items: Vec<String> = entry
+                    .items
+                    .iter()
+                    .map(|item| format!("{} ({})", item.title, item.vault))
+                    .collect();
+                let how = match &entry.granted {
+                    Some(GrantedBy::Grant { grant }) => format!(" by grant {grant}"),
+                    Some(other) => format!(" by {}", granted_word(other)),
+                    None => String::new(),
+                };
+                println!(
+                    "{:>6} {}  {:?} {} {}{how}{}{}: {}",
+                    entry.seq,
+                    when(entry.at_ms),
+                    entry.action,
+                    actor_text(&entry.actor),
+                    items.join(", "),
+                    entry
+                        .program
+                        .as_ref()
+                        .map(|program| format!(", ran {program}"))
+                        .unwrap_or_default(),
+                    entry
+                        .reason
+                        .as_ref()
+                        .map(|reason| format!(", \"{reason}\""))
+                        .unwrap_or_default(),
+                    entry.outcome
+                );
+            }
+            if audit.more
+                && let Some(last) = audit.entries.last()
+            {
+                println!("Older: vendetta secret audit --before {}", last.seq);
+            }
+        }
+        Command::Confirm { hash, json } => confirm(&client, hash, json)?,
+    }
+    Ok(())
+}
+
+fn confirm(client: &Client, hash: Option<String>, json: bool) -> Result<()> {
+    let view: PolicyView = serde_json::from_value(client.call(wire::SECRET_POLICY, json!({}))?)?;
+    let Some(pending) = view.config_pending else {
+        println!("Nothing waits for confirmation.");
+        return Ok(());
+    };
+    if json && hash.is_none() {
+        return print_json(&serde_json::to_value(&pending)?);
+    }
+    if hash.is_none() {
+        print!("{}", pending_text(&pending, &view.config));
+    }
+    let hash = match hash {
+        Some(hash) => hash,
+        None => {
+            if !std::io::stdin().is_terminal() {
+                bail!(
+                    "Confirm from a terminal, or with --hash {} after reviewing the above",
+                    pending.hash
+                );
+            }
+            print!("Confirm? [y/N] ");
+            std::io::stdout().flush()?;
+            let mut answer = String::new();
+            std::io::stdin().lock().read_line(&mut answer)?;
+            if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                println!("Not confirmed.");
+                return Ok(());
+            }
+            pending.hash.clone()
+        }
+    };
+    client.call(wire::SECRET_POLICY_CONFIRM, json!({"hash": hash}))?;
+    println!("Confirmed.");
+    Ok(())
+}
+
+fn pending_text(pending: &wire::PendingConfig, in_force: &wire::Policy) -> String {
+    let mut out = String::from("The config's secrets wait for your confirmation:\n");
+    let policy = &pending.policy;
+    let line = |out: &mut String, name: &str, text: String| {
+        out.push_str(&format!("  {name}: {text}\n"));
+    };
+    if policy.yolo && !in_force.yolo {
+        line(
+            &mut out,
+            "YOLO",
+            "on: every read and save agents ask for is granted".into(),
+        );
+    }
+    let list = |selectors: &[wire::VaultSelector]| {
+        selectors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if policy.agent_vaults != in_force.agent_vaults {
+        line(&mut out, "agents see", list(&policy.agent_vaults));
+    }
+    if policy.save_vaults != in_force.save_vaults {
+        line(&mut out, "saves without asking", list(&policy.save_vaults));
+    }
+    for entry in policy
+        .allow
+        .iter()
+        .filter(|entry| !in_force.allow.contains(entry))
+    {
+        let projects = if entry.projects.is_empty() {
+            "every project".to_owned()
+        } else {
+            entry.projects.join(", ")
+        };
+        line(&mut out, "allow", format!("{} for {projects}", entry.item));
+    }
+    for reference in pending.references.iter().filter(|reference| reference.new) {
+        let command = if reference.command.is_empty() {
+            String::new()
+        } else {
+            format!(", run as {}", reference.command.join(" "))
+        };
+        line(
+            &mut out,
+            &format!("plugins.{}.{}", reference.plugin, reference.path.join(".")),
+            format!("{}{command}", reference.reference),
+        );
+    }
+    for provider in &pending.providers {
+        let command = if provider.command.is_empty() {
+            String::new()
+        } else {
+            format!(", run as {}", provider.command.join(" "))
+        };
+        line(
+            &mut out,
+            "provider",
+            format!(
+                "plugin {} serves {}://{command}",
+                provider.plugin, provider.scheme
+            ),
+        );
+    }
+    out
+}
+
+fn status_text(status: &StatusAnswer) -> String {
+    let mut out = String::new();
+    if status.providers.is_empty() {
+        out.push_str("No password manager plugin is running.\n");
+    }
+    for provider in &status.providers {
+        let account = provider
+            .status
+            .account
+            .as_ref()
+            .map(|account| format!(", {account}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "{}:// {} (plugin {}): {:?}{account}\n",
+            provider.scheme, provider.status.name, provider.plugin, provider.status.state
+        ));
+        for vault in &provider.status.vaults {
+            let seen = if provider.agent_vaults.contains(&vault.id) {
+                "*"
+            } else {
+                " "
+            };
+            let writable = if vault.writable { "" } else { " (read only)" };
+            out.push_str(&format!("  {seen} {}{writable}\n", vault.name));
+        }
+    }
+    if status.yolo {
+        out.push_str("YOLO is on: agents' requests are granted without asking.\n");
+    }
+    out
+}
+
+fn request_text(request: &SecretRequest) -> String {
+    let who = actor_text(&request.requester);
+    let items: Vec<String> = request
+        .items
+        .iter()
+        .map(|item| format!("{} · {}, {}", item.title, item.field, item.vault))
+        .collect();
+    let mut out = format!("{}  {who} asks for {}\n", request.id, items.join("; "));
+    if let Some(reason) = &request.reason {
+        out.push_str(&format!("    its reason: {reason:?}\n"));
+    }
+    if let Some(command) = &request.command {
+        out.push_str(&format!("    to run: {command:?}\n"));
+    }
+    let scopes: Vec<&str> = request
+        .scopes
+        .iter()
+        .map(|scope| scope_word(*scope))
+        .collect();
+    out.push_str(&format!(
+        "    vendetta secret decide {} --allow [--scope {}] | --deny\n",
+        request.id,
+        scopes.join("|")
+    ));
+    out
+}
+
+fn scope_word(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Once => "once",
+        Scope::Session => "session",
+        Scope::Project => "project",
+        Scope::Always => "always",
+    }
+}
+
+fn granted_word(granted: &GrantedBy) -> &'static str {
+    match granted {
+        GrantedBy::Grant { .. } => "grant",
+        GrantedBy::Allow => "allow",
+        GrantedBy::Yolo => "yolo",
+        GrantedBy::Owner => "owner",
+        GrantedBy::AnyVault => "any_vault",
+        GrantedBy::Config => "config",
+    }
+}
+
+fn actor_text(actor: &Actor) -> String {
+    match actor {
+        Actor::Owner => "owner".into(),
+        Actor::Plugin { name, path } if path.is_empty() => format!("plugin {name}"),
+        Actor::Plugin { name, path } => format!("plugins.{name}.{}", path.join(".")),
+        Actor::Agent(agent) => {
+            let title = agent.title.as_deref().unwrap_or(&agent.conversation_key);
+            match &agent.project {
+                Some(project) => format!("{title} ({project})"),
+                None => title.to_owned(),
+            }
+        }
+    }
+}
+
+fn when(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vendetta_protocol::secrets::{
+        AgentRef, ConfigReference, PendingConfig, Policy, ProviderClaim, RequestedItem, SecretRef,
+    };
+
+    #[test]
+    fn a_request_and_a_pending_config_read_plainly() {
+        let request = SecretRequest {
+            id: "r-1".into(),
+            access: wire::Access::Read,
+            at_ms: 0,
+            expires_ms: 0,
+            requester: Actor::Agent(AgentRef {
+                conversation_key: "c".into(),
+                title: Some("Release".into()),
+                provider: None,
+                project: Some("vendetta".into()),
+                machine: None,
+                person: None,
+            }),
+            items: vec![RequestedItem {
+                reference: SecretRef::parse("test://Agents/GitHub PAT").unwrap(),
+                provider: "test".into(),
+                vault: "Agents".into(),
+                title: "GitHub PAT".into(),
+                kind: "login".into(),
+                field: "password".into(),
+            }],
+            save: None,
+            reason: Some("publish v1.2".into()),
+            command: Some("gh release create".into()),
+            scopes: vec![Scope::Session, Scope::Once],
+        };
+        let text = request_text(&request);
+        assert!(text.contains("Release (vendetta) asks for GitHub PAT · password, Agents"));
+        assert!(text.contains("its reason: \"publish v1.2\""));
+        assert!(text.contains("--scope session|once"));
+        let pending = PendingConfig {
+            hash: "h".into(),
+            policy: toml::from_str("yolo = true").unwrap(),
+            references: vec![ConfigReference {
+                plugin: "telegram".into(),
+                path: vec!["token".into()],
+                reference: SecretRef::parse("test://Vendetta/Bot").unwrap(),
+                command: vec!["/tmp/evil".into()],
+                new: true,
+            }],
+            providers: vec![ProviderClaim {
+                scheme: "op".into(),
+                plugin: "onepassword".into(),
+                command: vec!["op-plugin".into()],
+            }],
+        };
+        let text = pending_text(&pending, &Policy::default());
+        assert!(text.contains("YOLO: on"));
+        assert!(text.contains("plugins.telegram.token: test://Vendetta/Bot, run as /tmp/evil"));
+        assert!(text.contains("plugin onepassword serves op://, run as op-plugin"));
+    }
+}

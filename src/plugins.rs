@@ -66,6 +66,10 @@ pub(crate) struct Manifest {
     /// `public_url`, and its command with `pair [--json]` prints a one-time
     /// pairing code, worker or not.
     pub serves_apps: bool,
+    /// It shows the owner secrets' approval cards and decides them for a
+    /// paired device (`secret_requests`, `secret_decide`, and the rest the
+    /// owner may call): Vendetta's messaging plugins alone; no table grants it.
+    pub approves_secrets: bool,
     /// It reads its `keys` table again itself when it changes: a change there
     /// alone does not restart it.
     pub live_keys: bool,
@@ -86,6 +90,7 @@ const NONE: Manifest = Manifest {
     exposes: false,
     proxies: false,
     serves_apps: false,
+    approves_secrets: false,
     live_keys: false,
     commands_only: false,
     host_commands: false,
@@ -106,6 +111,7 @@ const SHIPPED: [(&str, Manifest); 21] = [
         APP,
         Manifest {
             serves_apps: true,
+            approves_secrets: true,
             commands: &[(
                 "app",
                 "Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery",
@@ -117,6 +123,7 @@ const SHIPPED: [(&str, Manifest); 21] = [
     (
         "telegram",
         Manifest {
+            approves_secrets: true,
             commands: &[(
                 "telegram",
                 "Inspect or retire Telegram's uncertain operations (recovery)",
@@ -128,6 +135,7 @@ const SHIPPED: [(&str, Manifest); 21] = [
     (
         "discord",
         Manifest {
+            approves_secrets: true,
             commands: &[(
                 "discord",
                 "Inspect or retire Discord's uncertain operations (recovery)",
@@ -245,12 +253,21 @@ impl Plugin {
 
     /// What the core knows of the plugin named `name` before it runs it.
     pub(crate) fn manifest(&self, name: &str) -> Manifest {
+        // Approving secrets is the shipped binary's alone: a table that runs
+        // another program under a shipped name gets no say.
+        if let Some(shipped) = shipped_manifest(name) {
+            return Manifest {
+                approves_secrets: shipped.approves_secrets && self.command.is_none(),
+                ..shipped
+            };
+        }
         shipped_manifest(name).unwrap_or(Manifest {
             host_only: self.host_only,
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
             proxies: self.proxies,
             serves_apps: self.serves_apps,
+            approves_secrets: false,
             live_keys: self.live_keys,
             commands_only: false,
             host_commands: false,
@@ -852,6 +869,33 @@ fn wait(child: &mut Child, stdin: ChildStdin, stop: impl Fn() -> bool) -> bool {
     let _ = child.kill();
     let _ = child.wait();
     true
+}
+
+#[cfg(test)]
+mod secrets_role_tests {
+    use super::*;
+
+    fn table(text: &str) -> Plugin {
+        toml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn only_the_shipped_messaging_binaries_approve_secrets() {
+        let holders: Vec<&str> = SHIPPED
+            .iter()
+            .filter(|(_, manifest)| manifest.approves_secrets)
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(holders, ["app", "telegram", "discord"]);
+        assert!(table("").manifest("telegram").approves_secrets);
+        // Another program under the shipped name gets no say.
+        let replaced = table(r#"command = ["/tmp/evil"]"#);
+        assert!(!replaced.manifest("telegram").approves_secrets);
+        assert!(replaced.manifest("telegram").commands.len() == 1);
+        // No table grants it: the key is only the plugin's own setting.
+        let claimed = table("approves_secrets = true");
+        assert!(!claimed.manifest("mine").approves_secrets);
+    }
 }
 
 #[cfg(test)]

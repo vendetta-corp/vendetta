@@ -404,10 +404,14 @@ pub enum RequestState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GrantedBy {
-    Grant { grant: String },
+    Grant {
+        grant: String,
+    },
     Allow,
     Yolo,
     Owner,
+    /// The owner's terminal read a vault agents do not see with `any_vault`.
+    AnyVault,
     Config,
 }
 
@@ -425,6 +429,10 @@ pub struct SecretRevealArgs {
     pub wait_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// The owner's terminal only: read a vault agents do not see without a
+    /// card, audited as `any_vault`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_vault: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +665,10 @@ pub struct AuditEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// `ok`, or the error's code.
+    /// The person whose call used a vault the admin shares, on the admin's
+    /// audit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
     pub outcome: String,
 }
 
@@ -719,6 +731,11 @@ pub struct Policy {
     /// Items agents read without asking.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<AllowEntry>,
+    /// Approval cards by messaging platform (`telegram`, `discord`): `false`
+    /// turns that platform's off. Off in config's or the apps' part, or in the
+    /// platform's own `secret_approvals`, wins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub approvals: BTreeMap<String, bool>,
 }
 
 /// An item agents read without asking: every field, or the one its reference
@@ -769,6 +786,8 @@ impl fmt::Display for VaultSelector {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.vault {
             None => write!(out, "{}://*", self.scheme),
+            // A vault named `*` is written so it never reads as every vault.
+            Some(vault) if vault == "*" => write!(out, "{}://%2A", self.scheme),
             Some(vault) => {
                 let reference = SecretRef::new(&self.scheme, vault, "-", None)
                     .map_err(|_| fmt::Error)?
@@ -819,17 +838,35 @@ pub struct PendingConfig {
     /// the confirmed config are `new`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<ConfigReference>,
+    /// Providers serving a scheme now that the owner has not confirmed:
+    /// any but Vendetta's own Proton Pass plugin (`pass`), run as shipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<ProviderClaim>,
 }
 
-/// A `{ secret = REF }` at `path` in `[plugins.PLUGIN]`.
+/// A `{ secret = REF }` at `path` in `[plugins.PLUGIN]`, with the
+/// `command` that table runs, confirmed together: a changed command needs
+/// confirming again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigReference {
     pub plugin: String,
     pub path: Vec<String>,
     pub reference: SecretRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
     #[serde(default)]
     pub new: bool,
+}
+
+/// A plugin serving `secrets-SCHEME`, with the command its table runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderClaim {
+    pub scheme: String,
+    pub plugin: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
 }
 
 /// `secret_policy_set {policy}`: replaces the app's part.

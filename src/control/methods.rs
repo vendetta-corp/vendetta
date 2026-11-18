@@ -730,6 +730,16 @@ impl Control {
         }
     }
 
+    /// The owner's terminal alone (rules 1 and 2), no plugin let through:
+    /// what reads every vault needs (docs/protocol.md, "Secrets").
+    pub(crate) fn terminal_owner_check(&self) -> Result<(), Refusal> {
+        match &self.owner {
+            Some(Owner::Always) => Ok(()),
+            Some(Owner::Gate(gate)) => gate.owner(&self.host),
+            None => Err(Refusal::Worker),
+        }
+    }
+
     /// Supervised plugins and callers no agent of this worker's runs (rule 1
     /// alone), or why not: what reads and desktop focus need.
     pub(crate) fn not_agent_check(&self) -> Result<(), Refusal> {
@@ -3170,7 +3180,7 @@ impl Control {
     }
 
     /// The calling agent's `list_agents` entry, as [`Self::launcher`] finds it.
-    fn calling_agent(&mut self) -> Option<Value> {
+    pub(crate) fn calling_agent(&mut self) -> Option<Value> {
         let caller = self.caller();
         let listing = self.call("list_agents", json!({})).ok()?;
         crate::worker::alerts::caller_entry(
@@ -3538,6 +3548,7 @@ mod desktop;
 mod launch;
 mod overview;
 mod schedules;
+pub(crate) mod secrets;
 mod teams;
 
 /// One worker method: its handler gets the method's name and arguments.

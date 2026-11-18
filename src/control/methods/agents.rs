@@ -577,6 +577,8 @@ fn place_in_teams(agents: &mut [Value]) {
     if !named.is_empty() {
         let _ = crate::agents::names::rename(&named);
     }
+    // A session grant follows its process to the conversation it names.
+    crate::secrets::renamed(&named);
     for agent in agents {
         place(&teams, &mutes, &kept, agent);
     }
