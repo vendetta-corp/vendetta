@@ -39,6 +39,18 @@ final class StartTests: XCTestCase {
         }
     }
 
+    func testAFailedStartStaysListedWithExitedChatsHiddenAndCountsLive() throws {
+        let failed = try XCTUnwrap(try fixture()["scenarios"].array?.first { $0["name"] == "failed" })
+        var state = ChatState()
+        for frame in failed["frames"].array ?? [] { _ = state.apply(frame) }
+        XCTAssertEqual(state.topics["t7"]?.state, .exited)
+        let tree = state.tree(exited: false)
+        XCTAssertEqual(tree.sections.flatMap { $0.rows.map(\.id) }, ["t7"], "its Retry stays in reach")
+        let section = try XCTUnwrap(state.tree(project: "vendetta").sections.first)
+        XCTAssertEqual(section.liveAndEnded.live.map(\.topic.id), ["t7"])
+        XCTAssertTrue(section.liveAndEnded.ended.isEmpty)
+    }
+
     func testStartViewWordsEachPhaseAsTheKitDoes() throws {
         let views = try fixture()["views"].array ?? []
         XCTAssertFalse(views.isEmpty)
