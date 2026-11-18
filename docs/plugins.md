@@ -239,9 +239,11 @@ pass-cli agent access grant vendetta --vault-name Agents --role editor   # a vau
 ```
 
 `--vault` gives it a vault to read (repeat it for more, or grant one later with `pass-cli
-agent access grant`); saving needs `editor`. An agent token has Proton Pass log each read
-and save with the reason Vendetta gives; a personal access token (`pass-cli pat create`,
-then `pass-cli pat access grant`) works too, without that log. Before it expires, run
+agent access grant`); saving needs `editor`. Grant it only the vaults Vendetta needs: any
+program you run, agents included, can read the token from your keyring and reach those
+vaults itself, outside Vendetta's approvals and audit. An agent token has Proton Pass log
+each read and save with the reason Vendetta gives; a personal access token (`pass-cli pat
+create`, then `pass-cli pat access grant`) works too, without that log. Before it expires, run
 `pass-cli agent renew vendetta --expiration 1y --output json | jq -r .token` into the same
 `secret-tool store`; the plugin signs in with the new one when its session next ends.
 
@@ -249,15 +251,23 @@ then `pass-cli pat access grant`) works too, without that log. Before it expires
   (`pass-cli info`). When pass-cli says the session ended (they last two hours), it signs
   in again with the keyring's token, in a new session folder, the token in pass-cli's
   environment, never its arguments. It never logs out, signs in any other way, or keeps
-  pass-cli's key anywhere but the keyring over D-Bus.
-- Values pass through pipes only. Lists and values stay in the plugin's memory for at most
-  five minutes, never on disk.
+  pass-cli's key anywhere but the keyring over D-Bus. pass-cli keys its keyring entry by
+  session folder, so your own sessions keep theirs. One risk remains: when pass-cli finds
+  one of the plugin's sessions unusable it clears that session's entry and also the old
+  shared `cli-local-key` entry, which only a session not opened since pass-cli moved to
+  per-session entries still reads.
+- Every reveal reads the value from pass-cli, after checking the keyring and the session,
+  so Proton Pass logs each one. Values pass through pipes only, are kept in no file, and
+  are zeroed in the plugin's memory once answered; vault and item lists are kept for five
+  minutes.
 - A locked keyring is `secrets_locked`; no token in the keyring, or one Proton Pass refuses,
   is `secrets_signed_out`. pass-cli's own output is never shown or logged.
 - Search matches item titles. A name that matches two vaults or items is refused; use the
-  id `vendetta secret search` prints.
+  id `vendetta secret search` prints. A field's name goes to pass-cli as given; a field the
+  item lacks is `secrets_no_field` when it is read, not when it is requested.
 - A save makes a login item: `password` is its password, any other field a hidden field,
-  and the note is set after.
+  and the note is set after, in pass-cli's arguments, where any program of yours can see
+  it: keep notes free of secrets.
 
 ### Providers
 

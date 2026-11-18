@@ -11,6 +11,7 @@ use crate::{
     run::{self, Failure, Output, Run},
 };
 use sha2::{Digest, Sha256};
+use std::os::unix::ffi::OsStringExt;
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -21,6 +22,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use vendetta_protocol::secrets::ErrorCode;
+use zeroize::Zeroizing;
 
 /// How long a good `info` covers the calls after it.
 const VERIFIED_FOR: Duration = Duration::from_secs(10);
@@ -361,8 +363,8 @@ impl Session {
         Err(fault::classify(&diagnostic, false))
     }
 
-    /// The token, read from the keyring into memory.
-    fn token(&self, deadline: Instant, stop: &AtomicBool) -> Result<String, Fault> {
+    /// The token, read from the keyring into memory, zeroed when dropped.
+    fn token(&self, deadline: Instant, stop: &AtomicBool) -> Result<Zeroizing<String>, Fault> {
         let missing = Fault::new(
             ErrorCode::SignedOut,
             "no Proton Pass token in the keyring; see Proton Pass in docs/plugins.md",
@@ -385,11 +387,12 @@ impl Session {
             Failure::Start => Fault::failed("secret-tool could not be started"),
             _ => missing,
         })?;
+        let mut output = output;
         if !output.success {
             return Err(missing);
         }
-        let token = String::from_utf8(output.stdout).map_err(|_| missing)?;
-        let token = token.trim();
+        let read = Zeroizing::new(std::mem::take(&mut output.stdout));
+        let token = std::str::from_utf8(&read).map_err(|_| missing)?.trim();
         if !token.starts_with("pst_")
             || !token.contains("::")
             || token
@@ -401,7 +404,7 @@ impl Session {
                 "the keyring's Proton Pass token is not one",
             ));
         }
-        Ok(token.to_owned())
+        Ok(Zeroizing::new(token.to_owned()))
     }
 
     /// A fresh session directory, logged in with the keyring's token, made
@@ -417,7 +420,11 @@ impl Session {
         }
         let dir = self.fresh_directory()?;
         let mut env = self.env(&dir);
-        env.push(("PROTON_PASS_PERSONAL_ACCESS_TOKEN".into(), token.into()));
+        env.push((
+            "PROTON_PASS_PERSONAL_ACCESS_TOKEN".into(),
+            token.as_str().into(),
+        ));
+        drop(token);
         let ran = self.run_pass(
             &["login".into()],
             &env,
@@ -426,7 +433,10 @@ impl Session {
             deadline.min(Instant::now() + LOGIN),
             stop,
         );
-        drop(env);
+        // The copy in the environment goes the way the token did.
+        for (_, value) in env {
+            drop(Zeroizing::new(value.into_vec()));
+        }
         let failure = match ran {
             Ok(output) if output.success => None,
             Ok(output) if fault::classify(&output.diagnostic(), false) == fault::UNREACHABLE => {

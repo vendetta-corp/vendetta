@@ -214,8 +214,10 @@ a PAT read from the GNOME keyring, as `pass-cli-agent` does: keyring backend ove
 `info` before work, never another backend, a logout, or a login of its own; a locked
 keyring is `locked`, a rejected PAT `signed_out`. `PROTON_PASS_AGENT_REASON` carries the
 request's reason. Output is parsed in memory; errors are mapped to codes, never passed on.
-Values pass through pipes only. `status` lists shares with role (Editor and above are
-`writable`).
+Values pass through pipes only, and none is kept past its call. `status` lists shares with
+role (Editor and above are `writable`). `search` matches titles alone: pass-cli lists no
+usernames or URLs without reading every value. `describe` reads no value; a missing field
+is `secrets_no_field` at `reveal`, so Proton Pass logs only real reads.
 
 ## Threat model
 

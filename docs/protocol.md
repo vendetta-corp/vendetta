@@ -1095,8 +1095,8 @@ A plugin serving scheme `S` serves the service `secrets-S`, every method declare
 | Method | Result |
 |---|---|
 | `status {}` | `{name, state, account?, vaults: [{id, name, writable}]}`: `state` `ready`, `locked`, `signed_out`, or `error`; every vault its session reaches. |
-| `search {query, vaults?, limit}` | `{items: [item]}`: items whose title, username, or URLs match, in those vault ids (all without `vaults`), at most `limit`. |
-| `describe {reference}` | `{item, field}`: the item a reference names and the field it reads, checked to exist. |
+| `search {query, vaults?, limit}` | `{items: [item]}`: items whose title matches (a provider may match usernames and URLs too), in those vault ids (all without `vaults`, none with an empty list), at most `limit`. |
+| `describe {reference}` | `{item, field}`: the item a reference names and the field it reads. A provider may leave checking the field to `reveal`, which answers `secrets_no_field`. |
 | `reveal {vault, item, field, reason}` | `{value}`, by the ids `describe` gave. `reason` is the provider's audit context, such as Proton Pass's `PROTON_PASS_AGENT_REASON`. |
 | `save {vault, title, username?, urls?, fields: {NAME: value}, note?, reason}` | `{item}`: a new item in vault id `vault`; never changes an existing one. `note` is non-secret provenance. |
 

@@ -1,15 +1,16 @@
 //! The `secrets-pass` service's methods over pass-cli: vaults are the vault
 //! shares the session reaches (by share id), items are found by id or exact
 //! title, never a first match, and a value is read one field at a time.
-//! Lists, field checks, and values are kept in memory for five minutes;
-//! nothing is written anywhere.
+//! Vault and item lists are kept in memory for five minutes. A value is read
+//! from pass-cli for each reveal, after the session is checked, and zeroed
+//! once answered; nothing is written anywhere.
 
 use crate::{
     fault::{self, Fault},
     session::{Command, Session},
 };
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
@@ -21,13 +22,12 @@ use vendetta_protocol::secrets::{
     ProviderState, ProviderStatus, REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs,
     Saved, SearchArgs, SearchResult, SecretValue, Vault, VaultName,
 };
+use zeroize::Zeroizing;
 
 pub const SCHEME: &str = "pass";
 pub const NAME: &str = "Proton Pass";
-/// How long a list, a field's existence, or a value is kept.
+/// How long a vault or item list is kept.
 pub const KEPT: Duration = Duration::from_secs(5 * 60);
-/// The reason pass-cli records when `describe` checks a field exists.
-pub const DESCRIBE_REASON: &str = "Vendetta: check that a requested field exists";
 const LIST_LIMIT: usize = 16 * 1024 * 1024;
 /// A share role's permission bit for creating items (pass-cli's `Create`).
 const CREATE: u64 = 1 << 2;
@@ -39,8 +39,6 @@ const MAX_URLS: usize = 16;
 const UNKNOWN_SAVE: Fault =
     Fault::failed("the save's outcome is unknown; search before saving again");
 const MAX_TEXT: usize = 1024;
-
-type Key = (String, String, String);
 
 #[derive(Clone)]
 struct Share {
@@ -61,8 +59,6 @@ pub struct Provider {
     kept: Duration,
     vaults: Option<(Instant, Vec<Share>)>,
     items: HashMap<String, (Instant, Vec<Summary>)>,
-    fields: HashMap<Key, Instant>,
-    values: HashMap<Key, (Instant, SecretValue)>,
 }
 
 fn args<T: DeserializeOwned>(value: Value) -> Result<T, Fault> {
@@ -136,20 +132,37 @@ fn one<'a, T>(
     }
 }
 
+/// pass-cli's login template, borrowing the values it carries.
+#[derive(Serialize)]
+struct Template<'a> {
+    title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password: Option<&'a str>,
+    urls: &'a [String],
+    extra_fields: Vec<Extra<'a>>,
+}
+
+#[derive(Serialize)]
+struct Extra<'a> {
+    kind: &'static str,
+    title: &'a str,
+    value: &'a str,
+}
+
 impl Provider {
     pub fn new(session: Session) -> Self {
         Self::with_lifetime(session, KEPT)
     }
 
-    /// As [`Provider::new`], keeping lists and values for `kept`.
+    /// As [`Provider::new`], keeping lists for `kept`.
     pub fn with_lifetime(session: Session, kept: Duration) -> Self {
         Self {
             session,
             kept,
             vaults: None,
             items: HashMap::new(),
-            fields: HashMap::new(),
-            values: HashMap::new(),
         }
     }
 
@@ -165,8 +178,21 @@ impl Provider {
             STATUS => answer(self.status(deadline, stop)),
             SEARCH => answer(self.search(args(value)?, deadline, stop)?),
             DESCRIBE => answer(self.describe(args(value)?, deadline, stop)?),
-            REVEAL => answer(self.reveal(args(value)?, deadline, stop)?),
-            SAVE => answer(self.save(args(value)?, deadline, stop)?),
+            REVEAL => {
+                let revealed = self.reveal(args(value)?, deadline, stop)?;
+                let answered = answer(&revealed);
+                drop(Zeroizing::new(revealed.value.into_inner()));
+                answered
+            }
+            SAVE => {
+                let mut saving: SaveArgs = args(value)?;
+                let fields = std::mem::take(&mut saving.fields);
+                let saved = self.save(saving, &fields, deadline, stop);
+                for (_, value) in fields {
+                    drop(Zeroizing::new(value.into_inner()));
+                }
+                answer(saved?)
+            }
             _ => Err(Fault::failed("unknown method")),
         }
     }
@@ -177,8 +203,6 @@ impl Provider {
 
     fn forget_old(&mut self) {
         let kept = self.kept;
-        self.values.retain(|_, (at, _)| at.elapsed() < kept);
-        self.fields.retain(|_, at| at.elapsed() < kept);
         self.items.retain(|_, (at, _)| at.elapsed() < kept);
         if self
             .vaults
@@ -189,12 +213,10 @@ impl Provider {
         }
     }
 
-    /// Forgets every list, field, and value, as when the session changes.
+    /// Forgets every list, as when the session changes.
     fn forget_all(&mut self) {
         self.vaults = None;
         self.items.clear();
-        self.fields.clear();
-        self.values.clear();
     }
 
     /// A read-only pass-cli command's stdout; a session that ended since it
@@ -214,9 +236,9 @@ impl Provider {
             stdout_limit: limit,
         };
         let dir = self.session.ensure(false, deadline, stop)?;
-        let output = self.session.pass(&dir, &command, deadline, stop)?;
+        let mut output = self.session.pass(&dir, &command, deadline, stop)?;
         if output.success {
-            return Ok(output.stdout);
+            return Ok(std::mem::take(&mut output.stdout));
         }
         let diagnostic = output.diagnostic();
         if !fault::signed_out_marker(&diagnostic) {
@@ -224,9 +246,9 @@ impl Provider {
         }
         self.forget_all();
         let dir = self.session.ensure(true, deadline, stop)?;
-        let output = self.session.pass(&dir, &command, deadline, stop)?;
+        let mut output = self.session.pass(&dir, &command, deadline, stop)?;
         if output.success {
-            Ok(output.stdout)
+            Ok(std::mem::take(&mut output.stdout))
         } else {
             Err(fault::classify(&output.diagnostic(), false))
         }
@@ -366,7 +388,7 @@ impl Provider {
         let found = self
             .session
             .ensure(false, deadline, stop)
-            .and_then(|_| self.shares(true, deadline, stop));
+            .and_then(|_| self.shares(false, deadline, stop));
         let (state, vaults) = match found {
             Ok(shares) => (
                 ProviderState::Ready,
@@ -482,7 +504,7 @@ impl Provider {
         deadline: Instant,
         stop: &AtomicBool,
     ) -> Result<SecretValue, Fault> {
-        let mut stdout = self.read(
+        let mut stdout = Zeroizing::new(self.read(
             &[
                 arg("item"),
                 arg("view"),
@@ -494,21 +516,24 @@ impl Provider {
             MAX_VALUE + 1,
             deadline,
             stop,
-        )?;
+        )?);
         if stdout.last() == Some(&b'\n') {
             stdout.pop();
         }
         if stdout.len() > MAX_VALUE {
             return Err(fault::TOO_LARGE);
         }
-        String::from_utf8(stdout)
+        String::from_utf8(std::mem::take(&mut *stdout))
             .map(SecretValue::new)
-            .map_err(|_| Fault::failed("the value is not text"))
+            .map_err(|error| {
+                drop(Zeroizing::new(error.into_bytes()));
+                Fault::failed("the value is not text")
+            })
     }
 
-    /// `describe {reference}`: the vault and item it names, one each, and
-    /// its field, checked to hold a value. The value read for the check is
-    /// dropped; a reveal reads it again with its own reason.
+    /// `describe {reference}`: the vault and item it names, one each, and the
+    /// field as named. It reads no value: a field the item lacks is
+    /// `secrets_no_field` at `reveal`, so Proton Pass logs only real reads.
     fn describe(
         &mut self,
         args: DescribeArgs,
@@ -521,26 +546,15 @@ impl Provider {
         }
         let share = self.find_share(reference.vault(), deadline, stop)?;
         let summary = self.find_item(&share.id, reference.item(), deadline, stop)?;
-        let field = reference.field_or_default().to_lowercase();
-        let key = (share.id.clone(), summary.id.clone(), field.clone());
-        if !self.fields.contains_key(&key) && !self.values.contains_key(&key) {
-            drop(self.view(
-                &share.id,
-                &summary.id,
-                &field,
-                DESCRIBE_REASON,
-                deadline,
-                stop,
-            )?);
-            self.fields.insert(key, Instant::now());
-        }
+        let fields = main_fields(&summary.kind);
         Ok(Described {
-            item: Self::item(&share, &summary, vec![field.clone()]),
-            field,
+            item: Self::item(&share, &summary, fields),
+            field: reference.field_or_default().to_owned(),
         })
     }
 
-    /// `reveal {vault, item, field, reason}`, by the ids `describe` gave.
+    /// `reveal {vault, item, field, reason}`, by the ids `describe` gave and
+    /// the field as named, read anew each time with the call's reason.
     fn reveal(
         &mut self,
         args: RevealArgs,
@@ -553,23 +567,14 @@ impl Provider {
         {
             return Err(fault::NOT_FOUND);
         }
-        let field = args.field.to_lowercase();
-        let key = (args.vault.clone(), args.item.clone(), field.clone());
-        if let Some((_, value)) = self.values.get(&key) {
-            return Ok(Revealed {
-                value: value.clone(),
-            });
-        }
         let value = self.view(
             &args.vault,
             &args.item,
-            &field,
+            &args.field,
             &args.reason,
             deadline,
             stop,
         )?;
-        self.fields.insert(key.clone(), Instant::now());
-        self.values.insert(key, (Instant::now(), value.clone()));
         Ok(Revealed { value })
     }
 
@@ -579,13 +584,14 @@ impl Provider {
     fn save(
         &mut self,
         args: SaveArgs,
+        fields: &BTreeMap<String, SecretValue>,
         deadline: Instant,
         stop: &AtomicBool,
     ) -> Result<Saved, Fault> {
         if !plain(&args.title) || args.title.trim().is_empty() {
             return Err(Fault::failed("an item needs a title of plain text"));
         }
-        if args.fields.is_empty() || args.fields.len() > MAX_REFERENCES {
+        if fields.is_empty() || fields.len() > MAX_REFERENCES {
             return Err(Fault::failed("an item needs between one and eight values"));
         }
         if args.urls.len() > MAX_URLS
@@ -596,7 +602,7 @@ impl Provider {
         }
         let mut password = None;
         let mut extra = Vec::new();
-        for (name, value) in &args.fields {
+        for (name, value) in fields {
             if !plain(name) || name.contains('.') {
                 return Err(Fault::failed("a field's name is not plain text"));
             }
@@ -614,7 +620,11 @@ impl Provider {
                     "a field's name is one the login keeps for itself",
                 ));
             } else {
-                extra.push(json!({"kind": "hidden", "title": name, "value": value.expose()}));
+                extra.push(Extra {
+                    kind: "hidden",
+                    title: name,
+                    value: value.expose(),
+                });
             }
         }
         let share = self.find_share(&args.vault, deadline, stop)?;
@@ -624,17 +634,21 @@ impl Provider {
         if !share.writable {
             return Err(fault::READ_ONLY);
         }
-        let mut template = BTreeMap::new();
-        template.insert("title", json!(args.title));
-        template.insert("urls", json!(args.urls));
-        template.insert("extra_fields", Value::Array(extra));
-        if let Some(username) = &args.username {
-            template.insert("username", json!(username));
-        }
-        if let Some(password) = password {
-            template.insert("password", json!(password));
-        }
-        let payload = serde_json::to_vec(&template)
+        let template = Template {
+            title: &args.title,
+            username: args.username.as_deref(),
+            password,
+            urls: &args.urls,
+            extra_fields: extra,
+        };
+        // Sized up front, so no grown copy of the values is left behind unzeroed.
+        let room = fields
+            .values()
+            .map(|value| value.expose().len() * 6)
+            .sum::<usize>()
+            + 64 * 1024;
+        let mut payload = Zeroizing::new(Vec::with_capacity(room));
+        serde_json::to_writer(&mut *payload, &template)
             .map_err(|_| Fault::failed("the item could not be written"))?;
         drop(template);
         // A save checks its session first and is never run twice.
@@ -659,7 +673,7 @@ impl Provider {
         drop(payload);
         self.items.remove(&share.id);
         // Started, a create may have happened whatever came back.
-        let output = output.map_err(|fault| {
+        let mut output = output.map_err(|fault| {
             if fault == fault::NOT_INSTALLED {
                 fault
             } else {
@@ -669,7 +683,7 @@ impl Provider {
         if !output.success {
             return Err(fault::classify(&output.diagnostic(), true));
         }
-        let id = String::from_utf8(output.stdout).unwrap_or_default();
+        let id = String::from_utf8(std::mem::take(&mut output.stdout)).unwrap_or_default();
         let id = id.trim();
         if !plain(id) || id.chars().any(char::is_whitespace) {
             return Err(UNKNOWN_SAVE);
@@ -697,8 +711,7 @@ impl Provider {
                 eprintln!("vendetta-proton-pass: a saved item's note was not recorded");
             }
         }
-        let mut fields: Vec<String> = args
-            .fields
+        let mut fields: Vec<String> = fields
             .keys()
             .map(|name| {
                 if name.eq_ignore_ascii_case("password") {

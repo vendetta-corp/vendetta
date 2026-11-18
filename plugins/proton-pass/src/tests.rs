@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::{
-    pass::{DESCRIBE_REASON, Provider},
+    pass::Provider,
     session::{Session, Tools, base_environment},
 };
 use serde_json::{Value, json};
@@ -255,9 +255,11 @@ fn status_signs_in_once_with_the_keyrings_token_into_its_own_session() {
         fs::metadata(fixture.state()).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    // Again: the session holds, so no login, and `info` came before work.
+    // Again: the session holds, so no login, and the vaults come from the
+    // kept list; `info` came before work.
     status_of(&mut fixture);
     assert_eq!(fixture.runs(&["login"]).len(), 1);
+    assert_eq!(fixture.runs(&["share", "list"]).len(), 1);
     let order: Vec<String> = fixture
         .calls()
         .iter()
@@ -441,7 +443,7 @@ fn search_matches_titles_in_the_vaults_asked_for() {
 }
 
 #[test]
-fn describe_names_one_item_and_checks_its_field() {
+fn describe_names_one_item_and_reads_no_value() {
     let mut fixture = Fixture::new();
     let described = fixture
         .call("describe", json!({"reference": "pass://Agents/GitHub PAT"}))
@@ -452,26 +454,19 @@ fn describe_names_one_item_and_checks_its_field() {
                         "title": "GitHub PAT", "kind": "login", "fields": ["password"]},
                "field": "password"})
     );
-    let views = fixture.runs(&["item", "view"]);
-    assert_eq!(views.len(), 1);
-    assert_eq!(views[0]["reason"], DESCRIBE_REASON);
-    // Known now: no second read.
-    fixture
-        .call(
-            "describe",
-            json!({"reference": "pass://Agents/GitHub PAT/password"}),
-        )
-        .unwrap();
-    assert_eq!(fixture.runs(&["item", "view"]).len(), 1);
-    // By ids, and a field in any case.
+    // By ids; the field as named, checked only when it is read.
     let by_ids = fixture
         .call(
             "describe",
             json!({"reference": "pass://s-agents/i-npm/Token"}),
         )
         .unwrap();
-    assert_eq!(by_ids["field"], "token");
+    assert_eq!(by_ids["field"], "Token");
     assert_eq!(by_ids["item"]["kind"], "custom");
+    let missing = fixture
+        .call("describe", json!({"reference": "pass://Agents/npm"}))
+        .unwrap();
+    assert_eq!(missing["field"], "password");
     let twin = fixture
         .call("describe", json!({"reference": "pass://s-twin-1/Token"}))
         .unwrap();
@@ -481,7 +476,6 @@ fn describe_names_one_item_and_checks_its_field() {
         ("pass://Agents/Duplicate", "secrets_ambiguous"),
         ("pass://Nowhere/GitHub PAT", "secrets_not_found"),
         ("pass://Agents/Nothing here", "secrets_not_found"),
-        ("pass://Agents/npm", "secrets_no_field"),
         ("pass://Agents/GitHub old", "secrets_not_found"),
         ("test://Agents/GitHub PAT", "secrets_not_found"),
     ];
@@ -515,11 +509,13 @@ fn describe_names_one_item_and_checks_its_field() {
         .call("describe", json!({"reference": "pass://Agents/Later"}))
         .unwrap();
     assert_eq!(later["item"]["id"], "i-later");
+    // Describing reads no value, so Proton Pass logs only reveals.
+    assert!(fixture.runs(&["item", "view"]).is_empty());
     fixture.clean();
 }
 
 #[test]
-fn reveal_reads_one_field_with_its_reason_and_keeps_it_five_minutes() {
+fn reveal_reads_one_field_anew_each_time_with_its_reason() {
     let mut fixture = Fixture::new();
     let reveal = |vault: &str, item: &str, field: &str| json!({"vault": vault, "item": item, "field": field, "reason": "publish v1.2\nnow"});
     let revealed = fixture
@@ -538,11 +534,23 @@ fn reveal_reads_one_field_with_its_reason_and_keeps_it_five_minutes() {
             "--field=password"
         ])
     );
-    // Kept: the same field again runs nothing.
-    fixture
+    // No value is kept: the same field again is read again, its name as given.
+    let again = fixture
         .call("reveal", reveal("s-agents", "i-github", "Password"))
         .unwrap();
-    assert_eq!(fixture.runs(&["item", "view"]).len(), 1);
+    assert_eq!(again["value"], GITHUB);
+    let views = fixture.runs(&["item", "view"]);
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[1]["argv"][4], "--field=Password");
+    // A locked keyring stops the next read, though one was just served.
+    let mut locking = Fixture::with(true, pass::KEPT, Duration::ZERO);
+    locking
+        .call("reveal", reveal("s-agents", "i-npm", "token"))
+        .unwrap();
+    locking.write("locked", "true");
+    let error = locking.error("reveal", reveal("s-agents", "i-npm", "token"));
+    assert!(error.starts_with("secrets_locked"), "{error}");
+    locking.clean();
     // A value's own line ends stay; only pass-cli's is dropped.
     let key = fixture
         .call("reveal", reveal("s-agents", "i-key", "private_key"))
@@ -566,17 +574,7 @@ fn reveal_reads_one_field_with_its_reason_and_keeps_it_five_minutes() {
     // An id that looks like an option stays a value.
     let error = fixture.error("reveal", reveal("--output=json", "i-github", "password"));
     assert!(error.starts_with("secrets_not_found"), "{error}");
-
-    let mut unkept = Fixture::with(true, Duration::ZERO, Duration::from_secs(10));
-    unkept
-        .call("reveal", reveal("s-agents", "i-npm", "token"))
-        .unwrap();
-    unkept
-        .call("reveal", reveal("s-agents", "i-npm", "token"))
-        .unwrap();
-    assert_eq!(unkept.runs(&["item", "view"]).len(), 2);
     fixture.clean();
-    unkept.clean();
 }
 
 #[test]
