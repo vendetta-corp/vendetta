@@ -73,9 +73,12 @@ function render() {
   execFileSync("ffmpeg", ["-y", "-v", "error", "-ss", String(beatT(128)), "-i", join(OUT, "promo.master.mp4"), "-frames:v", "1", "-q:v", "3", join(MEDIA, "promo.jpg")]);
   const cues = Object.values(TEXT).map((t) => ({ from: beatT(t.beats[0]), to: Math.min(TOTAL / FPS, beatT(t.beats[1])), text: t.text })).sort((a, b) => a.from - b.from);
   writeFileSync(join(MEDIA, "promo.onscreen.srt"), cues.map((c, i) => `${i + 1}\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.text}\n`).join("\n"));
+  // `phone` is set by hand (CONTRACT.md); a render keeps it.
+  const manifestFile = join(SITE, "media/manifest/promo.json");
+  const phone: string | undefined = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, "utf8")).phone : undefined;
   writeFileSync(
-    join(SITE, "media/manifest/promo.json"),
-    JSON.stringify({ slug: "promo", kind: "film", surface: "film", src: "/media/promo.mp4", poster: "/media/promo.jpg", width: W, height: H, seconds: Math.round((TOTAL / FPS) * 10) / 10, alt: ALT, frame: "none", captions: "/media/promo.onscreen.srt", noMusic: "/media/promo-nomusic.mp4" }, null, 2) + "\n",
+    manifestFile,
+    JSON.stringify({ slug: "promo", kind: "film", surface: "film", src: "/media/promo.mp4", poster: "/media/promo.jpg", width: W, height: H, seconds: Math.round((TOTAL / FPS) * 10) / 10, alt: ALT, frame: "none", captions: "/media/promo.onscreen.srt", noMusic: "/media/promo-nomusic.mp4", ...(phone ? { phone } : {}) }, null, 2) + "\n",
   );
 }
 
