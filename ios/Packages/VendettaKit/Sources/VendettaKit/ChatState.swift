@@ -464,7 +464,7 @@ public struct ChatState: Codable, Equatable, Sendable {
         topics.values.sorted { $0.id < $1.id }.map {
             KitTreeTopic(
                 id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
-                managers: $0.managers, activity: activity($0), declared: $0.declared != nil)
+                managers: $0.managers, activity: activity($0), declared: $0.declared != nil, start: $0.start != nil)
         }
     }
 
@@ -504,7 +504,7 @@ extension Tree {
             topics: list.map {
                 KitTreeTopic(
                     id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
-                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil)
+                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil, start: $0.start != nil)
             },
             groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, filter: filter, exited: exited,
             starting: Array(starting), project: project)
@@ -581,7 +581,7 @@ extension TreeSection {
     /// A project page's teams: those with anyone still running or declared by a file, then those that ended, each whole.
     public var liveAndEnded: (live: [TreeRow], ended: [TreeRow]) {
         let (rows, topics) = kit
-        let split = treeLiveAndEnded(rows: rows, alive: topics.map { $0.state != .exited || $0.declared != nil })
+        let split = treeLiveAndEnded(rows: rows, alive: topics.map { $0.state != .exited || $0.declared != nil || $0.start != nil })
         return (Self.nested(split.live, topics: topics), Self.nested(split.ended, topics: topics))
     }
 }
