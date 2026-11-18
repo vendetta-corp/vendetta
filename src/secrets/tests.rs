@@ -11,6 +11,8 @@ struct Calls {
     describe: Vec<String>,
     search: Vec<Option<Vec<String>>>,
     reveal: usize,
+    /// Each save's vault id and title.
+    saved: Vec<(String, String)>,
 }
 
 struct Fixture {
@@ -47,6 +49,7 @@ fn items() -> Vec<Item> {
     vec![
         item("i-gh", ("v-a", "Agents"), "GitHub PAT"),
         item("i-bank", ("v-p", "Private"), "Bank"),
+        item("i-bank2", ("v-p", "Private"), "Bank"),
         Item {
             kind: "ssh_key".into(),
             fields: vec!["private_key".into()],
@@ -64,7 +67,15 @@ impl Providers for Fixture {
             name: "Fixture".into(),
             state: *self.state.lock().unwrap(),
             account: Some("owner@example.test".into()),
-            vaults: vec![vault("v-a", "Agents"), vault("v-p", "Private")],
+            vaults: vec![
+                vault("v-a", "Agents"),
+                vault("v-p", "Private"),
+                Vault {
+                    writable: false,
+                    ..vault("v-r", "Archive")
+                },
+                vault("v-b", "Builds"),
+            ],
         })
     }
     fn search(&self, _: &str, args: &SearchArgs, _: &AtomicBool) -> Result<SearchResult> {
@@ -102,6 +113,18 @@ impl Providers for Fixture {
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
+    fn save(&self, _: &str, args: &SaveArgs, _: &AtomicBool) -> Result<Item> {
+        assert!(args.fields.values().all(|value| value.expose() == VALUE));
+        self.calls
+            .lock()
+            .unwrap()
+            .saved
+            .push((args.vault.clone(), args.title.clone()));
+        Ok(Item {
+            fields: args.fields.keys().cloned().collect(),
+            ..item("i-new", (&args.vault, "?"), &args.title)
+        })
+    }
 }
 
 const CONFIG: &str = r#"
@@ -118,6 +141,7 @@ struct Setup {
     state: Arc<Mutex<ProviderState>>,
     config: Arc<Mutex<String>>,
     alerts: Arc<Mutex<Vec<String>>>,
+    notices: Arc<Mutex<Vec<(String, String)>>>,
     dir: tempfile::TempDir,
 }
 
@@ -154,6 +178,11 @@ fn unconfirmed() -> Setup {
         }),
         read,
     );
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let told = notices.clone();
+    *secrets.notify.lock().unwrap() = Some(Box::new(move |key: &str, text: &str| {
+        told.lock().unwrap().push((key.to_owned(), text.to_owned()));
+    }));
     let heard = alerts.clone();
     *secrets.alert.lock().unwrap() = Some(Arc::new(move |title: &str, text: &str| {
         heard.lock().unwrap().push(format!("{title}: {text}"));
@@ -164,6 +193,7 @@ fn unconfirmed() -> Setup {
         state,
         config,
         alerts,
+        notices,
         dir,
     }
 }
@@ -274,7 +304,7 @@ fn agents_see_only_their_vaults_and_no_account() {
     assert_eq!(provider.status.vaults.len(), 1);
     assert_eq!(provider.agent_vaults, ["v-a"]);
     let owner = setup.secrets.status(&Who::Owner, &stop()).unwrap();
-    assert_eq!(owner.providers[0].status.vaults.len(), 2);
+    assert_eq!(owner.providers[0].status.vaults.len(), 4);
     assert!(owner.providers[0].status.account.is_some());
 
     let found = setup
@@ -791,4 +821,255 @@ fn a_grant_that_runs_out_is_audited() {
     assert_eq!(entries[0].action, AuditAction::Expire);
     assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
     assert_eq!(entries[0].items[0].title, "GitHub PAT");
+}
+
+fn save(vault: &str, title: &str) -> SaveAsk {
+    SaveAsk {
+        scheme: "test".into(),
+        vault: vault.into(),
+        title: title.into(),
+        held: Held {
+            fields: [("password".to_owned(), SecretValue::new(VALUE.into()))].into(),
+            ..Held::default()
+        },
+        reason: Some("new deploy token".into()),
+        wait_ms: Some(0),
+        request: None,
+    }
+}
+
+#[test]
+fn the_owners_terminal_saves_at_once_and_agents_only_where_they_see() {
+    let setup = setup();
+    let (reference, _, granted) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Mine"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), "test://Private/Mine");
+    assert_eq!(granted, GrantedBy::Owner);
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].action, AuditAction::Save);
+    assert_eq!(entries[0].items[0].vault, "Private");
+    // An agent: a vault it does not see is not found, a read-only one is
+    // refused, YOLO or not.
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[\"test://Agents\"]",
+        "[\"test://Agents\", \"test://Archive\"]\nyolo = true",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let me = Who::Agent(agent("c1"));
+    assert_eq!(
+        code(setup.secrets.save(&me, save("Private", "X"), &stop())),
+        Some(ErrorCode::NotFound)
+    );
+    assert_eq!(
+        code(setup.secrets.save(&me, save("Archive", "X"), &stop())),
+        Some(ErrorCode::ReadOnly)
+    );
+    // YOLO saves at once in a vault it sees.
+    let (_, _, granted) = setup
+        .secrets
+        .save(&me, save("Agents", "Y"), &stop())
+        .unwrap();
+    assert_eq!(granted, GrantedBy::Yolo);
+    assert_eq!(setup.calls.lock().unwrap().saved.len(), 2);
+    assert!(setup.secrets.requests().is_empty());
+    assert!(!stored(&setup).contains(VALUE));
+}
+
+#[test]
+fn save_vaults_save_at_once() {
+    let setup = setup();
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "agent_vaults = [\"test://Agents\"]",
+        "agent_vaults = [\"test://Agents\"]\nsave_vaults = [\"test://Agents\"]",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let (_, _, granted) = setup
+        .secrets
+        .save(
+            &Who::Agent(agent("c1")),
+            save("Agents", "CI token"),
+            &stop(),
+        )
+        .unwrap();
+    assert_eq!(granted, GrantedBy::Allow);
+}
+
+#[test]
+fn a_save_waits_for_the_owner_who_picks_the_vault() {
+    let setup = setup();
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[\"test://Agents\"]",
+        "[\"test://Agents\", \"test://Builds\", \"test://Archive\"]",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap_or_else(|| panic!("{pending}"))
+        .to_owned();
+    let card = setup.secrets.requests()[0].clone();
+    assert_eq!(card.access, Access::Save);
+    assert_eq!(card.scopes, [Scope::Once]);
+    let offered = card.save.as_ref().unwrap();
+    // The agent's vault first, then the others agents see and the session writes.
+    assert_eq!(
+        offered
+            .vaults
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Agents", "Builds"]
+    );
+    assert_eq!(offered.fields, ["password"]);
+    assert!(!serde_json::to_string(&card).unwrap().contains(VALUE));
+    // Another agent cannot take it up.
+    let theirs = SaveAsk {
+        request: Some(id.clone()),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .save(&Who::Agent(agent("c2")), theirs.clone(), &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+    setup
+        .secrets
+        .decide(
+            &Who::Owner,
+            &DecideArgs {
+                request: id.clone(),
+                allow: true,
+                scope: None,
+                minutes: None,
+                vault: Some("v-b".into()),
+            },
+        )
+        .unwrap();
+    // No call waited: the agent hears of it.
+    let notices = setup.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].0, "c1");
+    assert!(
+        notices[0].1.contains(&format!("--request {id}")),
+        "{}",
+        notices[0].1
+    );
+    // Asked again with the id and no values: the held ones, in the owner's pick.
+    let (reference, _, granted) = setup.secrets.save(&me, theirs.clone(), &stop()).unwrap();
+    assert_eq!(reference.to_string(), "test://Builds/Deploy");
+    assert!(matches!(granted, GrantedBy::Grant { .. }));
+    assert_eq!(
+        setup.calls.lock().unwrap().saved,
+        [("v-b".to_owned(), "Deploy".to_owned())]
+    );
+    // Saved once: the values are gone and the grant used up.
+    assert_eq!(
+        code(setup.secrets.save(&me, theirs, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_denied_save_drops_its_values_and_tells_the_agent() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    decide(&setup, &id, false, None);
+    assert!(setup.secrets.requests.get(&id).unwrap().held.is_none());
+    assert!(setup.notices.lock().unwrap()[0].1.contains("denied"));
+    let again = SaveAsk {
+        request: Some(id),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(setup.secrets.save(&me, again, &stop())),
+        Some(ErrorCode::Denied)
+    );
+    assert!(setup.calls.lock().unwrap().saved.is_empty());
+}
+
+#[test]
+fn a_waiting_call_gets_the_decision_and_no_notice() {
+    let setup = Arc::new(setup());
+    let waiter = {
+        let setup = setup.clone();
+        std::thread::spawn(move || {
+            let long = Ask {
+                wait_ms: Some(5_000),
+                ..ask("test://Agents/GitHub PAT")
+            };
+            setup.secrets.ask(&agent("c1"), &long, &stop()).unwrap()
+        })
+    };
+    let started = Instant::now();
+    let id = loop {
+        if let Some(card) = setup.secrets.requests().first() {
+            break card.id.clone();
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    decide(&setup, &id, true, None);
+    assert_eq!(waiter.join().unwrap().state, RequestState::Granted);
+    assert!(setup.notices.lock().unwrap().is_empty());
+}
+
+#[test]
+fn search_prints_ids_where_names_repeat() {
+    let setup = setup();
+    let found = setup
+        .secrets
+        .search(&Who::Owner, "x", None, None, &stop())
+        .unwrap();
+    let references: Vec<String> = found.iter().map(|f| f.reference.to_string()).collect();
+    assert!(references.contains(&"test://Agents/GitHub PAT".to_owned()));
+    // Two items titled alike in one vault: ids keep the references apart.
+    assert!(
+        references.contains(&"test://Private/i-bank".to_owned()),
+        "{references:?}"
+    );
+    assert!(references.contains(&"test://Private/i-bank2".to_owned()));
 }

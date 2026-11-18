@@ -1119,7 +1119,7 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_search {query, scheme?, limit?}` | agents, the owner | `{items: [{reference, item}]}`, at most 50: an agent's only in its visible vaults. No approval; not audited. |
 | `secret_request {references, reason?, command?, wait_ms?, request?}` | agents | `{state, request?, granted?}`: asks for a read grant without any value. `state` `granted`, `pending` (with `request`, still open), `denied`, or `expired`. `granted` `{by: grant, grant}`, `{by: allow}`, `{by: yolo}`. Waits `wait_ms` (90 s by default, at most 10 min) for the owner; `request` waits on an open one of this caller's again. At most 8 references. |
 | `secret_reveal {references, reason?, command?, wait_ms?, request?, any_vault?}` | agents, the owner's terminal | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted. The owner's terminal reads a vault agents see at once (`{by: owner}`); any other after a card it decides (`{by: owner}`, scope `once`), or with `any_vault` (`{by: any_vault}`). Every reveal from the owner's terminal alerts the owner's apps with the items, vaults, and program. `vendetta secret exec` calls it. |
-| `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner | `{reference, item, granted}`: a new item, asked for as a read is unless `save_vaults` names the vault or YOLO is on; the vault must be one agents see. The values wait in the worker's memory while the owner decides, never longer than the request. |
+| `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner's terminal | `{reference, item, granted}`: a new item; `reference` names it `SCHEME://VAULT/TITLE`. The owner's terminal saves at once (`{by: owner}`). An agent's vault must be one it sees (else `secrets_not_found`) and writable (else `secrets_read_only`), YOLO or not; it saves at once when `save_vaults` names the vault (`{by: allow}`) or YOLO is on (`{by: yolo}`), else after a card (scope `once`) whose `save.vaults` the owner picks from (`secret_decide {vault}`), `{by: grant}`. Undecided within `wait_ms`: `secrets_pending: request ID`; called again with `request` and no `fields`, it saves the values held for that request. The values wait in the worker's memory only, dropped when the request is denied or ends, or the worker restarts. |
 | `secret_requests {}` | the owner, `approves_secrets` plugins | `{requests: [request]}`, oldest first: the approval cards. |
 | `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
 | `secret_grants {}` | the owner, `approves_secrets` plugins; agents their own | `{grants: [grant]}`. |
@@ -1203,6 +1203,9 @@ command?}`) until the owner confirms it; until then calls for its scheme are
 Errors besides the provider's: `secrets_unavailable` (no plugin serves the scheme),
 `secrets_denied` (the owner said no), `secrets_pending`, and `secrets_expired`. An agent's
 reference outside its visible vaults is `secrets_not_found`, with no card.
+
+When the owner decides an agent's request and none of its calls is waiting, the worker sends
+that agent one line through `send_message`'s guards, naming the request id to run again with.
 
 Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, `grants`,
 `audit`, `policy`, and `providers`.

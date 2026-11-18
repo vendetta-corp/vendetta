@@ -2,7 +2,7 @@
 //! call each, their arguments, and their answers; `crate::secrets` does the
 //! work. The control server finds the caller ([`Who`]) from the kernel's peer.
 
-use crate::secrets::{Ask, Who};
+use crate::secrets::{Ask, SaveAsk, Who, requests::Held};
 use anyhow::{Result, anyhow, bail};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -10,7 +10,8 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{
     self as wire, AuditAnswer, AuditArgs, ConfigSecretAnswer, ConfigSecretArgs, DecideAnswer,
     DecideArgs, GrantsAnswer, PolicyConfirmArgs, PolicySetArgs, RevokeArgs, SecretRequestAnswer,
-    SecretRequestArgs, SecretRevealAnswer, SecretRevealArgs, SecretSearchAnswer, SecretSearchArgs,
+    SecretRequestArgs, SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs,
+    SecretSearchAnswer, SecretSearchArgs,
 };
 
 /// Whether `method` is one of these.
@@ -219,7 +220,35 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
             let value = secrets.config_value(name, &args.reference, wait, stop)?;
             serde_json::to_value(ConfigSecretAnswer { value })?
         }
-        wire::SECRET_SAVE => bail!("secret_save is not served yet"),
+        wire::SECRET_SAVE => {
+            if matches!(who, Who::Plugin { .. }) {
+                return Err(refuse(method, "agents and the owner"));
+            }
+            let args: SecretSaveArgs = args(params)?;
+            let (reference, item, granted) = secrets.save(
+                who,
+                SaveAsk {
+                    scheme: args.scheme,
+                    vault: args.vault,
+                    title: args.title,
+                    held: Held {
+                        fields: args.fields,
+                        username: args.username,
+                        urls: args.urls,
+                        note: args.note,
+                    },
+                    reason: args.reason,
+                    wait_ms: args.wait_ms,
+                    request: args.request,
+                },
+                stop,
+            )?;
+            serde_json::to_value(SecretSaveAnswer {
+                reference,
+                item,
+                granted,
+            })?
+        }
         _ => bail!("Unknown tool: {method}"),
     };
     Ok(value)
