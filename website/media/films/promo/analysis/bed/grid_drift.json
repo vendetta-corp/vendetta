@@ -37,22 +37,18 @@
  "why": "highest share of grid beats within 35 ms of a strong kick, then least drift",
  "acceptance": {
   "T": 0.46155287488626057,
-  "t0": 0.0,
+  "t0": -0.0033,
   "bpm": 129.99594036714788,
   "beats": [
-   0,
-   16
+   16,
+   136
   ],
-  "match": 0.6875,
-  "mean_abs_ms": 2.0474464113398443,
-  "mean_signed_ms": -1.1916506465960381,
-  "drift_ms_over_span": -2.321160677086456,
+  "match": 0.9916666666666667,
+  "mean_abs_ms": 2.210301447980522,
+  "mean_signed_ms": -1.6450236604428758,
+  "drift_ms_over_span": 0.6149977599306065,
   "missed_beats": [
-   0,
-   3,
-   7,
-   11,
-   15
+   112
   ]
  }
 }
