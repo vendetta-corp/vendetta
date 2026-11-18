@@ -1114,6 +1114,43 @@ export interface Snapshot {
 	queues: Queue[];
 	/** The Progress of each chat that has one. */
 	progress?: AgentProgress[];
+	/**
+	 * The chats whose older messages the server holds past the snapshot's
+	 * [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
+	 * request reads them.
+	 */
+	older?: string[];
+}
+
+/**
+ * A client's request for a chat's messages before one it holds, as when
+ * the owner scrolls up past them or a snapshot left a gap.
+ */
+export interface Older {
+	request: string;
+	/** Absent for the root chat. */
+	topic?: string;
+	/**
+	 * A message ID: messages ordered before it are read, whether or not the
+	 * server still holds it.
+	 */
+	before: string;
+	/** At most [`MAX_OLDER`]; 50 when absent. */
+	limit?: number;
+}
+
+/**
+ * The reply to `older`, to that connection alone and without `seq`: up to
+ * `limit` messages before `before`, oldest first, and whether the server
+ * holds older ones still.
+ */
+export interface OlderResult {
+	request: string;
+	/** Absent for the root chat. */
+	topic?: string;
+	before: string;
+	messages: Message[];
+	more: boolean;
 }
 
 /** A resumed connection; missed events follow. */

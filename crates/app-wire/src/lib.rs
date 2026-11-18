@@ -1780,6 +1780,48 @@ pub struct Snapshot {
     /// The Progress of each chat that has one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress: Vec<AgentProgress>,
+    /// The chats whose older messages the server holds past the snapshot's
+    /// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
+    /// request reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub older: Vec<String>,
+}
+
+/// The newest messages of each chat a snapshot carries.
+pub const SNAPSHOT_MESSAGES: usize = 20;
+/// The most messages one `older` reply carries.
+pub const MAX_OLDER: usize = 100;
+
+/// A client's request for a chat's messages before one it holds, as when
+/// the owner scrolls up past them or a snapshot left a gap.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Older {
+    pub request: String,
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// A message ID: messages ordered before it are read, whether or not the
+    /// server still holds it.
+    pub before: String,
+    /// At most [`MAX_OLDER`]; 50 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// The reply to `older`, to that connection alone and without `seq`: up to
+/// `limit` messages before `before`, oldest first, and whether the server
+/// holds older ones still.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OlderResult {
+    pub request: String,
+    /// Absent for the root chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    pub before: String,
+    pub messages: Vec<Message>,
+    pub more: bool,
 }
 
 /// A resumed connection; missed events follow.

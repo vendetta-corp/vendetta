@@ -36,8 +36,7 @@ const MAX_EVENT_BYTES: usize = 24 * 1024 * 1024;
 /// The newest events, which open connections read as they come, stay as
 /// text; older ones, read only when a device catches up, are kept deflated.
 const PLAIN_EVENTS: usize = 128;
-/// Recent messages per topic included in a full snapshot.
-const SNAPSHOT_MESSAGES: usize = 200;
+use wire::SNAPSHOT_MESSAGES;
 const MAX_TOPIC_MESSAGES: usize = 400;
 /// Pages delivered with replies and the owner's documents and marked photos,
 /// held for `fetch` and the router, the least recently read dropped first: a

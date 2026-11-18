@@ -1799,8 +1799,12 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	public let queues: [WireQueue]
 	/// The Progress of each chat that has one.
 	public let progress: [WireAgentProgress]?
+	/// The chats whose older messages the server holds past the snapshot's
+	/// [`SNAPSHOT_MESSAGES`], by topic, `""` for the root chat: an `older`
+	/// request reads them.
+	public let older: [String]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
@@ -1811,6 +1815,47 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 		self.root_read = root_read
 		self.queues = queues
 		self.progress = progress
+		self.older = older
+	}
+}
+
+/// A client's request for a chat's messages before one it holds, as when
+/// the owner scrolls up past them or a snapshot left a gap.
+public struct WireOlder: Codable, Equatable, Sendable {
+	public let request: String
+	/// Absent for the root chat.
+	public let topic: String?
+	/// A message ID: messages ordered before it are read, whether or not the
+	/// server still holds it.
+	public let before: String
+	/// At most [`MAX_OLDER`]; 50 when absent.
+	public let limit: UInt32?
+
+	public init(request: String, topic: String?, before: String, limit: UInt32?) {
+		self.request = request
+		self.topic = topic
+		self.before = before
+		self.limit = limit
+	}
+}
+
+/// The reply to `older`, to that connection alone and without `seq`: up to
+/// `limit` messages before `before`, oldest first, and whether the server
+/// holds older ones still.
+public struct WireOlderResult: Codable, Equatable, Sendable {
+	public let request: String
+	/// Absent for the root chat.
+	public let topic: String?
+	public let before: String
+	public let messages: [WireMessage]
+	public let more: Bool
+
+	public init(request: String, topic: String?, before: String, messages: [WireMessage], more: Bool) {
+		self.request = request
+		self.topic = topic
+		self.before = before
+		self.messages = messages
+		self.more = more
 	}
 }
 

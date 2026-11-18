@@ -99,6 +99,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             root_read: "0".into(),
             queues: Vec::new(),
             progress: Vec::new(),
+            older: Vec::new(),
         },
     )
 }

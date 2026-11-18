@@ -48,8 +48,8 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
-own row stands for it; absent without a Master), `groups`, `topics`, recent
-`messages`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
+own row stands for it; absent without a Master), `groups`, `topics`, each chat's
+20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
 absent when none has one); `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -61,6 +61,17 @@ message ID; the server keeps messages in memory only, and photos, videos, and vo
 recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
 history is read again from its conversation's transcript, an exited one's too, so a
 device paired later sees it.
+
+A snapshot's `older` lists the chats whose older messages the server holds
+past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
+limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
+ordered before message ID `before`, whether the server still holds that one or
+not, as `older_result {request, topic?, before, messages, more}`, oldest first, to
+that connection alone; `more` says it holds older ones still. A client asks when the
+owner scrolls up past the oldest message it holds, and when a snapshot's oldest
+message in an `older` chat is newer than the newest it held before: it asks
+before that message until it reaches what it held or `more` is false, so a
+reconnect leaves no gap.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -359,6 +370,7 @@ with each step's strip and an item reply's prompt.
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
 | `ping` | `pong` |
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends

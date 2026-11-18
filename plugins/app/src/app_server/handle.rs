@@ -35,6 +35,18 @@ pub(super) fn handle(
                     shared.hub.lock().message_copy(request.topic, &request.id),
                 ))
             }
+            "older" => {
+                let request: wire::Older =
+                    serde_json::from_value(value.clone()).context("Invalid older request")?;
+                ensure!(
+                    !request.request.is_empty()
+                        && request.request.len() <= 64
+                        && !request.before.is_empty()
+                        && request.before.len() <= 64,
+                    "Missing request or message ID"
+                );
+                Ok(Some(shared.hub.lock().older(request)))
+            }
             "send" => {
                 let client_id = value["client_id"]
                     .as_str()
