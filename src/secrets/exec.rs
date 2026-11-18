@@ -1,6 +1,7 @@
-//! `vendetta secret exec` and `vendetta secret save`: values from the worker
-//! (`secret_reveal`) handed to a command by `vendetta-secret-exec`, and a new item from
-//! stdin or a command's output (`secret_save`). Neither prints a value.
+//! `vendetta secret request`, `exec`, and `save`: a grant asked for ahead
+//! (`secret_request`), values from the worker (`secret_reveal`) handed to a command by
+//! `vendetta-secret-exec`, and a new item from stdin or a command's output (`secret_save`).
+//! None prints a value.
 
 use anyhow::{Context, Result, bail};
 use std::{
@@ -12,9 +13,9 @@ use std::{
 use vendetta_protocol::{
     Client,
     secrets::{
-        self as wire, DEFAULT_FIELD, DEFAULT_WAIT_MS, MAX_REFERENCES, MAX_WAIT_MS, SecretRef,
-        SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretValue,
-        StatusAnswer,
+        self as wire, DEFAULT_FIELD, DEFAULT_WAIT_MS, GrantedBy, MAX_REFERENCES, MAX_WAIT_MS,
+        RequestState, SecretRef, SecretRequestAnswer, SecretRequestArgs, SecretRevealAnswer,
+        SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretValue, StatusAnswer,
     },
 };
 use vendetta_secret_exec::{
@@ -54,6 +55,24 @@ pub(crate) struct ExecArgs {
     /// The command and its arguments, after `--`.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     command: Vec<OsString>,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct RequestArgs {
+    /// The values to ask for, as `vendetta secret search` prints them.
+    #[arg(required = true, value_name = "REF")]
+    references: Vec<String>,
+    /// Why, shown to the owner (at most 200 characters).
+    #[arg(long)]
+    reason: Option<String>,
+    /// Seconds to wait for the owner's decision (90 by default, at most 600).
+    #[arg(long, value_name = "SECONDS")]
+    wait: Option<u64>,
+    /// Pick up the decision on a request an earlier run printed.
+    #[arg(long, value_name = "ID")]
+    request: Option<String>,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -321,6 +340,73 @@ fn value(args: &SaveArgs) -> Result<Secret> {
     read_secret(stdin.lock()).context("vendetta secret save")
 }
 
+/// What let a request through, in words.
+fn granted_words(granted: Option<&GrantedBy>) -> String {
+    match granted {
+        Some(GrantedBy::Grant { grant }) => format!("by grant {grant}"),
+        Some(GrantedBy::Allow) => "by an allow entry".to_owned(),
+        Some(GrantedBy::Yolo) => "by YOLO".to_owned(),
+        Some(GrantedBy::Owner) => "as the owner".to_owned(),
+        Some(GrantedBy::AnyVault) => "as the owner, outside agents' vaults".to_owned(),
+        Some(GrantedBy::Config) => "by the config".to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Asks for a grant ahead of `exec`, without any value: prints its state, and exits 75
+/// with the request while the owner has not decided, 1 when denied or expired.
+pub(crate) fn request(args: RequestArgs) -> Result<()> {
+    let mut references = Vec::new();
+    for reference in &args.references {
+        index(&mut references, parse(reference)?);
+    }
+    if references.len() > MAX_REFERENCES {
+        bail!("At most {MAX_REFERENCES} values per request");
+    }
+    let client = worker()?;
+    let wait = wait_ms(args.wait);
+    let params = serde_json::to_value(SecretRequestArgs {
+        references,
+        reason: args.reason.clone(),
+        command: Vec::new(),
+        wait_ms: wait,
+        request: args.request.clone(),
+    })?;
+    let answer = match call(&client, wire::SECRET_REQUEST, params, wait) {
+        Ok(answer) => answer,
+        Err(error) => return undecided(error, "request"),
+    };
+    let asked: SecretRequestAnswer =
+        serde_json::from_value(answer).context("The worker's answer is not secret_request's")?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&asked)?);
+    }
+    match asked.state {
+        RequestState::Granted => {
+            if !args.json {
+                println!("Granted {}.", granted_words(asked.granted.as_ref()));
+            }
+            Ok(())
+        }
+        RequestState::Pending => {
+            let request = asked.request.unwrap_or_default();
+            eprintln!(
+                "Waiting for the owner to decide request {request}. Run `vendetta secret \
+                 request` again with `--request {request}` to pick up the decision."
+            );
+            std::process::exit(PENDING_EXIT);
+        }
+        RequestState::Denied => {
+            eprintln!("The owner denied it.");
+            std::process::exit(1);
+        }
+        RequestState::Expired => {
+            eprintln!("The request expired undecided; ask again.");
+            std::process::exit(1);
+        }
+    }
+}
+
 pub(crate) fn save(args: SaveArgs) -> Result<()> {
     let client = worker()?;
     let (scheme, vault) = vault_of(&client, &args.vault)?;
@@ -387,6 +473,16 @@ mod tests {
         let first = index(&mut references, parse("pass://A/B").unwrap());
         let again = index(&mut references, parse("pass://A/B").unwrap());
         assert_eq!((first, again, references.len()), (0, 0, 1));
+    }
+
+    #[test]
+    fn grants_are_named_without_values() {
+        let grant = GrantedBy::Grant {
+            grant: "g-1".to_owned(),
+        };
+        assert_eq!(granted_words(Some(&grant)), "by grant g-1");
+        assert_eq!(granted_words(Some(&GrantedBy::Allow)), "by an allow entry");
+        assert_eq!(granted_words(None), "");
     }
 
     #[test]
