@@ -510,8 +510,10 @@ video and audio file, and the owner's voice notes and spoken marks' clips, as a
 private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
-the file later. A removed copy is gone, never replaced by another. `fetch`
-serves `m-` images and the owner's voice recordings whole; other videos and audio are streamed.
+the file later; the owner's voice recordings have `v-` IDs instead, so they stay
+voice notes, never an agent's audio file. A removed copy is gone, never replaced
+by another. `fetch` serves `m-` images and `v-` recordings whole; videos and audio
+are streamed.
 
 A history copy of a final reply carries its photos, videos, and audio as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never

@@ -246,7 +246,7 @@ impl App {
     }
 
     pub(super) fn blob(&self, id: &str) -> Result<Arc<Vec<u8>>> {
-        if crate::media_store::is_pinned(id) {
+        if crate::media_store::is_pinned(id) || crate::media_store::is_clip(id) {
             let media = self.hub.media();
             return media
                 .read_image(id)

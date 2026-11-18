@@ -173,6 +173,21 @@ pub(crate) fn blob_id(sha: &str) -> String {
     format!("{PREFIX}{}", &sha[..32])
 }
 
+/// The owner's voice recordings are kept like other copies, under IDs of their
+/// own: the apps fetch and play them as the voice notes they sent, never as
+/// an agent's audio file.
+const CLIP_PREFIX: &str = "v-";
+
+fn clip_id(sha: &str) -> String {
+    format!("{CLIP_PREFIX}{}", &sha[..32])
+}
+
+/// A kept voice recording's ID.
+pub(crate) fn is_clip(id: &str) -> bool {
+    id.strip_prefix(CLIP_PREFIX)
+        .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 pub(crate) fn is_pinned(id: &str) -> bool {
     id.strip_prefix(PREFIX)
         .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -323,10 +338,13 @@ impl Store {
     }
 
     fn find(&self, id: &str) -> Option<(&String, &Meta)> {
-        if !is_pinned(id) {
+        let prefix = if is_pinned(id) {
+            &id[PREFIX.len()..]
+        } else if is_clip(id) {
+            &id[CLIP_PREFIX.len()..]
+        } else {
             return None;
-        }
-        let prefix = &id[PREFIX.len()..];
+        };
         self.index
             .blobs
             .range(prefix.to_owned()..)
@@ -346,7 +364,11 @@ impl Store {
 
     pub(crate) fn blob_ref(&self, id: &str) -> Option<wire::BlobRef> {
         let (sha, meta) = self.find(id)?;
-        Some(reference(sha, meta))
+        let mut reference = reference(sha, meta);
+        if is_clip(id) {
+            reference.id = clip_id(sha);
+        }
+        Some(reference)
     }
 
     /// Whether a copy was shown in that chat.
@@ -389,6 +411,9 @@ impl Store {
     /// Reads an owner's kept voice recording whole, as transcription and the
     /// apps take it.
     pub(crate) fn read_clip(&self, id: &str) -> Option<(Vec<u8>, Meta)> {
+        if !is_clip(id) {
+            return None;
+        }
         let (mut file, meta) = self.open_file(id)?;
         if !(meta.owner && meta.mime.starts_with("audio/")) {
             return None;
@@ -417,8 +442,10 @@ impl Store {
             "Not a voice recording"
         );
         let sha = hex(&Sha256::digest(bytes));
+        let id = clip_id(&sha);
         if self.index.blobs.contains_key(&sha) {
-            return self.commit_known(&sha, topic);
+            self.commit_known(&sha, topic)?;
+            return Ok(id);
         }
         let staged = Staged {
             temporary: self.temporary()?,
@@ -438,7 +465,8 @@ impl Store {
             },
         };
         write_new(&staged.temporary, bytes)?;
-        self.commit(staged, topic)
+        self.commit(staged, topic)?;
+        Ok(id)
     }
 
     /// Keeps an image, or finds it kept, and notes the chat it shows in.
