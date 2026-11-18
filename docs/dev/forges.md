@@ -13,9 +13,9 @@ copied, sent to an agent, or made into a new agent's first message.
 | `plugins/github` | Keeps the github.com connection (device flow, `github/account.json`). Serves service `github`, method `token` (callers `plugin`; it refuses any caller but plugin `forges`): `{token, host, account}`. |
 
 Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
-`token` (a `vendetta_credentials::TokenSource`: `{command}` or `{env}`; `{secret =
-"pass://…"}` as soon as `TokenSource` takes `SecretSource`, which is on main as a config
-shape, not yet a token form) and kept in its memory. A GitHub host without `token` asks the github
+`token` (`{command}` or `{env}`, a `vendetta_credentials::TokenSource`; or `{secret}`, read
+with `secret_config {path: ["hosts", "N", "token"]}`, N the host's index) and kept in its
+memory: on first use, and again after a `401`. A host without `token` is not read. A GitHub host without `token` asks the github
 plugin's `token` service on start, after a `401`, and when the github plugin's provider state
 changes; it never stores it. No token, header, or response body reaches a log, the page, or
 state. Each person's worker runs its own copy with their own connections.
@@ -30,7 +30,7 @@ state. Each person's worker runs its own copy with their own connections.
 kind = "github"                # github.com through the github plugin's connection
 
 [[plugins.forges.hosts]]
-kind = "forgejo"               # or "gitlab"
+kind = "forgejo"               # or "gitlab" (host defaults to gitlab.com)
 host = "git.example.com"
 token = { command = ["/home/you/bin/forge-token"] }   # or { env = "NAME" }
 # api = "https://git.example.com/api/v1"           # default by kind, below
@@ -55,14 +55,24 @@ closed or merged since `query.closed_since_ms` (30 days), newest first, at most
 
 - GitHub: `GET /repos/P/issues?state=all&sort=updated&per_page=100` (pulls carry
   `pull_request`; `pull_request.merged_at` makes `merged`); `If-None-Match`.
-- GitLab: `GET /projects/URLENCODED_P/issues` and `/merge_requests` (`updated_after`,
-  `per_page=100`); MR `state` `merged`; `draft`. Two calls, one ETag kept per list
-  (join them in the `etag` string).
-- Forgejo: `GET /repos/P/issues?state=all&type=issues|pulls&limit=50` (its page cap);
-  `pull_request.merged`; `If-None-Match`.
+- GitLab: `GET /projects/URLENCODED_P/issues` (`state=opened`; `state=closed&updated_after`)
+  and `/merge_requests` (`state=opened`; `state=all&updated_after`, the open ones dropped),
+  `order_by=updated_at&sort=desc&per_page=100`; MR `state` `merged`; `draft`.
+- Forgejo: `GET /repos/P/issues?type=issues|pulls&limit=50` (its page cap), `state=open` and
+  `state=closed&since`; `pull_request.merged`; `pull_request.draft` or a `WIP:` title.
 
-Each request has a 20 s timeout and a `User-Agent: vendetta-forges`. 403 or 429 with a
-rate limit (`Retry-After`, `X-RateLimit-Reset`, `RateLimit-Reset`) → `RateLimited`.
+GitLab and Forgejo have no sort that puts closed items after open ones, so each kind is two
+lists: every open one, then those closed in the window. Each list pages up to `limit`. Every
+list's first page is asked with its own ETag; when all answer `304` the listing is
+`NotModified`, else a `304`'d list is read again in full. The listing's `etag` is the lists'
+ETags joined by newlines, kept only when every list fit in one page (`http.rs`,
+`read_chains`). After `account()` fails it answers the same error for a minute.
+
+Each request has a 20 s timeout, `Authorization: Bearer TOKEN`, and a `User-Agent:
+vendetta-forges`, and follows no redirect. 429, or 403 with `Retry-After` or a remaining count
+of `0`, → `RateLimited` (until `Retry-After` seconds, else `X-RateLimit-Reset`/`RateLimit-Reset`:
+epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFound`; 401 →
+`Unauthorized`.
 
 ## Refresh and rate limits (`poll`)
 
@@ -130,10 +140,11 @@ what it has.
 
 ## Validation
 
-`cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). To add with the
-providers: `tests/forges.py` (owned worker, the real plugin with `fake = true` and with
-loopback stand-ins for each forge's API: a page per kind, `304` reuse, a `429` backing off,
-no token in the log), mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+`cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). `tests/forges.py`:
+an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORGES`, one
+`StandIn` subclass each): items on the page with their project, the token and User-Agent
+sent, item pages' drafts and links, `304` reuse on Refresh, a `429` noticed and backed off,
+no token in the log. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
 the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
 and `isim`.
 

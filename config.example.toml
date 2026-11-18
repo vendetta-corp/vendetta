@@ -124,9 +124,10 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [[plugins.forges.hosts]]
 # kind = "github"                     # github.com through the github plugin's connection
 # [[plugins.forges.hosts]]
-# kind = "forgejo"                    # or "gitlab"
+# kind = "forgejo"                    # or "gitlab" (host defaults to gitlab.com)
 # host = "git.example.dev"
 # token = { command = ["/home/you/bin/forge-token"] }  # or { env = "NAME" }
+# token = { secret = "pass://Vault/Forgejo token" }    # read through the worker
 # repos = ["me/notes"]                # besides the repos your projects' folders name
 [plugins.diff]
 # Changes: agents' committed work on their branches, read and marked in the apps.
