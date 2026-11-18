@@ -989,6 +989,9 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   page that goes sends `ui_page {plugin, page, gone: true}`. `ui_close {plugin, page}`
   ends its patches.
 - `agent` nodes carry an `OverviewAgent`, its `topic` and `todo` filled in here.
+- A node's `on` may be `{copy: TEXT}` (the clipboard), and a `navigate` may carry a
+  `draft` for the composer (`new_agent`, `forward`): the app follows them itself, with no
+  `ui_action`.
 - `ui_action {request, plugin, page?, node, item?, choice?, context?}` replies
   `ui_action_result {request, ok, notice?, on?, items?, cursor?, message?}`. `context`
   is `{topic}` from a chat's menu, a chat of this person's (the plugin gets its

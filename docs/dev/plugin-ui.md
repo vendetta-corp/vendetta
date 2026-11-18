@@ -32,13 +32,17 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
 - `on`, what a click does, one of:
   - `{page: ID}` opens one of the plugin's pages.
   - `{navigate: ROUTE}` opens an app page, ROUTE one of `{chat: {topic}}`,
-    `{terminal: {topic}}`, `{new_agent: {project?}}`, `{schedules: {}}`, `{schedule: {id}}`,
-    `{tasks: {}}`, `{task: {id}}`, `{project: {name, person?}}`, `{settings: {}}`,
-    `{home: {}}`. An unknown route skips the node.
+    `{terminal: {topic}}`, `{new_agent: {project?, draft?}}`, `{forward: {draft}}`,
+    `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`,
+    `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`. An unknown route skips
+    the node. `draft` is text put in the composer, never sent by itself: New agent's
+    first message (`new_agent`), or, for `forward`, the chat the owner picks from the
+    app's own list of live agents, after any draft already there.
   - `{action: NAME}` calls the plugin with the arguments it published (below). The
     reply may carry a `notice` text to show and an `on` (navigate or page) to follow.
   - `{filter: {FACET: [VALUES]}}` (pages only) sets those facets of the page's filter.
   - `{url: "https://…"}` opens an https page outside the app ([links](plugin-ui-diffs.md#links)).
+  - `{copy: TEXT}` puts TEXT (up to 4 KiB) on the device's clipboard and says "Copied".
 
 ## Pages
 
