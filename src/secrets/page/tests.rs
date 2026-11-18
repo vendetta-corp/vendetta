@@ -600,6 +600,14 @@ impl Providers for Fixture {
     fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
         bail!("the page never reveals")
     }
+    fn save(
+        &self,
+        _: &str,
+        _: &vendetta_protocol::secrets::SaveArgs,
+        _: &AtomicBool,
+    ) -> Result<Item> {
+        bail!("the page never saves")
+    }
 }
 
 const CONFIG: &str = r#"
