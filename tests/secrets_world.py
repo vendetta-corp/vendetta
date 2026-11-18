@@ -347,6 +347,7 @@ class World:
         self.stack = contextlib.ExitStack()
         self.control = None
         self.agents = []
+        self.started = False
         self.passed, self.pending, self.failed = [], [], []
 
     @property
@@ -357,7 +358,11 @@ class World:
         """The stand-in's table, `[harnesses]`, then `extra`."""
         self.config.write_text('[harnesses]\ndefault = "codex"\n' + fake.table(self.vault) + extra)
 
-    def start(self):
+    def start(self, trust=None):
+        """Starts the worker and waits for the stand-in. The first start
+        confirms what the config holds (the owner trusting the stand-in, as
+        any provider but the shipped Proton Pass plugin needs); `trust`
+        decides for later ones."""
         assert BINARY.exists(), f'Build first: {build.BUILD}'
         (self.vault / 'ready').unlink(missing_ok=True)
         self.stack.enter_context(owned_worker.worker(BINARY, self.root / 'tmux.sock', self.config, self.env,
@@ -366,6 +371,23 @@ class World:
         if not (self.vault / 'hold').exists():
             wait(lambda: (self.vault / 'ready').exists(),
                  lambda: f'The stand-in provider did not start:\n{self.log.read_text()[-3000:]}')
+            if (not self.started) if trust is None else trust:
+                with contextlib.suppress(Pending):
+                    self.trust()
+        self.started = True
+
+    def trust(self, scheme=fake.SCHEME):
+        """Confirms what waits, once the provider of `scheme` is among it or
+        trusted already."""
+        def view():
+            current = self.owner('secret_policy')
+            pending = current.get('config_pending') or {}
+            claims = [claim['scheme'] for claim in pending.get('providers', [])]
+            served = [provider['scheme'] for provider in self.owner('secret_status')['providers']]
+            return current if scheme in claims or (scheme in served and scheme not in claims) else None
+        pending = wait(view, f'the provider of {scheme} never showed', timeout=20).get('config_pending')
+        if pending:
+            self.owner('secret_policy_confirm', {'hash': pending['hash']})
 
     def stop(self):
         if self.control:

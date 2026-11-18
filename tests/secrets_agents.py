@@ -278,16 +278,28 @@ def main():
 
         def owner_reveal():
             world.reset()
-            answer = world.owner('secret_reveal', {'references': [BANK]})
+            world.policy(**visible)
+            answer = world.owner('secret_reveal', {'references': [GITHUB]})
             assert answer['granted'] == {'by': 'owner'}, world.redact(answer)
-            assert sha(answer['values'][0]['value']) == hashed(BANK)
+            assert sha(answer['values'][0]['value']) == hashed(GITHUB)
             assert world.requests() == []
-            refused = world.script('secret_reveal', {'references': [BANK]})
-            assert refused.get('error') and 'result' not in refused, world.redact(refused)
             entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok')
             assert entry['actor'] == {'kind': 'owner'} and entry['granted'] == {'by': 'owner'}, entry
-        world.check("the owner's own reveal needs no card and is audited as the owner's; a script's is refused",
-                    owner_reveal)
+            # A vault agents do not see: a card for the owner, or any_vault.
+            hidden = world.owner('secret_reveal', {'references': [BANK], 'wait_ms': 300}, error=True)
+            assert hidden.startswith('secrets_pending'), hidden
+            [request] = world.requests()
+            assert request['requester'] == {'kind': 'owner'} and request['scopes'] == ['once'], request
+            world.owner('secret_decide', {'request': request['id'], 'allow': False})
+            answer = world.owner('secret_reveal', {'references': [BANK], 'any_vault': True})
+            assert answer['granted'] == {'by': 'any_vault'}, world.redact(answer)
+            assert sha(answer['values'][0]['value']) == hashed(BANK)
+            assert a1.call('secret_reveal', {'references': [BANK], 'any_vault': True, 'wait_ms': 300},
+                           error=True).startswith(('secrets_not_found', 'owner_only')), 'an agent used any_vault'
+            refused = world.script('secret_reveal', {'references': [GITHUB]})
+            assert refused.get('error') and 'result' not in refused, world.redact(refused)
+        world.check("the owner's reveal needs no card in agents' vaults and any_vault elsewhere; "
+                    "a script's is refused", owner_reveal)
 
         def limits():
             world.reset()

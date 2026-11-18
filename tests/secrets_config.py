@@ -70,7 +70,6 @@ def main():
     reader = secrets_world.PluginCaller(world, 'reader')
     ntfy_table = (f'\n[plugins.ntfy]\nurl = "http://127.0.0.1:{ntfy.port}/owned-topic"\n'
                   f'token = {{ secret = "{NTFY_REF}" }}\n')
-    world.write_config(ntfy_table + reader.table(token=BANK_REF))
     notify = [str(secrets_world.BINARY), '--socket', str(world.root / 'tmux.sock'), '--config',
               str(world.config), 'notify']
     values = fake.values()
@@ -95,8 +94,10 @@ def main():
         wait(lambda: [pid for pid in pids('vendetta-ntfy') if pid != old], 'ntfy did not come back', timeout=60)
 
     try:
+        # The owner trusts the stand-in first; the references come after.
         world.start()
         world.owner('subscribe', {'topics': ['notifications']})
+        world.write_config(ntfy_table + reader.table(token=BANK_REF))
         reader.wait_started()
         agent = world.agent('config-agent', 'alpha')
 
@@ -179,6 +180,43 @@ def main():
             assert reader.config(BANK_REF).get('sha256') == sha(values['Personal/Bank/password'])
         world.check('a reference deeper in a table is confirmed at its path', nested_path)
 
+        def changed_command_waits():
+            table = reader.table(token=TELEGRAM_REF, hooks=BANK_REF)
+            moved = table.replace(f'"{reader.name}"]', f'"{reader.name}", "--moved"]')
+            assert moved != table
+            before = reader.pid()
+            world.write_config(ntfy_table + moved)
+            reader.wait_started(after=before)
+            pending = wait(lambda: world.owner('secret_policy').get('config_pending'),
+                           'a changed command did not wait for confirmation', timeout=30)
+            changed = {ref['reference'] for ref in pending['references'] if ref['new']}
+            assert changed == {TELEGRAM_REF, BANK_REF}, changed
+            assert all(ref['command'] for ref in pending['references'] if ref['plugin'] == 'reader'), pending
+            assert reader.config(TELEGRAM_REF).get('error', '').startswith('secrets_pending')
+            confirm()
+            assert reader.config(TELEGRAM_REF).get('sha256') == sha(values['Personal/Telegram bot/password'])
+        world.check("a reference is confirmed with its plugin's command: a changed command waits again",
+                    changed_command_waits)
+
+        def new_provider_waits():
+            extra = world.root / 'vault-extra'
+            current = world.config.read_text()
+            world.config.write_text(current + fake.table(extra, plugin='extra-secrets', scheme='extra'))
+            wait(lambda: (extra / 'ready').exists(), 'the second stand-in did not start', timeout=30)
+            pending = wait(lambda: world.owner('secret_policy').get('config_pending'),
+                           'a new provider did not wait for the owner', timeout=30)
+            claims = [(claim['scheme'], claim['plugin']) for claim in pending['providers']]
+            assert claims == [('extra', 'extra-secrets')], claims
+            refused = world.owner('secret_search', {'query': 'github', 'scheme': 'extra'}, error=True)
+            assert refused.startswith('secrets_unavailable') and 'confirm' in refused, refused
+            assert not fake.calls(extra, 'search'), 'an unconfirmed provider was asked'
+            confirm()
+            found = world.owner('secret_search', {'query': 'github', 'scheme': 'extra'})['items']
+            assert [entry['reference'] for entry in found] == ['extra://Agents/GitHub PAT'], found
+            world.config.write_text(current)
+        world.check('a provider other than the shipped one waits for the owner before it is asked anything',
+                    new_provider_waits)
+
         def restart_reads_silently():
             world.restart()
             world.owner('subscribe', {'topics': ['notifications']})
@@ -215,7 +253,7 @@ def main():
 
         def provider_not_up():
             (world.vault / 'hold').write_text('')
-            for pid in pids(str(world.vault)):
+            for pid in pids(str(world.vault) + '\0'):
                 os.kill(pid, signal.SIGTERM)
             wait(lambda: 'secrets-test' not in [service['name'] for service in world.owner('services')['services']],
                  'the stand-in did not go', timeout=30)

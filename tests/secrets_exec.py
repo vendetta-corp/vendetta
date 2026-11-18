@@ -33,7 +33,6 @@ SLASH = 'test://Agents/CI%2FCD'
 NPM = 'test://Agents/npm/token'
 KUBE = 'test://Agents/k8s/config'
 CLOUDFLARE = 'test://Agents/Cloudflare deploy'
-BANK = 'test://Personal/Bank'
 SAVED = 'vt-fixture-saved-Nb6Tx1Kw8Pz3Rd5Q'
 PICKED = 'vt-fixture-picked-Ue2Hm9Ls4Wc7Jy0V'
 MINTED = 'vt-fixture-minted-Vg5Cq0Xn3Bt8Ma6K'
@@ -279,15 +278,16 @@ def main():
 
         def owner_gate():
             world.reset()
-            done = world.cli('exec', '--env', f'T={BANK}', '--env', f'S={SLASH}', '--', python,
+            world.policy(**visible)
+            done = world.cli('exec', '--env', f'T={GITHUB}', '--env', f'S={SLASH}', '--', python,
                              str(scripts / 'show_env.py'))
-            assert done.returncode == 7 and f'sha {sha(fake.value(BANK))}' in done.stdout, world.redact(
+            assert done.returncode == 7 and f'sha {sha(fake.value(GITHUB))}' in done.stdout, world.redact(
                 done.stdout + done.stderr)
             assert world.requests() == []
             entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok')
             assert entry['actor'] == {'kind': 'owner'}, entry
             marker = world.root / 'marker-script'
-            script = subprocess.run([str(BINARY), 'secret', 'exec', '--env', f'T={BANK}', '--', python,
+            script = subprocess.run([str(BINARY), 'secret', 'exec', '--env', f'T={GITHUB}', '--', python,
                                      str(scripts / 'mark.py'), str(marker)], env=world.env, capture_output=True,
                                     text=True, timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
             if any(text in script.stderr for text in secrets_world.MISSING_CLI):
