@@ -41,13 +41,13 @@ At the desk, the answer is in its terminal
 In the chooser it is working again
 
 11
-00:00:29,998 --> 00:00:35,067
+00:00:29,998 --> 00:00:33,229
 Vendetta
 
 12
-00:00:30,921 --> 00:00:35,067
+00:00:30,921 --> 00:00:33,229
 Free and open source. Runs on your computer.
 
 13
-00:00:31,844 --> 00:00:35,067
+00:00:31,844 --> 00:00:33,229
 vendetta.sh
