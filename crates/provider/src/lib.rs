@@ -5,15 +5,18 @@
 pub mod commands;
 mod session;
 mod transcript;
+pub mod usage;
 
 pub use commands::{Command, Reported};
 pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
+    session_metadata, session_metadata_file,
 };
 pub use transcript::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
     ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,
 };
+pub use usage::{Info, UsageRecords};
 
 use anyhow::{Result, bail, ensure};
 use serde_json::Value;
@@ -315,6 +318,13 @@ pub trait ProviderPlugin: Send + Sync {
         _cwd: &str,
     ) -> (bool, Vec<Command>) {
         (false, Vec::new())
+    }
+
+    // Usage.
+
+    /// A fresh reader of its transcripts' model, context, and usage records.
+    fn usage(&self) -> Option<Box<dyn UsageRecords>> {
+        None
     }
 
     // Transcript records.

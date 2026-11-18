@@ -2,13 +2,10 @@
 //! exact transcript, read incrementally, and the provider's local files beside
 //! it. Only numbers and model names are kept; message text never is.
 
-use super::{claude, codex, omp};
 use crate::agents::transcripts::hash_bytes;
 use anyhow::{Context as _, Result, ensure};
-use serde::Serialize;
 use serde_json::Value;
 use std::{
-    any::Any,
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::MetadataExt,
@@ -26,141 +23,36 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// How many transcripts keep their scan, the least recently read dropped first.
 const CACHED: usize = 64;
 
-/// One conversation's model, context, usage, and plan limits. Each part is
-/// absent when the provider does not record it.
-#[derive(Debug, Default, PartialEq, Serialize)]
-pub(crate) struct Info {
-    pub provider: String,
-    /// Vendetta reads this provider's records.
-    pub supported: bool,
-    /// When the newest record read was written.
-    pub as_of_ms: Option<i64>,
-    pub model: Option<Model>,
-    pub context: Option<ContextUse>,
-    pub session: Option<Session>,
-    pub limits: Vec<Limit>,
-    pub plan: Option<String>,
-    pub credits: Option<Credits>,
-}
+use vendetta_provider::UsageRecords;
+pub(crate) use vendetta_provider::usage::{
+    ContextUse, Info, Limit, Model, Tokens, count, label, timestamp_ms,
+};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct Model {
-    pub id: String,
-    pub name: String,
-    /// Who serves the model, when the harness serves several.
-    pub provider: Option<String>,
-    pub effort: Option<String>,
-    pub detail: Option<String>,
-}
-
-impl Model {
-    pub(super) fn new(id: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            name: model_name(id),
-            provider: None,
-            effort: None,
-            detail: None,
-        }
-    }
-}
-
-/// Tokens the conversation occupies now, and the model's window when known.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub(crate) struct ContextUse {
-    pub used: u64,
-    pub window: Option<u64>,
-}
-
-/// Tokens of every response the transcript records, summed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct Session {
-    /// Input read uncached.
-    pub input: u64,
-    /// Output, reasoning included.
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    /// The part of `output` spent reasoning, when recorded.
-    pub reasoning: Option<u64>,
-    pub cost_usd: Option<f64>,
-    pub responses: u64,
-}
-
-/// One rate-limit window of the account's plan.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct Limit {
-    pub name: String,
-    /// The model or feature it applies to, when not to all use.
-    pub scope: Option<String>,
-    pub used_percent: f64,
-    pub window_minutes: Option<u64>,
-    pub resets_at_ms: Option<i64>,
-    /// When the provider last learned it.
-    pub as_of_ms: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct Credits {
-    pub balance: Option<String>,
-    pub unlimited: bool,
-}
-
-/// Token counts as the session totals keep them.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct Tokens {
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    pub reasoning: Option<u64>,
-}
-
-impl Tokens {
-    pub(super) fn add(&mut self, other: Self) {
-        self.input = self.input.saturating_add(other.input);
-        self.output = self.output.saturating_add(other.output);
-        self.cache_read = self.cache_read.saturating_add(other.cache_read);
-        self.cache_write = self.cache_write.saturating_add(other.cache_write);
-        self.reasoning = match (self.reasoning, other.reasoning) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
-        };
-    }
-
-    pub(super) fn subtract(&mut self, other: Self) {
-        self.input = self.input.saturating_sub(other.input);
-        self.output = self.output.saturating_sub(other.output);
-        self.cache_read = self.cache_read.saturating_sub(other.cache_read);
-        self.cache_write = self.cache_write.saturating_sub(other.cache_write);
-        if let (Some(total), Some(part)) = (self.reasoning, other.reasoning) {
-            self.reasoning = Some(total.saturating_sub(part));
-        }
-    }
-
-    pub(super) fn session(self, responses: u64, cost_usd: Option<f64>) -> Session {
-        Session {
-            input: self.input,
-            output: self.output,
-            cache_read: self.cache_read,
-            cache_write: self.cache_write,
-            reasoning: self.reasoning,
-            cost_usd,
-            responses,
-        }
-    }
-}
-
-/// A provider's reading of its own transcript records.
+/// A reading of transcript records still in core (omp's), until its provider
+/// crate implements `UsageRecords` itself.
 pub(super) trait Records: Default + Send + 'static {
     /// Only records containing one of these are parsed; the rest are skipped.
-    /// Providers write compact JSON, so a key and its value are adjacent.
     const MARKERS: &'static [&'static str];
     /// Take in one record of the exact conversation, oldest first.
     fn observe(&mut self, record: &Value, session_id: &str);
-    /// What the records say, with what the provider keeps beside its
-    /// transcript. `complete` when every record since the start was taken in.
+    /// What the records say. `complete` when every record since the start was taken in.
     fn info(&self, complete: bool, transcript: &Path) -> Info;
+}
+
+/// A core `Records` as the contract's `UsageRecords`.
+#[derive(Default)]
+pub(super) struct Core<R>(R);
+
+impl<R: Records> UsageRecords for Core<R> {
+    fn markers(&self) -> &'static [&'static str] {
+        R::MARKERS
+    }
+    fn observe(&mut self, record: &Value, session_id: &str) {
+        self.0.observe(record, session_id);
+    }
+    fn info(&self, complete: bool, transcript: &Path) -> Info {
+        self.0.info(complete, transcript)
+    }
 }
 
 /// What `provider` records about one exact conversation, and the transcript
@@ -193,37 +85,25 @@ pub(crate) fn read(
         header.0 == session_id,
         "Transcript header does not match this conversation"
     );
-    let mut found = match parsed {
-        Provider::Claude => scan::<claude::Usage>(&file, &path, session_id)?,
-        Provider::Codex => scan::<codex::Usage>(&file, &path, session_id)?,
-        Provider::Omp => scan::<omp::Usage>(&file, &path, session_id)?,
-        _ => return Ok((info, None)),
+    let plugin = super::registry::plugin(parsed);
+    // omp's reader stays in core until vendetta-provider-omp implements `usage`.
+    let fresh = || match parsed {
+        Provider::Omp => Some(Box::<Core<super::omp::Usage>>::default() as Box<dyn UsageRecords>),
+        _ => plugin.usage(),
+    };
+    let Some(mut found) = scan(&file, &path, session_id, parsed, fresh)? else {
+        return Ok((info, None));
     };
     found.provider = info.provider;
     found.supported = true;
     Ok((found, Some(path)))
 }
 
-/// A provider's own JSON file beside its transcripts, when it is a regular
-/// file of at most `limit` bytes.
-pub(super) fn read_json(path: &Path, limit: u64) -> Option<Value> {
-    let file = File::open(path).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
-}
-
 /// A transcript's records taken in so far.
 struct Scanned {
     path: PathBuf,
     session_id: String,
+    provider: Provider,
     device: u64,
     inode: u64,
     /// The end of the last record taken in, and that record's hash: a
@@ -232,7 +112,7 @@ struct Scanned {
     anchor: u64,
     complete: bool,
     used: Instant,
-    records: Box<dyn Any + Send>,
+    records: Box<dyn UsageRecords>,
 }
 
 static SCANS: Mutex<Vec<Scanned>> = Mutex::new(Vec::new());
@@ -243,18 +123,27 @@ fn scans() -> std::sync::MutexGuard<'static, Vec<Scanned>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn scan<R: Records>(file: &File, path: &Path, session_id: &str) -> Result<Info> {
-    scan_within::<R>(file, path, session_id, MAX_SCAN_BYTES)
+/// `None` when the provider reads no usage records.
+fn scan(
+    file: &File,
+    path: &Path,
+    session_id: &str,
+    provider: Provider,
+    fresh: impl FnOnce() -> Option<Box<dyn UsageRecords>>,
+) -> Result<Option<Info>> {
+    scan_within(file, path, session_id, provider, fresh, MAX_SCAN_BYTES)
 }
 
 /// Take in the transcript's records since the last read of the same file,
 /// or from its start, at most `budget` bytes back, when it was replaced.
-fn scan_within<R: Records>(
+fn scan_within(
     file: &File,
     path: &Path,
     session_id: &str,
+    provider: Provider,
+    fresh: impl FnOnce() -> Option<Box<dyn UsageRecords>>,
     budget: u64,
-) -> Result<Info> {
+) -> Result<Option<Info>> {
     let metadata = file.metadata()?;
     let end = complete_end(file, metadata.len())?;
     let taken = {
@@ -271,7 +160,7 @@ fn scan_within<R: Records>(
                 && scanned.inode == metadata.ino()
                 && scanned.offset <= end
                 && end - scanned.offset <= budget
-                && scanned.records.is::<R>()
+                && scanned.provider == provider
                 && anchor(file, scanned.offset).ok() == Some(scanned.anchor) =>
         {
             Some(scanned)
@@ -281,24 +170,26 @@ fn scan_within<R: Records>(
     let mut scanned = match resumed {
         Some(scanned) => scanned,
         None => {
+            let Some(records) = fresh() else {
+                return Ok(None);
+            };
             let start = line_start(file, end.saturating_sub(budget), end)?;
             Scanned {
                 path: path.to_owned(),
                 session_id: session_id.to_owned(),
+                provider,
                 device: metadata.dev(),
                 inode: metadata.ino(),
                 offset: start,
                 anchor: 0,
                 complete: start == 0,
                 used: Instant::now(),
-                records: Box::new(R::default()),
+                records,
             }
         }
     };
-    let records = scanned
-        .records
-        .downcast_mut::<R>()
-        .context("Transcript scan has another provider")?;
+    let records = &mut scanned.records;
+    let markers = records.markers();
     let mut reader = BufReader::with_capacity(1 << 20, file);
     reader.seek(SeekFrom::Start(scanned.offset))?;
     let mut reader = reader.take(end - scanned.offset);
@@ -310,7 +201,7 @@ fn scan_within<R: Records>(
         let Ok(text) = std::str::from_utf8(&line) else {
             continue;
         };
-        if !R::MARKERS.iter().any(|marker| text.contains(marker)) {
+        if !markers.iter().any(|marker| text.contains(marker)) {
             continue;
         }
         if let Ok(record) = serde_json::from_str::<Value>(text) {
@@ -332,7 +223,7 @@ fn scan_within<R: Records>(
         scans.swap_remove(oldest);
     }
     scans.push(scanned);
-    Ok(info)
+    Ok(Some(info))
 }
 
 /// One line without its newline: `Some(false)` for one over the limit,
@@ -401,89 +292,12 @@ fn anchor(file: &File, offset: u64) -> Result<u64> {
     Ok(hash_bytes(&line))
 }
 
-/// A record's own time, in milliseconds.
-pub(super) fn timestamp_ms(record: &Value) -> Option<i64> {
-    record["timestamp"]
-        .as_str()
-        .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
-        .map(|stamp| stamp.timestamp_millis())
-}
-
-/// A non-negative token count, written as an integer or a float.
-pub(super) fn count(value: &Value) -> u64 {
-    value
-        .as_u64()
-        .or_else(|| {
-            value
-                .as_f64()
-                .filter(|number| number.is_finite() && *number >= 0.0)
-                .map(|number| number as u64)
-        })
-        .unwrap_or(0)
-}
-
-/// A short metadata string as recorded, never a long or multi-line one.
-pub(super) fn label(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .filter(|text| !text.is_empty() && text.len() <= 128 && !text.chars().any(char::is_control))
-        .map(str::to_owned)
-}
-
-/// How a limit window is called: Codex's names for the common ones.
-pub(super) fn window_name(minutes: u64) -> String {
-    match minutes {
-        300 => "5-hour".into(),
-        1440 => "daily".into(),
-        10080 => "weekly".into(),
-        40320..=44640 => "monthly".into(),
-        525_600 | 527_040 => "annual".into(),
-        _ if minutes.is_multiple_of(1440) => format!("{}-day", minutes / 1440),
-        _ if minutes.is_multiple_of(60) => format!("{}-hour", minutes / 60),
-        _ => format!("{minutes}-minute"),
-    }
-}
-
-/// A Claude model ID's name, as Claude Code shows it: `claude-opus-5-5` is
-/// `Opus 5.5`. Other IDs stay as given.
-pub(crate) fn model_name(id: &str) -> String {
-    let named = || {
-        let base = id.strip_prefix("claude-")?;
-        let base = base.split_once('[').map_or(base, |(base, _)| base);
-        let mut parts: Vec<&str> = base.split('-').collect();
-        if parts
-            .last()
-            .is_some_and(|last| last.len() == 8 && last.bytes().all(|byte| byte.is_ascii_digit()))
-        {
-            parts.pop();
-        }
-        let numeric = |part: &&str| {
-            !part.is_empty() && part.len() <= 2 && part.bytes().all(|byte| byte.is_ascii_digit())
-        };
-        let family =
-            |part: &&str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase());
-        // Current IDs put the family first (`opus-4-5`), older ones last
-        // (`3-5-sonnet`).
-        let (family_name, version) = match parts.as_slice() {
-            [name, version @ ..] if family(name) && version.iter().all(numeric) => (*name, version),
-            [version @ .., name] if family(name) && version.iter().all(numeric) => (*name, version),
-            _ => return None,
-        };
-        if version.is_empty() {
-            return None;
-        }
-        let mut name = family_name.to_owned();
-        name[..1].make_ascii_uppercase();
-        Some(format!("{name} {}", version.join(".")))
-    };
-    named().unwrap_or_else(|| id.to_owned())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::{fs, io::Write};
+    use vendetta_provider::usage::{Credits, Session};
 
     /// Records as one compact JSON line each, the way providers write them.
     pub(crate) fn lines(records: &[Value]) -> String {
@@ -501,6 +315,10 @@ pub(crate) mod tests {
 
     fn future() -> String {
         (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339()
+    }
+
+    fn codex_records() -> Option<Box<dyn UsageRecords>> {
+        crate::agents::providers::registry::plugin(Provider::Codex).usage()
     }
 
     const CODEX_ID: &str = "01a0856c-bfb2-7e93-bb7b-edcb7077de70";
@@ -1103,50 +921,34 @@ pub(crate) mod tests {
             .unwrap()
             .len() as u64
             + 1;
-        let info = scan_within::<codex::Usage>(&file, &path, CODEX_ID, tail + 3).unwrap();
+        let info = scan_within(
+            &file,
+            &path,
+            CODEX_ID,
+            Provider::Codex,
+            codex_records,
+            tail + 3,
+        )
+        .unwrap()
+        .unwrap();
         assert!(info.model.is_none() && info.session.is_none());
         assert_eq!(info.context.unwrap().used, 11);
         // The same records within the budget, as a transcript of their own.
         let whole = path.with_file_name(format!("rollout-whole-{CODEX_ID}.jsonl"));
         fs::copy(&path, &whole).unwrap();
         let file = File::open(&whole).unwrap();
-        let info = scan_within::<codex::Usage>(&file, &whole, CODEX_ID, tail + 4096).unwrap();
+        let info = scan_within(
+            &file,
+            &whole,
+            CODEX_ID,
+            Provider::Codex,
+            codex_records,
+            tail + 4096,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(info.session.unwrap().responses, 1);
         assert_eq!(info.model.unwrap().effort.as_deref(), Some("low"));
-    }
-
-    #[test]
-    fn claude_ids_get_their_names_and_others_stay_as_given() {
-        for (id, name) in [
-            ("claude-opus-5-5", "Opus 5.5"),
-            ("claude-sonnet-5-5", "Sonnet 5.5"),
-            ("claude-fable-5-1", "Fable 5.1"),
-            ("claude-opus-5", "Opus 5"),
-            ("claude-haiku-4-5-20251001", "Haiku 4.5"),
-            ("claude-opus-5-5[1m]", "Opus 5.5"),
-            ("claude-3-5-sonnet-20241022", "Sonnet 3.5"),
-            ("gpt-6-astra", "gpt-6-astra"),
-            ("claude-", "claude-"),
-            ("claude-opus", "claude-opus"),
-            ("claude-opus-4-5-thinking", "claude-opus-4-5-thinking"),
-            (
-                "us.anthropic.claude-opus-4-1-v1:0",
-                "us.anthropic.claude-opus-4-1-v1:0",
-            ),
-        ] {
-            assert_eq!(model_name(id), name, "{id}");
-        }
-    }
-
-    #[test]
-    fn limit_windows_are_named_like_codex_names_them() {
-        assert_eq!(window_name(300), "5-hour");
-        assert_eq!(window_name(10080), "weekly");
-        assert_eq!(window_name(1440), "daily");
-        assert_eq!(window_name(43200), "monthly");
-        assert_eq!(window_name(120), "2-hour");
-        assert_eq!(window_name(2880), "2-day");
-        assert_eq!(window_name(45), "45-minute");
     }
 
     #[test]

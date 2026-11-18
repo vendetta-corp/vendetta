@@ -1,5 +1,6 @@
 //! How a provider names saved conversations, and what resuming one needs.
 
+use crate::ProviderPlugin;
 use anyhow::{Result, ensure};
 use std::{ffi::OsStr, path::Path};
 
@@ -76,4 +77,30 @@ pub fn header_identity(
         && Path::new(cwd).is_absolute()
         && !cwd.chars().any(char::is_control))
     .then(|| (saved_id.into(), cwd.into()))
+}
+
+/// The saved ID and working directory the transcript at `path` names in its
+/// header, when it is conversation `id`'s.
+pub fn session_metadata(
+    plugin: &dyn ProviderPlugin,
+    path: &Path,
+    id: &str,
+) -> Option<(String, String)> {
+    if !plugin.accepts_session_path(path, id) {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    session_metadata_file(plugin, &mut file, id)
+}
+
+/// `session_metadata` of an opened transcript, read from its start.
+pub fn session_metadata_file(
+    plugin: &dyn ProviderPlugin,
+    file: &mut std::fs::File,
+    id: &str,
+) -> Option<(String, String)> {
+    use std::io::{BufReader, Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
+    plugin.session_header(&mut reader, id)
 }

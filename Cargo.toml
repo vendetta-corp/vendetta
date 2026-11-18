@@ -59,6 +59,7 @@ vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-provider = { path = "crates/provider" }
+vendetta-provider-claude = { path = "crates/provider-claude" }
 vendetta-provider-codex = { path = "crates/provider-codex" }
 vendetta-provider-omp = { path = "crates/provider-omp" }
 vendetta-provider-opencode = { path = "crates/provider-opencode" }

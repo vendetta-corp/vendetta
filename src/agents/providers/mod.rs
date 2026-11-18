@@ -2,11 +2,9 @@
 //! dispatches by provider so callers never match on provider names.
 
 pub(crate) mod claude;
-pub(crate) mod codex;
 pub(crate) mod commands;
 pub(crate) mod detect;
 pub(crate) mod info;
-pub(crate) mod models;
 pub(crate) mod omp;
 pub(crate) mod sessions;
 
@@ -18,14 +16,15 @@ pub(super) use vendetta_provider::{ParseContext, ProgressBlocks, SessionLayout, 
 
 use crate::agents::transcripts::Message;
 use crate::chooser::history::Recorded as _;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 use vendetta_protocol::Provider;
+use vendetta_provider::ProviderPlugin as _;
+use vendetta_provider_claude::Claude;
 
 /// Providers Vendetta starts itself; Gemini and Aider are only observed.
 pub(crate) use vendetta_protocol::LAUNCHABLE;
@@ -54,11 +53,7 @@ pub(super) fn session_metadata(
     provider: Provider,
     id: &str,
 ) -> Option<(String, String)> {
-    if !registry::plugin(provider).accepts_session_path(path, id) {
-        return None;
-    }
-    let mut file = File::open(path).ok()?;
-    session_metadata_file(&mut file, provider, id)
+    vendetta_provider::session_metadata(registry::plugin(provider), path, id)
 }
 
 pub(crate) fn session_metadata_file(
@@ -66,33 +61,7 @@ pub(crate) fn session_metadata_file(
     provider: Provider,
     id: &str,
 ) -> Option<(String, String)> {
-    file.seek(SeekFrom::Start(0)).ok()?;
-    let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
-    registry::plugin(provider).session_header(&mut reader, id)
-}
-
-/// A complete (newline-terminated) first line, or nothing.
-fn complete_line(reader: &mut impl BufRead) -> Option<String> {
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .ok()
-        .filter(|length| *length > 0)?;
-    line.ends_with('\n').then_some(line)
-}
-
-/// The saved ID and absolute working directory of a header, when they match.
-fn header_identity(
-    saved_id: &str,
-    cwd: &str,
-    id: &str,
-    valid_id: fn(&str) -> bool,
-) -> Option<(String, String)> {
-    (valid_id(saved_id)
-        && (id.is_empty() || saved_id == id)
-        && Path::new(cwd).is_absolute()
-        && !cwd.chars().any(char::is_control))
-    .then(|| (saved_id.into(), cwd.into()))
+    vendetta_provider::session_metadata_file(registry::plugin(provider), file, id)
 }
 
 /// Arguments that resume this exact archived conversation.
@@ -119,22 +88,11 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         "The saved working directory is missing or unavailable: {}",
         entry.cwd
     );
-    if provider == Provider::Claude {
-        claude::validate_resume(entry)?;
-    }
-    match provider {
-        Provider::Claude => resume_session_file(entry),
-        _ => registry::plugin(provider).resume_arguments(&vendetta_provider::ResumeTarget {
-            session_id: id,
-            session_file: &entry.session_file,
-            cwd: &entry.cwd,
-        }),
-    }
-}
-
-/// Resume from the saved transcript file: it must still be an absolute regular file.
-fn resume_session_file(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
-    vendetta_provider::resume_from_file(&entry.provider, &entry.session_file)
+    registry::plugin(provider).resume_arguments(&vendetta_provider::ResumeTarget {
+        session_id: id,
+        session_file: &entry.session_file,
+        cwd: &entry.cwd,
+    })
 }
 
 pub(super) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
@@ -182,10 +140,7 @@ pub(super) fn validate_record(
     if provider != Provider::Claude {
         return Ok(());
     }
-    claude::validate_record(
-        value.context("Invalid Claude transcript record")?,
-        session_id,
-    )
+    Claude.validate_record(value, session_id)
 }
 
 /// The transcript's own identifier for a record, when it has one.
@@ -198,7 +153,7 @@ pub(super) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
 
 /// Claude may repeat a final under the same UUID; this identifies it for dedupe.
 pub(super) fn final_uuid(provider: Provider, value: &Value) -> Option<&str> {
-    (provider == Provider::Claude && claude::is_final(value))
+    (provider == Provider::Claude && Claude.is_final_record(value))
         .then(|| value["uuid"].as_str())
         .flatten()
 }
@@ -215,28 +170,25 @@ pub(super) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &
 /// A user input record that appeared after a deferred baseline.
 pub(super) fn is_user_input(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Claude => claude::user(value),
+        Provider::Claude => Claude.is_user_input(value),
         _ => registry::plugin(provider).is_user_input(value),
     }
 }
 
 /// An API error the agent's turn may be continued past.
 pub(super) fn is_transient_error(provider: Provider, value: &Value) -> bool {
-    provider == Provider::Claude && claude::transient_error(value)
+    provider == Provider::Claude && Claude.is_transient_error(value)
 }
 
 /// Vendetta's own prompt continuing a turn past a transient error.
 pub(super) fn is_continuation(provider: Provider, value: &Value) -> bool {
-    provider == Provider::Claude
-        && claude::root(value)
-        && value["type"] == "user"
-        && claude::continuation(value)
+    provider == Provider::Claude && Claude.is_continuation(value)
 }
 
 /// The content of the user record that may carry a scheduled-reminder key.
 pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
     match provider {
-        Provider::Claude => claude::reminder_content(value),
+        Provider::Claude => Claude.reminder_content(value),
         _ => registry::plugin(provider).reminder_content(value),
     }
 }
@@ -244,21 +196,21 @@ pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Val
 /// An assistant record that completes the turn.
 pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Claude => claude::is_final(value),
+        Provider::Claude => Claude.is_final_record(value),
         _ => registry::plugin(provider).is_final_record(value),
     }
 }
 
 pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> TurnEvent {
     match provider {
-        Provider::Claude => claude::turn_event(value),
+        Provider::Claude => Claude.turn_event(value, offset),
         _ => registry::plugin(provider).turn_event(value, offset),
     }
 }
 
 pub(super) fn progress_blocks(provider: Provider, value: &Value) -> Option<ProgressBlocks<'_>> {
     match provider {
-        Provider::Claude => claude::progress_blocks(value),
+        Provider::Claude => Claude.progress_blocks(value),
         _ => registry::plugin(provider).progress_blocks(value),
     }
 }
@@ -275,7 +227,7 @@ pub(super) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value
 /// record that answers it.
 pub(super) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
     match provider {
-        Provider::Claude => claude::calls(value),
+        Provider::Claude => Claude.calls(value),
         _ => registry::plugin(provider).calls(value),
     }
 }
@@ -288,7 +240,7 @@ pub(super) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
 /// The tool-call IDs a tool-result record answers.
 pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
     match provider {
-        Provider::Claude => claude::result_ids(value),
+        Provider::Claude => Claude.result_ids(value),
         _ => registry::plugin(provider).result_ids(value),
     }
 }
@@ -296,7 +248,7 @@ pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
 /// Tool calls of a record as `(id, input)`.
 pub(super) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
     match provider {
-        Provider::Claude => claude::call_inputs(value),
+        Provider::Claude => Claude.call_inputs(value),
         _ => registry::plugin(provider).call_inputs(value),
     }
 }
@@ -378,14 +330,14 @@ pub(crate) fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
 /// the line the provider puts before it.
 pub(super) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> {
     match provider {
-        Provider::Claude => claude::steered(value),
+        Provider::Claude => Claude.steered_prompts(value),
         _ => Vec::new(),
     }
 }
 
 pub(super) fn is_tool_result(provider: Provider, value: &Value) -> bool {
     match provider {
-        Provider::Claude => claude::tool_result(value),
+        Provider::Claude => Claude.is_tool_result(value),
         _ => registry::plugin(provider).is_tool_result(value),
     }
 }
@@ -397,7 +349,7 @@ pub(super) fn parse_final(
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
     match provider {
-        Provider::Claude => claude::parse_final(value, context.text_end),
+        Provider::Claude => Claude.parse_final(value, context),
         _ => registry::plugin(provider).parse_final(value, context),
     }
 }
@@ -409,7 +361,7 @@ pub(super) fn parse_tool_images(
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
     match provider {
-        Provider::Claude => claude::parse_tool_images(value, context.text_end),
+        Provider::Claude => Claude.parse_tool_images(value, context),
         _ => registry::plugin(provider).parse_tool_images(value, context),
     }
 }

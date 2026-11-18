@@ -3,6 +3,7 @@
 
 mod commands;
 mod models;
+mod usage;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -13,8 +14,8 @@ use std::{
 use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, Provider};
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, complete_line, fallback_id, header_identity,
-    safe_session_id,
+    SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, fallback_id,
+    header_identity, safe_session_id,
 };
 
 pub struct Codex;
@@ -157,6 +158,10 @@ impl ProviderPlugin for Codex {
                 Vec::new()
             },
         )
+    }
+
+    fn usage(&self) -> Option<Box<dyn UsageRecords>> {
+        Some(Box::<usage::Usage>::default())
     }
 
     fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {

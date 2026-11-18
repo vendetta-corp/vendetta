@@ -3843,6 +3843,7 @@ dependencies = [
  "vendetta-media",
  "vendetta-protocol",
  "vendetta-provider",
+ "vendetta-provider-claude",
  "vendetta-provider-codex",
  "vendetta-provider-omp",
  "vendetta-provider-opencode",
@@ -4297,9 +4298,23 @@ name = "vendetta-provider"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde",
  "serde_json",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-provider-claude"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+ "vendetta-provider",
 ]
 
 [[package]]
@@ -4307,6 +4322,7 @@ name = "vendetta-provider-codex"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde_json",
  "tempfile",
  "vendetta-protocol",

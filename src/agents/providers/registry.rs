@@ -1,27 +1,17 @@
 //! The provider registry: each `Provider`'s implementation of the
 //! `vendetta-provider` contract. Adding a provider is its crate and one line
-//! in `plugin`. The adapters here delegate to this folder's modules until each
-//! provider moves into its own crate.
+//! in `plugin`. Gemini and Aider, only observed, are defined here.
 
-use super::{claude, commands, detect, models, session_metadata};
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
-use std::{
-    io::BufRead,
-    path::{Path, PathBuf},
-};
+use super::detect;
 use vendetta_protocol::Provider;
-use vendetta_provider::{
-    Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, resume_from_file,
-};
+use vendetta_provider::ProviderPlugin;
 
 /// The implementation of `provider`.
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
     match provider {
         Provider::Codex => &vendetta_provider_codex::Codex,
         Provider::Omp => &vendetta_provider_omp::Omp,
-        Provider::Claude => &Claude,
+        Provider::Claude => &vendetta_provider_claude::Claude,
         Provider::OpenCode => &vendetta_provider_opencode::OpenCode,
         Provider::Gemini => &Gemini,
         Provider::Aider => &Aider,
@@ -30,182 +20,6 @@ pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
 
 fn identifies(provider: Provider, name: &str, command_line: &[u8]) -> bool {
     detect::process_provider(name, command_line) == Some(provider)
-}
-
-fn commands(
-    provider: Provider,
-    reported: Option<Vec<Reported>>,
-    terminal: bool,
-    cwd: &str,
-) -> (bool, Vec<Command>) {
-    let list = commands::list(commands::Agent {
-        provider,
-        reported,
-        terminal,
-        cwd,
-    });
-    (list.live, list.commands)
-}
-
-struct Claude;
-
-impl ProviderPlugin for Claude {
-    fn id(&self) -> Provider {
-        Provider::Claude
-    }
-    fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
-        claude::session_roots(home)
-    }
-    fn session_layout(&self, id: &str) -> Option<SessionLayout> {
-        Some(claude::session_layout(id))
-    }
-    fn valid_session_id(&self, id: &str) -> bool {
-        claude::is_session_id(id)
-    }
-    fn accepts_session_path(&self, path: &Path, id: &str) -> bool {
-        claude::accepts_session_path(path, id)
-    }
-    fn session_header(&self, mut reader: &mut dyn BufRead, id: &str) -> Option<(String, String)> {
-        claude::session_header(&mut reader, id)
-    }
-    fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
-        self.verify_resume(target)?;
-        resume_from_file(self.id().as_str(), target.session_file)
-    }
-    fn verify_resume(&self, target: &ResumeTarget<'_>) -> Result<()> {
-        ensure!(
-            claude::is_session_id(target.session_id),
-            "Invalid Claude session UUID"
-        );
-        let (_, cwd) = session_metadata(
-            Path::new(target.session_file),
-            Provider::Claude,
-            target.session_id,
-        )
-        .context("The exact saved Claude conversation is unavailable")?;
-        ensure!(
-            cwd == target.cwd,
-            "Saved Claude working directory does not match its transcript"
-        );
-        Ok(())
-    }
-    fn efforts(&self) -> &'static [&'static str] {
-        &["low", "medium", "high", "xhigh", "max"]
-    }
-    fn effort_argument(&self, effort: &str) -> Option<String> {
-        Some(format!("--effort={effort}"))
-    }
-    fn unattended(&self) -> Unattended {
-        Unattended {
-            arguments: &["--dangerously-skip-permissions"],
-            environment: &[],
-        }
-    }
-    fn name(&self) -> &'static str {
-        "Claude Code"
-    }
-    fn pane_title(
-        &self,
-        terminal: &str,
-        _conversation: Option<&str>,
-        _project: &str,
-        _cwd: &str,
-    ) -> String {
-        vendetta_protocol::claude_title(terminal)
-    }
-    fn profile_arguments(
-        &self,
-        skills: Option<&[String]>,
-        tools: Option<&[String]>,
-    ) -> Vec<String> {
-        let mut arguments = Vec::new();
-        if skills.is_some() {
-            arguments.push("--disable-slash-commands".into());
-        }
-        if let Some(tools) = tools {
-            arguments.push(format!("--tools={}", tools.join(",")));
-        }
-        arguments
-    }
-    fn models(&self, environment: &[String]) -> Vec<String> {
-        models::folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
-            .map(|config| models::claude(&config))
-            .unwrap_or_default()
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
-    }
-    fn commands(
-        &self,
-        reported: Option<Vec<Reported>>,
-        terminal: bool,
-        cwd: &str,
-    ) -> (bool, Vec<Command>) {
-        commands(self.id(), reported, terminal, cwd)
-    }
-    fn validate_record(&self, value: Option<&Value>, session_id: &str) -> Result<()> {
-        claude::validate_record(
-            value.context("Invalid Claude transcript record")?,
-            session_id,
-        )
-    }
-    fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
-        value["uuid"].as_str()
-    }
-    fn final_uuid<'v>(&self, value: &'v Value) -> Option<&'v str> {
-        claude::is_final(value)
-            .then(|| value["uuid"].as_str())
-            .flatten()
-    }
-    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
-        (&value["message"]["content"], "text")
-    }
-    fn is_user_input(&self, value: &Value) -> bool {
-        claude::user(value)
-    }
-    fn is_transient_error(&self, value: &Value) -> bool {
-        claude::transient_error(value)
-    }
-    fn is_continuation(&self, value: &Value) -> bool {
-        claude::root(value) && value["type"] == "user" && claude::continuation(value)
-    }
-    fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
-        claude::reminder_content(value)
-    }
-    fn is_final_record(&self, value: &Value) -> bool {
-        claude::is_final(value)
-    }
-    fn turn_event(&self, value: &Value, _offset: u64) -> TurnEvent {
-        claude::turn_event(value)
-    }
-    fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
-        claude::progress_blocks(value)
-    }
-    fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
-        claude::calls(value)
-    }
-    fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
-        claude::result_ids(value)
-    }
-    fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
-        claude::call_inputs(value)
-    }
-    fn steered_prompts(&self, value: &Value) -> Vec<String> {
-        claude::steered(value)
-    }
-    fn is_tool_result(&self, value: &Value) -> bool {
-        claude::tool_result(value)
-    }
-    fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
-        claude::parse_final(value, context.text_end)
-    }
-    fn parse_tool_images(
-        &self,
-        value: &Value,
-        context: &ParseContext<'_>,
-    ) -> Result<Option<Message>> {
-        claude::parse_tool_images(value, context.text_end)
-    }
 }
 
 struct Gemini;
@@ -234,6 +48,7 @@ impl ProviderPlugin for Aider {
 mod tests {
     use super::*;
     use crate::agents::providers::{resume_arguments, sessions::tests::exited_entry};
+    use vendetta_provider::ResumeTarget;
 
     #[test]
     fn each_provider_registers_under_its_own_id() {

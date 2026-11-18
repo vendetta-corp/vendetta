@@ -5,6 +5,7 @@ Rules for the Claude Mod (`integrations/claude/`), `src/claude/bridge.rs`, and `
 ## Files
 
 - `src/claude/bridge.rs`, `src/claude/install.rs`, and `integrations/claude/`: native Claude Mod, exact-root helper, installation, and guarded prompt/question/task APIs.
+- `crates/provider-claude`: Claude as a provider: transcripts, resume, usage and account limits, models, slash commands, workspace trust.
 
 ## Behavior to preserve
 
