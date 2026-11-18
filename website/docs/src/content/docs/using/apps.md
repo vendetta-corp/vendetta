@@ -75,7 +75,8 @@ away; it never turns into Read. On Telegram a dropped message's 👍 turns 👎,
 [muted agents](/using/messaging/#talking-to-agents)); `/mute` and `/unmute` in the chat do
 the same. A struck-through bell marks it in the list, the chat header, and the
 overview. Its chat still updates and counts unread, but it notifies nothing
-and leaves the app badge and the browser tab's count; its alerts still sound. The
+and leaves the app badge and the browser tab's count; its alerts, and a team member's
+approvals, still sound. The
 Overview, the home screen's counts, and the status Live Activity still count it. Agents
 a manager starts begin muted, and the manager relays what you need.
 

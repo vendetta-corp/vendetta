@@ -2,7 +2,7 @@
 title: "Master and agent control"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/master.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-18
 lead: false
 ---
 
@@ -130,7 +130,13 @@ A muted member's finished turns, questions, approvals, errors, and exit reach ea
 its managers instead of you: one prompt per manager for whatever happens within 20 s,
 with a link to each agent and reply. The managers tell you what matters, grouped, with
 those links, and answer a status-only one in a line or not at all. Members are told to end a turn only with a finished report, a blocker, or a question, so the prompts stay few. When none of them takes the prompt, or none is running, you get those
-alerts yourself. A muted agent with no manager alerts nobody. A muted sub-manager's
+alerts yourself. A muted agent with no manager alerts nobody.
+
+Members ask for approval as any agent Vendetta starts on this computer does (see
+[launch arguments](/using/agents/#launch-arguments)), and a manager never answers one. A
+member waiting on approval is listed as needing approval, and alerts you as well as its
+managers: on the desktop, the HUD, and ntfy, and in its chat in the apps, Telegram, and
+Discord. Nothing else from its muted chat makes a sound. A muted sub-manager's
 events reach its own managers, never one further up.
 
 The manager's reply to such a prompt is silent too: it shows in its chat but alerts you
