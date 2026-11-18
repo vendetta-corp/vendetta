@@ -19,7 +19,8 @@ app doesn't know is skipped.
 | `nav` | Sidebar (web), tab bar or sidebar (iOS), where Overview sat | none |
 | `chat_menu` | A chat's actions menu | `{topic}`; messaging adds `conversation_key` |
 | `connections`, `new_project`, `people` | Connections, New project, People: [Plugin UI: providers](plugin-ui-providers.md) | as there |
-| later: `project_page`, `chat_header`, `settings` | as named | the project, the chat, or nothing |
+| `settings` | Settings: a row per contribution opening its [settings page](#settings) | none |
+| later: `project_page`, `chat_header` | as named | the project or the chat |
 
 A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, on}`.
 
@@ -142,6 +143,34 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
   `animate: "move"` layouts animate (FLIP on the web, matched geometry on iOS, nothing in
   a terminal).
 
+## Settings
+
+A `settings` contribution is `{id, slot: "settings", label, icon, badge?, order?, modes?,
+on: {page}}`: a row in the app's Settings (icon, label, `badge` the count of what waits
+for the owner there) that opens its page. iOS and the web list them after the app's own
+entries, by `order`; the chooser lists them on its own Settings page.
+
+A settings page is a document: no `lanes`, `filter_bar`, or `agent`. Its root is a `stack`
+of a `header` (`title`; `subtitle` one line of state) and `section`s, each holding:
+
+- `toggle_row`, a setting. With `on`, a switch showing `value`; `locked: true` draws it
+  disabled, `status` saying why ("in config"). `ask` is asked before flipping, `confirm_off`
+  before flipping off. Without `on`, a plain row: `title`, `detail`, `status` in its
+  `tone`. Its `actions` are buttons in the row (Revoke, Remove), each with its `ask`.
+- `button`, an action of the section (Confirm), with its `ask`.
+- `text` (`caption`: a section's note), `notice`, and `empty` (a section with nothing).
+- `list` of `row`s: read-only lines, such as an activity log; times are `spans`
+  (`{time, style: age}`) the app words and keeps current.
+
+Clicks are `{action}` with the args the page published, or `{page}`; no context. A switch
+shows busy until its call answers and the page's next patch shows the change; a reply's
+`notice` is shown, and an error is shown as the call's. A settings page is the same on
+every device.
+
+The worker publishes its settings pages as plugin `vendetta` and answers their actions
+itself, the owner's alone ([Security](#security)). Secrets is the first: [Plugin UI:
+secrets](plugin-ui-secrets.md).
+
 ## The dashboard page
 
 [Plugin UI: the dashboard](plugin-ui-dashboard.md) lists its page's nodes.
@@ -158,6 +187,9 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
   `owner`.
 - Owner decisions stay the owner's: the agent element's answers, Stop, and Resume are
   the app's own requests, never a plugin action.
+- The worker's own pages (People's switches, Settings) refuse an agent's call. Secrets'
+  actions run as the caller's own `secret_*` calls, so only the owner's terminal and
+  `approves_secrets` plugins (the app, for a paired device) change them.
 - Agent text in pages is untrusted and shown as text.
 
 ## iOS and the chooser
