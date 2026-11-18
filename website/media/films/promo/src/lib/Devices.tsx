@@ -7,16 +7,28 @@ import { FPS } from "../timeline";
 
 /** The captures the film uses (site/public/media, staged under public/media), with their pixel sizes and lengths. */
 export const CAPTURES = {
+  // Native iPhone captures.
   "question-arrives": { file: "media/question-arrives.mp4", w: 1206, h: 2622, seconds: 11.9, marks: { asked: 2.3, tapped: 6.7, answered: 6.85 } },
   "voice-note": { file: "media/voice-note.mp4", w: 1206, h: 2622, seconds: 9 },
+  listen: { file: "media/listen.mp4", w: 1206, h: 2622, seconds: 8.5 },
   "marks-video": { file: "media/marks-video.mp4", w: 1206, h: 2622, seconds: 11 },
-  "working-line": { file: "media/working-line.mp4", w: 1206, h: 2622, seconds: 9 },
-  approval: { file: "media/approval.mp4", w: 1206, h: 2622, seconds: 9 },
+  // The web client: at phone width, and two focused desktop views.
+  "page-pinned-web": { file: "media/page-pinned-web.mp4", w: 1170, h: 2532, seconds: 9.73 },
+  "change-diff": { file: "media/change-diff.mp4", w: 1838, h: 1400, seconds: 14.53 },
+  "schedule-history": { file: "media/schedule-history.mp4", w: 1838, h: 1280, seconds: 14.6 },
+  // Terminal: an agent's own pane (omp), and the chooser.
   "agent-question": { file: "media/agent-question.mp4", w: 1824, h: 1992, seconds: 11.9, marks: { asked: 2.74, answered: 7.41 } },
   "chooser-question": { file: "media/chooser-question.mp4", w: 1756, h: 1344, seconds: 12.4, marks: { asked: 3.07, answered: 7.91 } },
-  "question-elsewhere-full": { file: "media/question-elsewhere-full.mp4", w: 2160, h: 1350, seconds: 9.17, marks: { asked: 2.3, answered: 5.4 } },
-  "team-tree-full": { file: "media/team-tree-full.mp4", w: 2160, h: 1350, seconds: 11.33 },
 } as const;
+/** Stills (site/public/media, staged under public/media). */
+export const STILLS = {
+  chooser: { file: "media/still-chooser-full.png", w: 3020, h: 1752 },
+  "agent-terminal": { file: "media/still-agent-terminal.png", w: 1864, h: 1464 },
+  "alert-timer": { file: "media/alert-timer-dark.png", w: 1206, h: 2622 },
+  "marks-video": { file: "media/marks-video-dark.png", w: 1206, h: 2622 },
+  "question-buttons": { file: "media/question-buttons-dark.png", w: 1206, h: 2622 },
+} as const;
+export type StillName = keyof typeof STILLS;
 export type CaptureName = keyof typeof CAPTURES;
 
 /** A capture at a second of its own time, filling its box. */
@@ -30,7 +42,7 @@ export const Clip: React.FC<{ name: CaptureName; at: number; style?: React.CSSPr
   );
 };
 
-/** A still under public/ filling its box. */
+/** A still under public/ (STILLS[name].file, or a texture path) filling its box. */
 export const Still: React.FC<{ src: string; style?: React.CSSProperties }> = ({ src, style }) => <Img src={staticFile(src)} style={{ width: "100%", height: "100%", display: "block", objectFit: "cover", ...style }} />;
 
 /** The outer height of a phone `w` wide holding a native iPhone capture (1206 x 2622). */

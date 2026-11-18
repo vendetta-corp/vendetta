@@ -67,7 +67,6 @@ async function overview(browser: any, world: string, hero: string[]) {
 
 const browser = await launch();
 await overview(browser, "dev", ["k-t2", "k-t3"]);
-await overview(browser, "company", []);
 await browser.close();
 down();
 checkLeaks();

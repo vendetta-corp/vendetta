@@ -6,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, wri
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { FPS, H, TEXT, TOTAL, W, beatT } from "./src/timeline";
-import { CAPTURES } from "./src/lib/Devices";
+import { CAPTURES, STILLS } from "./src/lib/Devices";
 
 const HERE = import.meta.dir;
 const FILMS = resolve(HERE, "..");
@@ -16,7 +16,7 @@ const PUBLIC = join(FILMS, "public");
 const OUT = join(FILMS, "out");
 const ENTRY = "promo/src/index.ts";
 const MAX_BYTES = 24_000_000;
-const ALT = "Vendetta in a minute: the overview sorts every agent by what it needs, one agent's question reaches a phone as buttons and is answered there, the same conversation shows in the terminal, the browser, and the phone, then a voice note, a box drawn on a video frame, the line that shows an agent's step, and a manager's team";
+const ALT = "Vendetta in a minute: agents keep running in the terminals they were started in, one asks a question and it is answered from a phone, cards of agents from different harnesses are dealt onto one overview, and the apps show a voice note, a reply read aloud, a box on a video frame, a diff, a page, a schedule, and a timer";
 
 function stage(from: string, to: string) {
   if (existsSync(to) && statSync(to).mtimeMs >= statSync(from).mtimeMs && statSync(to).size === statSync(from).size) return;
@@ -26,7 +26,7 @@ function prepare() {
   for (const dir of ["media", "fonts", "promo/textures", "promo/audio/sfx"]) mkdirSync(join(PUBLIC, dir), { recursive: true });
   mkdirSync(OUT, { recursive: true });
   for (const font of readdirSync(join(SITE, "shared/fonts"))) stage(join(SITE, "shared/fonts", font), join(PUBLIC, "fonts", font));
-  for (const c of Object.values(CAPTURES)) stage(join(MEDIA, c.file.replace(/^media\//, "")), join(PUBLIC, c.file));
+  for (const c of [...Object.values(CAPTURES), ...Object.values(STILLS)]) stage(join(MEDIA, c.file.replace(/^media\//, "")), join(PUBLIC, c.file));
   cpSync(join(HERE, "assets/textures"), join(PUBLIC, "promo/textures"), { recursive: true });
   const sfx = join(HERE, "audio/sfx");
   if (existsSync(sfx)) for (const f of readdirSync(sfx)) if (/\.(mp3|wav)$/.test(f)) stage(join(sfx, f), join(PUBLIC, "promo/audio/sfx", f));

@@ -68,6 +68,20 @@ The landing page and the films lead with these, in this order:
 - **The apps go far beyond chatting and approving.** Voice notes, Listen, marks on a
   video frame, diffs, pages, schedules, timers, the share sheet: work you can do on the go.
 
+## Sharing is plugins too (owner, 2026-11-18)
+
+When you share a project with someone, what goes with it is yours to choose, per person,
+and each piece is a plugin:
+
+- **Claude:** they use your Claude login through the proxy, or sign in with their own.
+- **MCP servers and skills:** shared one by one. A shared server runs on your side, as you.
+- **Git:** your login for a host, or their own GitHub.
+- **Passwords and secrets:** in design (branches `secrets-*`). Not on the site until it ships.
+
+The owner now wants the shared Claude login in public copy. Say "your Claude login or
+their own", and keep the sentence the docs already have: a consumer subscription is for
+one person, so check your plan before serving someone else from it.
+
 ## What sets it apart
 
 Use these, in this order. Each is checkable in the repo.
@@ -138,7 +152,7 @@ shown true or false, and would it be wrong on another product's site.
 | Claim | Status |
 | --- | --- |
 | "Install in N minutes" | Not measured. Don't say it. |
-| People use the host's Claude login through the proxy | Works. **Do not advertise it** until the provider's terms on sharing a subscription have been read. Public copy says each person can sign in with their own account, which the docs already cover, and the proxy is documented, not marketed. |
+| People use the host's Claude login through the proxy | Works. Public copy says "your Claude login or their own" (owner, 2026-11-18), with the docs' note that a consumer subscription is for one person. |
 | "Your agents keep running if Vendetta stops" | True by design (agents are separate processes). Verify once on a clean install for managed agents and container projects before it goes in a headline. |
 | iPhone app | Launches on a public TestFlight link. Copy says "iPhone app on TestFlight" and links it; the web client covers every other phone. |
 | "Hosted version later" | Owner's stated intent. Copy promises one email when it opens and nothing else. |
