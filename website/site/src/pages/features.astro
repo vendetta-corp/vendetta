@@ -1,271 +1,75 @@
 ---
 import Base from "../layouts/Base.astro";
-import Media from "../components/Media.astro";
+import Section from "../components/Section.astro";
+import Tiles from "../components/Tiles.astro";
 import { docs } from "../lib/site";
-import { hasMedia } from "../lib/media";
-
-// Features with a clip come first in each group, so rows pair like with like.
-const shown = (slug?: string) => (slug ? hasMedia(slug, Astro.url.pathname) : false);
-// An odd last clip lies across the row, so no clip sits beside a feature that has none.
-const ordered = groups.map((group) => {
-  const clips = group.features.filter((f) => shown(f.slug));
-  return {
-    ...group,
-    features: [...clips, ...group.features.filter((f) => !shown(f.slug))],
-    across: clips.length % 2 === 1 ? clips.length - 1 : -1,
-  };
-});
 import { groups, rest, plugins } from "../data/features";
+
+const tiles = (group: (typeof groups)[number]) =>
+  group.features.map((feature) => ({
+    slug: feature.slug,
+    title: feature.title,
+    text: feature.text,
+    link: { href: docs(feature.docs), label: "Docs", aria: `${feature.title} in the docs` },
+  }));
 ---
 <Base
   title="Features: everything Vendetta does"
   description="Every Vendetta feature, grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins."
 >
   <section class="page-head">
-    <div class="wrap">
+    <div class="col">
       <h1 class="rise">Everything Vendetta does</h1>
       <p class="lead rise" style="--i:1">Grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins.</p>
+      <nav class="toc rise" style="--i:2" aria-label="Feature groups">
+        <ul class="ruled" style="--n:3">
+          {groups.map((group) => <li><a href={`#${group.id}`}>{group.title}</a></li>)}
+          <li><a href="#plugins">Plugins</a></li>
+          <li><a href="#rest">The rest</a></li>
+        </ul>
+      </nav>
     </div>
   </section>
 
-  <div class="wrap features">
-    <nav class="toc" aria-label="Feature groups">
-      <ul>
-        {groups.map((group) => <li><a href={`#${group.id}`}>{group.title}</a></li>)}
-        <li><a href="#plugins">Plugins</a></li>
-        <li><a href="#rest">The rest</a></li>
-      </ul>
-    </nav>
-    <div class="groups">
-      {ordered.map((group, g) => (
-        <section class="group" id={group.id}>
-          <h2>{group.title}</h2>
-          <p class="group-intro">{group.intro}</p>
-          <ul class="feature-grid">
-            {group.features.map((feature, i) => (
-              <li class:list={[i === group.across && "across"]}>
-                {feature.slug && <Media slug={feature.slug} eager={g === 0 && i === 0} />}
-                <div>
-                  <h3>{feature.title}</h3>
-                  <p set:html={feature.text} />
-                  <p><a class="link" href={docs(feature.docs)} aria-label={`${feature.title} in the docs`}>Docs</a></p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+  {groups.map((group, g) => (
+    <Section title={group.title} id={group.id} wide>
+      <p>{group.intro}</p>
+      <Tiles slot="visual" items={tiles(group)} n={3} eager={g === 0} />
+    </Section>
+  ))}
 
-      <section class="group" id="plugins">
-        <h2>Plugins</h2>
-        <p class="group-intro">Most of Vendetta is plugins. Each is a separate program that the worker starts, keeps running, and stops with itself, and each reaches Vendetta only through the worker's private control socket. Yours can be written in any language.</p>
-        <div class="plugin-clip"><Media slug="plugin-page" /></div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Ships with Vendetta</th><th>What it does</th></tr></thead>
-            <tbody>
-              {plugins.map(([name, what]) => <tr><td><code>{name}</code></td><td>{what}</td></tr>)}
-            </tbody>
-          </table>
-        </div>
-        <p class="after">A plugin can add buttons and pages to the iPhone and web apps as data the apps draw with their own pieces, serve a command your agents call, and react when an agent asks, finishes, or fails. <a class="link" href={docs("building/write-a-plugin")}>Write a plugin</a></p>
-      </section>
-
-      <section class="group" id="rest">
-        <h2>The rest</h2>
-        <dl class="rest">
-          {rest.map(([name, text]) => (
-            <div>
-              <dt>{name}</dt>
-              <dd set:html={text} />
-            </div>
-          ))}
-        </dl>
-      </section>
+  <Section title="Plugins" id="plugins" slug="plugin-page" link={{ href: docs("building/write-a-plugin"), label: "Write a plugin" }}>
+    <p>Most of Vendetta is plugins. Each is a separate program that the worker starts, keeps running, and stops with itself, and each reaches Vendetta only through the worker's private control socket. Yours can be written in any language.</p>
+    <p>A plugin can add buttons and pages to the iPhone and web apps as data the apps draw with their own pieces, serve a command your agents call, and react when an agent asks, finishes, or fails.</p>
+  </Section>
+  <div class="col shipped">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ships with Vendetta</th><th>What it does</th></tr></thead>
+        <tbody>
+          {plugins.map(([name, what]) => <tr><td><code>{name}</code></td><td>{what}</td></tr>)}
+        </tbody>
+      </table>
     </div>
   </div>
+
+  <Section title="The rest" id="rest">
+    <dl slot="visual" class="rows">
+      {rest.map(([name, text]) => (
+        <div>
+          <dt>{name}</dt>
+          <dd set:html={text} />
+        </div>
+      ))}
+    </dl>
+  </Section>
 </Base>
 
 <style>
-  .features {
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    column-gap: var(--s-gap);
-    margin-top: var(--s-block);
-    border-top: 1px solid var(--color-rule);
-  }
   .toc {
-    grid-column: 1 / span 3;
+    margin-top: 28px;
   }
-  .toc ul {
-    position: sticky;
-    top: calc(var(--s-nav) + 32px);
-    padding-top: 56px;
-    display: grid;
-    font-size: var(--s-ui);
-  }
-  .toc a {
-    display: block;
-    padding: 8px 0;
-    color: var(--color-muted);
-    transition: color 150ms ease-out;
-  }
-  .toc a:hover {
-    color: var(--color-ink);
-  }
-  .groups {
-    grid-column: 4 / span 9;
-  }
-  .group {
-    padding: 56px 0 64px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .group:last-child {
-    border-bottom: 0;
-    padding-bottom: 0;
-  }
-  .group h2 {
-    font-size: var(--s-h3);
-    line-height: 1.25;
-    letter-spacing: -0.01em;
-  }
-  .group-intro {
-    margin-top: 8px;
-    color: var(--color-ink-2);
-    max-width: 40em;
-  }
-  .feature-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 40px var(--s-gap);
-    margin-top: 40px;
-  }
-  .feature-grid li {
-    padding-right: 24px;
-    min-width: 0;
-  }
-  .feature-grid :global(.media) {
-    margin-bottom: 20px;
-  }
-  .feature-grid :global(.media-phone) {
-    height: 340px;
-    overflow: hidden;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .feature-grid :global(.phone) {
-    width: min(100%, 250px);
-    margin-left: 0;
-  }
-  /* The text lies over the cut-off end of a phone clip, on the page's own surface. */
-  .feature-grid li > div {
-    position: relative;
-    background: var(--color-paper);
-  }
-  .feature-grid h3 {
-    font-size: 1.125rem;
-    line-height: 1.4;
-  }
-  .feature-grid p {
-    margin-top: 8px;
-    font-size: var(--s-ui);
-    line-height: 1.55;
-    color: var(--color-ink-2);
-    max-width: 34em;
-  }
-  .feature-grid p:last-child {
-    font-size: var(--s-small);
-  }
-  .feature-grid p:last-child .link {
-    display: inline-block;
-    padding: 4px 0;
-  }
-  @media (min-width: 641px) {
-    .feature-grid li.across {
-      grid-column: 1 / -1;
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: var(--s-gap);
-      align-items: center;
-      padding-right: 0;
-    }
-    .feature-grid li.across :global(.media) {
-      margin-bottom: 0;
-    }
-  }
-  .plugin-clip :global(.media) {
+  .shipped {
     margin-top: 32px;
-  }
-  .group .table-wrap {
-    margin-top: 32px;
-  }
-  .after {
-    margin-top: 24px;
-    color: var(--color-ink-2);
-    max-width: 40em;
-  }
-  .rest {
-    margin: 32px 0 0;
-    border-top: 1px solid var(--color-rule);
-  }
-  .rest > div {
-    display: grid;
-    grid-template-columns: 9em minmax(0, 1fr);
-    gap: 4px 24px;
-    padding: 16px 0;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .rest dt {
-    font-weight: 500;
-  }
-  .rest dd {
-    margin: 0;
-    color: var(--color-ink-2);
-    font-size: var(--s-ui);
-    max-width: 44em;
-  }
-  @media (max-width: 900px) {
-    .toc {
-      grid-column: 1 / -1;
-      position: sticky;
-      top: var(--s-nav);
-      z-index: 5;
-      background: var(--color-paper);
-      border-bottom: 1px solid var(--color-rule);
-      margin-inline: calc(-1 * var(--s-gutter));
-      padding-inline: var(--s-gutter);
-    }
-    .toc ul {
-      position: static;
-      padding: 0;
-      display: flex;
-      gap: 20px;
-      overflow-x: auto;
-      white-space: nowrap;
-      scrollbar-width: none;
-    }
-    .toc a {
-      padding: 12px 0;
-    }
-    .toc a:focus-visible {
-      outline-offset: -2px;
-    }
-    .groups {
-      grid-column: 1 / -1;
-    }
-    .group {
-      padding: 40px 0 48px;
-    }
-  }
-  @media (max-width: 640px) {
-    .feature-grid {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 32px;
-    }
-    .feature-grid li {
-      padding-right: 0;
-    }
-    .rest > div {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

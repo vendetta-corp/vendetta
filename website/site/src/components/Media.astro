@@ -9,6 +9,8 @@ interface Props {
   title?: string;
   caption?: string;
   eager?: boolean;
+  /** A clip shows as its poster only. */
+  still?: boolean;
   /** How wide the capture is drawn, for the browser's choice of file. */
   sizes?: string;
   class?: string;
@@ -17,15 +19,15 @@ const { slug, title, caption, eager = false, class: cls } = Astro.props;
 const m = getMedia(slug, Astro.url.pathname);
 // Clips loop, and so does a short film with no words on it; a film with words is played.
 const mode = Astro.props.mode ?? (m && (m.kind === "clip" || (!m.captions && (m.seconds ?? 0) <= 20)) ? "loop" : "player");
-const video = m && m.kind !== "still";
+const video = m && m.kind !== "still" && !Astro.props.still;
+// A clip shown as a still is its poster.
+const src = m && m.kind !== "still" ? (m.poster ?? m.src) : m?.src;
 const window = m && (m.frame === "browser" || m.frame === "terminal");
-// A wide window keeps a readable scale on a phone and pans inside its frame.
-const pan = window && m.width / m.height >= 1.3;
 // Footage with one theme keeps the product's dark chrome on a light page.
 const dark = m && (video || !m.srcLight);
 const sizes =
   Astro.props.sizes ??
-  (m?.frame === "phone" ? "272px" : pan ? "(max-width: 600px) 728px, (max-width: 1000px) 100vw, 800px" : "(max-width: 1000px) 100vw, 800px");
+  (m?.frame === "phone" ? "248px" : "(max-width: 704px) 100vw, 640px");
 const loop = mode === "loop";
 // A clip's poster is an image under the video, so it loads late and at the size drawn.
 // A film keeps its controls, which would cover that image, and takes a poster attribute.
@@ -33,7 +35,7 @@ const poster = srcset(m?.poster)?.split(", ").map((entry) => entry.split(" ")[0]
 const img = { width: m?.width, height: m?.height, sizes, loading: eager ? "eager" : "lazy", decoding: "async", fetchpriority: eager ? "high" : undefined } as const;
 ---
 {m && (
-  <figure class:list={["media", `media-${m.frame}`, pan && "pan", cls]} data-slug={slug}>
+  <figure class:list={["media", `media-${m.frame}`, cls]} data-slug={slug}>
     <div class:list={[m.frame === "phone" ? "phone" : "frame", m.frame === "terminal" && "terminal", dark && "dark"]}>
       {window && <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i>{title && <span>{title}</span>}</div>}
       <div class="media-box" style={`--ar:${m.width}/${m.height}`}>
@@ -45,13 +47,13 @@ const img = { width: m?.width, height: m?.height, sizes, loading: eager ? "eager
               <source src={m.src} type="video/mp4" />
             </video>
           </Fragment>
-        ) : m.srcLight ? (
+        ) : m.srcLight && m.kind === "still" ? (
           <picture>
             <source media="(prefers-color-scheme: light)" srcset={srcset(m.srcLight) ?? m.srcLight} sizes={sizes} />
             <img class="media-el" src={m.src} srcset={srcset(m.src)} alt={m.alt} {...img} />
           </picture>
         ) : (
-          <img class="media-el" src={m.src} srcset={srcset(m.src)} alt={m.alt} {...img} />
+          <img class="media-el" src={src} srcset={srcset(src)} alt={m.alt} {...img} />
         )}
         {video && loop && <button class="media-play" type="button" hidden>Play</button>}
       </div>

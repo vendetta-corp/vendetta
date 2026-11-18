@@ -1,9 +1,11 @@
 ---
 import Base from "../layouts/Base.astro";
 import Media from "../components/Media.astro";
-import Label from "../components/Label.astro";
+import Section from "../components/Section.astro";
+import Sharing from "../components/Sharing.astro";
 import Path from "../components/Path.astro";
-import Code from "../components/Code.astro";
+import Close from "../components/Close.astro";
+import Arrow from "../components/Arrow.astro";
 import { hasMedia } from "../lib/media";
 import { docs } from "../lib/site";
 import { usecases, type UseCase } from "../data/usecases";
@@ -14,120 +16,53 @@ export function getStaticPaths() {
 interface Props { usecase: UseCase }
 const { usecase } = Astro.props;
 const film = hasMedia(usecase.film, Astro.url.pathname);
+// The pages about adding people say what goes with a shared project.
+const sharing = usecase.id === "friends" || usecase.id === "families";
 ---
 <Base title={usecase.title} description={usecase.description}>
   <section class="page-head">
-    <div class="wrap">
-      <div class:list={["uc-head", film && "has-film"]}>
-        <div class="uc-text">
-          <Label>{usecase.label}</Label>
-          <h1 class="rise">{usecase.h1}</h1>
-          <p class="lead rise" style="--i:1">{usecase.sub}</p>
-          <div class="actions rise" style="--i:2">
-            <a class="btn" href="/install">Install Vendetta</a>
-            <a class="link" href={docs(usecase.guide.slug)}>Read the guide</a>
-          </div>
-        </div>
-        {film && <div class="uc-film rise" style="--i:2"><Media slug={usecase.film} eager /></div>}
+    <div class="col">
+      <h1 class="rise">{usecase.h1}</h1>
+      <p class="lead rise" style="--i:1">{usecase.sub}</p>
+      <div class="actions rise" style="--i:2">
+        <a class="btn" href="/install">Install Vendetta</a>
+        <a class="more" href={docs(usecase.guide.slug)}>Read the guide<Arrow /></a>
       </div>
     </div>
+    {film && <div class="col wide page-film rise" style="--i:2"><Media slug={usecase.film} eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
   </section>
 
-  <section class="section">
-    <div class="wrap">
-      <h2 class="sr">How it goes</h2>
+  <Section title="How it goes" quiet>
+    <Fragment slot="visual">
       <Path steps={usecase.beats} />
       {usecase.note && <p class="uc-note">{usecase.note}</p>}
-    </div>
-  </section>
+    </Fragment>
+  </Section>
 
-  <section class="section">
-    <div class="wrap">
-      <div class="split bare">
-        <div class="split-head"><h2>What it needs</h2></div>
-        <div class="split-body">
-          <div class="table-wrap">
-            <table class="pairs">
-              <tbody>
-                {usecase.needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}
-              </tbody>
-            </table>
-          </div>
-          <p class="uc-guide">The guide: <a class="link" href={docs(usecase.guide.slug)}>{usecase.guide.label}</a></p>
-          {usecase.after && <p class="uc-guide"><a class="link" href={usecase.after.href}>{usecase.after.label}</a></p>}
-        </div>
-      </div>
-    </div>
-  </section>
+  {sharing && <Sharing />}
 
-  <section class="section">
-    <div class="wrap">
-      <div class="split close">
-        <div class="split-text">
-          <h2>{usecase.close.title}</h2>
-          {usecase.close.text && <p>{usecase.close.text}</p>}
-          <div class="actions"><a class="btn" href="/install">Install Vendetta</a></div>
-        </div>
-        <div class="split-visual"><Code code={usecase.close.code} lang={usecase.close.lang} file={usecase.close.file} /></div>
-      </div>
+  <Section title="What it needs" link={{ href: docs(usecase.guide.slug), label: usecase.guide.label }}>
+    <div slot="visual" class="table-wrap">
+      <table class="pairs">
+        <tbody>
+          {usecase.needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}
+        </tbody>
+      </table>
     </div>
-  </section>
+  </Section>
+  {usecase.after && <div class="col"><p class="sec-more after"><a class="more" href={usecase.after.href}>{usecase.after.label}<Arrow /></a></p></div>}
+
+  <Close title={usecase.close.title} text={usecase.close.text} code={usecase.close.code} lang={usecase.close.lang} file={usecase.close.file} />
 </Base>
 
 <style>
-  .uc-head {
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    column-gap: var(--s-gap);
-    align-items: center;
-  }
-  .uc-text {
-    grid-column: 1 / span 8;
-  }
-  .uc-head.has-film .uc-text {
-    grid-column: 1 / span 5;
-  }
-  .uc-film {
-    grid-column: 6 / span 7;
-    display: flex;
-    justify-content: center;
-  }
-  .uc-film :global(.media) {
-    flex: 1;
-  }
-  .uc-film :global(.media-phone) {
-    flex: 0 1 272px;
-  }
-  h1 {
-    max-width: 15em;
-  }
   .uc-note {
-    margin-top: var(--s-block);
+    margin-top: 32px;
     padding-left: 16px;
     border-left: 2px solid var(--color-ink);
     color: var(--color-ink-2);
-    max-width: 40em;
   }
-  .uc-guide {
-    margin-top: 20px;
-  }
-  .split-body {
-    padding-top: 0 !important;
-  }
-  .close .actions {
-    margin-top: 28px;
-  }
-  .close :global(.code) {
-    flex: 1;
-  }
-  @media (max-width: 900px) {
-    .uc-text,
-    .uc-head.has-film .uc-text,
-    .uc-film {
-      grid-column: 1 / -1;
-    }
-    .uc-film {
-      margin-top: 40px;
-    }
+  .after {
+    margin-top: 0;
   }
 </style>

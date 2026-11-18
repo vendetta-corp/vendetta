@@ -1,0 +1,15 @@
+---
+// What goes with a shared project. The landing page and the pages about adding people say it the same way.
+import Section from "./Section.astro";
+import { docs } from "../lib/site";
+---
+<Section
+  title="Share a project, and choose what goes with it."
+  slug="still-settings-people-focus"
+  phone="share-project"
+  crop="16 / 10"
+  link={{ href: docs("running/people"), label: "What a person you add gets" }}
+>
+  <p>For each person you pick the pieces, and each piece is a plugin: your Claude login or their own, your MCP servers and skills one by one, your git login for a host or their own GitHub, and limits on memory, CPUs, and machines.</p>
+  <p>A consumer Claude subscription is for one person, so check your plan before serving someone else from it.</p>
+</Section>

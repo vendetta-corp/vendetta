@@ -1,6 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import Path from "../components/Path.astro";
+import Section from "../components/Section.astro";
 import { GITHUB_URL, TESTFLIGHT_URL, docs } from "../lib/site";
 
 const needs: [string, string][] = [
@@ -52,33 +53,26 @@ const steps = [
   description="Install Vendetta from source on Linux or macOS: what you need, the commands, pairing your phone, and starting your first agent."
 >
   <section class="page-head">
-    <div class="wrap text">
+    <div class="col">
       <h1 class="rise">Install Vendetta</h1>
       <p class="lead rise" style="--i:1">Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair.</p>
     </div>
   </section>
 
-  <section class="section plain">
-    <div class="wrap text">
-      <h2 class="h">What you need</h2>
-      <div class="table-wrap block-s">
-        <table class="pairs">
-          <tbody>{needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}</tbody>
-        </table>
-      </div>
+  <Section title="What you need">
+    <div slot="visual" class="table-wrap">
+      <table class="pairs">
+        <tbody>{needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}</tbody>
+      </table>
     </div>
-  </section>
+  </Section>
 
-  <section class="section">
-    <div class="wrap text">
-      <h2 class="h">From clone to first agent</h2>
-      <div class="block-s"><Path steps={steps} compact /></div>
-    </div>
-  </section>
+  <Section title="From clone to first agent">
+    <Path slot="visual" steps={steps} compact />
+  </Section>
 
-  <section class="section">
-    <div class="wrap text prose">
-      <h2 class="h first">Where to go next</h2>
+  <Section title="Where to go next">
+    <div slot="visual" class="prose next">
       <ul>
         <li><a class="link" href={docs("start/install")}>The full install guide</a>: provider integrations, upgrading, macOS, tmux setup.</li>
         <li><a class="link" href={docs("start/connect")}>Connect your phone and browser</a>: publishing the port, pairing, and revoking a device.</li>
@@ -86,22 +80,11 @@ const steps = [
         <li><a class="link" href={docs("guides/telegram-discord")}>Telegram and Discord</a> take a bot token and your user ID.</li>
       </ul>
     </div>
-  </section>
+  </Section>
 </Base>
 
 <style>
-  .h {
-    font-size: var(--s-h3);
-    line-height: 1.25;
-    letter-spacing: -0.01em;
-  }
-  .h.first {
+  .next ul {
     margin-top: 0;
-  }
-  .block-s {
-    margin-top: 32px;
-  }
-  .section :global(.path-step.bare .path-text) {
-    grid-column: 1 / -1;
   }
 </style>

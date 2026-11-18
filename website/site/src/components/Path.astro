@@ -11,7 +11,7 @@ const { steps, compact = false } = Astro.props;
   {steps.map((step, i) => {
     const shown = step.slug ? hasMedia(step.slug, Astro.url.pathname) : false;
     return (
-      <li class:list={["path-step", !shown && "bare"]}>
+      <li class="path-step">
         <div class="path-text">
           <h3>{step.title}</h3>
           <p set:html={step.text} />
