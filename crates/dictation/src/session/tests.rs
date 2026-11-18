@@ -6,7 +6,8 @@ struct FakeRecorder {
     started: bool,
     fail_stop: Option<&'static str>,
     segment_limit: Duration,
-    segments: usize,
+    /// Segments cut so far, which a test may stop the recording on.
+    segments: Arc<AtomicUsize>,
 }
 
 impl Recorder for FakeRecorder {
@@ -15,7 +16,7 @@ impl Recorder for FakeRecorder {
         Ok("fake".into())
     }
     fn segment(&mut self) -> Result<Option<Vec<u8>>> {
-        self.segments += 1;
+        self.segments.fetch_add(1, Ordering::AcqRel);
         crate::recorder::wav(&[1_000; 2_400], 24_000).map(Some)
     }
     fn segment_limit(&self) -> Duration {
@@ -110,10 +111,23 @@ fn session(
     transcriber: Arc<dyn Transcriber>,
     controls: Vec<(Duration, Control)>,
     mut toggle_on: Option<(&'static str, Duration, Control)>,
+    toggle_at: Option<(Arc<AtomicUsize>, usize)>,
 ) -> (Result<Ended>, Vec<serde_json::Value>) {
     let (messages, inputs) = mpsc::channel();
     // A frontend reports focus as it starts.
     messages.send(Message::Focus(4242)).unwrap();
+    // A toggle once the recorder has cut that many segments, however long
+    // keeping each (with fsync) or a busy machine takes.
+    if let Some((cut, count)) = toggle_at {
+        let messages = messages.clone();
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while cut.load(Ordering::Acquire) < count && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let _ = messages.send(Message::Control(Control::Toggle));
+        });
+    }
     for (after, control) in controls {
         let messages = messages.clone();
         thread::spawn(move || {
@@ -227,21 +241,78 @@ fn run_with(
     store: Option<&Store>,
     toggle_on: Option<(&'static str, Duration, Control)>,
 ) -> (Result<Ended>, Vec<serde_json::Value>, usize) {
+    record(
+        recipient,
+        respond,
+        transcriber,
+        segment_limit,
+        fail_stop,
+        controls,
+        store,
+        toggle_on,
+        None,
+    )
+}
+
+/// A recording kept in `store`, toggled off once the recorder has cut
+/// `segments` segments.
+fn run_for_segments(
+    recipient: &mut dyn Recipient,
+    transcriber: Arc<dyn Transcriber>,
+    segment_limit: Duration,
+    store: &Store,
+    segments: usize,
+) -> (Result<Ended>, Vec<serde_json::Value>, usize) {
+    record(
+        recipient,
+        answer,
+        transcriber,
+        segment_limit,
+        None,
+        Vec::new(),
+        Some(store),
+        None,
+        Some(segments),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record(
+    recipient: &mut dyn Recipient,
+    respond: fn(&Request) -> Option<Message>,
+    transcriber: Arc<dyn Transcriber>,
+    segment_limit: Duration,
+    fail_stop: Option<&'static str>,
+    controls: Vec<(Duration, Control)>,
+    store: Option<&Store>,
+    toggle_on: Option<(&'static str, Duration, Control)>,
+    toggle_at: Option<usize>,
+) -> (Result<Ended>, Vec<serde_json::Value>, usize) {
     let recording = Recording::default();
+    let cut = Arc::new(AtomicUsize::new(0));
     let mut recorder = FakeRecorder {
         started: false,
         fail_stop,
         segment_limit,
-        segments: 0,
+        segments: cut.clone(),
     };
     let source = Source::Microphone {
         recording: &recording,
         recorder: &mut recorder,
         store,
     };
-    let (ended, lines) = session(source, recipient, respond, transcriber, controls, toggle_on);
+    let toggle_at = toggle_at.map(|count| (cut.clone(), count));
+    let (ended, lines) = session(
+        source,
+        recipient,
+        respond,
+        transcriber,
+        controls,
+        toggle_on,
+        toggle_at,
+    );
     assert!(!recorder.started);
-    (ended, lines, recorder.segments)
+    (ended, lines, cut.load(Ordering::Acquire))
 }
 
 /// Replay the newest kept recording.
@@ -259,6 +330,7 @@ fn replay(
         respond,
         transcriber,
         controls,
+        None,
         None,
     )
 }
@@ -307,18 +379,15 @@ const QUICK: FakeTranscriber = FakeTranscriber {
 #[test]
 fn a_long_recording_goes_in_segments_joined_in_order() {
     let (_root, store) = store();
-    let (ended, lines, segments) = run_with(
+    let (ended, lines, segments) = run_for_segments(
         &mut Paste,
-        answer,
         Numbered::new("part", usize::MAX),
         Duration::from_millis(120),
-        None,
-        vec![(Duration::from_millis(600), Control::Toggle)],
-        Some(&store),
-        None,
+        &store,
+        3,
     );
     assert_eq!(ended.unwrap(), Ended::Delivered(Outcome::Pasted));
-    assert!(segments >= 2, "{segments} segments");
+    assert!(segments >= 3, "{segments} segments");
     // The rest of the recording, at its stop, is the last part.
     let expected: Vec<_> = (1..=segments + 1).map(|n| format!("part {n}")).collect();
     assert_eq!(delivered(&lines)["transcript"], expected.join(" "));
@@ -690,15 +759,12 @@ fn an_unconfirmed_submission_is_kept_as_possibly_arrived() {
 fn a_replay_transcribes_only_what_was_not_and_sends_it_where_it_was_meant() {
     let (_root, store) = store();
     let mut recipient = FakeRecipient::default();
-    let (ended, _, segments) = run_with(
+    let (ended, _, segments) = run_for_segments(
         &mut recipient,
-        answer,
         Numbered::new("part", 1),
         Duration::from_millis(80),
-        None,
-        vec![(Duration::from_millis(500), Control::Toggle)],
-        Some(&store),
-        None,
+        &store,
+        3,
     );
     assert!(matches!(ended.unwrap(), Ended::Failed(_)));
     assert!(recipient.submitted.is_empty());
