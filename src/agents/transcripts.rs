@@ -17,14 +17,13 @@ use std::{
 
 use crate::agents::providers;
 pub(super) use vendetta_protocol::{
-    FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES, MessageImage,
+    FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES,
     ProgressContent, trim_progress,
 };
 use vendetta_protocol::{Provider, THINKING};
 
 pub(super) use vendetta_provider::{
-    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, hash_bytes,
-    same_blob_metadata,
+    MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, hash_bytes, same_blob_metadata,
 };
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_MESSAGES: usize = 64;

@@ -6,13 +6,29 @@
 //! The tables are read from Claude Code 2.1.314. A newer release's unknown
 //! built-ins are listed as its Mod reports them, without a hint.
 
-use super::{Builtin, Command, Reported, builtin};
 use serde_json::Value;
 use std::{
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
 };
+use vendetta_provider::{Command, Reported};
+
+/// A built-in of the vendored table.
+struct Builtin {
+    name: &'static str,
+    description: &'static str,
+    hint: Option<&'static str>,
+}
+
+fn builtin(entry: &Builtin) -> Command {
+    Command {
+        name: entry.name.into(),
+        description: entry.description.into(),
+        hint: entry.hint.map(str::to_owned),
+        source: "builtin",
+    }
+}
 
 /// Built-ins that run from a message, listed when the Mod cannot be asked.
 const BUILTINS: &[Builtin] = &[
@@ -230,7 +246,7 @@ const MAX_FILES: usize = 1024;
 const MAX_HEAD_BYTES: u64 = 8 * 1024;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
-pub(super) fn list(
+pub(crate) fn list(
     reported: Option<Vec<Reported>>,
     files: impl FnOnce() -> Vec<Found>,
 ) -> (bool, Vec<Command>) {
@@ -290,7 +306,7 @@ fn hidden(name: &str) -> bool {
 }
 
 /// Claude Code's configuration directory.
-pub(super) fn config_root() -> PathBuf {
+pub(crate) fn config_root() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -300,7 +316,7 @@ pub(super) fn config_root() -> PathBuf {
 
 /// A command or skill file.
 #[derive(Debug, PartialEq)]
-pub(super) struct Found {
+pub(crate) struct Found {
     pub name: String,
     pub description: String,
     pub hint: Option<String>,
@@ -321,7 +337,7 @@ impl Found {
 
 /// The project's, the user's, and enabled plugins' commands and skills, in
 /// that order. Project files are looked for from `cwd` up to its git root.
-pub(super) fn discover(root: &Path, cwd: &str) -> Vec<Found> {
+pub(crate) fn discover(root: &Path, cwd: &str) -> Vec<Found> {
     let mut found = Vec::new();
     let mut budget = MAX_FILES;
     let cwd = Path::new(cwd);
@@ -633,8 +649,15 @@ fn unquote(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Agent, Provider, list as build, tests::names, tests::reported};
     use super::*;
+
+    fn reported(name: &str, source: &str) -> Reported {
+        Reported {
+            name: name.into(),
+            description: format!("{name} described"),
+            source: source.into(),
+        }
+    }
 
     fn write(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -643,7 +666,7 @@ mod tests {
 
     /// An owned Claude configuration and project with each kind of file.
     fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("claude");
         let project = dir.path().join("project");
         fs::create_dir_all(project.join(".git")).unwrap();
@@ -816,18 +839,6 @@ mod tests {
         assert_eq!(commands[0].description, "compact described");
         // Files the live list does not report are not added.
         assert!(!summary.iter().any(|(name, ..)| *name == "writer"));
-    }
-
-    #[test]
-    fn lists_are_built_for_claude_agents_with_or_without_a_terminal() {
-        let commands = build(Agent {
-            provider: Provider::Claude,
-            reported: Some(vec![reported("compact", "builtin")]),
-            terminal: false,
-            cwd: "",
-        });
-        assert!(commands.live);
-        assert_eq!(names(&commands), ["compact"]);
     }
 
     #[test]

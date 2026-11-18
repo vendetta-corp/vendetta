@@ -1,8 +1,9 @@
-//! The models each provider's own picker offers, read fresh from what it caches.
+//! What Claude Code's `/model` picker offers, read fresh from what it caches.
 
-use super::{claude, info};
+use crate::usage::account_json;
 use serde_json::Value;
 use std::{fs, path::Path};
+use vendetta_provider::usage::{label, read_json};
 
 const CATALOG_BYTES: u64 = 1024 * 1024;
 
@@ -15,9 +16,9 @@ const CLAUDE_ALIASES: [&str; 3] = ["opus", "sonnet", "haiku"];
 /// `config`: the main models of its account's catalog, each by the alias that
 /// reaches it, then the extra models the server offers the account
 /// (`additionalModelOptionsCache`) that none of those already is.
-pub(crate) fn claude(config: &Path) -> Vec<String> {
-    let account = claude::account_json(config).unwrap_or(Value::Null);
-    let main = info::label(&account["oauthAccount"]["organizationUuid"])
+pub fn offered(config: &Path) -> Vec<String> {
+    let account = account_json(config).unwrap_or(Value::Null);
+    let main = label(&account["oauthAccount"]["organizationUuid"])
         .and_then(|organization| claude_catalog(config, &organization))
         .unwrap_or_else(|| {
             CLAUDE_ALIASES
@@ -38,7 +39,7 @@ pub(crate) fn claude(config: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
     {
-        let Some(value) = info::label(&option["value"]) else {
+        let Some(value) = label(&option["value"]) else {
             continue;
         };
         if option["disabled"] == true || known.contains(&base(&value)) {
@@ -64,7 +65,7 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<(String, Stri
                 .to_str()
                 .is_some_and(|name| name.starts_with(&prefix) && name.ends_with("-cc.json"))
         })
-        .filter_map(|entry| info::read_json(&entry.path(), CATALOG_BYTES))
+        .filter_map(|entry| read_json(&entry.path(), CATALOG_BYTES))
         .max_by_key(|value| value["fetchedAt"].as_i64().unwrap_or(0))?;
     let config = &newest["catalog"]["config"];
     let aliases = config["provider_alias_targets"].as_object();
@@ -73,7 +74,7 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<(String, Stri
         .iter()
         .filter(|model| model["section"] == "main")
         .filter_map(|model| {
-            let id = info::label(&model["id"])?;
+            let id = label(&model["id"])?;
             let alias = aliases
                 .into_iter()
                 .flatten()
@@ -84,8 +85,6 @@ fn claude_catalog(config: &Path, organization: &str) -> Option<Vec<(String, Stri
         .collect();
     (!main.is_empty()).then_some(main)
 }
-
-pub(crate) use vendetta_provider::config_folder as folder;
 
 #[cfg(test)]
 mod tests {
@@ -160,7 +159,7 @@ mod tests {
             json!([main("claude-other", "main")]),
         );
         assert_eq!(
-            claude(config),
+            offered(config),
             [
                 "opus",
                 "fable",
@@ -175,24 +174,24 @@ mod tests {
     fn claude_without_a_catalog_offers_its_aliases_and_extra_ones() {
         let config = tempfile::tempdir().unwrap();
         let config = config.path();
-        assert_eq!(claude(config), CLAUDE_ALIASES);
+        assert_eq!(offered(config), CLAUDE_ALIASES);
         // Malformed account and catalog files read as missing.
         fs::write(config.join(".claude.json"), "{not json").unwrap();
         write(
             &config.join(format!("cache/model-catalog/{ORG}-0d72942d47fd-cc.json")),
             &json!({"catalog": {"config": {"models": "none"}}}),
         );
-        assert_eq!(claude(config), CLAUDE_ALIASES);
+        assert_eq!(offered(config), CLAUDE_ALIASES);
         // An empty catalog and no extra models.
         account(config, json!([]));
         catalog(config, &format!("{ORG}-0d72942d47fd-cc.json"), 1, json!([]));
-        assert_eq!(claude(config), CLAUDE_ALIASES);
+        assert_eq!(offered(config), CLAUDE_ALIASES);
         account(
             config,
             json!([{"value": "claude-fable-5-2[1m]", "label": "Fable", "description": ""}]),
         );
         assert_eq!(
-            claude(config),
+            offered(config),
             ["opus", "sonnet", "haiku", "claude-fable-5-2[1m]"]
         );
     }

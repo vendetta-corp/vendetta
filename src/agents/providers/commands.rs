@@ -15,8 +15,6 @@ pub(crate) use vendetta_provider::commands::{
     Command, MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name,
 };
 
-mod claude;
-
 const MAX_HINT_CHARS: usize = 120;
 
 /// An agent's commands, sorted by name.
@@ -26,13 +24,6 @@ pub(crate) struct Commands {
     /// The list came from the running agent.
     pub live: bool,
     pub commands: Vec<Command>,
-}
-
-/// A built-in of a vendored table.
-struct Builtin {
-    name: &'static str,
-    description: &'static str,
-    hint: Option<&'static str>,
 }
 
 /// What a command list is built for.
@@ -48,16 +39,8 @@ pub(crate) struct Agent<'a> {
 }
 
 pub(crate) fn list(agent: Agent<'_>) -> Commands {
-    let (live, commands) = match agent.provider {
-        Provider::Claude => claude::list(agent.reported, || {
-            claude::discover(&claude::config_root(), agent.cwd)
-        }),
-        _ => super::registry::plugin(agent.provider).commands(
-            agent.reported,
-            agent.terminal,
-            agent.cwd,
-        ),
-    };
+    let (live, commands) =
+        super::registry::plugin(agent.provider).commands(agent.reported, agent.terminal, agent.cwd);
     Commands {
         provider: agent.provider.to_string(),
         live,
@@ -95,15 +78,6 @@ fn clip(text: &str, limit: usize) -> String {
     cut.truncate(cut.trim_end().len());
     cut.push('…');
     cut
-}
-
-fn builtin(entry: &Builtin) -> Command {
-    Command {
-        name: entry.name.into(),
-        description: entry.description.into(),
-        hint: entry.hint.map(str::to_owned),
-        source: "builtin",
-    }
 }
 
 #[cfg(test)]
@@ -186,6 +160,18 @@ mod tests {
             });
             assert!(!commands.live && commands.commands.is_empty());
         }
+    }
+
+    #[test]
+    fn lists_are_built_for_claude_agents_with_or_without_a_terminal() {
+        let commands = list(Agent {
+            provider: Provider::Claude,
+            reported: Some(vec![reported("compact", "builtin")]),
+            terminal: false,
+            cwd: "",
+        });
+        assert!(commands.live);
+        assert_eq!(names(&commands), ["compact"]);
     }
 
     #[test]

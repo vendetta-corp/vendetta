@@ -1,9 +1,11 @@
-//! What of Codex stays in core: its rollout's usage, read by `info`. The rest
-//! is `vendetta-provider-codex`.
+//! What a Codex rollout says about the model, context, usage, and plan limits.
 
-use super::info::{self, ContextUse, Credits, Info, Limit, Model, Records, Tokens};
 use serde_json::Value;
 use std::path::Path;
+use vendetta_provider::{
+    UsageRecords,
+    usage::{self as info, ContextUse, Credits, Info, Limit, Model, Tokens},
+};
 
 /// Codex's default limit, the one with no model or feature of its own.
 const DEFAULT_LIMIT: &str = "codex";
@@ -19,7 +21,7 @@ struct Bucket {
 
 /// What a Codex rollout says about the model, context, and usage.
 #[derive(Default)]
-pub(super) struct Usage {
+pub(crate) struct Usage {
     provider: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -37,12 +39,14 @@ pub(super) struct Usage {
     credits: Option<Credits>,
 }
 
-impl Records for Usage {
-    const MARKERS: &'static [&'static str] = &[
-        "\"type\":\"session_meta\"",
-        "\"type\":\"turn_context\"",
-        "\"type\":\"token_count\"",
-    ];
+impl UsageRecords for Usage {
+    fn markers(&self) -> &'static [&'static str] {
+        &[
+            "\"type\":\"session_meta\"",
+            "\"type\":\"turn_context\"",
+            "\"type\":\"token_count\"",
+        ]
+    }
 
     fn observe(&mut self, record: &Value, session_id: &str) {
         let payload = &record["payload"];

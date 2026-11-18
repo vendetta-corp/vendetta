@@ -7,6 +7,7 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 serde_json.workspace = true
 vendetta-protocol = { path = "../protocol" }
 vendetta-provider = { path = "../provider" }
