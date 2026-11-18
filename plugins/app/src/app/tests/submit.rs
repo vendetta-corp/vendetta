@@ -252,7 +252,7 @@ fn a_voice_note_is_kept_with_the_chats_media_and_replays() {
             update.voice.clone().unwrap(),
         )
     };
-    assert!(crate::media_store::is_pinned(&blob));
+    assert!(crate::media_store::is_clip(&blob), "{blob}");
     assert_eq!(voice.id, blob);
     let media = hub.media();
     let (bytes, meta) = media.read_clip(&blob).unwrap();
