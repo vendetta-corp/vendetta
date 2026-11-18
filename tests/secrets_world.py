@@ -65,11 +65,13 @@ LAUNCHER = r'''
 import ctypes, json, os, pathlib, pty, select, subprocess, sys, threading, time
 state, ready, folder, session, test = sys.argv[1:]
 folder = pathlib.Path(folder)
-test_stat = pathlib.Path(f"/proc/{test}/stat").read_text()
+def started(pid):
+    return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+test_start = started(test)
 def orphaned():
     try:
-        return not folder.is_dir() or pathlib.Path(f"/proc/{test}/stat").read_text() != test_stat
-    except OSError:
+        return not folder.is_dir() or started(test) != test_start
+    except (OSError, IndexError):
         return True
 if os.fork():
     os._exit(0)
