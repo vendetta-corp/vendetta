@@ -5,7 +5,6 @@ pub(crate) mod claude;
 pub(crate) mod commands;
 pub(crate) mod detect;
 pub(crate) mod info;
-pub(crate) mod omp;
 pub(crate) mod sessions;
 
 pub(crate) mod registry;
