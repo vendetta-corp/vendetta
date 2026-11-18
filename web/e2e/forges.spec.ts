@@ -1,7 +1,8 @@
 // The forges plugin's pages against the mock's (docs/dev/forges.md): the Issues
 // page with its badge, filters, and search; an item's page and its way back; Copy link on the
-// clipboard; New agent with the item's draft in its project; and Send to agent,
-// a dialog of live chats whose pick opens with the draft after its own.
+// clipboard; its description and comments; New agent with the item's draft in its project; and Send to agent,
+// a dialog of live chats whose pick opens with the draft after its own; and the
+// same three from a row's own menu, without opening the item.
 import { type Page, expect, test } from "@playwright/test";
 import { MOCK } from "./helpers";
 
@@ -46,7 +47,7 @@ for (const size of [
 
     async function openItem(page: Page, prefs: Record<string, string> = {}) {
       await openIssues(page, prefs);
-      await issues(page).getByRole("button", { name: /Composer loses the draft/ }).click();
+      await issues(page).locator(".ui-row__main", { hasText: "Composer loses the draft" }).click();
       await expect(item(page).getByRole("heading", { name: "Composer loses the draft when the link drops mid-send" })).toBeVisible();
     }
 
@@ -85,11 +86,43 @@ for (const size of [
       }
     });
 
+    test(`a row's menu copies its link and starts or sends to an agent without opening the item (${size.name})`, async ({ page }) => {
+      await openIssues(page);
+      const more = issues(page).getByRole("button", { name: "Actions for Composer loses the draft when the link drops mid-send" });
+      const menu = page.getByRole("menu", { name: "Composer loses the draft when the link drops mid-send" });
+      await more.click();
+      await expect(menu.getByRole("menuitem")).toHaveText(["New agent", "Send to agent", "Copy link"]);
+      await shot(page, `row-menu-${size.name}`);
+      await menu.getByRole("menuitem", { name: "Copy link" }).click();
+      await expect(page.locator(".toast")).toHaveText("Copied");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(URL_412);
+      await expect(issues(page).getByRole("heading", { name: "Issues and pull requests" })).toBeVisible();
+      const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string }[];
+      expect(actions.filter((a) => a.plugin === "forges")).toEqual([]);
+
+      await more.click();
+      await menu.getByRole("menuitem", { name: "New agent" }).click();
+      const dialog = page.getByRole("dialog", { name: "New chat" });
+      await expect(dialog.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: vendetta");
+      await expect(dialog.getByRole("textbox", { name: "First message" })).toContainText(DRAFT_HEAD);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+
+      await more.click();
+      await menu.getByRole("menuitem", { name: "Send to agent" }).click();
+      await expect(page.getByRole("dialog", { name: "Send to agent" })).toBeVisible();
+    });
+
     test(`an item's page copies its link (${size.name})`, async ({ page }) => {
       await openItem(page);
       await expect(item(page)).toContainText("Issue #412 in me/vendetta · Open");
       await expect(item(page)).toContainText("Opened by ana · assigned to me · bug, web");
       await expect(item(page).getByRole("link", { name: "Open" })).toHaveAttribute("href", URL_412);
+      // The description a line a node, the code fence's line mono; the latest comments, newest last.
+      await expect(item(page).getByText("2. Turn on airplane mode and press Send")).toBeVisible();
+      await expect(item(page).getByText("send failed: connection reset")).toHaveClass(/is-mono/);
+      await expect(item(page)).toContainText("The latest 2 of 5");
+      await expect(item(page)).toContainText("Will open a PR today.");
       await shot(page, `item-${size.name}`);
       await item(page).getByRole("button", { name: "Copy link" }).click();
       await expect(page.locator(".toast")).toHaveText("Copied");

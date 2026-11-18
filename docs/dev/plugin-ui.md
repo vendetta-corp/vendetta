@@ -71,7 +71,7 @@ and `required: true`.
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
 | `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?` |
-| `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?` |
+| `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below) |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
 | `filter_bar` | `facets: [{id, label, style: chips\|menu, icon?, options: [{value, label, project?, provider?}]}]` |
 | `empty` | `title`, `text?` |
@@ -81,6 +81,10 @@ and `required: true`.
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
 
+- A row's `actions` act on that row without opening it, in a menu of the row's. Each runs
+  its `on` (`copy`, `navigate`, `url`, `page`, or a plugin call naming its place as `item`);
+  one the app cannot follow is left out, keeping the others' places. `aria` is its
+  accessible name when the label alone does not say which row.
 - `ask`: a question before acting, [Plugin UI: providers](plugin-ui-providers.md#ask).
 - `spans`: inline parts, each `{text, tone?, mono?, faint?}` or `{time: MS, style: run|due|age,
   all_day?, zone?}`, a time the app words and keeps current (a run's "14:30", a task's

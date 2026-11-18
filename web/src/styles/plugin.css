@@ -109,6 +109,46 @@ a.ui-row:hover {
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
+/* A row with its own actions: the row's own part, then the button opening their menu. */
+.ui-row--actions {
+  align-items: center;
+  gap: 0;
+  padding: 0;
+}
+.ui-row__main {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: 10px var(--space-xs);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+button.ui-row__main,
+a.ui-row__main {
+  cursor: pointer;
+}
+.ui-row--actions:hover {
+  background: var(--color-hover);
+}
+.ui-row__main:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.ui-row__main > .q-pbar {
+  align-self: stretch;
+}
+.ui-row__more {
+  flex: none;
+  margin-inline-end: var(--space-2xs);
+  color: var(--q-muted);
+}
 .ui-row > .q-pbar {
   align-self: stretch;
 }

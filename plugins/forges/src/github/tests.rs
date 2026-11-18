@@ -214,6 +214,7 @@ fn each_kind_gets_its_own_limit() {
         url: String::new(),
         updated_ms: 2_000_000_000_000 - number,
         draft: false,
+        status: None,
     };
     let open: Vec<Item> = (1..=5)
         .map(|n| item(n, ItemKind::Issue, ItemState::Open))
@@ -226,4 +227,86 @@ fn each_kind_gets_its_own_limit() {
     let items = split(open, closed, &query);
     let count = |kind| items.iter().filter(|item| item.kind == kind).count();
     assert_eq!((count(ItemKind::Issue), count(ItemKind::Pull)), (3, 1));
+}
+
+#[test]
+fn the_pulls_query_answers_ci_review_and_reviewers() {
+    let data = json!({"repository": {"pullRequests": {"nodes": [
+        {"number": 4, "reviewDecision": "CHANGES_REQUESTED",
+         "reviewRequests": {"nodes": [{"requestedReviewer": {"login": "me"}},
+                                      {"requestedReviewer": {}}]},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]}},
+        {"number": 5, "reviewDecision": "APPROVED", "reviewRequests": {"nodes": []},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}},
+        {"number": 6, "reviewDecision": null, "reviewRequests": {"nodes": []},
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": null}}]}},
+        {"number": 7, "reviewDecision": "REVIEW_REQUIRED",
+         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "EXPECTED"}}}]}}
+    ]}}});
+    let statuses = statuses(&data);
+    let status = |n: u64| statuses[&n].clone();
+    assert_eq!(
+        status(4),
+        PullStatus {
+            checks: Some(Checks::Failed),
+            review: Some(Review::ChangesRequested),
+            reviewers: vec!["me".into()],
+        }
+    );
+    assert_eq!(
+        (status(5).checks, status(5).review),
+        (Some(Checks::Passed), Some(Review::Approved))
+    );
+    assert_eq!(status(6), PullStatus::default());
+    assert_eq!(
+        (status(7).checks, status(7).review),
+        (Some(Checks::Pending), Some(Review::Required))
+    );
+}
+
+#[test]
+fn a_detail_reads_the_last_comment_pages() {
+    assert_eq!(comment_pages(1), [1]);
+    assert_eq!(comment_pages(100), [1]);
+    assert_eq!(comment_pages(105), [1, 2]);
+    assert_eq!(comment_pages(250), [3]);
+    let note = |n: usize| {
+        json!({"user": {"login": format!("u{n}")}, "body": format!("c{n}"),
+            "created_at": format!("2026-11-01T{:02}:{:02}:00Z", n / 60, n % 60)})
+    };
+    let first: Vec<Value> = (0..100).map(note).collect();
+    let second: Vec<Value> = (100..105).map(note).collect();
+    let path = "/repos/ana/app/issues/5";
+    let (base, seen) = stand_in(vec![
+        (
+            "/repos/ana/app/issues/5/comments?per_page=100&page=1",
+            200,
+            None,
+            Value::from(first).to_string(),
+        ),
+        (
+            "/repos/ana/app/issues/5/comments?per_page=100&page=2",
+            200,
+            None,
+            Value::from(second).to_string(),
+        ),
+        (
+            path,
+            200,
+            None,
+            json!({"number": 5, "body": "<!-- hint -->\r\nIt breaks.", "comments": 105})
+                .to_string(),
+        ),
+    ]);
+    let mut forge = github(&base);
+    let mut item = issue(5, "open", None);
+    item["updated_at"] = json!("2026-11-05T10:00:00Z");
+    let item: Issue = serde_json::from_value(item).unwrap();
+    let detail = forge.detail(&item.item(&repo()).unwrap()).unwrap();
+    assert_eq!(detail.body, "It breaks.");
+    assert_eq!(detail.comment_count, 105);
+    assert_eq!(detail.comments.len(), 20);
+    assert_eq!(detail.comments[0].author, "u85");
+    assert_eq!(detail.comments[19].text, "c104");
+    assert_eq!(seen.lock().unwrap().len(), 3);
 }

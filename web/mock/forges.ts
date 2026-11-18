@@ -1,7 +1,7 @@
 // The mock's `forges` plugin: issues and pull requests as plugins/forges builds
 // them (docs/dev/forges.md, "Page `forges`"): the Issues page from sample items
 // on git.example.dev, and each item's page on request, with New agent, Send to
-// agent, Copy link, and Open.
+// agent, Copy link, and Open, then its description and latest comments.
 
 import { type J, now } from "./base";
 
@@ -42,6 +42,19 @@ const ITEMS: Item[] = [
   { path: "me/peak-coach", number: 35, kind: "issue", state: "closed", title: "Typo in the README", author: "cy", assignees: [], labels: ["docs"], ago: 12 * day },
 ];
 
+/** Items' descriptions and comments ("Item detail"); an item without one has neither. */
+const DETAILS: Record<string, { body: string; comments: { author: string; ago: number; text: string }[]; count?: number }> = {
+  "me/vendetta#412": {
+    body: "When the link drops while a message is sending, the composer comes back empty.\n\nSteps:\n1. Type a long message\n2. Turn on airplane mode and press Send\n3. Turn it off again\n\nThe log shows:\n```\nsend failed: connection reset\n```",
+    comments: [
+      { author: "bo", ago: 0.3 * hour, text: "Same on the iPhone app. The draft is gone after the reconnect." },
+      { author: "me", ago: 0.1 * hour, text: "Keeping the draft until the server acks it.\nWill open a PR today." },
+    ],
+    count: 5,
+  },
+  "me/vendetta#415": { body: "Uploads now retry three times with a backoff.\n\nCloses #398.", comments: [] },
+};
+
 /** What tests switch: a host that failed, shown as a notice. */
 export const forgesWorld = { problem: false };
 
@@ -81,8 +94,18 @@ function row(i: Item): J {
     facets: { kind: [i.kind], state: [i.state], mine: mine(i), ...(project ? { project: [project] } : {}) },
     ...(project ? { project: { name: project } } : {}),
     ...(i.state !== "open" ? { tone: "muted" } : {}),
+    actions: [
+      { label: "New agent", icon: { symbol: "plus" }, on: newAgentOn(i), aria: `New agent for ${kindWord(i)} ${reference(i)}` },
+      { label: "Send to agent", on: { navigate: { forward: { draft: draftOf(i) } } }, aria: `Send ${kindWord(i)} ${reference(i)} to an agent` },
+      { label: "Copy link", on: { copy: url(i) }, aria: `Copy the link to ${kindWord(i)} ${reference(i)}` },
+    ],
   };
 }
+
+const newAgentOn = (i: Item): J => {
+  const project = PROJECTS[i.path];
+  return { navigate: { new_agent: { draft: draftOf(i), ...(project ? { project } : {}) } } };
+};
 
 /** The open items that are the owner's: the nav's badge. */
 export function forgesBadge(): number {
@@ -136,16 +159,63 @@ function itemPageOf(i: Item): { title: string; root: string; nodes: Record<strin
     title: `${kindWord(i)} ${reference(i)}`,
     root: "top",
     nodes: {
-      top: { kind: "stack", axis: "column", children: ["head", "meta", "actions"] },
+      top: { kind: "stack", axis: "column", children: ["head", "meta", "actions", "body", "comments"] },
       head: { kind: "header", title: i.title, subtitle: `${kindWord(i)} ${reference(i)} in ${i.path} · ${stateLabel(i.state)}` },
       meta: { kind: "text", style: "caption", text: meta.join(" · ") },
       actions: { kind: "stack", axis: "row", children: ["new", "forward", "copy", "open"] },
-      new: { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", on: { navigate: { new_agent: { draft, ...(project ? { project } : {}) } } } },
+      new: { kind: "button", label: "New agent", icon: { symbol: "plus" }, style: "primary", on: newAgentOn(i) },
       forward: { kind: "button", label: "Send to agent", style: "secondary", on: { navigate: { forward: { draft } } } },
       copy: { kind: "button", label: "Copy link", style: "ghost", on: { copy: url(i) } },
       open: { kind: "button", label: "Open", style: "ghost", on: { url: url(i) } },
+      ...detailNodes(i),
     },
   };
+}
+
+/** One `text` node a line, blank lines dropped, a code fence's lines `mono`, as the plugin's `lines`. */
+function lines(nodes: Record<string, J>, prefix: string, text: string): string[] {
+  const keys: string[] = [];
+  let fenced = false;
+  for (const line of text.split("\n")) {
+    if (line.trimStart().startsWith("```")) {
+      fenced = !fenced;
+      continue;
+    }
+    if (!line.trim()) continue;
+    const k = `${prefix}:${keys.length}`;
+    nodes[k] = { kind: "text", style: fenced ? "mono" : "body", text: line };
+    keys.push(k);
+  }
+  return keys;
+}
+
+/** The description and comments sections, appended to `top`'s children by `itemPageOf`. */
+function detailNodes(i: Item): Record<string, J> {
+  const detail = DETAILS[`${i.path}${reference(i)}`] ?? { body: "", comments: [] };
+  const nodes: Record<string, J> = {};
+  let body = lines(nodes, "body", detail.body);
+  if (!body.length) {
+    nodes["body:none"] = { kind: "text", style: "caption", text: "No description" };
+    body = ["body:none"];
+  }
+  nodes.body = { kind: "section", title: "Description", children: body };
+  const children: string[] = [];
+  const count = detail.count ?? detail.comments.length;
+  if (!detail.comments.length) {
+    nodes["comments:none"] = { kind: "text", style: "caption", text: "No comments" };
+    children.push("comments:none");
+  } else if (count > detail.comments.length) {
+    nodes["comments:more"] = { kind: "text", style: "caption", text: `The latest ${detail.comments.length} of ${count}` };
+    children.push("comments:more");
+  }
+  detail.comments.forEach((c, n) => {
+    const k = `c:${n}`;
+    nodes[`${k}:by`] = { kind: "row", title: c.author, spans: [{ time: now - c.ago, style: "age" }] };
+    nodes[k] = { kind: "stack", axis: "column", children: [`${k}:by`, ...lines(nodes, k, c.text)] };
+    children.push(k);
+  });
+  nodes.comments = { kind: "section", title: "Comments", children };
+  return nodes;
 }
 
 /** A page of the plugin's: the list, or an item's, built on request. */
