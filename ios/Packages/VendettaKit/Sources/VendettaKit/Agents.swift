@@ -276,6 +276,31 @@ public struct LaunchPick: Equatable, Sendable {
     }
 }
 
+/// A running agent moved to another model, effort, or both: `agents set_choice`.
+public enum AgentChoice {
+    /// Whether the chat's agent takes a change: it runs here, not on a
+    /// machine or another person's share, and its provider changes model and
+    /// effort live.
+    public static func offered(_ topic: Topic?, _ choices: WireLaunchProvider?) -> Bool {
+        guard let topic, topic.state != .exited, topic.shared == nil, topic.machine == nil else { return false }
+        return choices?.live == true
+    }
+
+    /// `set_choice`'s arguments: only the part changed.
+    public static func set(topic: String, _ pick: LaunchPick) -> JSON {
+        var args = pick.fields
+        args["topic"] = .string(topic)
+        return .object(args)
+    }
+
+    /// What the owner is told once the agent took it, or will once its turn ends.
+    public static func summary(_ change: WireAgentChoiceChange) -> String {
+        let parts = [change.model, change.effort.map { "\($0) effort" }].compactMap { $0 }
+        let pair = parts.joined(separator: ", ")
+        return change.queued ? "Switches to \(pair) when this turn ends" : "Now on \(pair)"
+    }
+}
+
 /// What the agents a manager creates run with, by provider, unless its create
 /// names its own: `agents team_choices` and `set_team_choice` answer with it.
 /// A part not chosen is the provider's `team` in `options`.

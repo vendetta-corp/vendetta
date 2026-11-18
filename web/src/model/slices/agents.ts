@@ -8,7 +8,7 @@ import { obj, str } from "../../kit/models";
 import { type HistoryEntry, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
-import { type Choice as LaunchPick, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
+import { type Choice as LaunchPick, choiceArgs, choiceSummary, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
 import { count, selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
@@ -269,6 +269,20 @@ export class AgentsSlice {
     if (choices) return { choices };
     if (outcome.kind === "done") return { error: "The server sent team choices this client cannot read; reopen this to check." };
     return { error: outcome.kind === "uncertain" ? `${outcome.message} It may have changed; reopen this to check.` : outcome.message };
+  }
+
+  /**
+   * Moves the running agent behind a chat to another model or effort, sending
+   * only the part chosen; the toast says what it runs on now, or when it will,
+   * or why not. Never retried.
+   */
+  async setAgentChoice(this: AppStore, topic: string, choice: LaunchPick): Promise<boolean> {
+    const outcome = await this.call("agents", "set_choice", { topic, ...choiceArgs(choice) }, 30);
+    const change = outcome.kind === "done" ? parseChoiceChange(outcome.value) : undefined;
+    if (change) this.showToast(choiceSummary(change));
+    else if (outcome.kind === "done") this.showToast("The server's answer could not be read; the model may have changed.", true);
+    else this.showToast(outcome.kind === "uncertain" ? `${outcome.message} It may have changed.` : outcome.message, true);
+    return !!change;
   }
 
   /**

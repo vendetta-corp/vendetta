@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { defaultProject, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { describe, expect, it, test } from "vitest";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
 
 const options = parseLaunchOptions({
   default_provider: "claude",
@@ -184,5 +184,29 @@ describe("the new chat screen", () => {
     expect(idleWords(2 * 3_600_000)).toBe("2 h");
     expect(idleWords(90 * 60_000)).toBe("1.5 h");
     expect(idleWords(2 * 86_400_000)).toBe("2 d");
+  });
+});
+
+describe("a running agent's model and effort", () => {
+  const claude = { provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: {} };
+  const codex = { provider: "codex", models: [], efforts: ["low"], team: {} };
+
+  test("are offered where the agent runs here and its provider changes them live", () => {
+    expect(parseLaunchOptions({ providers: [{ ...claude }, { ...codex, live: "yes" }] }).providers.map((p) => p.live)).toEqual([true, undefined]);
+    expect(choiceOffered({ state: "running" }, claude)).toBe(true);
+    expect(choiceOffered({ state: "idle" }, claude)).toBe(true);
+    expect(choiceOffered({ state: "exited" }, claude)).toBe(false);
+    expect(choiceOffered({ state: "idle" }, codex)).toBe(false);
+    expect(choiceOffered({ state: "idle", shared: { by: "Ana", person: "ana" } as never }, claude)).toBe(false);
+    expect(choiceOffered({ state: "idle", machine: { name: "box" } as never }, claude)).toBe(false);
+    expect(choiceOffered(undefined, claude)).toBe(false);
+  });
+
+  test("say what the agent runs on now, or once its turn ends", () => {
+    expect(parseChoiceChange({ queued: true })).toBeUndefined();
+    const now = parseChoiceChange({ model: "sonnet", effort: "low", queued: false, saved: true });
+    expect(now).toEqual({ model: "sonnet", effort: "low", queued: false, saved: true });
+    expect(choiceSummary(now!)).toBe("Now on sonnet, low effort");
+    expect(choiceSummary({ effort: "max", queued: true, saved: false })).toBe("Switches to max effort when this turn ends");
   });
 });

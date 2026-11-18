@@ -46,6 +46,35 @@
   border-radius: var(--radius-tag);
   font: 400 var(--text-2xs) / 1.4 var(--font-mono);
 }
+.usage__switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-xs) var(--space-sm);
+  margin-top: var(--space-xs);
+  justify-self: stretch;
+}
+.usage__switch label {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-2xs);
+  color: var(--color-muted);
+}
+.usage__switch select {
+  min-width: 8rem;
+  font-size: var(--text-sm);
+}
+.usage__typed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-basis: 100%;
+}
+.usage__typed input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
 .usage__detail {
   margin: 0;
   font-size: var(--text-sm);

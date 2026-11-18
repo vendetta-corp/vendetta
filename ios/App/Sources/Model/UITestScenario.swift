@@ -346,15 +346,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "ephemeral_after_ms": 1_800_000,
         "providers": [
             ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "efforts": ["low", "medium", "high", "xhigh", "max"],
-             "team": ["model": "sonnet", "effort": "high"]],
+             "live": true, "team": ["model": "sonnet", "effort": "high"]],
             ["provider": "codex", "models": [], "efforts": ["minimal", "low", "medium", "high", "xhigh"], "team": ["effort": "medium"]],
-            ["provider": "omp", "models": [], "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "team": [:]],
+            ["provider": "omp", "models": [], "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "live": true, "team": [:]],
             ["provider": "opencode", "models": [], "efforts": [], "team": [:]],
         ],
     ]
     /// What each manager's agents run with, by chat and provider, as the
     /// worker keeps it: Release lead runs Claude agents on opus.
     nonisolated(unsafe) static var teamChoices: [String: [String: JSON]] = ["t-lead": ["claude": ["model": "opus"]]]
+    /// The model and effort each chat's agent runs on, as its records read once
+    /// `set_choice` moved it; others read Opus 5.5 at xhigh.
+    nonisolated(unsafe) static var agentChoices: [String: (name: String, effort: String)] = [:]
     /// The last create action's arguments.
     nonisolated(unsafe) static var lastCreate: JSON?
     /// Agents the create action started: their chat, title, and project's group.
@@ -815,6 +818,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             case "team_choices", "set_team_choice":
                 teamChoice(frame)
                 return
+            case "set_choice":
+                agentChoice(frame)
+                return
             case "projects":
                 // As the worker ranks them: most recently used first. A fresh Vendetta with
                 // nothing in tmux (`-UITestNoProjects` or MUX_NO_PROJECTS) lists none.
@@ -826,9 +832,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             case "info":
                 // As a Claude agent's records read: model, context, session, and limits.
                 let soon = (now + 8_040_000)
+                let choice = Self.agentChoices[frame["args"]["topic"].string ?? ""] ?? (name: "Opus 5.5", effort: "xhigh")
                 value = [
                     "provider": "claude", "supported": true, "as_of_ms": .number(now - 60_000),
-                    "model": ["id": "claude-opus-5-5", "name": "Opus 5.5", "effort": "xhigh", "detail": "thinking summarized"],
+                    "model": ["id": "claude-opus-5-5", "name": .string(choice.name), "effort": .string(choice.effort),
+                              "detail": "thinking summarized"],
                     "context": ["used": 713_695, "window": 1_000_000],
                     "session": ["input": 12_000, "output": 340_000, "cache_read": 51_000_000, "cache_write": 900_000,
                                 "reasoning": 120_000, "responses": 3848],
@@ -1300,6 +1308,34 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         let choices = JSON.object((Self.teamChoices[topic] ?? [:]))
         push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": true,
               "value": ["choices": choices]])
+    }
+
+    /// A running agent's new model or effort, as the worker answers: a model
+    /// typed as "unknown-model" stands in for one Claude refuses, and a chat
+    /// that is not running has no agent to change.
+    private func agentChoice(_ frame: JSON) {
+        let args = frame["args"]
+        let topic = args["topic"].string ?? ""
+        func answer(_ ok: Bool, _ payload: JSON) {
+            push(["type": "agents_result", "request": frame["request"], "action": frame["action"], "ok": .bool(ok),
+                  ok ? "value" : "message": payload])
+        }
+        let state = snapshot()["topics"].array?.first { $0["id"].string == topic }?["state"].string
+        guard let state, state != "exited" else { return answer(false, "The agent isn't running.") }
+        if state == "question" { return answer(false, "A pending question must be answered through its native dialog.") }
+        if state == "approval" { return answer(false, "A provider approval requires human interaction in the agent terminal.") }
+        if args["model"].string == "unknown-model" {
+            return answer(false, "Claude didn't take the model unknown-model.")
+        }
+        let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5"]
+        var choice = Self.agentChoices[topic] ?? (name: "Opus 5.5", effort: "xhigh")
+        if let model = args["model"].string { choice.name = names[model] ?? model }
+        if let effort = args["effort"].string { choice.effort = effort }
+        Self.agentChoices[topic] = choice
+        var value: [String: JSON] = ["queued": .bool(state == "running"), "saved": true]
+        if let model = args["model"].string { value["model"] = .string(model) }
+        if let effort = args["effort"].string { value["effort"] = .string(effort) }
+        answer(true, .object(value))
     }
 
     func next() -> String {

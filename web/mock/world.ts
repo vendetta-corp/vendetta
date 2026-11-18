@@ -549,9 +549,9 @@ export const LAUNCH_OPTIONS = {
   default_provider: "claude",
   ephemeral_after_ms: 30 * 60 * 1000,
   providers: [
-    { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], team: { model: "sonnet", effort: "high" } },
+    { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], live: true, team: { model: "sonnet", effort: "high" } },
     { provider: "codex", models: [], efforts: ["minimal", "low", "medium", "high", "xhigh"], team: {} },
-    { provider: "omp", models: [], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], team: {} },
+    { provider: "omp", models: [], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], live: true, team: {} },
     { provider: "opencode", models: [], efforts: [], team: {} },
   ],
 };
@@ -561,6 +561,10 @@ export const INITIAL_TEAM_CHOICES: Record<string, Record<string, J>> = { t2: { c
 export const teamChoices: Record<string, Record<string, J>> = structuredClone(INITIAL_TEAM_CHOICES);
 /** The `set_team_choice` requests the mock took, in order, as `/team-choices` lists them. */
 export const teamChoiceSets: J[] = [];
+/** The model name and effort each chat's agent was moved to by `set_choice`, as its records then read. */
+export const agentChoices: Record<string, { name?: string; effort?: string }> = {};
+/** The `set_choice` requests the mock took, in order, as `/agent-choices` lists them. */
+export const agentChoiceSets: J[] = [];
 /** Each `managers` request's arguments, in order. */
 export const managerSets: J[] = [];
 /** Each `delete` request's arguments that went ahead, in order. */

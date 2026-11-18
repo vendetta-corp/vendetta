@@ -561,6 +561,30 @@ extension AppModel {
         }
     }
 
+    /// Moves the running agent behind a chat to another model or effort; the
+    /// toast says what it runs on now, or when it will, or why not. Never resent.
+    func setAgentChoice(topic: String, _ pick: LaunchPick) async -> Bool {
+        switch await request("agents", "set_choice", AgentChoice.set(topic: topic, pick), timeout: 20) {
+        case .done(let value):
+            guard let change = try? value.decode(WireAgentChoiceChange.self) else {
+                Haptics.error()
+                toast = Toast(text: "Vendetta's answer could not be read; the model may have changed.", isError: true)
+                return false
+            }
+            Haptics.success()
+            toast = Toast(text: AgentChoice.summary(change))
+            return true
+        case .failed(let message):
+            Haptics.error()
+            toast = Toast(text: message, isError: true)
+            return false
+        case .uncertain(let message):
+            Haptics.error()
+            toast = Toast(text: "\(message) It may have changed.", isError: true)
+            return false
+        }
+    }
+
     /// What a chat's agent records about its model, context, and usage, or why
     /// it could not be read.
     func agentInfo(topic: String) async -> Result<AgentInfo, AgentInfoFailure> {

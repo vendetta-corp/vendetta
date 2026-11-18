@@ -16,7 +16,7 @@ import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -56,6 +56,8 @@ function reset() {
   resetMedia();
   resetUploads();
   teamChoiceSets.length = 0;
+  agentChoiceSets.length = 0;
+  for (const k of Object.keys(agentChoices)) delete agentChoices[k];
   managerSets.length = 0;
   deleteRequests.length = 0;
   for (const k of Object.keys(hiddenManagers)) delete hiddenManagers[k];
@@ -256,6 +258,10 @@ Bun.serve({
     if (url.pathname === "/launches") {
       // The arguments of every agent the mock started, in order.
       return Response.json(launches);
+    }
+    if (url.pathname === "/agent-choices") {
+      // The `set_choice` arguments the mock took, in order.
+      return Response.json(agentChoiceSets);
     }
     if (url.pathname === "/team-choices") {
       // The `set_team_choice` arguments the mock took, in order.
