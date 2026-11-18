@@ -9,8 +9,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use vendetta_forge::{
-    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
-    PullStatus, RepoId, Review, poll,
+    Checks, Comment, DETAIL_COMMENTS, Detail, Forge, ForgeError, ForgeKind, Item, ItemKind,
+    ItemState, ListQuery, Listing, PullStatus, RepoId, Review, poll,
 };
 use vendetta_protocol::Client;
 
@@ -209,6 +209,54 @@ pub(crate) fn statuses(data: &serde_json::Value) -> BTreeMap<u64, PullStatus> {
         .collect()
 }
 
+/// `/repos/OWNER/REPO/issues/N`: the description and the comment count
+/// (pulls answer here too).
+#[derive(Deserialize)]
+pub(crate) struct Single {
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    comments: usize,
+}
+
+/// One of `/issues/N/comments`.
+#[derive(Deserialize)]
+pub(crate) struct Note {
+    user: Option<Login>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    created_at: String,
+}
+
+impl Note {
+    pub(crate) fn comment(self) -> Option<Comment> {
+        Some(Comment {
+            author: self.user.map(|user| user.login).unwrap_or_default(),
+            created_ms: http::parse_time(&self.created_at)?,
+            text: self.body.unwrap_or_default(),
+        })
+    }
+}
+
+/// The item's API path: `/repos/OWNER/REPO/issues/N`.
+fn issue_path(item: &Item) -> String {
+    let path: Vec<String> = item.repo.path.split('/').map(http::segment).collect();
+    format!("/repos/{}/issues/{}", path.join("/"), item.number)
+}
+
+/// The comment pages that hold the latest [`DETAIL_COMMENTS`] of `count`,
+/// [`PER_PAGE`] a page, oldest first (GitHub lists comments oldest first).
+pub(crate) fn comment_pages(count: usize) -> Vec<usize> {
+    let last = count.div_ceil(PER_PAGE).max(1);
+    let on_last = count - (last - 1) * PER_PAGE;
+    if last > 1 && on_last < DETAIL_COMMENTS {
+        vec![last - 1, last]
+    } else {
+        vec![last]
+    }
+}
+
 /// The two listings: open issues and pulls, and those closed since the window.
 pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
     let path: Vec<String> = repo.path.split('/').map(http::segment).collect();
@@ -298,6 +346,26 @@ impl Forge for Github {
         let mut statuses = statuses(&data);
         statuses.retain(|number, _| numbers.contains(number));
         Ok(statuses)
+    }
+
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError> {
+        let path = issue_path(item);
+        let single: Single = http::get_json(&mut self.api, &path)?;
+        let mut comments = Vec::new();
+        if single.comments > 0 {
+            for page in comment_pages(single.comments) {
+                let notes: Vec<Note> = http::get_json(
+                    &mut self.api,
+                    &format!("{path}/comments?per_page={PER_PAGE}&page={page}"),
+                )?;
+                comments.extend(notes.into_iter().filter_map(Note::comment));
+            }
+        }
+        Ok(Detail::new(
+            single.body.as_deref().unwrap_or_default(),
+            comments,
+            single.comments,
+        ))
     }
 }
 

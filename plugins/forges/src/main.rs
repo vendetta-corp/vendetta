@@ -17,8 +17,8 @@ use std::{
 };
 use vendetta_credentials::{SecretSource, TokenSource};
 use vendetta_forge::{
-    Forge, ForgeError, ForgeKind, Item, ListQuery, Listing, RepoId, fake::Fake, parse_remote, poll,
-    web_link,
+    Detail, Forge, ForgeError, ForgeKind, Item, ListQuery, Listing, RepoId, fake::Fake,
+    parse_remote, poll, web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
@@ -42,6 +42,11 @@ const REMAP_EMPTY: Duration = Duration::from_secs(15);
 const MAX_ITEM_PAGES: usize = 32;
 /// A host whose login failed is asked again this often.
 const ACCOUNT_RETRY_MS: u64 = 60 * 1000;
+/// An item's description and comments are read again when its page is
+/// opened this long after the last read (sooner when the item changed).
+const DETAIL_FRESH_MS: u64 = 2 * 60 * 1000;
+/// After a failed read, this long.
+const DETAIL_RETRY_MS: u64 = 15 * 1000;
 
 #[derive(Parser)]
 #[command(
@@ -159,6 +164,20 @@ struct State {
     /// The terminal host listed sessions at least once: until then the
     /// cache's repos are kept though no project names them yet.
     listed: bool,
+    /// The item pages built, by id, least recently wanted first: at most
+    /// `MAX_ITEM_PAGES`.
+    item_pages: VecDeque<String>,
+    /// Each item page's description and comments, once read.
+    details: BTreeMap<String, Fetched>,
+    /// Item pages whose detail the fetch thread is to read, in order.
+    detail_wanted: Vec<(String, Item)>,
+}
+
+/// An item's detail as read at `at_ms`, when the item was `updated_ms`.
+struct Fetched {
+    at_ms: u64,
+    updated_ms: u64,
+    result: Result<Detail, ForgeError>,
 }
 
 impl State {
@@ -179,6 +198,38 @@ impl State {
             wanted.truncate(poll::MAX_REPOS);
         }
         wanted
+    }
+
+    /// Asks for `page`'s detail unless a fresh one is held or asked for:
+    /// fresh is read since the item last changed, and, when `opened`,
+    /// within `DETAIL_FRESH_MS` (`DETAIL_RETRY_MS` after a failure).
+    fn want_detail(&mut self, page: &str, item: &Item, opened: bool, now: u64) {
+        if self.detail_wanted.iter().any(|(id, _)| id == page) {
+            return;
+        }
+        if let Some(fetched) = self.details.get(page) {
+            let fresh_for = if fetched.result.is_ok() {
+                DETAIL_FRESH_MS
+            } else {
+                DETAIL_RETRY_MS
+            };
+            let same = fetched.updated_ms == item.updated_ms;
+            if same && (!opened || now.saturating_sub(fetched.at_ms) < fresh_for) {
+                return;
+            }
+        }
+        self.detail_wanted.push((page.to_owned(), item.clone()));
+    }
+
+    /// Item page `id`, with what is known of its detail.
+    fn item_page(&self, id: &str) -> Option<Value> {
+        let item = self.item(id)?;
+        let shown = match self.details.get(id).map(|fetched| &fetched.result) {
+            None => page::Shown::Loading,
+            Some(Ok(detail)) => page::Shown::Detail(detail),
+            Some(Err(error)) => page::Shown::Failed(detail_sentence(error)),
+        };
+        Some(page::item(item, self.projects.get(&item.repo), shown))
     }
 
     fn item(&self, page: &str) -> Option<&Item> {
@@ -216,6 +267,52 @@ fn sentence(error: &ForgeError) -> String {
         ForgeError::RateLimited { .. } => "Rate limited: trying again later".into(),
         ForgeError::NotFound => "Not found, or this account cannot see it".into(),
         ForgeError::Other(_) => "Couldn't read it: trying again later".into(),
+    }
+}
+
+fn detail_sentence(error: &ForgeError) -> &'static str {
+    match error {
+        ForgeError::Unauthorized => "The token was refused.",
+        ForgeError::RateLimited { .. } => "Rate limited: open it again later.",
+        ForgeError::NotFound => "Not found, or this account cannot see it.",
+        ForgeError::Other(_) => "Open it again to retry.",
+    }
+}
+
+/// Reads the details wanted from `forge`'s host, one at a time.
+fn serve_details(state: &Mutex<State>, forge: &mut dyn Forge, heartbeat: &Heartbeat) {
+    loop {
+        let wanted = {
+            let mut state = state.lock().unwrap();
+            let at = state
+                .detail_wanted
+                .iter()
+                .position(|(_, item)| item.repo.host == forge.host());
+            at.map(|at| state.detail_wanted.remove(at))
+        };
+        let Some((page, item)) = wanted else { return };
+        heartbeat.beat();
+        let result = forge.detail(&item);
+        if let Err(error) = &result {
+            eprintln!(
+                "vendetta-forges: {} {}: {error}",
+                item.repo,
+                item.reference()
+            );
+        }
+        let mut state = state.lock().unwrap();
+        // A page dropped meanwhile keeps nothing.
+        if state.item_pages.contains(&page) {
+            state.details.insert(
+                page,
+                Fetched {
+                    at_ms: now_ms(),
+                    updated_ms: item.updated_ms,
+                    result,
+                },
+            );
+            state.changed = true;
+        }
     }
 }
 
@@ -317,6 +414,7 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
             wanted
         };
         for forge in &mut forges {
+            serve_details(&state, forge.as_mut(), &heartbeat);
             let host = forge.host().to_owned();
             let known = state.lock().unwrap().accounts.contains_key(&host);
             if !known {
@@ -352,6 +450,8 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                 }
             }
             for repo in wanted.iter().filter(|repo| repo.host == host) {
+                // An opened item page waits for one repo's read at most.
+                serve_details(&state, forge.as_mut(), &heartbeat);
                 let etag = {
                     let state = state.lock().unwrap();
                     let cache = &state.repos[repo];
@@ -575,7 +675,6 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("forges", Duration::from_secs(120));
     let mut badge = None;
-    let mut item_pages: VecDeque<String> = VecDeque::new();
     while !terminating() {
         heartbeat.beat();
         ensure!(!client.closed(), "Control connection closed");
@@ -585,19 +684,24 @@ fn run() -> Result<()> {
             let mut state = state.lock().unwrap();
             std::mem::take(&mut state.changed).then(|| {
                 let (page, mine) = page::build(&state.view());
-                let items: Vec<(String, Value)> = item_pages
+                // An open item page whose item changed reads its detail again.
+                let now = now_ms();
+                for id in state.item_pages.clone() {
+                    if let Some(item) = state.item(&id).cloned() {
+                        state.want_detail(&id, &item, false, now);
+                    }
+                }
+                let items: Vec<Value> = state
+                    .item_pages
                     .iter()
-                    .filter_map(|id| {
-                        let item = state.item(id)?;
-                        Some((id.clone(), page::item(item, state.projects.get(&item.repo))))
-                    })
+                    .filter_map(|id| state.item_page(id))
                     .collect();
                 (page, mine, items)
             })
         };
         if let Some((page, mine, items)) = built {
             client.call_timeout("ui_set_page", page, CALL_TIME)?;
-            for (_, item) in items {
+            for item in items {
                 client.call_timeout("ui_set_page", item, CALL_TIME)?;
             }
             if badge != Some(mine) {
@@ -624,20 +728,30 @@ fn run() -> Result<()> {
                 client.call_timeout("ui_reply", reply, CALL_TIME)?;
             }
             Some(Event::UiWanted { plugin, page }) if plugin == ID => {
-                let built = {
-                    let state = state.lock().unwrap();
-                    state
-                        .item(&page)
-                        .map(|item| page::item(item, state.projects.get(&item.repo)))
-                };
-                if let Some(built) = built {
-                    item_pages.retain(|id| *id != page);
-                    item_pages.push_back(page);
-                    if item_pages.len() > MAX_ITEM_PAGES
-                        && let Some(old) = item_pages.pop_front()
-                    {
-                        client.call_timeout("ui_remove_page", json!({"page": old}), CALL_TIME)?;
+                let (built, dropped) = {
+                    let mut state = state.lock().unwrap();
+                    match state.item(&page).cloned() {
+                        Some(item) => {
+                            state.item_pages.retain(|id| *id != page);
+                            state.item_pages.push_back(page.clone());
+                            let mut dropped = None;
+                            if state.item_pages.len() > MAX_ITEM_PAGES {
+                                dropped = state.item_pages.pop_front();
+                            }
+                            if let Some(old) = &dropped {
+                                state.details.remove(old);
+                                state.detail_wanted.retain(|(id, _)| id != old);
+                            }
+                            state.want_detail(&page, &item, true, now_ms());
+                            (state.item_page(&page), dropped)
+                        }
+                        None => (None, None),
                     }
+                };
+                if let Some(old) = dropped {
+                    client.call_timeout("ui_remove_page", json!({"page": old}), CALL_TIME)?;
+                }
+                if let Some(built) = built {
                     client.call_timeout("ui_set_page", built, CALL_TIME)?;
                 }
             }

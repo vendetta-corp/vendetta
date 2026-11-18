@@ -54,10 +54,10 @@ changes_requested|required), reviewers}`, `reviewers` those asked who have not y
 `mine(account)` is `assigned`, `authored`, and/or `review` (in `reviewers`), logins compared
 without case.
 
-`Forge`: `kind()`, `host()`, `account()` (the token's login), `list(repo, query, etag)`
-→ `Listing::Items {items, etag}` or `NotModified`, or a `ForgeError` (`Unauthorized`,
-`RateLimited {retry_at_ms}`, `NotFound`, `Other`), and `pulls(repo, numbers)` → each open
-pull's `PullStatus` by number. A list returns every open item and those
+`Forge`: `kind()`, `host()`, `account()` (the token's login), `detail(item)` (below),
+`list(repo, query, etag)` → `Listing::Items {items, etag}` or `NotModified`, or a `ForgeError`
+(`Unauthorized`, `RateLimited {retry_at_ms}`, `NotFound`, `Other`), and `pulls(repo, numbers)` →
+each open pull's `PullStatus` by number. A list returns every open item and those
 closed or merged since `query.closed_since_ms` (30 days), newest first, at most
 `query.limit` (100) of each kind, following pages until then. Per forge:
 
@@ -109,6 +109,27 @@ vendetta-forges`, and follows no redirect. 429, or 403 with `Retry-After` or a r
 of `0`, → `RateLimited` (until `Retry-After` seconds, else `X-RateLimit-Reset`/`RateLimit-Reset`:
 epoch seconds, or seconds from now when small). Another 403, 404, 410 → `NotFound`; 401 →
 `Unauthorized`.
+
+## Item detail
+
+`detail(item)` → `Detail {body, comments, comment_count}`: the description and the latest 20
+comments (`Comment {author, created_ms, text}`), oldest first, so the newest is last.
+`plain_text` makes each plain: HTML comments (template hints) and control characters dropped,
+at most one blank line in a row, the description cut at 4,000 characters and a comment at
+1,500 with "…"; Markdown stays as written. Per forge:
+
+- GitHub: `GET /repos/P/issues/N` (`body`, `comments`), then `…/comments?per_page=100&page=K`,
+  the last page by the count, and the one before when the last holds fewer than 20.
+- GitLab: `GET /projects/P/issues/IID` or `/merge_requests/IID` (`description`,
+  `user_notes_count`), then `…/notes?sort=desc&order_by=created_at&per_page=100`, `system`
+  notes (GitLab's events) left out.
+- Forgejo: `GET /repos/P/issues/N` (`body`, `comments`; pulls too), then `…/comments` (all).
+
+The comments list is asked only when the count is above 0. Opening an item page (`UiWanted`)
+asks for its detail; the fetch thread reads it before its next repo (a page waits at most one
+repo's read). It is kept with the item page (at most 32), read again on an open 2 min after the
+last read (15 s after a failure), and while the page is kept, whenever its item's `updated_ms`
+changes. It is memory only: never in the cache on disk.
 
 ## Refresh and rate limits (`poll`)
 
@@ -165,7 +186,7 @@ CI spans: "Checks passed" `ok`, "Checks failed" `alarm`, "Checks running" faint.
 "Approved" `ok`, "Changes requested" `alarm`, "Review required" `ask`.
 
 Page `item-HASH` (built on request, at most 32): `header` (title; "PR #12 in me/app ·
-Open"), a caption (author, assignees, labels, CI, review), and a row of buttons:
+Open"), a caption (author, assignees, labels, CI, review), a row of buttons, then the detail:
 
 | Key | Does |
 |---|---|
@@ -173,6 +194,12 @@ Open"), a caption (author, assignees, labels, CI, review), and a row of buttons:
 | `forward` | "Send to agent": `{navigate: {forward: {draft}}}` |
 | `copy` | "Copy link": `{copy: URL}` |
 | `open` | "Open": `{url: URL}` |
+
+| Key | Node |
+|---|---|
+| `detail` | until read, caption "Loading the description and comments…"; after a failure, the same with `alarm` and why |
+| `body` | `section` "Description": `body:N` `text`s, one a line (an app may draw a node's newlines as spaces), blank lines dropped, a code fence's lines `mono`, at most 80; else `body:none` "No description" |
+| `comments` | `section` "Comments": `comments:more` "The latest 20 of 45" when cut, or `comments:none` "No comments"; `c:N` a `stack` of `c:N:by` (`row`: author, an age span) and its `c:N:M` lines (at most 30) |
 
 `draft` is `Issue #12 in me/app: TITLE\nURL\n\n`: the owner types the ask after it.
 
@@ -195,15 +222,17 @@ what it has.
 `cargo test -p vendetta-forge -p vendetta-forges` (in the workspace run). `tests/forges.py`:
 an owned worker, the real plugin, and a loopback stand-in per forge's API (`FORGES`, one
 `StandIn` subclass each): items on the page with their project, the token and User-Agent
-sent, item pages' drafts and links, open pulls' CI and review spans and `review` in `mine`
+sent, item pages' drafts and links, each forge's item detail (GitLab's system notes left out),
+open pulls' CI and review spans and `review` in `mine`
 (GraphQL stand-ins for GitHub and GitLab, Forgejo's statuses and reviews), the Label facet,
 `304` reuse on Refresh (Forgejo's finished CI and unmoved reviews not asked again), a `429`
 noticed and backed off, no token in the log, and a restart with the stand-ins down and the
-plugin killed showing every item, CI and review included, from the cache. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+plugin killed showing every item, CI and review included, from the cache (no token,
+description, or comment in it). Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
 the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
 and `isim`.
 
 ## Follow-ups
 
-Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; row actions (copy or send without opening the item); comments and body on the item
-page; a default filter (open only); repos of people's shared projects.
+Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; row actions (copy or send without opening the item); review comments and Markdown
+drawn as such on the item page; a default filter (open only); repos of people's shared projects.

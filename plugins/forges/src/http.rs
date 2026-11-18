@@ -368,6 +368,14 @@ pub fn read_chains<T: DeserializeOwned>(
     Ok(Some((lists, joined)))
 }
 
+/// GET `path` and read its JSON as `T`, unconditionally.
+pub fn get_json<T: DeserializeOwned>(api: &mut Api, path: &str) -> Result<T, ForgeError> {
+    let Got::Body { text, .. } = api.get(path, None)? else {
+        return Err(ForgeError::Other("HTTP 304 without a validator".into()));
+    };
+    serde_json::from_str(&text).map_err(|_| ForgeError::Other("the answer is not JSON".into()))
+}
+
 fn parse<T: DeserializeOwned>(text: &str) -> Result<Vec<T>, ForgeError> {
     serde_json::from_str(text).map_err(|_| ForgeError::Other("the answer is not a list".into()))
 }

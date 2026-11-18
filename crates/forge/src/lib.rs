@@ -241,6 +241,95 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// How many of an item's latest comments its page shows.
+pub const DETAIL_COMMENTS: usize = 20;
+/// A description's length at most, in characters, before it is cut.
+pub const BODY_CHARS: usize = 4000;
+/// A comment's length at most, in characters, before it is cut.
+pub const COMMENT_CHARS: usize = 1500;
+
+/// What an item's page shows besides its row: the description and the
+/// latest comments, as plain text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    /// The description, through [`plain_text`]; empty when there is none.
+    pub body: String,
+    /// At most [`DETAIL_COMMENTS`], oldest first, so the newest is last.
+    pub comments: Vec<Comment>,
+    /// How many comments the item has in all (the forge's count; at least
+    /// `comments.len()`).
+    pub comment_count: usize,
+}
+
+/// One comment: a person's, never a forge's own event note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Comment {
+    pub author: String,
+    pub created_ms: u64,
+    /// Through [`plain_text`].
+    pub text: String,
+}
+
+impl Detail {
+    /// `comments` as the forge listed them (any order, any number), cut to
+    /// the latest [`DETAIL_COMMENTS`], oldest first, each text made plain.
+    pub fn new(body: &str, mut comments: Vec<Comment>, count: usize) -> Self {
+        comments.sort_by_key(|comment| comment.created_ms);
+        let cut = comments.len().saturating_sub(DETAIL_COMMENTS);
+        comments.drain(..cut);
+        for comment in &mut comments {
+            comment.text = plain_text(&comment.text, COMMENT_CHARS);
+        }
+        let comment_count = count.max(comments.len() + cut);
+        Self {
+            body: plain_text(body, BODY_CHARS),
+            comments,
+            comment_count,
+        }
+    }
+}
+
+/// Markdown or HTML-ish text as the page shows it: HTML comments (issue
+/// templates' hints) and control characters dropped, line ends trimmed, at
+/// most one blank line in a row, cut at `max` characters with "…". Markdown
+/// itself stays as written.
+pub fn plain_text(text: &str, max: usize) -> String {
+    let mut rest = text;
+    let mut kept = String::with_capacity(text.len().min(max * 4));
+    while let Some(start) = rest.find("<!--") {
+        kept.push_str(&rest[..start]);
+        rest = match rest[start..].find("-->") {
+            Some(end) => &rest[start + end + 3..],
+            None => "",
+        };
+    }
+    kept.push_str(rest);
+    let mut lines: Vec<String> = Vec::new();
+    for line in kept.lines() {
+        let line: String = line
+            .chars()
+            .map(|c| if c == '\t' { ' ' } else { c })
+            .filter(|c| !c.is_control())
+            .collect();
+        let line = line.trim_end().to_owned();
+        if line.is_empty() && lines.last().is_none_or(String::is_empty) {
+            continue;
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    let joined = lines.join("\n");
+    if joined.chars().count() <= max {
+        return joined;
+    }
+    let mut cut: String = joined.chars().take(max.saturating_sub(1)).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
 /// What a listing asks for: every open item, and those closed or merged
 /// since `closed_since_ms`, newest first, at most `limit` of each kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +403,9 @@ pub trait Forge: Send {
     ) -> Result<BTreeMap<u64, PullStatus>, ForgeError> {
         Ok(BTreeMap::new())
     }
+    /// An item's description and latest comments ([`Detail::new`]), read
+    /// when its page is opened.
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError>;
 }
 
 #[cfg(test)]
@@ -392,6 +484,32 @@ mod tests {
         ] {
             assert!(!web_link(url), "{url}");
         }
+    }
+
+    #[test]
+    fn plain_text_drops_html_comments_and_blank_runs_and_cuts() {
+        let text = "<!-- Describe the bug -->\r\nIt crashes.\r\n\r\n\r\n\t- on start\u{7}  \n<!-- unclosed";
+        assert_eq!(plain_text(text, 100), "It crashes.\n\n - on start");
+        assert_eq!(plain_text("abcdef", 4), "abc…");
+        assert_eq!(plain_text("ab cdef", 4), "ab…");
+        assert_eq!(plain_text("  \n\n", 10), "");
+    }
+
+    #[test]
+    fn a_detail_keeps_the_latest_comments_oldest_first() {
+        let comments: Vec<Comment> = (0..25u64)
+            .rev()
+            .map(|n| Comment {
+                author: format!("u{n}"),
+                created_ms: n,
+                text: format!("c{n}\n\n\n"),
+            })
+            .collect();
+        let detail = Detail::new("body", comments, 3);
+        assert_eq!(detail.comments.len(), DETAIL_COMMENTS);
+        assert_eq!(detail.comments[0].author, "u5");
+        assert_eq!(detail.comments.last().unwrap().text, "c24");
+        assert_eq!(detail.comment_count, 25, "at least what was read");
     }
 
     #[test]

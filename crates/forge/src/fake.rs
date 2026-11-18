@@ -2,8 +2,8 @@
 //! which lets the surfaces draw the page with no host or token.
 
 use crate::{
-    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
-    PullStatus, RepoId, Review,
+    Checks, Comment, Detail, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery,
+    Listing, PullStatus, RepoId, Review,
 };
 use std::collections::BTreeMap;
 
@@ -197,6 +197,34 @@ impl Forge for Fake {
                 Some((*number, status.clone()))
             })
             .collect())
+    }
+
+    /// A sample description and two comments, the newest from the account.
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError> {
+        self.calls += 1;
+        if let Some(error) = &self.fail {
+            return Err(error.clone());
+        }
+        let body = match item.kind {
+            ItemKind::Issue => format!(
+                "<!-- What happened? -->\n{}.\n\nSteps:\n1. Start the app\n2. Open the sidebar\n\nSeen on `main`.",
+                item.title
+            ),
+            ItemKind::Pull => format!("{}.\n\nCloses #1.", item.title),
+        };
+        let comments = vec![
+            Comment {
+                author: "ana".into(),
+                created_ms: item.updated_ms.saturating_sub(2 * 3_600_000),
+                text: "I can see this too.\nOnly after an update.".into(),
+            },
+            Comment {
+                author: self.account.clone(),
+                created_ms: item.updated_ms,
+                text: "Looking at it.".into(),
+            },
+        ];
+        Ok(Detail::new(&body, comments, 2))
     }
 }
 

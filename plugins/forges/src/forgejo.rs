@@ -5,8 +5,8 @@ use crate::http::{self, Api, Chain, Got};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use vendetta_forge::{
-    Checks, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery, Listing,
-    PullStatus, RepoId, Review, poll,
+    Checks, Comment, Detail, Forge, ForgeError, ForgeKind, Item, ItemKind, ItemState, ListQuery,
+    Listing, PullStatus, RepoId, Review, poll,
 };
 
 const PER_PAGE: usize = 50;
@@ -235,6 +235,47 @@ impl Issue {
     }
 }
 
+/// `/repos/OWNER/REPO/issues/N` (pulls answer here too): the description
+/// and the comment count.
+#[derive(Deserialize)]
+pub(crate) struct Single {
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    comments: usize,
+}
+
+/// One of `/issues/N/comments`, which answers every comment, oldest first.
+#[derive(Deserialize)]
+pub(crate) struct Note {
+    user: Option<Login>,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    created_at: String,
+}
+
+pub(crate) fn comments(notes: Vec<Note>) -> Vec<Comment> {
+    notes
+        .into_iter()
+        .filter_map(|note| {
+            Some(Comment {
+                author: note.user.map(|user| user.login).unwrap_or_default(),
+                created_ms: http::parse_time(&note.created_at)?,
+                text: note.body,
+            })
+        })
+        .collect()
+}
+
+/// The item's API path: `/repos/OWNER/REPO/issues/N`.
+fn issue_path(item: &Item) -> String {
+    let mut parts = item.repo.path.splitn(2, '/');
+    let owner = http::segment(parts.next().unwrap_or_default());
+    let name = http::segment(parts.next().unwrap_or_default());
+    format!("/repos/{owner}/{name}/issues/{}", item.number)
+}
+
 /// The four listings: open and recently closed issues, then pulls.
 pub(crate) fn chains(repo: &RepoId, query: &ListQuery) -> Vec<Chain> {
     let mut parts = repo.path.splitn(2, '/');
@@ -373,6 +414,20 @@ impl Forge for Forgejo {
             .retain(|(of, number), _| of != repo || statuses.contains_key(number));
         Ok(statuses)
     }
+
+    fn detail(&mut self, item: &Item) -> Result<Detail, ForgeError> {
+        let path = issue_path(item);
+        let single: Single = http::get_json(&mut self.api, &path)?;
+        let mut notes = Vec::new();
+        if single.comments > 0 {
+            notes = http::get_json(&mut self.api, &format!("{path}/comments"))?;
+        }
+        Ok(Detail::new(
+            single.body.as_deref().unwrap_or_default(),
+            comments(notes),
+            single.comments,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -493,6 +548,27 @@ mod tests {
             status(r#"{"state": "success", "total_count": 1}"#),
             (Some(Checks::Passed), true)
         );
+    }
+
+    #[test]
+    fn comments_parse_and_the_item_path_names_its_number() {
+        let notes: Vec<Note> = serde_json::from_str(
+            r#"[
+          {"id": 1, "body": "First", "user": {"login": "ana"}, "created_at": "2026-11-18T10:00:00Z"},
+          {"id": 2, "body": "Second", "user": null, "created_at": "2026-11-18T11:00:00+01:00"},
+          {"id": 3, "body": "Undated", "user": {"login": "bo"}}
+        ]"#,
+        )
+        .unwrap();
+        let comments = comments(notes);
+        assert_eq!(comments.len(), 2, "an undated comment is left out");
+        assert_eq!(
+            (comments[0].author.as_str(), comments[1].author.as_str()),
+            ("ana", "")
+        );
+        let issues: Vec<Issue> = serde_json::from_str(ISSUES).unwrap();
+        let item = issues.into_iter().next().unwrap().item(&repo()).unwrap();
+        assert_eq!(issue_path(&item), "/repos/me/app/issues/12");
     }
 
     #[test]
