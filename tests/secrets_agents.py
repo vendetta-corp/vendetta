@@ -344,8 +344,8 @@ def main():
             assert world.requests() == [], 'an open request outlived the worker'
             frame = a2.receive(a2.send('secret_request', {'references': [GITHUB], 'request': asked['request'],
                                                           'wait_ms': 300}))
-            # Gone with the worker: expired, or not found, as any unknown id is.
-            assert (frame.get('error') or '').startswith(('secrets_expired', 'secrets_not_found')) \
+            # Gone with the worker: expired, never not found.
+            assert (frame.get('error') or '').startswith('secrets_expired') \
                 or (frame.get('result') or {}).get('state') == 'expired', frame
             assert [grant['id'] for grant in world.grants()] == [kept['grant']]
             assert revealed(a1, GITHUB)['granted'] == {'by': 'grant', 'grant': kept['grant']}
@@ -415,9 +415,8 @@ def main():
                 frame = a1.receive(a1.send('secret_search', {'query': 'github'}))
                 assert (frame.get('error') or '').startswith('secrets_locked') or \
                     frame.get('result', {}).get('items') == [], frame
-                # Locked, the visible vaults can't be listed: not found is allowed too, never a value or a card.
                 refused = a1.call('secret_request', {'references': [GITHUB], 'wait_ms': 300}, error=True)
-                assert refused.startswith(('secrets_locked', 'secrets_not_found')), refused
+                assert refused.startswith('secrets_locked'), refused
                 assert world.requests() == []
                 status = world.owner('secret_status')
                 assert next(provider for provider in status['providers'])['status']['state'] == 'locked', status
@@ -434,6 +433,7 @@ def main():
             assert refused.startswith('secrets_pending'), f'a project grant outlived its minutes: {refused}'
             wait(lambda: project_grant['id'] not in [grant['id'] for grant in world.owner('secret_grants')['grants']],
                  'an expired grant was not pruned within a minute', timeout=75, every=1)
+            assert any(entry['action'] == 'expire' for entry in world.audit()), 'a grant ran out unaudited'
         world.check('a project grant ends after its minutes and is pruned', project_expired)
 
         def audit():
