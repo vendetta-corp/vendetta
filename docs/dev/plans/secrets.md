@@ -102,14 +102,15 @@ vendetta secret grants | revoke ID | status
   prints the request id and exits 75; running it again with `--request ID` picks the
   decision up. The worker tells the agent when the owner decides (a one-line prompt
   through `send_message`'s guards, as team notices go), so it need not poll.
-- The owner's own terminal (owner gate) gets values without a card, audited as `owner`.
+- The owner's own exec from a visible terminal (owner gate) gets values without a card,
+  audited as `owner`.
   A non-agent caller that is not the owner (cron, a script) is refused.
 
 ## Grants
 
 | Scope | Who | Ends |
 |---|---|---|
-| `session` (default) | the requesting conversation | its deletion, or revoke |
+| `session` (default) | the requesting conversation | its deletion, revoke, or 7 days |
 | `once` | that one call | at the call |
 | `project` | every agent of its project | after the chosen time (8 h default, at most 7 days) |
 | `always` | an allow entry for the item and the project | when the owner removes it |
@@ -167,14 +168,17 @@ A save: "asks to save **Cloudflare deploy** (password) to [Agents ▾]", the vau
 of those agents see that the provider's session writes, the agent's chosen first; the
 owner's pick goes in `secret_decide {vault}`. The reason and command are the agent's,
 shown as plain text and marked as its words; the command is memory only. Decisions are the
-owner's: `secret_decide` from the owner's terminal or a supervised plugin (messaging acting
-for a paired device), like `trust_project`. An undecided card expires in 10 minutes.
+owner's: `secret_decide` from the owner's terminal or a plugin whose manifest has the
+`approves_secrets` role (app, Telegram, Discord; messaging acting for a paired device);
+no other plugin decides. Telegram and Discord show cards unless their table sets
+`secret_approvals = false`. An undecided card expires in 10 minutes.
 
 ## Audit
 
 `secrets/audit.jsonl` (0600), the newest 10,000: when, who (agent with its project and
 title, plugin and path, owner), what (provider, vault, title, field), how (grant, allow,
-yolo, owner, config), the program `exec` ran (file name only), the reason, and the outcome.
+yolo, owner, config), the program `exec` ran (file name only, never its arguments), the
+agent's reason (at most 200 characters), and the outcome.
 Reveals, saves, requests, decisions, expiries, revokes, and policy changes; not searches.
 Shown in Settings → Secrets → Activity, the chooser's Secrets page, and `vendetta secret
 audit`.
@@ -204,8 +208,8 @@ follow the same scopes.
 - The admin can share vaults with a person (`vendetta instance add/update NAME
   --secret-vaults "pass://Team"`, People screen). A person's worker with no plugin for that
   scheme uses the admin's over the link (`admin_secret_*`): only the shared vaults, the
-  person approving their own agents, audited on both sides with the person's name. The
-  admin's provider session never leaves the admin.
+  person approving their own agents, audited on both sides with the person's name; the
+  admin can unshare at any time. The admin's provider session never leaves the admin.
 
 ## Proton Pass plugin
 
@@ -218,6 +222,22 @@ Values pass through pipes only, and none is kept past its call. `status` lists s
 role (Editor and above are `writable`). `search` matches titles alone: pass-cli lists no
 usernames or URLs without reading every value. `describe` reads no value; a missing field
 is `secrets_no_field` at `reveal`, so Proton Pass logs only real reads.
+
+## Decisions
+
+The owner's, 2026-11-18:
+
+- Only plugins with the `approves_secrets` manifest role (app, Telegram, Discord) call
+  `secret_requests`, `secret_decide`, and the other owner-or-plugin methods.
+- Telegram and Discord approve, each switchable (`secret_approvals`, on by default).
+- Session grants end after 7 days at most.
+- The audit keeps the agent's reason (200 characters), never a command's arguments.
+- After phase 2 the `proton-pass` skill points agents at `vendetta secret`; revoking the
+  shared agent PAT is the owner's step.
+- People approve their own agents on vaults the admin shares; the admin gets audit
+  entries and can unshare at any time.
+- Updating an existing item: later. `--tty`: later, only if needed.
+- The owner's own exec from a visible terminal needs no card, audited as `owner`.
 
 ## Threat model
 
@@ -232,12 +252,14 @@ is `secrets_no_field` at `reveal`, so Proton Pass logs only real reads.
 ## Phases
 
 1. **Core, plugin, config**: provider contract, `plugins/proton-pass`, the worker's store
-   (grants, audit, policy, requests), `secret_config`, `TokenSource::Secret`,
-   `vendetta secret status/search/confirm/grants/revoke/audit`. Config references are
-   confirmed with the config, so no card is needed yet.
+   (grants, audit, policy, requests), `secret_config`, `TokenSource::Secret`, the
+   `approves_secrets` role, `vendetta secret
+   status/search/requests/decide/grants/revoke/audit/confirm`. Approvals from the owner's
+   terminal only. Config references are confirmed with the config, so no card is needed yet.
 2. **Agents**: `request`, `exec`, `save`, decision notices; cards in the chooser and
    messaging (app plugin frames, Telegram and Discord buttons); the `vendetta` skill, and
-   the `proton-pass` skill pointing agents at `vendetta secret`.
+   the `proton-pass` skill pointing agents at `vendetta secret`. Revoking the shared agent
+   PAT agents use today is the owner's step afterwards; no agent does it.
 3. **Settings**: the Secrets page in the `settings` slot; iOS first (the reference), then
    web, then the chooser.
 4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, `--secret-vaults`.
