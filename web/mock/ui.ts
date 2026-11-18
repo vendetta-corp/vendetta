@@ -11,6 +11,7 @@ import { emitted, out } from "./engine";
 import { overview } from "./agents";
 import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
+import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -31,6 +32,7 @@ export function resetUi() {
   uiActions.length = 0;
   held.clear();
   resetDiff();
+  resetForges();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -194,6 +196,7 @@ export function contributions(): J[] {
     ...(uiWorld.dashboard ? [{ plugin: "dashboard", id: "overview", slot: "nav", label: "Overview", icon: { symbol: "grid" }, home: true, modes: ["advanced"], order: 0, badge: o.attention.length, on: { page: "overview" } }] : []),
     { plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } },
     ...diffContributions(),
+    ...forgesContributions(),
     ...connections.contributions(),
   ];
 }
@@ -207,6 +210,7 @@ let lastContributions = "";
 function build(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   if (plugin === "diff") return diffPage(page);
+  if (plugin === "forges") return forgesPage(page);
   if (connections.owns(plugin)) return connections.page(plugin, page);
   return plugin === "dashboard" && page === "overview" && uiWorld.dashboard ? dashboardPage(overview()) : undefined;
 }
@@ -295,6 +299,10 @@ export function handleUi(ws: any, frame: J): boolean {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...diffAction(frame) }));
         return true;
       }
+      if (frame.plugin === "forges") {
+        out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...forgesAction(frame) }));
+        return true;
+      }
       if (connections.owns(frame.plugin)) {
         const on = publishedOn(frame);
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
@@ -315,11 +323,15 @@ export function handleUi(ws: any, frame: J): boolean {
   }
 }
 
-/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, and `/ui-actions` lists the actions taken. */
+/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
   const diff = diffRoute(url);
   if (diff) return diff;
+  if (forgesRoute(url)) {
+    worldChanged();
+    return new Response("ok");
+  }
   if (url.pathname !== "/ui") return undefined;
   const dashboard = url.searchParams.get("dashboard");
   if (dashboard) uiWorld.dashboard = dashboard !== "off";
