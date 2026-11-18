@@ -322,7 +322,7 @@ impl View {
                 self.hunk_rows(key, node, None, width, &HashMap::new(), look, out);
             }
             "thread" => self.thread_rows(node, width, 2, look, out),
-            "toggle_row" => self.toggle_rows(key, node, width, out),
+            "toggle_row" => self.toggle_rows(key, node, width, look, out),
             "usage" => {}
             "filter_bar" if self.narrow.get() => {}
             _ => self.drawn_rows(key, width, look, out),

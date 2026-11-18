@@ -783,7 +783,7 @@ impl View {
                 render(buf, Paragraph::new(lines), area);
             }
             "agent" => self.draw_card(buf, area, key, node, look),
-            "toggle_row" => self.draw_toggle(buf, area, key, node),
+            "toggle_row" => self.draw_toggle(buf, area, key, node, look),
             _ => {}
         }
     }
