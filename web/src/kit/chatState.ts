@@ -534,7 +534,7 @@ function askReadCovers(state: ChatState, targets: { chats?: readonly string[]; p
   return JSON.parse(
     kit.treeReadCovers(
       JSON.stringify({
-        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared })),
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         ...targets,
       }),
@@ -830,7 +830,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
   const built = JSON.parse(
     kit.treeBuild(
       JSON.stringify({
-        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared })),
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,
@@ -876,7 +876,7 @@ export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[]
 /** A project page's teams: those with anyone still running or declared by a file, then those that ended, each team whole. */
 export function liveAndEnded(rows: readonly TreeRow[]): { live: TreeRow[]; ended: TreeRow[] } {
   const { flat, topics } = kitRows(rows);
-  const split = JSON.parse(kit.treeLiveAndEnded(flat, Uint8Array.from(topics.map((t) => (t.state !== "exited" || !!t.declared ? 1 : 0))))) as { live: [number, number][]; ended: [number, number][] };
+  const split = JSON.parse(kit.treeLiveAndEnded(flat, Uint8Array.from(topics.map((t) => (t.state !== "exited" || !!t.declared || !!t.start ? 1 : 0))))) as { live: [number, number][]; ended: [number, number][] };
   return { live: fromKitRows(split.live, topics), ended: fromKitRows(split.ended, topics) };
 }
 

@@ -1006,6 +1006,9 @@ struct ListTopic {
     activity: f64,
     #[serde(default)]
     declared: bool,
+    /// The chat has a `start`: listed whatever its state.
+    #[serde(default)]
+    start: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -1060,6 +1063,7 @@ fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             managers: t.managers.iter().map(String::as_str).collect(),
             activity: t.activity as i64,
             declared: t.declared,
+            start: t.start,
         })
         .collect()
 }
@@ -1149,6 +1153,7 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect();
     crate::tree::matching(&rows_read(&rows), &topics, query)
@@ -1181,6 +1186,7 @@ pub fn tree_live_and_ended(rows: Vec<u32>, alive: Vec<u8>) -> String {
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&rows_read(&rows), &topics, &[]);
@@ -1208,6 +1214,7 @@ pub fn tree_simple(
             managers: Vec::new(),
             activity: *activity as i64,
             declared: false,
+            start: false,
         })
         .collect();
     let chats = crate::tree::simple_chats(&rows_read(&rows), &topics);
@@ -1290,6 +1297,7 @@ pub fn tree_arrange(json: &str) -> String {
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect();
     let tree = crate::tree::Tree {

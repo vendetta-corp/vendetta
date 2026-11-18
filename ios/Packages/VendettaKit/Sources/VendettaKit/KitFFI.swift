@@ -6339,13 +6339,20 @@ public struct KitTreeTopic {
     public var managers: [String]
     public var activity: Int64
     public var declared: Bool
+    /**
+     * The chat has a `start`: listed whatever its state.
+     */
+    public var start: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, title: String, state: String, group: String?, master: Bool, 
         /**
          * Its managers' chats, oldest first.
-         */managers: [String], activity: Int64, declared: Bool) {
+         */managers: [String], activity: Int64, declared: Bool, 
+        /**
+         * The chat has a `start`: listed whatever its state.
+         */start: Bool = false) {
         self.id = id
         self.title = title
         self.state = state
@@ -6354,6 +6361,7 @@ public struct KitTreeTopic {
         self.managers = managers
         self.activity = activity
         self.declared = declared
+        self.start = start
     }
 }
 
@@ -6388,6 +6396,9 @@ extension KitTreeTopic: Equatable, Hashable {
         if lhs.declared != rhs.declared {
             return false
         }
+        if lhs.start != rhs.start {
+            return false
+        }
         return true
     }
 
@@ -6400,6 +6411,7 @@ extension KitTreeTopic: Equatable, Hashable {
         hasher.combine(managers)
         hasher.combine(activity)
         hasher.combine(declared)
+        hasher.combine(start)
     }
 }
 
@@ -6419,7 +6431,8 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
                 master: FfiConverterBool.read(from: &buf), 
                 managers: FfiConverterSequenceString.read(from: &buf), 
                 activity: FfiConverterInt64.read(from: &buf), 
-                declared: FfiConverterBool.read(from: &buf)
+                declared: FfiConverterBool.read(from: &buf), 
+                start: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6432,6 +6445,7 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.managers, into: &buf)
         FfiConverterInt64.write(value.activity, into: &buf)
         FfiConverterBool.write(value.declared, into: &buf)
+        FfiConverterBool.write(value.start, into: &buf)
     }
 }
 

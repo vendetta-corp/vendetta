@@ -1317,6 +1317,9 @@ pub struct KitTreeTopic {
     pub managers: Vec<String>,
     pub activity: i64,
     pub declared: bool,
+    /// The chat has a `start`: listed whatever its state.
+    #[uniffi(default = false)]
+    pub start: bool,
 }
 
 /// A row: a chat by its index in the topics given, and how deep in teams it is.
@@ -1358,6 +1361,7 @@ fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             managers: t.managers.iter().map(String::as_str).collect(),
             activity: t.activity,
             declared: t.declared,
+            start: t.start,
         })
         .collect()
 }
@@ -1475,6 +1479,7 @@ pub fn tree_arrange(
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect();
     let tree = crate::tree::Tree {
@@ -1509,6 +1514,7 @@ fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect()
 }
@@ -1554,6 +1560,7 @@ pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAn
             managers: Vec::new(),
             activity: 0,
             declared: false,
+            start: false,
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&tree_rows(&rows), &topics, &[]);
@@ -1591,6 +1598,7 @@ pub fn tree_simple(
             managers: Vec::new(),
             activity: *activity,
             declared: false,
+            start: false,
         })
         .collect();
     let chats = crate::tree::simple_chats(&tree_rows(&rows), &topics);

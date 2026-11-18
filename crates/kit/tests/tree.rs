@@ -53,6 +53,7 @@ fn the_list_is_built_as_on_ios() {
                     .collect(),
                 activity: t["created"].as_i64().unwrap(),
                 declared: t["declared"].as_bool().unwrap_or(false),
+                start: t["start"].as_bool().unwrap_or(false),
             })
             .collect();
         for result in case["results"].as_array().unwrap() {
@@ -160,6 +161,7 @@ fn a_member_of_several_managers_shows_beneath_each() {
         managers,
         activity,
         declared: false,
+        start: false,
     };
     let topics = vec![
         topic("lead", vec![], 30),
@@ -209,4 +211,39 @@ fn a_member_of_several_managers_shows_beneath_each() {
         rows(&page.sections[0].rows, &elsewhere),
         json!([{"id": "lead", "depth": 0}, {"id": "both", "depth": 1}])
     );
+}
+
+#[test]
+fn a_starting_chat_stays_listed_whatever_its_state_so_retry_is_reachable() {
+    let topic = |id: &'static str, state: AgentState, start: bool| TreeTopic {
+        id,
+        title: id,
+        state,
+        group: Some("g"),
+        master: false,
+        managers: vec![],
+        activity: 1,
+        declared: false,
+        start,
+    };
+    let topics = vec![
+        // A failed start is exited, with its Retry.
+        topic("failed", AgentState::Exited, true),
+        topic("launching", AgentState::Starting, true),
+        topic("ended", AgentState::Exited, false),
+    ];
+    let query = Query {
+        filter: "",
+        exited: false,
+        starting: &[],
+        project: None,
+    };
+    let built = tree::tree(&topics, &[("g", "G")], &query);
+    let mut listed: Vec<&str> = built.sections[0]
+        .rows
+        .iter()
+        .map(|row| topics[row.topic].id)
+        .collect();
+    listed.sort();
+    assert_eq!(listed, ["failed", "launching"]);
 }

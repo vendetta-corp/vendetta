@@ -19,6 +19,9 @@ pub struct TreeTopic<'a> {
     pub activity: i64,
     /// A project file declares it: it always runs.
     pub declared: bool,
+    /// A new agent's chat still starting (`Topic::start`), failed ones too:
+    /// listed whatever its state, so its Retry stays reachable.
+    pub start: bool,
 }
 
 /// One row: a chat, by its index in the topics given, and how many managers
@@ -149,7 +152,7 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
     let visible: Vec<usize> = (0..topics.len())
         .filter(|&i| {
             let topic = &topics[i];
-            (query.exited || state(i) != AgentState::Exited || topic.master)
+            (query.exited || state(i) != AgentState::Exited || topic.master || topic.start)
                 && (needle.is_empty()
                     || topic.title.to_lowercase().contains(&needle)
                     || group_title(topic.group).is_some_and(|t| t.to_lowercase().contains(&needle)))
