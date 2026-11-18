@@ -197,22 +197,37 @@ and Telegram and Discord draw no pages.
 
 ## Machines
 
-A container agent's `vendetta secret` talks to its machine's worker, which passes the call
-to the host as a `host_call`. The host decides for the agent's machine key, project the
-container project, and returns values over the link; the machine's CLI runs the command
-inside the container with them. The container never reaches the provider or vault; it
-holds only what was granted, for as long as the command runs. Grants for machine agents
-follow the same scopes.
+A container agent's `vendetta secret` talks to its machine's worker, which hands every
+agent `secret_*` call to the host as a `host_call` and waits the owner's wait plus 40 s;
+the owner's methods and `secret_config` never cross, and nothing in a machine is the owner.
+The host decides for the agent's machine-wrapped key, project the container project, as
+for a host agent: the card names the machine, grants follow the same scopes under that
+key, and the owner approves on the host. Values come back over the link into the machine,
+where the CLI runs the command with them; `--file` writes under the container's runtime
+directory, swept by its worker. The container never reaches the provider or vault; it
+holds only what was granted, for as long as the command runs.
+
+`src/people/machines/secrets.rs` is both ends; `src/people/secrets/seam.rs` holds the
+calls into the core until it serves them.
 
 ## People
 
 - A person can run their own provider plugin on their worker, signed in to their own
-  account: they are its owner; it works as above.
-- The admin can share vaults with a person (`vendetta instance add/update NAME
-  --secret-vaults "pass://Team"`, People screen). A person's worker with no plugin for that
-  scheme uses the admin's over the link (`admin_secret_*`): only the shared vaults, the
-  person approving their own agents, audited on both sides with the person's name; the
-  admin can unshare at any time. The admin's provider session never leaves the admin.
+  account: they are its owner; it works as above, and wins over the admin's for its scheme.
+- The admin shares vaults with a person: `vendetta instance add/update NAME
+  --secret-vaults pass://Team,pass://Drop --secret-save-vaults pass://Drop`, or a switch
+  per vault (and one for saves) on the People screen, applied at once. Shared vaults are
+  read-only unless shared for saves. `secrets/people.json` keeps them; removing a person
+  drops theirs first.
+- A person's worker with no plugin for a scheme the admin shares uses the admin's provider
+  over their link (`admin_secret_status/search/describe/reveal/save`): only the shared
+  vaults, never the admin's account name. The person's own worker keeps the policy,
+  cards, grants, and audit: they approve their own agents, and the shared vaults are ones
+  their agents see without a switch. Their Connections show the vaults shared with them.
+- The admin's worker audits each reveal and save with the person's name and their agent
+  as their worker described it, and passes the provider `Shared with NAME: REASON`. The
+  admin's provider session never leaves the admin; a value crosses only in the answer.
+- Files: `src/people/secrets/` (`shares.rs`, `admin.rs`, `person.rs`).
 
 ## Proton Pass plugin
 

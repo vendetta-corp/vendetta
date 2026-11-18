@@ -234,6 +234,10 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - A schedule in a machine project starts a new agent in the machine, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the machine no longer has it. An exact `--session-id` is the host's only.
+- `vendetta secret` works inside a machine: its worker hands the call to the host, which
+  asks you for approval there as for any agent (the card names the machine), and values
+  come back only into the command `exec` runs inside. No vault or provider runs in a
+  machine. See [secrets](secrets.md).
 - An agent's `vendetta alert` and `vendetta timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's
