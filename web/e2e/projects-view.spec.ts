@@ -29,7 +29,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await layout.getByRole("radio", { name: "Projects" }).click();
   // The tree's order, then projects only history knows, then those only a vendetta.toml names.
   const names = page.locator(".sidebar .project-row .row__title");
-  await expect(names).toHaveText(["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
+  const all = ["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"];
+  await expect(names).toHaveText(all);
   await expect(countsOf(projectRow(page, "vendetta"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
@@ -43,10 +44,12 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await page.reload();
   await expect(page.locator(".link-dot.link-online")).toBeVisible();
   await expect(layout.getByRole("radio", { name: "Projects" })).toHaveAttribute("aria-checked", "true");
-  // A search finds projects by name.
+  // Projects only history knows come once history loads again.
+  await expect(names).toHaveText(all);
+  // A search finds projects by name, any case, anywhere in it.
   const search = page.getByRole("searchbox", { name: "Search projects" });
   await search.fill("SHOP");
-  await expect(names).toHaveText(["acme-art.shop"]);
+  await expect(names).toHaveText(["acme-art.shop", "shop"]);
   await search.fill("");
   // Entered: its agents as the tree lists them, live first, then exited.
   await projectRow(page, "vendetta").locator(".row__link").click();
