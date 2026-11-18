@@ -71,6 +71,9 @@ pub(crate) enum Command {
     /// each redacted from its output; an agent's waits for the owner. Exits with the
     /// command's status, or 75 with the request while the owner has not decided.
     Exec(super::exec::ExecArgs),
+    /// Ask the owner for a grant ahead of exec: prints its state and request, never a
+    /// value. Exits 75 with the request while the owner has not decided.
+    Request(super::exec::RequestArgs),
     /// Save a new item from stdin, or from a command's output with --from, never shown;
     /// waits for the owner unless the vault is a save vault.
     Save(super::exec::SaveArgs),
@@ -99,6 +102,7 @@ pub(crate) fn command(command: Command) -> Result<()> {
     // These two keep no connection open while a command runs.
     let command = match command {
         Command::Exec(args) => return super::exec::exec(args),
+        Command::Request(args) => return super::exec::request(args),
         Command::Save(args) => return super::exec::save(args),
         command => command,
     };
@@ -271,7 +275,7 @@ pub(crate) fn command(command: Command) -> Result<()> {
             }
         }
         // Run above.
-        Command::Exec(_) | Command::Save(_) => {}
+        Command::Exec(_) | Command::Request(_) | Command::Save(_) => {}
         Command::Confirm { hash, json } => confirm(&client, hash, json)?,
     }
     Ok(())

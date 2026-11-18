@@ -3,7 +3,8 @@
 with the stand-in password manager (tests/stand_in_secrets.py) and a Codex
 stand-in, `a1`, in project `alpha`.
 
-Checks: `--env`, `--stdin`, and `--file` hand the command its value and no
+Checks: `request` asks for a grant ahead without any value; `--env`, `--stdin`,
+and `--file` hand the command its value and no
 argv holds it; the command's output has each value, split across writes or
 in base64, replaced by `[secret]`, and its exit status comes back; `--file`'s
 folder and file are private and gone when the command ends, and the worker
@@ -214,6 +215,34 @@ def main():
         world.check('an undecided exec exits 75 with the request id; --request picks the decision up',
                     pending_then_request)
 
+        def request():
+            world.reset()
+            world.policy(**allowed)
+            result = a1.cli('request', GITHUB)
+            clean(result)
+            assert result['code'] == 0 and 'allow' in result['stdout'], world.redact(result)
+            world.policy(**visible)
+            result = a1.cli('request', CLOUDFLARE, '--wait', '1', '--reason', 'deploy soon')
+            clean(result)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [asked] = world.requests()
+            assert asked['id'] in result['stdout'] + result['stderr'], result
+            assert asked['reason'] == 'deploy soon' and not asked.get('command'), asked
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True})
+            result = a1.cli('request', CLOUDFLARE, '--request', asked['id'], '--json')
+            clean(result)
+            assert result['code'] == 0, world.redact(result)
+            answer = json.loads(result['stdout'])
+            assert answer['state'] == 'granted' and answer['granted']['by'] == 'grant', answer
+            # The session grant covers exec without asking again.
+            marker = world.root / 'marker-requested'
+            result = a1.cli('exec', '--wait', '1', '--env', f'T={CLOUDFLARE}', '--', python, scripts / 'mark.py',
+                            marker)
+            clean(result)
+            assert result['code'] == 0 and marker.exists() and world.requests() == [], world.redact(result)
+        world.check('request asks for a grant ahead, prints its state and request, never a value; '
+                    'exec then needs no card', request)
+
         def denied():
             world.reset()
             world.policy(**visible)
@@ -246,7 +275,7 @@ def main():
         world.check('save puts stdin into a save vault without asking', save_into_save_vault)
 
         def save_with_approval():
-            world.require('save')
+            world.require('save', 'secret_save')
             world.reset()
             world.policy(agent_vaults=['test://Agents', 'test://Personal', 'test://Shared'])
             waiting = a1.start([BINARY, 'secret', 'save', '--vault', 'Agents', '--title', 'Picked token',

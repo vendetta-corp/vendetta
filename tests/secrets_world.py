@@ -37,7 +37,9 @@ MISSING_CLI = ("unrecognized subcommand 'secret'", "unrecognized subcommand 'exe
                "unrecognized subcommand 'confirm'", "unrecognized subcommand 'decide'",
                "unrecognized subcommand 'requests'", "unrecognized subcommand 'grants'",
                "unrecognized subcommand 'revoke'", "unrecognized subcommand 'audit'",
-               "unrecognized subcommand 'search'", "unrecognized subcommand 'status'")
+               "unrecognized subcommand 'search'", "unrecognized subcommand 'status'",
+               # A method the worker declares but does not serve yet, as the CLI reports it.
+               'is not served yet')
 
 
 class Pending(Exception):
@@ -50,7 +52,7 @@ def sha(text):
 
 def missing(error):
     """The worker does not serve the method yet."""
-    return isinstance(error, str) and error.startswith('Unknown tool:')
+    return isinstance(error, str) and (error.startswith('Unknown tool:') or 'is not served yet' in error)
 
 
 def wait(predicate, message, timeout=30, every=.05):
@@ -509,9 +511,12 @@ class World:
             raise Pending(f'vendetta secret {arguments[0]}')
         return done
 
-    def require(self, subcommand):
-        """`Pending` unless the CLI has `vendetta secret SUBCOMMAND`."""
+    def require(self, subcommand, method=None):
+        """`Pending` unless the CLI has `vendetta secret SUBCOMMAND` and the worker serves
+        `method`, probed with no arguments (refused, so nothing happens)."""
         self.cli(subcommand, '--help')
+        if method:
+            self.owner(method, {}, error=True)
 
     def policy(self, **policy):
         """Replaces the apps' part of the policy (`secret_policy_set`)."""
