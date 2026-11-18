@@ -531,6 +531,26 @@ fn no_text_on_the_page_holds_a_control_character() {
 }
 
 #[test]
+fn agents_text_loses_what_reorders_or_hides_it() {
+    // Right-to-left override and zero-width characters: gone, not spaced.
+    assert_eq!(
+        line("Re\u{202E}esaeler\u{202C}\u{200B}\u{2066}x\u{2069}\u{FEFF}"),
+        "Reesaelerx"
+    );
+    let mut drawn = Drawn::new(false);
+    drawn.audit.entries[1].reason = Some("ok\u{202E}evil".into());
+    if let Actor::Agent(agent) = &mut drawn.audit.entries[0].actor {
+        agent.title = Some("\u{200F}You\u{200B}".into());
+    }
+    let page = drawn.page();
+    assert_eq!(
+        page["nodes"]["audit:5"]["spans"][0],
+        json!({"text": "“You”"})
+    );
+    assert_eq!(page["nodes"]["audit:4"]["spans"][3]["text"], "“okevil”");
+}
+
+#[test]
 fn long_ids_make_short_keys() {
     let id = "A".repeat(300);
     let made = key("vault", &["pass", &id]);
@@ -545,6 +565,8 @@ fn long_ids_make_short_keys() {
 /// Shared (read only).
 struct Fixture {
     status_calls: Arc<AtomicUsize>,
+    /// Its status call hangs until stopped, as a stuck provider's would.
+    hangs: bool,
 }
 
 fn vault(id: &str, name: &str, writable: bool) -> Vault {
@@ -559,8 +581,16 @@ impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         vec![("test".into(), "fake".into())]
     }
-    fn status(&self, _: &str, _: &AtomicBool) -> Result<ProviderStatus> {
+    fn status(&self, _: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
         self.status_calls.fetch_add(1, Ordering::SeqCst);
+        if self.hangs {
+            let started = Instant::now();
+            while !stop.load(Ordering::Acquire) {
+                ensure!(started.elapsed() < Duration::from_secs(20), "never stopped");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            bail!("secrets_failed: the caller went");
+        }
         Ok(ProviderStatus {
             name: "Fixture".into(),
             state: ProviderState::Ready,
@@ -631,6 +661,10 @@ struct Store {
 
 /// A worker's secrets over the fixture, its config confirmed.
 fn store() -> Store {
+    store_over(false)
+}
+
+fn store_over(hangs: bool) -> Store {
     let dir = crate::test_support::tempdir().unwrap();
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
     let status_calls = Arc::new(AtomicUsize::new(0));
@@ -642,6 +676,7 @@ fn store() -> Store {
         dir.path().join("secrets"),
         Box::new(Fixture {
             status_calls: status_calls.clone(),
+            hangs,
         }),
         read,
     );
@@ -776,6 +811,25 @@ fn the_page_builds_from_the_store_without_calling_a_provider() {
     assert_eq!(nodes["approval:discord"]["locked"], true);
     assert_eq!(nodes["approval:telegram"]["value"], true);
     assert!(nodes.get("confirm").is_none(), "the config is confirmed");
+}
+
+#[test]
+fn a_hung_provider_shows_as_an_error_within_its_deadline() {
+    let hung = store_over(true);
+    let started = Instant::now();
+    let status = read_status(&hung.secrets, Duration::from_millis(200)).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(status.providers.len(), 1);
+    assert_eq!(status.providers[0].status.state, ProviderState::Error);
+    assert!(status.providers[0].status.vaults.is_empty());
+    // A provider that answers in time is read whole, as secret_status reads it.
+    let answering = store_over(false);
+    let page = read_status(&answering.secrets, Duration::from_secs(5)).unwrap();
+    assert_eq!(page, answering.status());
 }
 
 #[test]
