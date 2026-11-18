@@ -36,6 +36,7 @@ extension MockSocket {
         ]
         if MockProviders.on { list += MockProviders.shared.contributions }
         if MockSharedItems.on { list += [MockGiven.shared.contribution, MockSharedItems.shared.contribution] }
+        if MockSecrets.on { list.append(MockSecrets.shared.contribution) }
         return list + diffContributions + forgesContributions
     }
 
@@ -55,6 +56,7 @@ extension MockSocket {
         if MockProviders.on, let found = MockProviders.shared.page(plugin, page) ?? MockSharedItems.shared.mine(plugin, page) {
             return found
         }
+        if MockSecrets.on, let found = MockSecrets.shared.page(plugin, page) { return found }
         return MockGiven.shared.page(plugin, page) ?? MockSharedItems.shared.page(plugin, page)
     }
 
@@ -121,7 +123,8 @@ extension MockSocket {
             on = (Self.uiContributions ?? []).first { $0["plugin"].string == plugin && $0["id"].string == node }?["on"] ?? .null
         }
         guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
-        if let result = MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
+        if let result = (MockSecrets.on ? MockSecrets.shared.call(plugin: plugin, page: page, on: on) : nil)
+            ?? MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
             ?? MockGiven.shared.call(plugin: plugin, page: page, on: on, socket: self)
             ?? MockSharedItems.shared.call(plugin: plugin, page: page, on: on)
         {

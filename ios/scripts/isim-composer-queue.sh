@@ -24,7 +24,7 @@ run() {
   local name=$1 script=$2
   shift 2
   # A scope runs in this environment: the app sees the MUX_ variables.
-  env S="$S" "$@" systemd-run --user --scope -q -p MemoryMax=8G \
+  env S="$S" "$@" systemd-run --user --scope -q -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" \
     bash "$tools/isim_run.sh" "$script" --device iphone17pro > "$S/out/$name.log" 2>&1
 }
 has() { grep -q "id=$2\b" "$S/out/$1.txt"; }

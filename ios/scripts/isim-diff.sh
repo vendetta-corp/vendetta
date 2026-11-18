@@ -25,7 +25,7 @@ failed=0
 # run NAME SCRIPT: one capped isim process; its view dumps land in $out/NAME*.txt.
 run() {
   local name=$1 script=$2
-  env S="$S" systemd-run --user --scope -q -p MemoryMax=8G \
+  env S="$S" systemd-run --user --scope -q -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" \
     bash "$tools/isim_run.sh" "$script" --device iphone17pro > "$out/$name.log" 2>&1
 }
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
