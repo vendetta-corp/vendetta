@@ -71,7 +71,7 @@ function initial(): World {
       { seq: 4, at: now - 2 * HOUR, title: "Saved Cloudflare deploy", who: "Deploy bot", agent: true, project: "vendetta", how: "allowed", outcome: "ok" },
       { seq: 3, at: now - 5 * HOUR, title: "Read Telegram bot", who: "telegram · token", how: "config", outcome: "ok" },
       { seq: 2, at: now - 7 * HOUR, title: "Read Postgres admin", who: "Migrate", agent: true, project: "infra", how: "once", program: "psql", outcome: "secrets_locked" },
-      { seq: 1, at: now - 26 * HOUR, title: "Changed what agents may use", who: "You", how: "you", outcome: "ok" },
+      { seq: 1, at: now - 26 * HOUR, title: "Changed what agents may use", who: "You", outcome: "ok" },
     ],
   };
 }
@@ -85,6 +85,9 @@ export function resetSecrets() {
   world = initial();
   secretsActions.length = 0;
 }
+
+/** An outcome's code in the page's words, as the worker's `outcome_word` has them. */
+const OUTCOME: Record<string, string> = { secrets_denied: "denied", secrets_expired: "expired", secrets_locked: "locked", secrets_signed_out: "signed out", secrets_not_found: "not found", secrets_failed: "failed" };
 
 const STATUS: Record<string, { text: string; tone: string }> = {
   ready: { text: "Ready", tone: "ok" },
@@ -230,7 +233,7 @@ export function secretsPage(): J {
         ...(e.how ? [{ text: e.how }] : []),
         ...(e.program ? [{ text: e.program, mono: true }] : []),
         ...(e.reason ? [{ text: `“${e.reason}”`, faint: true }] : []),
-        ...(e.outcome !== "ok" ? [{ text: e.outcome, mono: true, tone: "alarm" }] : []),
+        ...(e.outcome !== "ok" ? [{ text: OUTCOME[e.outcome] ?? e.outcome, tone: "alarm" }] : []),
         { time: e.at, style: "age" },
       ],
     };

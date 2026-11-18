@@ -46,6 +46,10 @@ test.describe("the settings slot", () => {
     await expect(read).toContainText("Read GitHub PAT");
     await expect(read).toContainText("“Release notes”");
     await expect(read).toContainText("“publish v1.2”");
+    // A refusal's outcome in words, never its code.
+    const activity = secrets(page).getByRole("region", { name: "Activity" });
+    await expect(activity.locator(".ui-row", { hasText: "Denied Personal email" })).toContainText("denied");
+    await expect(activity).not.toContainText("secrets_");
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/secrets-page-1600x1000.png`, fullPage: true });
   });
 
