@@ -433,7 +433,10 @@ def main():
             assert refused.startswith('secrets_pending'), f'a project grant outlived its minutes: {refused}'
             wait(lambda: project_grant['id'] not in [grant['id'] for grant in world.owner('secret_grants')['grants']],
                  'an expired grant was not pruned within a minute', timeout=75, every=1)
-            assert any(entry['action'] == 'expire' for entry in world.audit()), 'a grant ran out unaudited'
+            # Audited by the worker's upkeep, once a minute.
+            wait(lambda: any(entry['action'] == 'expire' and entry.get('granted') ==
+                             {'by': 'grant', 'grant': project_grant['id']} for entry in world.audit()),
+                 'a grant ran out unaudited', timeout=75, every=1)
         world.check('a project grant ends after its minutes and is pruned', project_expired)
 
         def audit():
