@@ -124,6 +124,30 @@ class Client:
         masked = (int.from_bytes(payload, 'big') ^ int.from_bytes(keys, 'big')).to_bytes(len(payload), 'big')
         self.sock.sendall(header + mask + masked)
 
+    def older(self, snapshot, topic):
+        """Every message of the chat the server holds before the snapshot's, as an
+        app reads them scrolling up: a snapshot carries each chat's 20 newest."""
+        if (topic or '') not in snapshot.get('older', []):
+            return []
+        shown = [m for m in snapshot['messages'] if m.get('topic') == topic]
+        before = min((m['id'] for m in shown), key=int)
+        read, arrived = [], []
+
+        def answered(frame, request):
+            # A history backfill arriving meanwhile is kept too.
+            if frame['type'] == 'messages':
+                arrived.extend(frame.get('messages', []))
+            return frame['type'] == 'older_result' and frame['request'] == request
+        for page in range(20):
+            request = f'older-{page}'
+            self.send({'type': 'older', 'request': request, 'topic': topic, 'before': before, 'limit': 100})
+            result = self.until(lambda f: answered(f, request), 'older messages')
+            read = result['messages'] + read
+            if not result['more'] or not result['messages']:
+                break
+            before = result['messages'][0]['id']
+        return read + arrived
+
     def read_exact(self, size):
         while len(self.buffer) < size:
             chunk = self.sock.recv(65536)
