@@ -2,7 +2,9 @@
 """The forges plugin end to end, on loopback stand-ins for each forge's API.
 
 An owned worker on an owned tmux server supervises the real `vendetta-forges`,
-its hosts pointed at stand-ins (one HTTP server per forge kind, in `FORGES`).
+its hosts pointed at stand-ins (one HTTP server per forge kind, in `FORGES`);
+GitHub's token comes from the real github plugin's `token` service, connected
+from an account file in owned state.
 A tmux session sits in a git folder whose remote names the GitLab repo, so its
 items carry that project; the Forgejo repo comes from `repos`. Checks: every
 forge's items appear on page `forges`; each request carries the token and the
@@ -190,7 +192,67 @@ token = {{ command = ["printenv", "FORGES_TEST_GITLAB"] }}
     CHAINS = 4
 
 
-FORGES = [Forgejo, Gitlab]
+class Github(StandIn):
+    """github.com, its token from the github plugin's connection (the `token`
+    service): the plugin runs connected from an account file in owned state."""
+    KIND = 'github'
+    HOST = 'github.com'
+    TOKEN = 'gho_SYNTHETIC' + 'h' * 24
+    USER = '/user'
+
+    def account(self):
+        return {'id': 1, 'login': 'me'}
+
+    @classmethod
+    def config(cls):
+        return f'''
+[[plugins.forges.hosts]]
+kind = "github"
+api = "http://127.0.0.1:{cls.port}"
+repos = ["ana/web"]
+'''
+
+    @classmethod
+    def plugin(cls, stateroot):
+        """The github plugin's table, connected as `me` with the token."""
+        store = stateroot / 'vendetta' / 'github'
+        store.mkdir(parents=True, mode=0o700)
+        account = store / 'account.json'
+        account.write_text(json.dumps({'access_token': cls.TOKEN, 'login': 'me', 'scopes': 'repo',
+                                       'connected_ms': 1}))
+        account.chmod(0o600)
+        return f'''
+[plugins.github]
+client_id = "Ov23liTEST"
+web = "http://127.0.0.1:{cls.port}"
+api = "http://127.0.0.1:{cls.port}"
+git = "http://127.0.0.1:{cls.port}"
+'''
+
+    def route(self, path, query):
+        if path != '/repos/ana/web/issues':
+            return None
+        assert query['per_page'] == '100' and query['sort'] == 'updated', query
+        if query['state'] == 'open':
+            return [{'number': 5, 'title': 'Broken link', 'state': 'open', 'user': {'login': 'bo'},
+                     'assignees': [{'login': 'me'}], 'labels': [{'name': 'docs'}],
+                     'html_url': f'https://{self.HOST}/ana/web/issues/5', 'updated_at': NOW},
+                    {'number': 6, 'title': 'New header', 'state': 'open', 'user': {'login': 'me'},
+                     'draft': True, 'html_url': f'https://{self.HOST}/ana/web/pull/6', 'updated_at': NOW,
+                     'pull_request': {'merged_at': None}}]
+        if query['state'] == 'closed':
+            assert 'since' in query, query
+            return [{'number': 4, 'title': 'Faster build', 'state': 'closed', 'user': {'login': 'me'},
+                     'html_url': f'https://{self.HOST}/ana/web/pull/4', 'updated_at': NOW,
+                     'pull_request': {'merged_at': NOW}}]
+        return None
+
+    KEYS = {f'{HOST}/ana/web:issue:5': None, f'{HOST}/ana/web:pull:6': None,
+            f'{HOST}/ana/web:pull:4': None}
+    CHAINS = 2
+
+
+FORGES = [Forgejo, Gitlab, Github]
 
 
 def main():
@@ -211,12 +273,14 @@ def main():
         runtime = root / 'run'
         runtime.mkdir(mode=0o700)
         config = root / 'config.toml'
-        config.write_text(owned_worker.tmux_table(tmux_socket) + '\n[plugins.forges]\n'
-                          + ''.join(forge.config() for forge in FORGES))
+        config.write_text(owned_worker.tmux_table(tmux_socket) + Github.plugin(stateroot)
+                          + '\n[plugins.forges]\n' + ''.join(forge.config() for forge in FORGES))
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
         env.update(XDG_STATE_HOME=str(stateroot), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
                    FORGES_TEST_FORGEJO=Forgejo.TOKEN, FORGES_TEST_GITLAB=Gitlab.TOKEN, **quiet)
+        # The connected github plugin's git plumbing writes an include here.
+        env['GIT_CONFIG_GLOBAL'] = str(root / 'gitconfig')
         log = root / 'worker.log'
         subprocess.run(['tmux', '-f', '/dev/null', '-S', tmux_socket, 'new-session', '-d', '-s', PROJECT,
                         '-x', '120', '-y', '40', '-c', str(project)], env=env, check=True)
@@ -286,6 +350,12 @@ def check(control, log):
     assert forgejo_issue['new']['on'] == {'navigate': {'new_agent': {
         'draft': f'Issue #12 in me/tools: Crash on start\n{url}\n\n'}}}, forgejo_issue
     assert forgejo_issue['copy']['on'] == {'copy': url} and forgejo_issue['open']['on'] == {'url': url}
+    github_pr = item_page(f'{Github.HOST}/ana/web:pull:6')
+    url = f'https://{Github.HOST}/ana/web/pull/6'
+    assert github_pr['new']['on'] == {'navigate': {'new_agent': {
+        'draft': f'PR #6 in ana/web: New header\n{url}\n\n'}}}, github_pr
+    assert nodes[f'item:{Github.HOST}/ana/web:pull:6']['kicker'] == 'ana/web #6'
+    assert f'item:{Github.HOST}/ana/web:pull:4' in nodes['closed']['children'], nodes['closed']
     print('PASS item pages carry the draft, the project, and the link')
 
     # Refresh reads a repo again only 30 s after its last read.

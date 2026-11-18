@@ -34,6 +34,8 @@ use vendetta_protocol::{Client, Event, Heartbeat, Topic};
 use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
 
 const ID: &str = "github";
+/// The service the forges plugin takes the token from.
+const SERVICE: &str = "github";
 const HOST: &str = "github.com";
 const STORE: &str = "github/account.json";
 const RESYNC: Duration = Duration::from_secs(10);
@@ -664,7 +666,12 @@ fn run() -> Result<()> {
     }
     let client = Arc::new(Client::from_env("github")?);
     let heartbeat = Heartbeat::new("GitHub", Duration::from_secs(120));
-    client.subscribe(&[Topic::UiCalls, Topic::Machines])?;
+    client.subscribe(&[Topic::UiCalls, Topic::Machines, Topic::ServiceCalls])?;
+    client.call(
+        "set_services",
+        json!({"services": [{"name": SERVICE, "methods": [{"name": "token",
+            "callers": ["plugin"], "deadline_ms": 15_000, "max_calls": 2}]}]}),
+    )?;
     client.call("report_health", json!({"state": "running"}))?;
     // SAFETY: getuid has no failure mode.
     let my_uid = unsafe { libc::getuid() };
@@ -728,6 +735,24 @@ fn run() -> Result<()> {
                         if let Err(error) = client.call("ui_reply", reply) {
                             eprintln!("vendetta-github: answer a call: {error:#}");
                         }
+                    })
+                    .map_err(|error| anyhow!("Start a call: {error}"))?;
+            }
+            Some(Event::ServiceCall { call, service }) if service == SERVICE => {
+                let (shared, client) = (shared.clone(), client.clone());
+                thread::Builder::new()
+                    .name("github-token".into())
+                    .spawn(move || {
+                        let Ok(taken) = client.call("service_take", json!({"call": call})) else {
+                            return;
+                        };
+                        let method = taken["method"].as_str().unwrap_or_default();
+                        let reply = match serve_token(&shared, method, &taken["caller"]) {
+                            Ok(result) => json!({"call": call, "result": result}),
+                            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+                        };
+                        // Never resent: a lost answer is the caller's to retry.
+                        let _ = client.call("service_reply", reply);
                     })
                     .map_err(|error| anyhow!("Start a call: {error}"))?;
             }
@@ -799,6 +824,36 @@ mod tests {
             assert!(!shown.to_string().contains("SECRET-TOKEN"));
         }
         assert_eq!(declared["offers"][0]["hosts"], json!(["github.com"]));
+    }
+
+    #[test]
+    fn the_token_goes_to_the_forges_plugin_alone() {
+        let shared = shared(true);
+        let forges = json!({"kind": "plugin", "plugin": "forges"});
+        let error = serve_token(&shared, "token", &forges).unwrap_err();
+        assert!(format!("{error:#}").contains("not connected"));
+        *shared.stored.lock().unwrap() = Some(Stored {
+            access_token: "gho_secret".into(),
+            refresh_token: None,
+            expires_ms: None,
+            login: "octocat".into(),
+            scopes: "repo".into(),
+            connected_ms: 1,
+        });
+        let answer = serve_token(&shared, "token", &forges).unwrap();
+        assert_eq!(answer["token"], "gho_secret");
+        assert_eq!(
+            (answer["host"].as_str(), answer["account"].as_str()),
+            (Some(HOST), Some("octocat"))
+        );
+        for caller in [
+            json!({"kind": "plugin", "plugin": "diff"}),
+            json!({"kind": "owner"}),
+            json!({"kind": "any", "plugin": "forges"}),
+        ] {
+            assert!(serve_token(&shared, "token", &caller).is_err(), "{caller}");
+        }
+        assert!(serve_token(&shared, "repos", &forges).is_err());
     }
 
     #[test]
