@@ -99,7 +99,17 @@ pub fn reply(call: u64, result: Result<Value, String>) -> Result<()> {
 
 /// Waits for the host's answer; past `WAIT` the call is dropped.
 pub fn wait(call: u64, answer: &Receiver<Result<Value, String>>) -> Result<Value> {
-    let result = answer.recv_timeout(WAIT);
+    wait_for(call, answer, WAIT)
+}
+
+/// Waits `time` for the host's answer, for a call that waits on the owner
+/// there; past it the call is dropped.
+pub fn wait_for(
+    call: u64,
+    answer: &Receiver<Result<Value, String>>,
+    time: Duration,
+) -> Result<Value> {
+    let result = answer.recv_timeout(time);
     registry().lock().unwrap().calls.remove(&call);
     match result {
         Ok(Ok(value)) => Ok(value),
