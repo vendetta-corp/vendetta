@@ -3497,7 +3497,7 @@ fn app_secret_cards_ask_in_the_agents_chat_and_answer_once() {
     let text = card["text"].as_str().unwrap();
     assert!(
         text.starts_with(
-            "Release (omp, project) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\n\
+            "Agent “Release” (omp, project) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\n\
              Reason, in the agent's words: publish v1.2 Allowed.\n\
              Command, in the agent's words: gh release create v1.2\nExpires in "
         ),
@@ -3516,7 +3516,7 @@ fn app_secret_cards_ask_in_the_agents_chat_and_answer_once() {
     // A muted chat's card still pushes, naming only who asks and for what.
     let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
     assert_eq!(pushes.len(), 1);
-    assert_eq!(pushes[0].body, "Release asks for GitHub PAT");
+    assert_eq!(pushes[0].body, "Agent “Release” asks for GitHub PAT");
 
     // Shown once, however often the worker says requests changed.
     inbox.push(secrets_changed());

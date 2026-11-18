@@ -465,7 +465,8 @@ When an agent asks for a password manager's secret (`vendetta secret request`, `
 `save`; see [Secrets](protocol.md#secrets)), its chat gets a card: a message with
 `secret` and buttons. One from an agent with no chat here goes to the root chat. It
 pushes as an approval does, in a muted chat too; the push says only who asks and for
-which item ("Release asks for GitHub PAT", "Release asks to save Cloudflare deploy"),
+which item ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
+Cloudflare deploy"), the agent's title quoted as its own words,
 never the reason or command. `secret`:
 
 - `request`, the worker's ID; `access` `read` or `save`; `expires_ms`, when it expires

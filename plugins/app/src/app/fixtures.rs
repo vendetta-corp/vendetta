@@ -1371,7 +1371,7 @@ fn secrets() -> Value {
         ];
         card(
             id,
-            "Release (claude, vendetta) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\nReason, in the agent's words: publish v1.2\nCommand, in the agent's words: gh release create v1.2\nExpires in 10 minutes.",
+            "Agent “Release” (claude, vendetta) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\nReason, in the agent's words: publish v1.2\nCommand, in the agent's words: gh release create v1.2\nExpires in 10 minutes.",
             wire::SecretCard {
                 request: request.into(),
                 access: wire::SecretAccess::Read,
@@ -1407,7 +1407,7 @@ fn secrets() -> Value {
     );
     let save = card(
         "402",
-        "Release (claude, vendetta) asks to save a secret\nCloudflare deploy · password · to Agents · Proton Pass\nReason, in the agent's words: keep the deploy token\nExpires in 10 minutes.",
+        "Agent “Release” (claude, vendetta) asks to save a secret\nCloudflare deploy · password · to Agents · Proton Pass\nReason, in the agent's words: keep the deploy token\nExpires in 10 minutes.",
         wire::SecretCard {
             request: "r2".into(),
             access: wire::SecretAccess::Save,

@@ -590,12 +590,15 @@ fn hidden(character: char) -> bool {
     )
 }
 
-/// The agent, as the card's first line names it: the title, then its
+/// The agent, as the card's first line names it: its title quoted as its
+/// own words, so a title such as "You" can't read as the owner, then its
 /// provider, project, machine, and person.
 fn who(agent: &contract::AgentRef, text: &mut StyledText) {
-    match &agent.title {
-        Some(title) if !shown(title, MAX_NAME).is_empty() => {
-            text.push_code(&shown(title, MAX_NAME))
+    match agent.title.as_deref().map(|title| shown(title, MAX_NAME)) {
+        Some(title) if !title.is_empty() => {
+            text.push("Agent “");
+            text.push_code(&title);
+            text.push("”");
         }
         _ => text.push("An agent"),
     }
