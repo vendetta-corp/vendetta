@@ -15,7 +15,7 @@ const DRIVE_EASE = Easing.bezier(0.45, 0, 0.18, 1);
 const FIRST_EASE = Easing.bezier(0.2, 0.7, 0.2, 1);
 const TRAVEL = 10;
 const LIFT = 8;
-const LAND = Array.from({ length: N }, (_, k) => (k === 0 ? 7 : localBeat("apps", 56 + 3 * k)));
+const LAND = Array.from({ length: N }, (_, k) => (k === 0 ? 7 : localBeat("apps", 60 + 3 * k)));
 const SLIDE = LAND.map((f, k) => (k === 0 ? 0 : f - 7));
 const FIRST_RUN = 760;
 /** The rail never rests: a creep through every hold, in near-layer px per frame. */

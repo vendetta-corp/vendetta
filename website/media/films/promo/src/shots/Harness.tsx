@@ -34,8 +34,8 @@ const SIDES = [
 
 // The cadence: the first deal on beat 40, each interval about four fifths of the one before,
 // the last card down on beat 50.
-const DEAL_START = localBeat("harness", 40);
-const LAST_LAND = localBeat("harness", 50);
+const DEAL_START = localBeat("harness", 44);
+const LAST_LAND = localBeat("harness", 54);
 const flight = (k: number) => 12 - 0.5 * k;
 const RATIO = 0.78;
 const FIRST_GAP = ((LAST_LAND - flight(N - 1) - DEAL_START) * (1 - RATIO)) / (1 - RATIO ** (N - 1));
@@ -72,7 +72,7 @@ export const HARNESS_CUES: Record<string, number> = {
 
 // The camera: one monotone cubic Hermite spline per parameter, so speed is continuous through every key.
 type Cam = CamState;
-const ORBIT_END = localBeat("harness", 39.5);
+const ORBIT_END = localBeat("harness", 43.5);
 /** A key past the cut, so the rest on the board is still drifting when the shot ends. */
 const AFTER = END + 30;
 const FRONT = LAST_LAND + 24;

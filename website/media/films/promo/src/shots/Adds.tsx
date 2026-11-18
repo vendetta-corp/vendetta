@@ -8,7 +8,7 @@ import { C, EASE, SANS, Stage, clamp01, mix, ramp } from "../lib/look";
 import { FPS, TEXT, dur, localBeat, textSpan } from "../timeline";
 
 const END = dur("adds");
-const HIT = localBeat("adds", 28); // the punch lands on the beat
+const HIT = localBeat("adds", 32); // the punch lands on the beat
 const PUSH = HIT - 6;
 const WIND = PUSH - 10;
 const TAP = HIT + 28; // finger down; the capture answers two frames later

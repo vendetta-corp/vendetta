@@ -35,7 +35,7 @@ const brake = (f: number) => 1500 * Math.exp(-Math.max(-1, f) / 3.6);
 
 const plan = (spec: EndSpec) => {
   const ml = local(spec.beats, spec.mark);
-  return { end: shotFrames(spec.beats), ml, word: local(spec.beats, spec.mark + 1), line: local(spec.beats, spec.mark + 3), url: local(spec.beats, spec.mark + 5) };
+  return { end: shotFrames(spec.beats), ml, word: local(spec.beats, spec.mark + 1), line: local(spec.beats, spec.mark + 2.5), url: local(spec.beats, spec.mark + 4) };
 };
 /** `recede`, `markLand` (on the beat), `wordmarkIn`, `lineIn`, `urlIn`. */
 export const endCues = (spec: EndSpec): Record<string, number> => {
