@@ -690,3 +690,46 @@ fn a_stopped_caller_stops_waiting() {
     assert!(started.elapsed() < Duration::from_secs(5));
     stopped.store(false, Ordering::Release);
 }
+
+#[test]
+fn the_apps_part_is_edited_in_place_by_the_owner_or_the_app_plugin() {
+    let setup = setup();
+    let app = Who::Plugin {
+        name: "app".into(),
+        approves: true,
+        apps: true,
+    };
+    setup
+        .secrets
+        .edit_app_policy(&app, |policy| {
+            policy.approvals.insert("telegram".into(), false);
+            Ok(())
+        })
+        .unwrap();
+    let both = setup
+        .secrets
+        .edit_app_policy(&Who::Owner, |policy| {
+            policy.yolo = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(both.yolo && !both.approvals["telegram"]);
+    assert!(!setup.secrets.approvals_on("telegram"));
+    let telegram = Who::Plugin {
+        name: "telegram".into(),
+        approves: true,
+        apps: false,
+    };
+    assert!(
+        setup
+            .secrets
+            .edit_app_policy(&telegram, |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        setup
+            .secrets
+            .edit_app_policy(&Who::Agent(agent("c1")), |_| Ok(()))
+            .is_err()
+    );
+}

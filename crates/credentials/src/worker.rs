@@ -20,6 +20,19 @@ const PROTOCOL: u32 = 1;
 const MAX_ANSWER: usize = 128 * 1024;
 /// How often a wait checks `stop`.
 const SLICE: Duration = Duration::from_millis(100);
+/// After the worker answers `secrets_unavailable`, how long later loads in
+/// this process fail at once instead of waiting again: a plugin resolving
+/// several references while its provider is down stays within its heartbeat.
+const UNAVAILABLE_FOR: Duration = Duration::from_secs(30);
+
+/// Each worker socket's `secrets_unavailable`, until when it holds.
+fn unavailable() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>
+{
+    static UNAVAILABLE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>,
+    > = std::sync::OnceLock::new();
+    UNAVAILABLE.get_or_init(Default::default)
+}
 
 pub(crate) fn secret_config(
     reference: &SecretRef,
@@ -35,6 +48,32 @@ pub(crate) fn secret_config(
 }
 
 fn secret_config_at(
+    path: &std::path::Path,
+    reference: &SecretRef,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> Result<String> {
+    if unavailable()
+        .lock()
+        .unwrap()
+        .get(path)
+        .is_some_and(|until| Instant::now() < *until)
+    {
+        bail!("secrets_unavailable: the password manager plugin is not running");
+    }
+    let result = ask_worker(path, reference, stop, deadline);
+    if let Err(error) = &result
+        && error.to_string().starts_with("secrets_unavailable")
+    {
+        unavailable()
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), Instant::now() + UNAVAILABLE_FOR);
+    }
+    result
+}
+
+fn ask_worker(
     path: &std::path::Path,
     reference: &SecretRef,
     stop: &AtomicBool,
@@ -206,6 +245,42 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().starts_with("secrets_pending"), "{error}");
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn after_unavailable_later_loads_fail_at_once() {
+        let (dir, thread) = worker(
+            json!({"type": "response", "error": "secrets_unavailable: no plugin serves secrets-test"}),
+        );
+        let socket = dir.path().join("control.sock");
+        let reference = SecretRef::parse("test://Vault/Item").unwrap();
+        let load = || {
+            secret_config_at(
+                &socket,
+                &reference,
+                &AtomicBool::new(false),
+                Instant::now() + Duration::from_secs(5),
+            )
+        };
+        assert!(
+            load()
+                .unwrap_err()
+                .to_string()
+                .starts_with("secrets_unavailable")
+        );
+        thread.join().unwrap();
+        // The stand-in worker is gone; four more references (a webhooks
+        // table's) fail without waiting on it.
+        let started = Instant::now();
+        for _ in 0..4 {
+            assert!(
+                load()
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with("secrets_unavailable")
+            );
+        }
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 
     #[test]
