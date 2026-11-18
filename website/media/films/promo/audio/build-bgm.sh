@@ -2,7 +2,7 @@
 # The promo's music bed: fetches the track from its publisher (it is not kept in this
 # repository), checks it, and cuts it to the film on bar lines.
 #   sh media/films/promo/audio/build-bgm.sh OUT_DIR
-# Track bars 6-7 (pads and the rise), 12-28 (drums in, then the full mix), then 56-63 (the
+# Track bars 6-7 (pads and the rise), 12-29 (drums in, then the full mix), then 56-63 (the
 # track's own ending), joined on bar lines.
 set -eu
 out=$1
@@ -16,7 +16,7 @@ echo "$sum  $src" | sha256sum -c - >/dev/null
 T0=0.24027323153339103
 T=0.46155287488626057
 at() { awk -v t0="$T0" -v t="$T" -v b="$1" -v d="${2:-0}" 'BEGIN { printf "%.6f", t0 + b * t + d }'; }
-a0=$(at 24); a1=$(at 32 -0.006); b0=$(at 48 -0.006); b1=$(at 116 -0.006); c0=$(at 224 -0.006); c1=$(at 256)
+a0=$(at 24); a1=$(at 32 -0.006); b0=$(at 48 -0.006); b1=$(at 120 -0.006); c0=$(at 224 -0.006); c1=$(at 256)
 len() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.6f", b - a - 0.005 }'; }
 ffmpeg -v error -y -i "$src" -filter_complex "
  [0:a]atrim=$a0:$a1,asetpts=PTS-STARTPTS,afade=t=out:st=$(len $a0 $a1):d=0.005[a];

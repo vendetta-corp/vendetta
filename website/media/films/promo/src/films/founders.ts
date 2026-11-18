@@ -1,4 +1,4 @@
-// film-founders: "A company in a file". Ilya, project `northwind`.
+// film-founders: "A company of agents" (the use case "a company in a file"; the file itself has no capture, so the title does not promise it). Ilya, project `northwind`.
 // Starts on the overview of the company's agents and ends on it, with one more agent working (the
 // ticket's) and the refund still waiting for him.
 //
@@ -29,7 +29,7 @@ export const founders: FilmDef = {
       beats: [0, 26],
       enter: "arrive",
       exit: "whip",
-      title: { say: { lines: ["A company", "in a file."], sub: ["A chief of staff", "and its leads."] }, beats: [0.5, 5] },
+      title: { say: { lines: ["A company", "of agents."], sub: ["A chief of staff", "and its leads."] }, beats: [0.5, 5] },
       land: [12, 20],
       stations: [
         { slab: { cap: "company-overview", frame: "browser" }, w: 1100, tallW: 1500, tallAim: -0.14, tallPan: 0.05, caption: { text: "One project, ten agents with roles", beats: [5.4, 9.4] } },

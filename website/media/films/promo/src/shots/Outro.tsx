@@ -10,7 +10,7 @@ import { CAPTURES, Clip, Phone, STILLS, Still, Window, phoneH, windowH } from ".
 import { TEXT, dur, localBeat, textSpan } from "../timeline";
 
 const END = dur("outro");
-const ML = localBeat("outro", 80); // the mark lands
+const ML = localBeat("outro", 84); // the mark lands
 const WORD = textSpan("outro", "wordmark").from;
 const LINE = textSpan("outro", "open").from;
 const URL = textSpan("outro", "url").from;

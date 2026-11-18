@@ -88,10 +88,10 @@ export const SFX: Sfx[] = [
 export const SFX_PLACED = SFX.map((x) => ({ ...x, from: Math.max(0, Math.round(x.at - lag(x.file, x.by) - OUTPUT_AUDIO_OFFSET_F)) }));
 /** Actions inside shots that are pinned to a beat, for the check after a render. */
 export const BEAT_ACTIONS = [
-  { what: "crash zoom lands", frame: cue("adds", "punch"), beat: 28 },
-  { what: "last card lands", frame: cue("harness", "land8"), beat: 50 },
-  { what: "mark lands", frame: cue("outro", "markLand"), beat: 80 },
-  ...stops.slice(1).map((k) => ({ what: `apps stop ${k} lands`, frame: cue("apps", `land${k}`), beat: 56 + 3 * k })),
+  { what: "crash zoom lands", frame: cue("adds", "punch"), beat: 32 },
+  { what: "last card lands", frame: cue("harness", "land8"), beat: 54 },
+  { what: "mark lands", frame: cue("outro", "markLand"), beat: 84 },
+  ...stops.slice(1).map((k) => ({ what: `apps stop ${k} lands`, frame: cue("apps", `land${k}`), beat: 60 + 3 * k })),
 ];
 
 const BED_VOLUME = 0.44;

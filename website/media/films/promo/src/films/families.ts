@@ -40,7 +40,7 @@ export const families: FilmDef = {
       beats: [16, 32],
       land: [16, 21, 26],
       heroes: [
-        { slab: { cap: "family-list", frame: "phone" }, w: 500, tallW: 641, label: "He shares the groceries project with her" },
+        { slab: { cap: "family-list", frame: "phone" }, w: 500, tallW: 641, label: "The groceries project, shared with her" },
         { slab: { cap: "simple-advanced-web", frame: "page" }, w: 480, tallW: 620, from: 1, label: "Simple mode shows only the chats" },
         { slab: { cap: "family-chat-web", frame: "browser", crop: { top: 890, h: 800 } }, w: 1060, tallW: 1000, label: "Ani asks for olive oil in a voice note" },
       ],
