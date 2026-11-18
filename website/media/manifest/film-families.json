@@ -6,8 +6,10 @@
   "poster": "/media/film-families.jpg",
   "width": 1920,
   "height": 1080,
-  "seconds": 33,
-  "alt": "A family's shopping list: a person added, Simple mode, a voice note asking for olive oil, and the list as a pinned page with items ticked",
+  "seconds": 35.1,
+  "alt": "A family's shopping list: the list pinned in a chat, Ani added as a person, the groceries project shared with her, Simple mode with only the chats, her voice note asking for olive oil and lemons and the agent's answer, olive oil and lemons ticked on the list, Advanced switched on in Settings, and the list again with four of eight left",
   "frame": "none",
-  "captions": "/media/film-families.onscreen.srt"
+  "captions": "/media/film-families.onscreen.srt",
+  "noMusic": "/media/film-families-nomusic.mp4",
+  "phone": "film-families-vertical"
 }
