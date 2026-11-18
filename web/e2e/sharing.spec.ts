@@ -199,7 +199,9 @@ test.describe("people", () => {
   test("the Claude login lists its source and each target, never a token", async ({ page }) => {
     await open(page, "#/settings");
     const login = page.getByRole("region", { name: "Claude login" });
-    await expect(login.getByText(/^Expires in 3h/)).toBeVisible();
+    // The mock's login expires 3 h from when it answered; the line counts down in whole
+    // minutes from when it draws, so a busy machine may read 2h 59m or a few minutes less.
+    await expect(login.getByText(/^Expires in (3h|2h 5\dm)\b/)).toBeVisible();
     const targets = login.getByRole("list", { name: "Claude login targets" });
     await expect(targets.getByText("Ana · recipes")).toBeVisible();
     await expect(targets.locator("li", { hasText: "Boris" }).getByText("Waiting")).toBeVisible();
