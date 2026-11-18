@@ -14,7 +14,9 @@ pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-pub(crate) use vendetta_protocol::{Profile, SessionProvider as Provider};
+pub(crate) use vendetta_protocol::Profile;
+#[cfg(test)]
+use vendetta_protocol::SessionProvider as Provider;
 
 pub(super) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     profile.validate()?;

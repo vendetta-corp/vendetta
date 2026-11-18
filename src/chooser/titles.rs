@@ -21,8 +21,6 @@ struct Entry {
     thread_name: String,
 }
 
-pub(crate) use vendetta_protocol::omp_title as omp;
-
 /// A pane's title as its program set it, or empty: tmux titles every pane
 /// with the host's name until its program sets one.
 pub(crate) fn terminal(title: &str) -> &str {
@@ -317,6 +315,7 @@ mod tests {
 
     #[test]
     fn removes_omp_branding_and_spinner_but_preserves_title_content() {
+        use vendetta_protocol::omp_title as omp;
         assert_eq!(omp("π ⠸ acme-art.shop"), "acme-art.shop");
         assert_eq!(omp("π acme-art.shop"), "acme-art.shop");
         assert_eq!(omp("\u{e22c} ⠋ Fix π calculation"), "Fix π calculation");
