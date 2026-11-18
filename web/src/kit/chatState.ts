@@ -831,8 +831,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,
-        // A failed start stays listed, with Retry in its chat, though its agent exited.
-        starting: [...starting, ...topics.filter((t) => t.start && !starting.has(t.id)).map((t) => t.id)],
+        starting: [...starting],
         project: options.project ?? null,
       }),
     ),

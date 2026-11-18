@@ -142,8 +142,6 @@ export interface Topic {
   shared?: SharedFrom;
   /** Who this person shares the chat's project with. */
   shares?: ShareTo[];
-  /** A new agent's start, until it is ready: shown through `startView` in place of its state. */
-  start?: Wire.Start;
 }
 
 export type Declared = Wire.Declared;
