@@ -1,14 +1,9 @@
-//! What of Codex stays in core: its rollout's usage, read by `info`, and its
-//! thread names, read by the chooser's titles. The rest is
-//! `vendetta-provider-codex`.
+//! What of Codex stays in core: its rollout's usage, read by `info`. The rest
+//! is `vendetta-provider-codex`.
 
 use super::info::{self, ContextUse, Credits, Info, Limit, Model, Records, Tokens};
-use crate::chooser::titles::Titles;
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 /// Codex's default limit, the one with no model or feature of its own.
 const DEFAULT_LIMIT: &str = "codex";
@@ -229,31 +224,4 @@ fn tokens(usage: &Value) -> Tokens {
         cache_write: written,
         reasoning: usage["reasoning_output_tokens"].as_u64(),
     }
-}
-
-/// The Codex thread name for this exact ID, from the session index beside `sessions/`.
-pub(crate) fn conversation_title(
-    path: &Path,
-    id: &str,
-    indexes: &mut HashMap<PathBuf, Option<Titles>>,
-) -> Option<String> {
-    let root = path
-        .ancestors()
-        .find(|ancestor| {
-            ancestor
-                .file_name()
-                .is_some_and(|name| name == "sessions" || name == "archived_sessions")
-        })?
-        .parent()?;
-    // This map belongs to one history refresh, never to a global or
-    // persistent cache. Failed reads are shared within that refresh too.
-    if !indexes.contains_key(root) {
-        let mut titles = Titles::default();
-        let loaded = titles
-            .refresh(&root.join("session_index.jsonl"))
-            .ok()
-            .map(|()| titles);
-        indexes.insert(root.to_owned(), loaded);
-    }
-    Some(indexes.get(root)?.as_ref()?.get(id)?.trim().to_owned())
 }

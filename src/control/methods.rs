@@ -3448,7 +3448,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
 /// [`activity_len`], read once per transcript length: a transcript only
 /// grows, so the same file at the same length gives the same answer.
 fn activity_len_cached(provider: Provider, path: &Path, file: (u64, u64), len: u64) -> Result<u64> {
-    if provider != Provider::Claude {
+    if !idle_bookkeeping(provider) {
         return activity_len(provider, path, len);
     }
     type Read = std::collections::HashMap<PathBuf, ((u64, u64), u64, u64)>;
@@ -3474,12 +3474,19 @@ fn activity_len_cached(provider: Provider, path: &Path, file: (u64, u64), len: u
     Ok(through)
 }
 
-/// The transcript length through its last turn record. Idle Claude appends
-/// untimed bookkeeping (artifact ledgers, titles, latches) that is not activity.
+fn idle_bookkeeping(provider: Provider) -> bool {
+    crate::agents::providers::registry::plugin(provider)
+        .capabilities()
+        .idle_bookkeeping
+}
+
+/// The transcript length through its last turn record. Idle, some providers
+/// append untimed bookkeeping (artifact ledgers, titles, latches) that is not
+/// activity.
 fn activity_len(provider: Provider, path: &Path, len: u64) -> Result<u64> {
     use std::io::{Read, Seek, SeekFrom};
     const SCAN: u64 = 1 << 20;
-    if provider != Provider::Claude {
+    if !idle_bookkeeping(provider) {
         return Ok(len);
     }
     let start = len.saturating_sub(SCAN);

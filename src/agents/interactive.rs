@@ -333,9 +333,10 @@ pub(crate) fn send_text(
             .context("Native text target is unavailable")?;
         ensure!(
             inspection.question.is_none()
-                && match agent.provider {
-                    Provider::Claude => inspection.can_submit == Some(true),
-                    _ => inspection.text_supported,
+                && if agent.provider.has_mod() {
+                    inspection.can_submit == Some(true)
+                } else {
+                    inspection.text_supported
                 },
             "Native text is not ready"
         );

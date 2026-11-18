@@ -25,7 +25,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 
 ## Providers
 
-Each provider implements `ProviderPlugin` from `crates/provider` (`vendetta-provider`): its capabilities, session roots and layout, transcript records, resume and launch arguments, efforts, models, detection, and slash commands. A method's default means unsupported, so an observed-only provider implements `id` alone. `src/agents/providers/registry.rs` maps each `Provider` to its implementation; core asks `registry::plugin(provider)` instead of matching on providers. Adding a provider is its crate and one line in `plugin`.
+Each provider implements `ProviderPlugin` from `crates/provider` (`vendetta-provider`): its capabilities, session roots and layout, transcript records, resume checks and arguments, launch arguments, efforts, live model commands, unattended flags, session profile flags, models, titles, detection, and slash commands. Provider-wide facts core branches on (how titles are kept, idle bookkeeping, repeated finals) are fields of its `Capabilities`. A method's default means unsupported, so an observed-only provider implements `id` alone. `src/agents/providers/registry.rs` maps each `Provider` to its implementation; core asks `registry::plugin(provider)` instead of matching on providers. Adding a provider is its crate and one line in `plugin`.
 
 ## Behavior to preserve
 

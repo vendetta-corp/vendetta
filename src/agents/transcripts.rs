@@ -575,8 +575,7 @@ fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
 }
 
 fn history_prompt(provider: Provider, value: &Value) -> Option<String> {
-    // Codex logs each prompt twice; the event is the one without injected context.
-    if provider == Provider::Codex && value["type"] != "event_msg" {
+    if !providers::registry::plugin(provider).is_logged_prompt(value) {
         return None;
     }
     let content = providers::reminder_content(provider, value)?;
@@ -1363,14 +1362,9 @@ fn track_calls(
     }
 }
 
-/// A tool call's input as an object where Codex sends its arguments as JSON text.
+/// A tool call's input as an object, where a provider sends it as JSON text.
 fn tool_input(provider: Provider, input: &Value) -> std::borrow::Cow<'_, Value> {
-    input
-        .as_str()
-        .filter(|_| provider == Provider::Codex)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .filter(Value::is_object)
-        .map_or(std::borrow::Cow::Borrowed(input), std::borrow::Cow::Owned)
+    providers::registry::plugin(provider).call_input(input)
 }
 
 fn append_tool_calls(provider: Provider, value: &Value, text: &mut String) {
@@ -1935,9 +1929,14 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
         cursor
             .claude_final
             .as_ref()
-            .is_none_or(|(id, _)| cursor.provider == Provider::Claude.as_str()
-                && !id.is_empty()
-                && id.len() <= MAX_MESSAGE_ID_BYTES),
+            .is_none_or(
+                |(id, _)| Provider::parse(&cursor.provider).is_some_and(|provider| {
+                    providers::registry::plugin(provider)
+                        .capabilities()
+                        .repeats_finals
+                }) && !id.is_empty()
+                    && id.len() <= MAX_MESSAGE_ID_BYTES
+            ),
         "Invalid Claude final cursor identity"
     );
     Ok(cursor)

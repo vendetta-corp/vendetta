@@ -379,12 +379,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            settings.harness(Provider::Claude).unwrap().models.as_deref(),
+            settings
+                .harness(Provider::Claude)
+                .unwrap()
+                .models
+                .as_deref(),
             Some(&["opus".to_owned()][..])
         );
-        assert_eq!(settings.harness(Provider::Claude).unwrap().team.effort.as_deref(), Some("high"));
-        assert_eq!(settings.harness(Provider::Codex).unwrap().team.model.as_deref(), Some("gpt-5.5"));
-        assert_eq!(Settings::default().harness(Provider::Claude).unwrap().models, None);
+        assert_eq!(
+            settings
+                .harness(Provider::Claude)
+                .unwrap()
+                .team
+                .effort
+                .as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            settings
+                .harness(Provider::Codex)
+                .unwrap()
+                .team
+                .model
+                .as_deref(),
+            Some("gpt-5.5")
+        );
+        assert_eq!(
+            Settings::default()
+                .harness(Provider::Claude)
+                .unwrap()
+                .models,
+            None
+        );
         for bad in [
             "[claude]\nteam = { effort = \"minimal\" }",
             "[opencode]\nteam = { effort = \"high\" }",

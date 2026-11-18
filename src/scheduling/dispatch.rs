@@ -325,15 +325,13 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
-    if provider == Provider::Claude {
-        let mut file = std::fs::File::open(&path).context("Open exact Claude transcript")?;
-        let (_, cwd) = crate::agents::providers::session_metadata_file(&mut file, provider, id)
-            .context("Claude transcript changed before scheduled resume")?;
-        ensure!(
-            cwd == schedule.cwd,
-            "Scheduled cwd does not match the saved Claude conversation"
-        );
-    }
+    crate::agents::providers::registry::plugin(provider).verify_resume(
+        &vendetta_provider::ResumeTarget {
+            session_id: id,
+            session_file: path.to_str().context("Non-UTF8 session file")?,
+            cwd: &schedule.cwd,
+        },
+    )?;
     Ok(Some(path))
 }
 
@@ -832,16 +830,13 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
     // No provider's fuzzy picker, last-session default, or new-session fallback
     // is allowed in existing mode. OMP and Claude resume the exact validated file.
     let saved = saved_session(schedule)?;
-    let arguments = match (provider, schedule.session_id.as_deref()) {
-        (Provider::Omp | Provider::Claude, Some(_)) => vec![
-            "--resume",
-            saved
-                .as_ref()
-                .unwrap()
-                .to_str()
-                .context("Non-UTF8 session file")?,
-        ],
-        (Provider::Codex, Some(id)) => vec!["resume", id],
+    let arguments = match (&saved, schedule.session_id.as_deref()) {
+        (Some(file), Some(id)) => crate::agents::providers::registry::plugin(provider)
+            .resume_arguments(&vendetta_provider::ResumeTarget {
+                session_id: id,
+                session_file: file.to_str().context("Non-UTF8 session file")?,
+                cwd: &schedule.cwd,
+            })?,
         (_, None) => Vec::new(),
         _ => bail!("Unsupported scheduled resume provider"),
     };

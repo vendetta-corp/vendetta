@@ -13,7 +13,8 @@ use std::{
 use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, Provider};
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, complete_line, fallback_id, header_identity, safe_session_id,
+    SessionLayout, TurnEvent, Unattended, complete_line, fallback_id, header_identity,
+    safe_session_id,
 };
 
 pub struct Codex;
@@ -21,6 +22,67 @@ pub struct Codex;
 impl ProviderPlugin for Codex {
     fn id(&self) -> Provider {
         Provider::Codex
+    }
+
+    fn name(&self) -> &'static str {
+        "Codex"
+    }
+
+    /// The pane's own title, unless it is a spinner over a generic name:
+    /// then the conversation's.
+    fn pane_title(
+        &self,
+        terminal: &str,
+        conversation: Option<&str>,
+        project: &str,
+        cwd: &str,
+    ) -> String {
+        let terminal = terminal
+            .trim_start_matches(|c: char| {
+                c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c)
+            })
+            .trim();
+        let directory = Path::new(cwd)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let generic = terminal.is_empty()
+            || [project, directory, "codex", "omp"]
+                .iter()
+                .any(|name| terminal.eq_ignore_ascii_case(name));
+        if generic {
+            conversation
+                .filter(|s| !s.is_empty())
+                .unwrap_or(terminal)
+                .into()
+        } else {
+            terminal.into()
+        }
+    }
+
+    /// The session index beside `sessions/`, or with no transcript, its home's.
+    fn title_index(&self, transcript: Option<&Path>) -> Option<PathBuf> {
+        let home = match transcript {
+            Some(transcript) => transcript
+                .ancestors()
+                .find(|ancestor| {
+                    ancestor
+                        .file_name()
+                        .is_some_and(|name| name == "sessions" || name == "archived_sessions")
+                })?
+                .parent()?
+                .to_owned(),
+            None => std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
+                }),
+        };
+        Some(home.join("session_index.jsonl"))
+    }
+
+    fn open_transcript_prefix(&self) -> Option<&'static str> {
+        Some("rollout-")
     }
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -101,6 +163,27 @@ impl ProviderPlugin for Codex {
         value["payload"]["id"]
             .as_str()
             .or_else(|| value["id"].as_str())
+    }
+
+    /// Its `user_message` event.
+    fn user_text(&self, value: &Value) -> Option<String> {
+        (value["type"] == "event_msg" && value["payload"]["type"] == "user_message")
+            .then(|| value["payload"]["message"].as_str().map(str::to_owned))
+            .flatten()
+    }
+
+    /// It logs each prompt twice; the event is the one without injected context.
+    fn is_logged_prompt(&self, value: &Value) -> bool {
+        value["type"] == "event_msg"
+    }
+
+    /// It sends a call's arguments as JSON text.
+    fn call_input<'v>(&self, input: &'v Value) -> std::borrow::Cow<'v, Value> {
+        input
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object)
+            .map_or(std::borrow::Cow::Borrowed(input), std::borrow::Cow::Owned)
     }
 
     fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
@@ -253,4 +336,33 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         final_reference: None,
         schedule_run: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
+        let title = |terminal, conversation| {
+            Codex.pane_title(terminal, conversation, "project", "/work/project")
+        };
+        assert_eq!(
+            title("⠏ project", Some("Fix authentication")),
+            "Fix authentication"
+        );
+        assert_eq!(
+            title("Deploying staging", Some("Fix authentication")),
+            "Deploying staging"
+        );
+        assert_eq!(title("⠏ project", None), "project");
+    }
+
+    #[test]
+    fn arguments_sent_as_json_text_become_objects() {
+        let text = Value::String("{\"cmd\":\"ls\"}".into());
+        assert_eq!(Codex.call_input(&text)["cmd"], "ls");
+        let plain = Value::String("ls".into());
+        assert_eq!(*Codex.call_input(&plain), plain);
+    }
 }

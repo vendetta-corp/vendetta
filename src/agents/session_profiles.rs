@@ -18,28 +18,10 @@ pub(crate) use vendetta_protocol::{Profile, SessionProvider as Provider};
 
 pub(super) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     profile.validate()?;
-    let mut args = Vec::new();
-    if profile.provider == Provider::Claude {
-        if profile.skills.is_some() {
-            args.push("--disable-slash-commands".into());
-        }
-        if let Some(tools) = &profile.tools {
-            args.push(format!("--tools={}", tools.join(",")));
-        }
-    } else {
-        for (values, flag, disabled) in [
-            (&profile.skills, "--skills", "--no-skills"),
-            (&profile.tools, "--tools", "--no-tools"),
-        ] {
-            if let Some(values) = values {
-                if values.is_empty() {
-                    args.push(disabled.into());
-                } else {
-                    args.push(format!("{flag}={}", values.join(",")));
-                }
-            }
-        }
-    }
+    let provider = vendetta_protocol::Provider::parse(profile.provider.as_str())
+        .context("Unknown session profile provider")?;
+    let mut args = crate::agents::providers::registry::plugin(provider)
+        .profile_arguments(profile.skills.as_deref(), profile.tools.as_deref());
     if let Some(model) = &profile.model {
         args.push(format!("--model={model}"));
     }

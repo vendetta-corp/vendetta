@@ -624,34 +624,9 @@ fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembere
     result
 }
 
-/// The text of a user-input record: Codex's `user_message` event, or an omp
-/// user message, steering included.
+/// The text of a user-input record, steering included.
 fn user_text(provider: Provider, record: &Value) -> Option<String> {
-    match provider {
-        Provider::Codex => (record["type"] == "event_msg"
-            && record["payload"]["type"] == "user_message")
-            .then(|| record["payload"]["message"].as_str().map(str::to_owned))
-            .flatten(),
-        Provider::Omp => {
-            let message = &record["message"];
-            if record["type"] != "message" || message["role"] != "user" {
-                return None;
-            }
-            match &message["content"] {
-                Value::String(text) => Some(text.clone()),
-                Value::Array(parts) => Some(
-                    parts
-                        .iter()
-                        .filter(|part| part["type"] == "text")
-                        .filter_map(|part| part["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(""),
-                ),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+    crate::agents::providers::registry::plugin(provider).user_text(record)
 }
 
 #[cfg(test)]

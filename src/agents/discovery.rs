@@ -1,6 +1,7 @@
 //! Agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 
-use crate::agents::providers::detect::{is_omp_service, is_runtime, process_provider};
+use crate::agents::providers::detect::{is_runtime, needs_command_line, process_provider};
+use crate::agents::providers::registry;
 use crate::hosts::host::Pane;
 use vendetta_protocol::Provider;
 
@@ -319,17 +320,12 @@ pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Disc
         };
         let pane = &mut panes[index];
         let terminal = crate::chooser::titles::terminal(&pane.title);
-        found.agent.title = match found.agent.provider {
-            Provider::Codex => crate::chooser::titles::choose(
-                terminal,
-                found.conversation_title.as_deref(),
-                pane.project(),
-                &pane.cwd,
-            ),
-            Provider::Omp => crate::chooser::titles::omp(terminal),
-            Provider::Claude => vendetta_protocol::claude_title(terminal),
-            _ => terminal.trim().to_owned(),
-        };
+        found.agent.title = registry::plugin(found.agent.provider).pane_title(
+            terminal,
+            found.conversation_title.as_deref(),
+            pane.project(),
+            &pane.cwd,
+        );
         pane.agents.push(found.agent);
     }
     unplaced
@@ -382,12 +378,8 @@ impl Monitor {
         let uid = Some(vendetta_protocol::process::uid());
         let hooks = crate::agents::hooks::load();
         let state = vendetta_protocol::state_directory();
-        let default_index = std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".codex")
-            })
-            .join("session_index.jsonl");
+        // Each provider's default title index, read once a pass.
+        let mut default_indexes = HashMap::new();
         let mut used = Vec::new();
         let mut used_indexes = HashSet::new();
         let mut discovered = Vec::new();
@@ -407,15 +399,15 @@ impl Monitor {
             if start.is_empty() {
                 continue;
             }
-            let command_line = if is_runtime(name) || name == "omp" {
+            let command_line = if needs_command_line(name) {
                 vendetta_protocol::process::command_line(pid).unwrap_or_default()
             } else {
                 Vec::new()
             };
             let detected = process_provider(name, &command_line);
             // Exclude services before hook fallback: old hook records must not
-            // turn an explicitly non-conversational OMP process into an agent.
-            if name == "omp" && detected.is_none() {
+            // turn a provider's explicitly non-conversational process into an agent.
+            if Provider::parse(name).is_some() && detected.is_none() {
                 continue;
             }
             let hook = hooks
@@ -434,7 +426,8 @@ impl Monitor {
             else {
                 continue;
             };
-            if name != "omp" && provider == Provider::Omp && is_omp_service(&command_line) {
+            let plugin = registry::plugin(provider);
+            if plugin.is_service(&command_line) {
                 continue;
             }
             // Bounded: an environment larger than this is not ours. Read only
@@ -444,12 +437,15 @@ impl Monitor {
                 continue;
             }
             let mut best: Option<(String, Signal)> = None;
-            let mut index_path = default_index.clone();
-            if provider == Provider::Codex {
+            let mut index_path = default_indexes
+                .entry(provider)
+                .or_insert_with(|| plugin.title_index(None))
+                .clone();
+            if let Some(prefix) = plugin.open_transcript_prefix() {
                 for path in vendetta_protocol::process::open_files(pid) {
                     if !path
                         .file_name()
-                        .is_some_and(|s| s.to_string_lossy().starts_with("rollout-"))
+                        .is_some_and(|s| s.to_string_lossy().starts_with(prefix))
                     {
                         continue;
                     }
@@ -463,12 +459,8 @@ impl Monitor {
                             .as_ref()
                             .is_none_or(|(_, s)| transcript.signal.updated_ms >= s.updated_ms)
                     {
-                        if let Some(home) = path
-                            .ancestors()
-                            .find(|p| p.file_name().is_some_and(|s| s == "sessions"))
-                            .and_then(|p| p.parent())
-                        {
-                            index_path = home.join("session_index.jsonl");
+                        if let Some(index) = plugin.title_index(Some(&path)) {
+                            index_path = Some(index);
                         }
                         best = Some((transcript.session_id.clone(), transcript.signal.clone()));
                     }
@@ -493,21 +485,15 @@ impl Monitor {
                         .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
-                source = match provider {
-                    Provider::Omp => "extension",
-                    Provider::OpenCode => "plugin",
-                    _ => "hook",
-                };
+                source = plugin.status_source();
             }
-            let conversation_title = (provider == Provider::Codex)
-                .then(|| {
-                    let titles = self.titles.entry(index_path.clone()).or_default();
-                    if used_indexes.insert(index_path.clone()) {
-                        let _ = titles.refresh(&index_path);
-                    }
-                    titles.get(&session_id).map(String::from)
-                })
-                .flatten();
+            let conversation_title = index_path.and_then(|index_path| {
+                let titles = self.titles.entry(index_path.clone()).or_default();
+                if used_indexes.insert(index_path.clone()) {
+                    let _ = titles.refresh(&index_path);
+                }
+                titles.get(&session_id).map(String::from)
+            });
             let cwd = vendetta_protocol::process::cwd(pid)
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();

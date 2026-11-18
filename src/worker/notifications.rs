@@ -1363,13 +1363,8 @@ impl Message {
 }
 
 fn provider_label(provider: &str) -> Option<&'static str> {
-    Some(match Provider::parse(provider)? {
-        Provider::Codex => "Codex",
-        Provider::Claude => "Claude Code",
-        Provider::Omp => "omp",
-        Provider::OpenCode => "OpenCode",
-        _ => return None,
-    })
+    let plugin = crate::agents::providers::registry::plugin(Provider::parse(provider)?);
+    plugin.capabilities().launchable.then(|| plugin.name())
 }
 
 fn event_label(activity: Activity) -> Option<&'static str> {
