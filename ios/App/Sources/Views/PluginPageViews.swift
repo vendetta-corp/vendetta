@@ -17,6 +17,9 @@ enum UiSymbol {
         case "team": return "person.3"
         case "list": return "list.bullet"
         case "bell": return "bell"
+        case "forward": return "arrowshape.turn.up.right"
+        case "copy": return "doc.on.doc"
+        case "link": return "link"
         default: return ProviderSymbol(symbol ?? "box").systemName
         }
     }
@@ -946,48 +949,97 @@ struct UiRow: View {
     var inline: Bool
 
     var body: some View {
-        let spans = node["spans"].array ?? []
-        let tone = UiTone.color(node["tone"].string)
-        Button(action: open) {
-            if inline {
-                HStack(spacing: 12) {
-                    Text(node["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold)).foregroundStyle(Quiet.muted)
-                    if let title = node["title"].string { Text(title).foregroundStyle(tone ?? Quiet.ink2).lineLimit(1) }
-                    UiSpans(spans: spans, now: scope.now, strip: true)
+        let actions = UiNodeAction.of(node)
+        HStack(spacing: 0) {
+            Button(action: open) { content }
+                .buttonStyle(.plain)
+                .disabled(UiOn(node["on"]) == nil)
+                .accessibilityLabel(node["label"].string ?? node["title"].string ?? node["kicker"].string ?? "")
+                .accessibilityIdentifier(
+                    key == "strip:next" ? "strip-schedules" : key == "strip:today" ? "strip-tasks" : "ui-row-\(key)")
+            if !actions.isEmpty, !inline {
+                // The same actions as holding the row: shown, so they are found.
+                Menu {
+                    items(actions)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Quiet.muted)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            } else {
-                let project = node["project"]["name"].string
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
-                        if let kicker = node["kicker"].string {
-                            Text(kicker).font(Quiet.Fonts.meta.monospaced()).foregroundStyle(Quiet.muted).lineLimit(1)
-                        }
-                        if let title = node["title"].string {
-                            Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(tone ?? Quiet.ink)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !spans.isEmpty || project != nil {
-                            UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if case .page = UiOn(node["on"]) {
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Quiet.faint)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.vertical, Quiet.Metrics.rowPad)
-                .frame(minHeight: spans.isEmpty && project == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
-                .contentShape(Rectangle())
+                .accessibilityLabel("Actions")
+                .accessibilityIdentifier("ui-row-actions-\(key)")
+            }
+            if !inline, case .page = UiOn(node["on"]) {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Quiet.faint)
+                    .padding(.leading, actions.isEmpty ? 0 : 4)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: open)
+                    .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
-        .disabled(UiOn(node["on"]) == nil)
-        .accessibilityLabel(node["label"].string ?? node["title"].string ?? node["kicker"].string ?? "")
-        .accessibilityIdentifier(
-            key == "strip:next" ? "strip-schedules" : key == "strip:today" ? "strip-tasks" : "ui-row-\(key)")
+        .contextMenu {
+            if !inline { items(actions) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let spans = node["spans"].array ?? []
+        let tone = UiTone.color(node["tone"].string)
+        if inline {
+            HStack(spacing: 12) {
+                Text(node["kicker"].string ?? "").font(Quiet.Fonts.meta.weight(.semibold)).foregroundStyle(Quiet.muted)
+                if let title = node["title"].string { Text(title).foregroundStyle(tone ?? Quiet.ink2).lineLimit(1) }
+                UiSpans(spans: spans, now: scope.now, strip: true)
+            }
+            .contentShape(Rectangle())
+        } else {
+            let project = node["project"]["name"].string
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                    if let kicker = node["kicker"].string {
+                        Text(kicker).font(Quiet.Fonts.meta.monospaced()).foregroundStyle(Quiet.muted).lineLimit(1)
+                    }
+                    if let title = node["title"].string {
+                        Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(tone ?? Quiet.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !spans.isEmpty || project != nil {
+                        UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, Quiet.Metrics.rowPad)
+            .frame(minHeight: spans.isEmpty && project == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private func items(_ actions: [UiNodeAction]) -> some View {
+        ForEach(actions) { action in
+            Button {
+                run(action)
+            } label: {
+                Label(action.label, systemImage: Self.symbol(action))
+            }
+            .accessibilityLabel(action.aria ?? action.label)
+            .accessibilityIdentifier("ui-row-action-\(key)-\(action.item)")
+        }
+    }
+
+    /// Its icon, or one for what it does when it names none.
+    static func symbol(_ action: UiNodeAction) -> String {
+        if let symbol = action.icon.symbol { return UiSymbol.system(symbol) }
+        switch action.on {
+        case .copy: return "doc.on.doc"
+        case .url: return "safari"
+        case .navigate("forward", _): return "arrowshape.turn.up.right"
+        case .navigate("new_agent", _): return "plus"
+        default: return "circle"
+        }
     }
 
     private func open() {
@@ -997,6 +1049,15 @@ struct UiRow: View {
             Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID) }
         } else {
             model.follow(on, plugin: scope.plugin)
+        }
+    }
+
+    private func run(_ action: UiNodeAction) {
+        Haptics.select()
+        switch action.on {
+        case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: action.item) }
+        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        default: model.follow(action.on, plugin: scope.plugin)
         }
     }
 }
