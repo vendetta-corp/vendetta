@@ -11,7 +11,9 @@
 //! marker. One Aho-Corasick pass finds them; after each read the redactor writes everything
 //! except the longest tail that could still grow into a form, so output that cannot start
 //! one goes out at once and a value split across reads is still caught. The held tail is
-//! shorter than the longest form (a value's length, or its base64's).
+//! shorter than the longest form (a value's length, or its base64's). Output that ends in
+//! a possible start of a form waits for the next read or the end, so a prompt ending that
+//! way shows late; flushing it early would let a split value out.
 
 use zeroize::{Zeroize, Zeroizing};
 

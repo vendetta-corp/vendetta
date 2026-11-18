@@ -160,6 +160,37 @@ unsafe fn location() -> *mut c_int {
     unsafe { libc::__error() }
 }
 
+/// Keeps the values this process holds off disk and away from other processes of the
+/// user while it works: no core dump (`RLIMIT_CORE` 0) and, on Linux, not dumpable, so
+/// a crash writes nothing and no same-user ptrace or `/proc/PID/mem` read reaches it.
+/// It stays so: the CLI exits soon after. Returns the core limit it had, which a command
+/// it starts gets back ([`crate::run`]); the hard limit is kept so that can be done.
+pub(crate) fn protect() -> Option<libc::rlimit> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: plain system calls on this process with initialized arguments.
+    unsafe {
+        #[cfg(target_os = "linux")]
+        libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong);
+        if libc::getrlimit(libc::RLIMIT_CORE, &mut limit) != 0 {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            libc::setrlimit(libc::RLIMIT_CORE, &none);
+            return None;
+        }
+        let off = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: limit.rlim_max,
+        };
+        libc::setrlimit(libc::RLIMIT_CORE, &off);
+    }
+    Some(limit)
+}
+
 /// Exits as the command did: with its code, or killed by its signal, so the caller's shell
 /// sees what it would have seen running the command itself. Flushes stdout and stderr first;
 /// a signal's core dump is turned off, as this process held values. Call it once everything

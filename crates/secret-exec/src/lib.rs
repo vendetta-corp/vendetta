@@ -22,8 +22,11 @@
 //!   and stderr pass through a [`Redactor`] to this process's (or [`Exec::output`]'s sinks).
 //!   The directory is removed as soon as the command exits. Signals another process sends
 //!   this one are forwarded to the command; the terminal's reach it directly. On Linux the
-//!   command gets SIGTERM if this process dies. [`Exec::run`] returns the command's status
-//!   once its output has ended; [`exit_with`] exits with it, a signal included.
+//!   command gets SIGTERM if this process dies, or the thread that called `run`. This
+//!   process makes no core dump and, on Linux, is not dumpable from the start of `run`.
+//!   Output ending in a possible start of a value is held until more comes, so such a
+//!   prompt shows late. [`Exec::run`] returns the command's status once its output has
+//!   ended; [`exit_with`] exits with it, a signal included.
 //! - [`Capture`]: runs a command and returns its stdout as a [`Secret`] (at most
 //!   [`MAX_VALUE`], trailing line breaks dropped), never printed. Its stderr is held and
 //!   printed with the value redacted once it exits.
