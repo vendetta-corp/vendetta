@@ -10,7 +10,7 @@ Run these in `site/`.
 | --- | --- |
 | `bun install` | Installs dependencies |
 | `bun run dev` | Dev server on http://localhost:4400 |
-| `bun run build` | Writes sized WebP copies of posters and stills to `public/m/`, builds into `dist/`, and prints the missing-media list |
+| `bun run build` | Writes sized WebP copies of posters and stills to `public/m/`, builds into `dist/`, prints the missing-media list, and writes the video sizes for `functions/media/` |
 | `bun run preview` | Serves `dist/` on http://localhost:4401 |
 | `bun run check:media` | Builds, then exits non-zero while any page asks for media that isn't there |
 | `bun run og` | Renders the link preview images into `public/og/` (needs Chrome; set `CHROME` to its path) |
@@ -20,12 +20,6 @@ Run these in `site/`.
 ```sh
 bun run build
 bunx wrangler pages deploy dist --project-name vendetta-site
-```
-
-Before the first deploy, create the waitlist store and paste its id into `wrangler.toml`:
-
-```sh
-bunx wrangler kv namespace create WAITLIST
 ```
 
 The form posts to `/api/waitlist` (`functions/api/waitlist.ts`), which stores each
@@ -64,6 +58,7 @@ one shows its left two thirds.
 | `src/styles/global.css` | The site's type scale, layout, and components, over `shared/product-tokens.css` |
 | `src/components/` | Media, Split, Path, Code, and the drawn diagrams |
 | `functions/api/waitlist.ts` | The waitlist Pages Function |
+| `functions/media/[[path]].ts` | Answers range requests for videos, which Pages alone serves whole; reads `sizes.json`, written by the build |
 | `TODO.md` | Copy that waits on a fact or a check |
 
 `GITHUB_STARS=1 bun run build` fetches the repository's star count for the nav. Leave
