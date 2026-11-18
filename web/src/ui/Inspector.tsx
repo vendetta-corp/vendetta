@@ -146,7 +146,7 @@ export function Inspector({ topic }: { topic?: string }) {
                 <StateGlyph state={info.state} size={8} /> {stateLabel[info.state]}
               </>
             )}
-            <DeletesIn deletesMs={info.deletesMs} />
+            {!info.start && <DeletesIn deletesMs={info.deletesMs} />}
           </span>
         </RuledRow>
         {latest && (
