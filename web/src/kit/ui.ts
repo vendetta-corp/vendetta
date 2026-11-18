@@ -393,18 +393,23 @@ export function pickerOptions(node: UiNode): PickerOption[] {
   });
 }
 
-/** A node's `actions` this client can follow, each with its index, the `item` a call names. */
+/** A node's `actions` (a diff element's, a `row`'s) this client can follow, each with its index, the `item` a call names. */
 export interface NodeAction {
   label: string;
   on: UiOn;
   item: number;
+  icon?: { symbol?: string };
+  /** Its accessible name, when its label alone does not say it. */
+  aria?: string;
 }
 
 export function nodeActions(node: UiNode | undefined): NodeAction[] {
   return (Array.isArray(node?.actions) ? node.actions : []).flatMap((a, item): NodeAction[] => {
     const action = obj(a);
     const on = knownOn(action.on);
-    return typeof action.label === "string" && on ? [{ label: action.label, on, item }] : [];
+    if (typeof action.label !== "string" || !action.label || !on) return [];
+    const icon = obj(action.icon);
+    return [{ label: action.label, on, item, ...(typeof icon.symbol === "string" ? { icon: { symbol: icon.symbol } } : {}), ...(typeof action.aria === "string" && action.aria ? { aria: action.aria } : {}) }];
   });
 }
 
