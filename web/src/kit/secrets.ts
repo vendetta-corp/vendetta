@@ -1,5 +1,5 @@
 // A secret request's card (docs/app-protocol.md, "Secret requests"), in the
-// iOS app's words (SecretCardView's SecretWords): who asks for what, how long a
+// iOS app's words (SecretCardView's SecretWords): which agent asks for what, how long a
 // yes lasts, how the request ended, and how long it stays open. Never a value:
 // the request holds none. The agent's reason and command are its own words.
 import { providerName } from "./usage";
@@ -18,27 +18,19 @@ export function secretWhat(card: Wire.SecretCard): string {
   return titles.length ? `${titles.length} secrets` : "a secret";
 }
 
-/** Between who asks and what: a plugin reads its own config's reference. */
-export function secretVerb(card: Wire.SecretCard): string {
-  if (card.access === "save") return "asks to save";
-  return card.requester.kind === "plugin" ? "reads" : "asks for";
-}
+/** Between who asks and what. */
+export const secretVerb = (card: Wire.SecretCard) => (card.access === "save" ? "asks to save" : "asks for");
 
 /** The password manager the card is about. */
 export const secretProvider = (card: Wire.SecretCard) => card.save?.provider ?? card.items?.[0]?.provider ?? "Secret";
 
-/** Who asks, beyond their name: the agent's provider, project, machine, and person; a plugin's config key. */
+/** Who asks, beyond their name: the agent's provider, project, machine, and person. */
 export function requesterWords(requester: Wire.SecretRequester): string {
   const parts: string[] = [];
-  if (requester.kind === "agent") {
-    if (requester.provider) parts.push(providerName(requester.provider));
-    if (requester.project) parts.push(requester.project);
-    if (requester.machine) parts.push(`in ${requester.machine}`);
-    if (requester.person) parts.push(`${requester.person}'s agent`);
-  } else {
-    parts.push("Plugin");
-    if (requester.path?.length) parts.push(`config ${requester.path.join(".")}`);
-  }
+  if (requester.provider) parts.push(providerName(requester.provider));
+  if (requester.project) parts.push(requester.project);
+  if (requester.machine) parts.push(`in ${requester.machine}`);
+  if (requester.person) parts.push(`${requester.person}'s agent`);
   return parts.join(" · ");
 }
 

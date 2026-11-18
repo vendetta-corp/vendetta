@@ -11,17 +11,21 @@ import { useNow } from "./plugin/motion";
 const PRESS_HOLD_MS = 8000;
 
 /**
- * An agent's or a plugin's request for a secret (docs/app-protocol.md, "Secret
- * requests"), as the iOS app draws it: who asks for what, the agent's own words
- * and command marked as its own, a save's vault picker, and the default way to
- * allow beside Deny with the other ways under them. Once decided it folds to
- * one line saying how it ended, which opens on a click. It never shows a value:
- * the request holds none. Only buttons the message still holds can be pressed.
+ * An agent's request for a secret (docs/app-protocol.md, "Secret requests"), as
+ * the iOS app draws it: who asks for what, the agent's own words and command
+ * marked as its own, a save's vault picker, and the default way to allow beside
+ * Deny with the other ways under them. A save's vault is picked here and goes
+ * with the choice pressed. Once decided it folds to one line saying how it
+ * ended, which opens on a click. It never shows a value: the request holds
+ * none. Only buttons the message still holds can be pressed.
  */
 export function SecretCard({ card, message }: { card: Wire.SecretCard; message: Message }) {
   const open = !card.decision;
   const [opened, setOpened] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
+  /** The vault a save goes to, as the owner sees it picked: the agent's until they pick another. */
+  const [vault, setVault] = useState(card.save?.vault);
+  useEffect(() => setVault(card.save?.vault), [card.request, card.save?.vault]);
   const held = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     setPressed(null);
@@ -29,9 +33,10 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
   }, [card, message.buttons]);
   useEffect(() => () => clearTimeout(held.current), []);
   const button = (data: string): Choice | undefined => message.buttons.flat().find((b) => b.data === data);
-  const press = (choice: Choice) => {
+  /** A choice on a save carries the vault picked; Deny carries none. */
+  const press = (choice: Choice, picked?: string) => {
     setPressed(choice.data);
-    if (!store.press(choice, message)) return setPressed(null);
+    if (!store.press(choice, message, picked)) return setPressed(null);
     clearTimeout(held.current);
     held.current = setTimeout(() => setPressed((p) => (p === choice.data ? null : p)), PRESS_HOLD_MS);
   };
@@ -61,7 +66,7 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
             <strong>{name}</strong> {secretVerb(card)} <strong>{what}</strong>
           </p>
           <Details card={card} />
-          {card.save && <SaveTo save={card.save} open={open} pressed={pressed} button={button} onPick={press} />}
+          {card.save && <SaveTo save={card.save} open={open} picked={vault} busy={pressed !== null} onPick={setVault} />}
           {(card.reason || card.command) && (
             <div className="secret-card__words">
               <span className="secret-card__kicker">In {name}’s words</span>
@@ -77,7 +82,7 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
               )}
             </div>
           )}
-          {open && <Actions card={card} pressed={pressed} button={button} onPress={press} />}
+          {open && <Actions card={card} pressed={pressed} button={button} onChoose={(choice) => press(choice, card.save ? vault : undefined)} onDeny={(deny) => press(deny)} />}
         </div>
       )}
     </section>
@@ -124,28 +129,17 @@ function Details({ card }: { card: Wire.SecretCard }) {
   );
 }
 
-/** Where a save goes: while open, a picker of the vaults it may go to; a pick moves it at once. */
-function SaveTo({ save, open, pressed, button, onPick }: { save: Wire.SecretSave; open: boolean; pressed: string | null; button: (data: string) => Choice | undefined; onPick: (choice: Choice) => void }) {
-  const current = save.vaults.find((v) => v.id === save.vault)?.name ?? save.vault;
-  const pickable = open && save.vaults.length > 1 && save.vaults.some((v) => button(v.data));
+/** Where a save goes: while open, a picker of the vaults it may go to, the agent's first chosen. */
+function SaveTo({ save, open, picked, busy, onPick }: { save: Wire.SecretSave; open: boolean; picked?: string; busy: boolean; onPick: (vault: string) => void }) {
+  const current = save.vaults.find((v) => v.id === picked)?.name ?? picked ?? save.vault;
   return (
     <div className="secret-card__save">
       <span className="secret-card__save-label">Save to</span>
-      {pickable ? (
+      {open && save.vaults.length > 1 ? (
         <span className="secret-card__picker">
-          <select
-            value={save.vault}
-            aria-label={`Save to ${current}`}
-            data-testid="secret-vault"
-            disabled={pressed !== null}
-            onChange={(e) => {
-              const picked = save.vaults.find((v) => v.id === e.target.value);
-              const choice = picked && button(picked.data);
-              if (choice) onPick(choice);
-            }}
-          >
+          <select value={picked} aria-label={`Save to ${current}`} data-testid="secret-vault" disabled={busy} onChange={(e) => onPick(e.target.value)}>
             {save.vaults.map((v) => (
-              <option key={v.id} value={v.id} disabled={!button(v.data)}>
+              <option key={v.id} value={v.id}>
                 {v.name}
               </option>
             ))}
@@ -162,7 +156,7 @@ function SaveTo({ save, open, pressed, button, onPick }: { save: Wire.SecretSave
 }
 
 /** The default way to allow beside Deny; the other ways under them. */
-function Actions({ card, pressed, button, onPress }: { card: Wire.SecretCard; pressed: string | null; button: (data: string) => Choice | undefined; onPress: (choice: Choice) => void }) {
+function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.SecretCard; pressed: string | null; button: (data: string) => Choice | undefined; onChoose: (choice: Choice) => void; onDeny: (deny: Choice) => void }) {
   const choices = card.choices.flatMap((c) => {
     const held = button(c.data);
     return held ? [{ choice: c, button: held }] : [];
@@ -174,12 +168,12 @@ function Actions({ card, pressed, button, onPress }: { card: Wire.SecretCard; pr
     <div className="secret-card__actions" role="group" aria-label="Answer">
       <div className="secret-card__row">
         {first && (
-          <Button variant="primary" disabled={pressed !== null} busy={pressed === first.button.data} onClick={() => onPress(first.button)} className="secret-card__main">
+          <Button variant="primary" disabled={pressed !== null} busy={pressed === first.button.data} onClick={() => onChoose(first.button)} className="secret-card__main">
             {first.choice.label}
           </Button>
         )}
         {deny && (
-          <Button variant="secondary" disabled={pressed !== null} busy={pressed === deny.data} onClick={() => onPress(deny)} className="secret-card__main">
+          <Button variant="secondary" disabled={pressed !== null} busy={pressed === deny.data} onClick={() => onDeny(deny)} className="secret-card__main">
             {deny.text}
           </Button>
         )}
@@ -187,7 +181,7 @@ function Actions({ card, pressed, button, onPress }: { card: Wire.SecretCard; pr
       {rest.length > 0 && (
         <div className="secret-card__row secret-card__row--more">
           {rest.map((o) => (
-            <Button key={o.choice.data} size="sm" disabled={pressed !== null} busy={pressed === o.button.data} onClick={() => onPress(o.button)}>
+            <Button key={o.choice.data} size="sm" disabled={pressed !== null} busy={pressed === o.button.data} onClick={() => onChoose(o.button)}>
               {o.choice.label}
             </Button>
           ))}

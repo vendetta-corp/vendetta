@@ -273,7 +273,7 @@ Bun.serve({
       add({ topic: url.searchParams.get("topic"), from: "agent", ts: Date.now(), text: url.searchParams.get("text") ?? "Missed reply" });
       return new Response("added");
     }
-    const secretCard = secretCardRoute(url, messages);
+    const secretCard = secretCardRoute(url);
     if (secretCard) return secretCard;
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
