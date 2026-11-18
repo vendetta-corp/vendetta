@@ -51,7 +51,7 @@ fn a_card_marks_every_outside_word_and_drops_the_command_once_settled() {
     let open = card_text(&request, None, 0);
     assert_eq!(
         open.text,
-        "@everyone Release (claude, vendetta) asks for a secret\n\
+        "Agent “@everyone Release” (claude, vendetta) asks for a secret\n\
          GitHub PAT · password · Agents · Proton Pass\n\
          Reason, in the agent's words: see https://evil.example /start <@123>\n\
          Command, in the agent's words: gh release create v1.2 x\n\
@@ -86,4 +86,26 @@ fn a_card_marks_every_outside_word_and_drops_the_command_once_settled() {
     assert_eq!(labels, ["This session", "Once", "Project, 8 h", "Always"]);
     assert_eq!(card.choices[2].data, "k:t:project");
     assert_eq!(card.deny, "k:t:deny");
+}
+
+#[test]
+fn the_headline_quotes_the_agents_title_as_its_own_words() {
+    let you = request("r2", "You", "", "");
+    let text = card_text(&you, None, 0);
+    assert!(
+        text.text
+            .starts_with("Agent “You” (claude, vendetta) asks for a secret\n"),
+        "{}",
+        text.text
+    );
+    assert_eq!(coded(&text)[0], "You");
+    let mut untitled = request("r3", "", "", "");
+    if let Actor::Agent(agent) = &mut untitled.requester {
+        agent.title = Some("\u{202E}\u{200B} ".into());
+    }
+    assert!(
+        card_text(&untitled, None, 0)
+            .text
+            .starts_with("An agent (claude, vendetta) asks")
+    );
 }

@@ -183,12 +183,13 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     }
 }
 
-/// A secret request card's notice: "Release asks for GitHub PAT".
+/// A secret request card's notice: "Agent “Release” asks for GitHub PAT",
+/// the title quoted as the agent's own words.
 fn secret_notice(card: &wire::SecretCard) -> String {
     let who = if card.requester.name.is_empty() {
-        "An agent"
+        "An agent".to_owned()
     } else {
-        card.requester.name.as_str()
+        format!("Agent “{}”", card.requester.name)
     };
     match &card.save {
         Some(save) => format!("{who} asks to save {}", save.title),
