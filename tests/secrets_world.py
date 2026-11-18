@@ -269,16 +269,38 @@ def descendants(root):
 def owned(root, text, state):
     """The processes below `root` whose command line holds `text` and whose
     environment names XDG_STATE_HOME `state`: only what this test started,
-    never the owner's own processes, which a test must never signal."""
+    never the owner's own processes, which a test must never signal. A process
+    whose environment cannot be read (not dumpable, as `vendetta secret exec`
+    makes itself) goes by its nearest ancestor below `root` whose can."""
+    below = set(descendants(root)) | {root}
+    wanted = f'XDG_STATE_HOME={state}'.encode()
+
+    def ours(pid):
+        while pid in below:
+            try:
+                return wanted in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+            except PermissionError:
+                pid = parent(pid)
+            except OSError:
+                return False
+        return False
+
     found = []
-    for pid in descendants(root):
+    for pid in below - {root}:
         try:
-            if text.encode() in Path(f'/proc/{pid}/cmdline').read_bytes() and \
-                    f'XDG_STATE_HOME={state}'.encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0'):
+            if text.encode() in Path(f'/proc/{pid}/cmdline').read_bytes() and ours(pid):
                 found.append(pid)
         except OSError:
             pass
     return found
+
+
+def parent(pid):
+    """A process's parent, or 0 once it is gone."""
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return 0
 
 
 # A plugin the test drives: for each `ask-NAME.json` ({method, params}) in its
