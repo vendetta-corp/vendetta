@@ -54,6 +54,7 @@ const KINDS: &[&str] = &[
     "diff_file",
     "diff_hunk",
     "thread",
+    "toggle_row",
 ];
 
 /// The app pages a `navigate` may open here.
@@ -342,6 +343,12 @@ pub(crate) enum Act {
     Confirm(String, On, String),
     /// Mark the focused line: start picking, or write the note.
     Mark,
+    /// Ask first: the node, the item of its `actions`, and the question.
+    Ask(String, Option<usize>, controls::Ask),
+    /// Say why nothing happens.
+    Say(String),
+    /// The focused node's actions, to pick one.
+    Menu,
 }
 
 /// A page as this viewer sees it: the page, the filter, what has the focus,
@@ -392,6 +399,8 @@ pub(crate) struct View {
     pending_top: Option<String>,
     /// What took the focus in the last document drawing, with its item.
     spots: RefCell<Vec<(String, Option<usize>, Rect)>>,
+    /// Switches whose flip is on its way: they show busy until it answers.
+    pub busy: HashSet<String>,
 }
 
 impl View {
@@ -643,6 +652,7 @@ impl View {
             ),
             "empty" => Height::Rows(if text(&node["text"]).is_empty() { 1 } else { 2 }),
             "agent" => Height::Rows(self.card_height(key, node, look)),
+            "toggle_row" => Height::Rows(Self::toggle_height(node)),
             "usage" => Height::Rows(0),
             "filter_bar" if self.narrow.get() => Height::Rows(0),
             _ => Height::Rows(1),
@@ -773,6 +783,7 @@ impl View {
                 render(buf, Paragraph::new(lines), area);
             }
             "agent" => self.draw_card(buf, area, key, node, look),
+            "toggle_row" => self.draw_toggle(buf, area, key, node),
             _ => {}
         }
     }
@@ -1723,6 +1734,12 @@ impl View {
         if node["kind"] == "agent" {
             return Some(Act::Open(key));
         }
+        if node["kind"] == "toggle_row" {
+            return self.toggle_act(&key, node);
+        }
+        if let Some(ask) = Self::button_ask(&key, node) {
+            return Some(ask);
+        }
         let on = on(&node["on"])?;
         let confirm = text(&node["confirm"]);
         if !confirm.is_empty() {
@@ -1917,7 +1934,9 @@ pub(crate) enum Direction {
     Right,
 }
 
+mod controls;
 mod document;
+pub(crate) use controls::{Ask, call_params, draw_ask};
 pub(crate) use document::wrap;
 
 #[cfg(test)]

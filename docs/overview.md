@@ -14,8 +14,11 @@ team, and notices list schedules that failed and project files that wait on
 you. Along the bottom, the strip shows the next scheduled runs and today's
 tasks. Below 100 columns, one lane shows at a time under tabs with their counts.
 
-Other plugins' pages sit beside the overview as tabs along the top. A page opens on
-its first card, else its first notice. A page without lanes, such as
+Other plugins' pages sit beside the overview as tabs along the top, then Settings: a
+row per page of settings a plugin offers, such as Secrets, its count what waits for you
+there. On a settings page Enter flips the selected switch or runs the row's action
+(Revoke, Remove); one that asks first, such as YOLO, takes its answer by number. A page
+opens on its first card, else its first notice. A page without lanes, such as
 [Changes](changes.md), scrolls as one column: the arrows move through its rows and,
 in a diff, line by line. Esc goes back through the pages opened from others.
 
