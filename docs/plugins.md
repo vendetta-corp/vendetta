@@ -211,7 +211,8 @@ GitHub's code and address. The token, with scope `repo`, stays in your state fol
 (`github/account.json`, 0600) and the plugin's memory: never in a log, a machine, or anyone else's
 Vendetta. While connected, `https://github.com/`, `ssh://git@github.com/`, and
 `git@github.com:` remotes go through your token for your git and your machines' (the
-worker includes the plugin's `gitconfig`), New project lists your repositories, and a new
+worker includes the plugin's `gitconfig`), New project lists your repositories, the [forges](#forges)
+plugin lists your github.com issues and pull requests with it, and a new
 machine's clone of a github.com repo keeps it as `origin`. Disconnect forgets the token
 here; GitHub keeps the grant until you revoke it at github.com/settings/applications.
 With `host` set, the same holds for that server: its web and git at `https://HOST`, its API

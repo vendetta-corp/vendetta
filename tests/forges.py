@@ -216,7 +216,9 @@ repos = ["ana/web"]
     def plugin(cls, stateroot):
         """The github plugin's table, connected as `me` with the token."""
         store = stateroot / 'vendetta' / 'github'
-        store.mkdir(parents=True, mode=0o700)
+        for folder in (store.parent, store):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            folder.chmod(0o700)
         account = store / 'account.json'
         account.write_text(json.dumps({'access_token': cls.TOKEN, 'login': 'me', 'scopes': 'repo',
                                        'connected_ms': 1}))

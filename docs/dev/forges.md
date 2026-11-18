@@ -15,9 +15,11 @@ copied, sent to an agent, or made into a new agent's first message.
 Who holds which token: GitLab and Forgejo tokens are loaded by `vendetta-forges` from
 `token` (`{command}` or `{env}`, a `vendetta_credentials::TokenSource`; or `{secret}`, read
 with `secret_config {path: ["hosts", "N", "token"]}`, N the host's index) and kept in its
-memory: on first use, and again after a `401`. A host without `token` is not read. A GitHub host without `token` asks the github
-plugin's `token` service on start, after a `401`, and when the github plugin's provider state
-changes; it never stores it. No token, header, or response body reaches a log, the page, or
+memory: on first use, and again after a `401`. A host without `token` is not read, except
+GitHub: it asks the github plugin's `token` service, on a connection of its own, on first use
+and after a `401` (each minute while it fails, as any login), and never stores it. The
+plugin must serve the same host; its own `api` setting is not followed (set the forges
+host's `api` for a stand-in). No token, header, or response body reaches a log, the page, or
 state. Each person's worker runs its own copy with their own connections.
 
 ## Config
@@ -53,8 +55,10 @@ author, assignees, labels, url, updated_ms, draft}`. Its key is `HOST/PATH:KIND:
 closed or merged since `query.closed_since_ms` (30 days), newest first, at most
 `query.limit` (100) of each kind, following pages until then. Per forge:
 
-- GitHub: `GET /repos/P/issues?state=all&sort=updated&per_page=100` (pulls carry
-  `pull_request`; `pull_request.merged_at` makes `merged`); `If-None-Match`.
+- GitHub: `GET /repos/P/issues?sort=updated&direction=desc&per_page=100` with
+  `state=open`, and `state=closed&since=…` (issues and pulls together; pulls carry
+  `pull_request`, `pull_request.merged_at` makes `merged`, `draft`); `limit` of each kind
+  from the two.
 - GitLab: `GET /projects/URLENCODED_P/issues` (`state=opened`; `state=closed&updated_after`)
   and `/merge_requests` (`state=opened`; `state=all&updated_after`, the open ones dropped),
   `order_by=updated_at&sort=desc&per_page=100`; MR `state` `merged`; `draft`.
