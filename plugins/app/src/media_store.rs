@@ -1,7 +1,8 @@
-//! Pinned media: private copies of the photos, videos, and audio files the app shows, each
-//! named by the SHA-256 of its bytes, so a message always shows what it first
-//! showed, across restarts, whatever the agent does to its file later. A copy
-//! removed to stay within bounds is gone: nothing ever takes its place.
+//! Pinned media: private copies of the photos, videos, and audio files the app
+//! shows, the owner's voice recordings among them, each named by the SHA-256 of
+//! its bytes, so a message always shows what it first showed, across restarts,
+//! whatever the agent does to its file later. A copy removed to stay within
+//! bounds is gone: nothing ever takes its place.
 //!
 //! `index.json` keeps each copy's metadata, the chats it was shown in, and
 //! which file each reply exported, by chat, reply anchor, and path. It holds
@@ -185,6 +186,9 @@ fn extension(mime: &str) -> &'static str {
         "audio/mpeg" => "mp3",
         "audio/wav" => "wav",
         "audio/flac" => "flac",
+        "audio/ogg" => "ogg",
+        "audio/webm" => "webm",
+        "audio/aac" => "aac",
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/webp" => "webp",
@@ -380,6 +384,61 @@ impl Store {
             .read_to_end(&mut bytes)
             .ok()?;
         (bytes.len() as u64 == meta.size).then_some((bytes, meta))
+    }
+
+    /// Reads an owner's kept voice recording whole, as transcription and the
+    /// apps take it.
+    pub(crate) fn read_clip(&self, id: &str) -> Option<(Vec<u8>, Meta)> {
+        let (mut file, meta) = self.open_file(id)?;
+        if !(meta.owner && meta.mime.starts_with("audio/")) {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(meta.size as usize);
+        Read::by_ref(&mut file)
+            .take(vendetta_transcription::MAX_AUDIO_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() as u64 == meta.size).then_some((bytes, meta))
+    }
+
+    /// Keeps an owner's voice recording, a voice note or a marked send's clip,
+    /// or finds it kept, and notes the chat it shows in: it replays as long as
+    /// any other copy shows.
+    pub(crate) fn pin_clip(
+        &mut self,
+        bytes: &[u8],
+        mime: &str,
+        name: Option<String>,
+        duration: Option<u32>,
+        topic: Option<&str>,
+    ) -> Result<String> {
+        ensure!(
+            mime.starts_with("audio/") && bytes.len() <= vendetta_transcription::MAX_AUDIO_BYTES,
+            "Not a voice recording"
+        );
+        let sha = hex(&Sha256::digest(bytes));
+        if self.index.blobs.contains_key(&sha) {
+            return self.commit_known(&sha, topic);
+        }
+        let staged = Staged {
+            temporary: self.temporary()?,
+            sha,
+            meta: Meta {
+                mime: mime.to_owned(),
+                size: bytes.len() as u64,
+                width: 0,
+                height: 0,
+                duration_ms: duration.map(|seconds| seconds.saturating_mul(1000)),
+                frame_rate: None,
+                name,
+                cues: None,
+                topics: Vec::new(),
+                owner: true,
+                pinned_ms: now_ms(),
+            },
+        };
+        write_new(&staged.temporary, bytes)?;
+        self.commit(staged, topic)
     }
 
     /// Keeps an image, or finds it kept, and notes the chat it shows in.

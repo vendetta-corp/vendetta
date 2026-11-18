@@ -169,4 +169,5 @@ is revoked. The owner's marks reach the agent only through a send's normal guard
 checked whole first against media the chat showed; a history copy reads them back from
 the prompt or shows plain text. Spoken notes are transcribed off the router thread, a
 few at a time within one deadline, the agent checked again after; any failure sends
-nothing, and clips stay in memory, never the media store.
+nothing. The owner's voice notes and clips are kept in the media store like
+other media, so they replay (owner decision, 2026-11-18).

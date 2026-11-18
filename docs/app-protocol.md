@@ -57,8 +57,8 @@ voice comes from the admin once their link is up, or goes when the admin stops g
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
-message ID; the server keeps messages in memory only, and photos and videos
-as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
+message ID; the server keeps messages in memory only, and photos, videos, and voice
+recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
 history is read again from its conversation's transcript, an exited one's too, so a
 device paired later sees it.
 
@@ -493,12 +493,13 @@ kept as a small WebVTT (`WEBVTT`, then per cue its number, times, and plain text
 escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
 `cues` is 0 once the copy is gone.
 
-The server keeps every photo the app shows, the agent's and the owner's, and
-every video and audio file, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
+The server keeps every photo the app shows, the agent's and the owner's, every
+video and audio file, and the owner's voice notes and spoken marks' clips, as a
+private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
 the file later. A removed copy is gone, never replaced by another. `fetch`
-serves `m-` images; videos and audio are streamed.
+serves `m-` images and the owner's voice recordings whole; other videos and audio are streamed.
 
 A history copy of a final reply carries its photos, videos, and audio as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
