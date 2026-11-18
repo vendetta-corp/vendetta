@@ -55,6 +55,19 @@ The buyer of every use case is the same person: a technical person who builds Ve
 from source on a Linux or Mac computer that stays on, and administers it. Friends and family are people that person invites.
 The copy must never suggest a family member installs anything.
 
+## The four selling points (owner, 2026-11-18)
+
+The landing page and the films lead with these, in this order:
+
+- **Your agents are where you left them.** They keep running on your computer, in the
+  terminal you started them in.
+- **It doesn't change your workflow, it adds to it.** Nothing is wrapped or replaced; the
+  same keys, panes, and logins.
+- **It doesn't depend on one harness.** Claude Code, Codex, omp, OpenCode, Gemini CLI,
+  and Aider, side by side.
+- **The apps go far beyond chatting and approving.** Voice notes, Listen, marks on a
+  video frame, diffs, pages, schedules, timers, the share sheet: work you can do on the go.
+
 ## What sets it apart
 
 Use these, in this order. Each is checkable in the repo.
