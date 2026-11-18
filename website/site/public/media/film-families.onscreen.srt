@@ -13,7 +13,7 @@ Peter adds Ani as a person
 
 4
 00:00:07,566 --> 00:00:09,343
-He shares the groceries project with her
+The groceries project, shared with her
 
 5
 00:00:09,782 --> 00:00:11,651
