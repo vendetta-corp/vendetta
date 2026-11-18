@@ -67,7 +67,7 @@ pub struct KitTimer {
 }
 
 /// A message as the app holds it; `plan`, `progress`, `progress_update`,
-/// `progress_item`, `question`, `answered`, `approval`, `refs`,
+/// `progress_item`, `question`, `answered`, `approval`, `secret`, `refs`,
 /// `origin`, `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON.
 #[derive(uniffi::Record)]
 pub struct KitMessage {
@@ -101,6 +101,7 @@ pub struct KitMessage {
     pub question: Option<String>,
     pub answered: Option<String>,
     pub approval: Option<String>,
+    pub secret: Option<String>,
     pub links: Option<Vec<String>>,
     pub same: Option<Vec<String>>,
     pub alert: Option<String>,
@@ -121,7 +122,7 @@ pub struct KitMessage {
 /// Messages packed for the app to read in one pass: each field in the order
 /// `Message`'s are declared, little-endian; a string is its UTF-8 length
 /// (u32) and bytes; an optional value a 0 or 1 byte before it; a list its
-/// count (u32) and items; `plan`, `progress`, `progress_update`, `progress_item`, `question`, `answered`, `approval`, `refs`, `origin`,
+/// count (u32) and items; `plan`, `progress`, `progress_update`, `progress_item`, `question`, `answered`, `approval`, `secret`, `refs`, `origin`,
 /// `marks`, `spoken`, `page_marks`, `mentions`, and `note` as their JSON. After `rev`, what the kit works
 /// out of it: `is_own`, `offers_send_again`, `resend_text`, `is_status`,
 /// `may_be_spoken`, and `is_thinking` and `step` (a shown response's).
@@ -232,6 +233,7 @@ impl Pack {
         self.json(m.question.as_ref());
         self.json(m.answered.as_ref());
         self.json(m.approval.as_ref());
+        self.json(m.secret.as_ref());
         self.opt(m.links.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
         self.opt(m.same.as_ref(), |p, list| p.list(list, |p, s| p.str(s)));
         self.ostr(m.alert.as_ref().map(name).as_deref());
@@ -1016,6 +1018,7 @@ fn from_kit(m: KitMessage) -> Option<Message> {
         question: parsed(&m.question),
         answered: parsed(&m.answered),
         approval: parsed(&m.approval),
+        secret: parsed(&m.secret),
         alert: m.alert.as_deref().and_then(named),
         timer: m.timer.and_then(|t| {
             Some(wire::Timer {

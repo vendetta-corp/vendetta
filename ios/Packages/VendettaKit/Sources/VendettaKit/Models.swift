@@ -499,6 +499,9 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
     /// A permission dialog, on the message holding its buttons: the call
     /// it asks about, and how it ended.
     public var approval: WireApproval?
+    /// A request for a secret, on the message holding its buttons: who asks,
+    /// for what, the choices, and how it ended.
+    public var secret: WireSecretCard?
     /// Web links in the text.
     public var links: [String]?
     /// Content keys: a history message sharing one with a live message is the same message.
@@ -638,6 +641,7 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
         question = wire.question
         answered = wire.answered
         approval = wire.approval
+        secret = wire.secret
         links = wire.links
         same = wire.same
         alert = wire.alert.map(AlertSound.init)

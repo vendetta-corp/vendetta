@@ -10,8 +10,9 @@
 //! by chat and ID, the `rev` and `responses` they end with; and `requests`:
 //! the `get_message` requests (`{topic, id}`) the client sends while applying
 //! the frames, in order (none when absent); `questions`: for chosen
-//! messages by chat and ID, the question card they end with; and
-//! `approvals`: likewise, the approval card.
+//! messages by chat and ID, the question card they end with;
+//! `approvals`: likewise, the approval card; and `secrets`: the secret
+//! request card.
 use super::*;
 use crate::app_wire::{self as wire, Features, Group, Message, Queue, QueueItem, Snapshot};
 use std::path::Path;
@@ -1299,6 +1300,221 @@ fn approval() -> Value {
     })
 }
 
+/// Secret request cards as the app transport shows them: a read allowed in
+/// place, a save allowed into the vault the owner picked, one closed by
+/// `buttons_cleared`, and one that expired. A settled card drops its command.
+fn secrets() -> Value {
+    let button = |text: &str, data: &str| wire::Button {
+        text: text.into(),
+        data: data.into(),
+        role: wire::button_role(text, data),
+    };
+    let choice = |scope, label: &str, data: String| wire::SecretChoice {
+        scope,
+        label: label.into(),
+        data,
+    };
+    let requester = wire::SecretRequester {
+        name: "Release".into(),
+        provider: Some("claude".into()),
+        project: Some("vendetta".into()),
+        machine: None,
+        person: None,
+    };
+    let card = |id: &str, text: &str, secret: wire::SecretCard| {
+        let mut message = message(id, Some("t1"), Sender::Agent, text);
+        message.format = TextFormat::Plain;
+        message.buttons = vec![
+            secret
+                .choices
+                .iter()
+                .map(|c| button(&c.label, &c.data))
+                .collect(),
+            vec![button("Deny", &secret.deny)],
+        ];
+        message.secret = Some(secret);
+        message
+    };
+    let settle = |open: &Message, line: &str, decision: wire::SecretDecision, rev: u64| {
+        let mut settled = open.clone();
+        settled.buttons.clear();
+        let text: Vec<&str> = open
+            .text
+            .lines()
+            .filter(|line| !line.starts_with("Command") && !line.starts_with("Expires"))
+            .collect();
+        settled.text = format!("{}\n{line}", text.join("\n"));
+        let secret = settled.secret.as_mut().unwrap();
+        secret.command = None;
+        secret.decision = Some(decision);
+        settled.rev = rev;
+        settled
+    };
+    let read = |id: &str, token: &str, request: &str| {
+        let choices = vec![
+            choice(
+                wire::SecretScope::Session,
+                "This session",
+                format!("k:{token}:session"),
+            ),
+            choice(wire::SecretScope::Once, "Once", format!("k:{token}:once")),
+            choice(
+                wire::SecretScope::Project,
+                "Project, 8 h",
+                format!("k:{token}:project"),
+            ),
+            choice(
+                wire::SecretScope::Always,
+                "Always",
+                format!("k:{token}:always"),
+            ),
+        ];
+        card(
+            id,
+            "Release (claude, vendetta) asks for a secret\nGitHub PAT · password · Agents · Proton Pass\nReason, in the agent's words: publish v1.2\nCommand, in the agent's words: gh release create v1.2\nExpires in 10 minutes.",
+            wire::SecretCard {
+                request: request.into(),
+                access: wire::SecretAccess::Read,
+                requester: requester.clone(),
+                items: vec![wire::SecretItem {
+                    reference: "pass://Agents/GitHub PAT/password".into(),
+                    provider: "Proton Pass".into(),
+                    vault: "Agents".into(),
+                    title: "GitHub PAT".into(),
+                    kind: "login".into(),
+                    field: "password".into(),
+                }],
+                save: None,
+                reason: Some("publish v1.2".into()),
+                command: Some("gh release create v1.2".into()),
+                expires_ms: 1_700_000_600_000,
+                choices,
+                deny: format!("k:{token}:deny"),
+                decision: None,
+            },
+        )
+    };
+    let first = read("401", "t401", "r1");
+    let allowed = settle(
+        &first,
+        "Allowed for this session.",
+        wire::SecretDecision {
+            state: wire::SecretState::Allowed,
+            scope: Some(wire::SecretScope::Session),
+            vault: None,
+        },
+        2,
+    );
+    let save = card(
+        "402",
+        "Release (claude, vendetta) asks to save a secret\nCloudflare deploy · password · to Agents · Proton Pass\nReason, in the agent's words: keep the deploy token\nExpires in 10 minutes.",
+        wire::SecretCard {
+            request: "r2".into(),
+            access: wire::SecretAccess::Save,
+            requester: requester.clone(),
+            items: Vec::new(),
+            save: Some(wire::SecretSave {
+                provider: "Proton Pass".into(),
+                title: "Cloudflare deploy".into(),
+                fields: vec!["password".into()],
+                vault: "v1".into(),
+                vaults: vec![
+                    wire::SecretVault {
+                        id: "v1".into(),
+                        name: "Agents".into(),
+                    },
+                    wire::SecretVault {
+                        id: "v2".into(),
+                        name: "Work".into(),
+                    },
+                ],
+            }),
+            reason: Some("keep the deploy token".into()),
+            command: None,
+            expires_ms: 1_700_000_600_000,
+            choices: vec![
+                choice(
+                    wire::SecretScope::Session,
+                    "This session",
+                    "k:t402:session".into(),
+                ),
+                choice(wire::SecretScope::Once, "Once", "k:t402:once".into()),
+                choice(
+                    wire::SecretScope::Project,
+                    "Project, 8 h",
+                    "k:t402:project".into(),
+                ),
+            ],
+            deny: "k:t402:deny".into(),
+            decision: None,
+        },
+    );
+    let saved = settle(
+        &save,
+        "Allowed once, saved to Work.",
+        wire::SecretDecision {
+            state: wire::SecretState::Allowed,
+            scope: Some(wire::SecretScope::Once),
+            vault: Some("Work".into()),
+        },
+        2,
+    );
+    let third = read("403", "t403", "r3");
+    let mut closed = third.secret.clone().unwrap();
+    closed.decision = Some(wire::SecretDecision {
+        state: wire::SecretState::Closed,
+        scope: None,
+        vault: None,
+    });
+    let fourth = read("404", "t404", "r4");
+    let expired = settle(
+        &fourth,
+        "Expired undecided.",
+        wire::SecretDecision {
+            state: wire::SecretState::Expired,
+            scope: None,
+            vault: None,
+        },
+        3,
+    );
+    let frames = vec![
+        snapshot(
+            "s",
+            20,
+            vec![topic("t1", "▶ vendetta / Release", Some("g1"), 0)],
+            Vec::new(),
+        ),
+        event(21, json!({"type": "message", "message": first})),
+        event(22, json!({"type": "edit", "message": allowed})),
+        event(23, json!({"type": "message", "message": save})),
+        event(24, json!({"type": "edit", "message": saved})),
+        event(25, json!({"type": "message", "message": third})),
+        event(
+            26,
+            json!({"type": "buttons_cleared", "topic": "t1", "id": "403"}),
+        ),
+        event(27, json!({"type": "message", "message": fourth})),
+        event(28, json!({"type": "edit", "message": expired})),
+    ];
+    let line = |message: &Message| json!({"id": message.id, "from": "agent", "text": message.text, "history": false});
+    json!({
+        "description": "Secret request cards: a read allowed in place by an edit, a save allowed into the vault the owner picked, one closed by `buttons_cleared`, one expired; a settled card drops its command; `secrets` holds the card each must end with.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Release", "state": "running", "read": 0}],
+            "messages": {"t1": [line(&allowed), line(&saved), line(&third), line(&expired)]},
+            "queues": {},
+            "unread": {"t1": 4},
+        },
+        "secrets": {"t1": {
+            "401": allowed.secret,
+            "402": saved.secret,
+            "403": closed,
+            "404": expired.secret,
+        }},
+    })
+}
+
 #[test]
 fn client_fixtures_are_current() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app");
@@ -1320,6 +1536,7 @@ fn client_fixtures_are_current() {
         ("progress-plan", progress_plan::progress_plan()),
         ("question", question()),
         ("approval", approval()),
+        ("secrets", secrets()),
     ] {
         let path = directory.join(format!("{name}.json"));
         let expected = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
