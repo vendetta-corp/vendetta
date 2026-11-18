@@ -8,7 +8,7 @@
 | Source | https://mixkit.co/free-stock-music/ (file https://assets.mixkit.co/music/371/371.mp3) |
 | Licence | Mixkit Stock Music Free License, https://mixkit.co/license/#musicFree: free for commercial and personal projects, including online video and advertising, without attribution; the track itself may not be redistributed |
 | In this repository | Not stored. `build-bgm.sh` downloads it, checks SHA-256 `e241cba000ce12e52cadd4c9956274e391ef1f66d1e48a5dd40bfc21645aa489`, and cuts it |
-| Changes | Cut on bar lines: bars 4–31, then bars 56–63, joined with 5 ms fades; resampled to 48 kHz. In the film: gain 0.48 from the full mix on (0.96 under the opening pads, 0.72 under the first drums), 8-frame fade in, 2-second fade out |
+| Changes | Cut on bar lines: bars 4–31, then bars 56–63, joined with 5 ms fades; resampled to 48 kHz. In the film: gain 0.44 from the full mix on (0.88 under the opening pads, 0.66 under the first drums), 8-frame fade in, 2-second fade out |
 
 ## Sound effects
 
