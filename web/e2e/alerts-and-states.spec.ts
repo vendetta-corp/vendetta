@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: mute, keep, auto-delete, cards from senders, references, alerts, and timers.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, watchAlerts, refresh, fireAlert, titleCount } from "./helpers";
+import { MOCK, open, recordShown, row, shown, watchAlerts, refresh, fireAlert, titleCount } from "./helpers";
 
 test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification but its alerts, and none of the page's unread total", async ({ page }) => {
   const alerts = await watchAlerts(page);
@@ -201,6 +201,8 @@ test("a prompt the owner did not send shows as a card from its sender: Markdown 
 test("a reference in a manager's message opens the reply it names, scrolled to and highlighted a moment", async ({ page }) => {
   // Short enough that the chat's end hides the reply.
   await page.setViewportSize({ width: 1280, height: 600 });
+  // The highlight lasts a moment, which a busy machine can spend before the test looks.
+  await recordShown(page, [".message.is-referenced"]);
   await open(page, "#/topic/t2");
   const manager = page.getByRole("main", { name: "Fix the HUD resize" });
   const link = manager.getByRole("link", { name: "Web client parity planned the client" });
@@ -209,9 +211,8 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
   await link.click();
   const chat = page.getByRole("main", { name: "Web client parity" });
   await expect(page).toHaveURL(/#\/topic\/t1$/);
-  const reply = chat.locator(".message.is-referenced");
-  const opening = reply.getByText("I read the protocol and the iOS sources.");
-  await expect(opening).toBeInViewport();
+  await expect.poll(() => shown(page, ".message.is-referenced")).toEqual([expect.stringContaining("I read the protocol and the iOS sources.")]);
+  await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
   // The highlight lasts a moment; the reply stays where it was shown.
   await expect(chat.locator(".message.is-referenced")).toHaveCount(0, { timeout: 5000 });
   await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
@@ -223,23 +224,26 @@ test("a reference in a manager's message opens the reply it names, scrolled to a
 });
 
 test("a deep link opens the chat and reply it names, and a reply or chat it cannot find says so", async ({ page }) => {
+  // The highlight and the toast each last a moment, which a slow navigation can spend.
+  await recordShown(page, [".message.is-referenced", ".toast"]);
   await open(page, "#/topic/t2");
   const href = (await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("link", { name: "Web client parity planned the client" }).getAttribute("href"))!;
   const deep = new URL(href);
   await page.goto(deep.pathname + deep.search);
   const chat = page.getByRole("main", { name: "Web client parity" });
-  await expect(chat.locator(".message.is-referenced")).toContainText("I read the protocol and the iOS sources.");
+  await expect.poll(() => shown(page, ".message.is-referenced")).toEqual([expect.stringContaining("I read the protocol and the iOS sources.")]);
+  await expect(chat.getByText("I read the protocol and the iOS sources.")).toBeInViewport();
   // The address loses the link once it is open.
   await expect(page).toHaveURL(/\/#\/topic\/t1$/);
   // A reply the chat does not have: the chat at its end, and a toast.
   const hash = deep.searchParams.get("conversation");
   await page.goto(`/?conversation=${hash}&reply=0000000000000000`);
-  await expect(page.locator(".toast")).toHaveText("That reply isn’t in this chat; showing its end");
+  await expect.poll(() => shown(page, ".toast")).toContain("That reply isn’t in this chat; showing its end");
   await expect(page).toHaveURL(/#\/topic\/t1$/);
-  await expect(chat.locator(".message.is-referenced")).toHaveCount(0);
+  expect(await shown(page, ".message.is-referenced")).toEqual([]);
   // A conversation Vendetta does not know: nothing opens.
   await page.goto(`/?conversation=${"0".repeat(32)}`);
-  await expect(page.locator(".toast")).toHaveText("That conversation is no longer in Vendetta’s history");
+  await expect.poll(() => shown(page, ".toast")).toContain("That conversation is no longer in Vendetta’s history");
 });
 
 test("an agent's alert shows with a bell and sounds when it arrives live, never when old or from a snapshot", async ({ page }) => {
