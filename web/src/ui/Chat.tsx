@@ -427,9 +427,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
     // A reply taller than the chat shows from its start.
     const tall = el.getBoundingClientRect().height > (scroller.current?.clientHeight ?? 0) * 0.8;
     el.scrollIntoView({ block: tall ? "start" : "center" });
+    // Held from here: the scroll's own event comes a frame later, and a render
+    // before it would put back the row that showed at the end.
+    mark();
     setTarget(undefined);
     setFlash(target);
-  }, [target, rows]);
+  }, [target, rows, mark]);
   useEffect(() => {
     if (!flash) return;
     const timer = setTimeout(() => setFlash(undefined), 2400);
