@@ -1,0 +1,10 @@
+[package]
+name = "vendetta-forge"
+version = "0.1.0"
+edition = "2024"
+description = "Issues and pull requests across GitHub, GitLab, and Forgejo: the normalized model, the provider trait, and remote parsing"
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
