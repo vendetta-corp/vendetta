@@ -36,6 +36,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/tailscale`, `src/plugins/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
 | the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
+| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
 | people, instances, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md` |

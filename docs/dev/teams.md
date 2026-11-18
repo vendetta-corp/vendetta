@@ -1,0 +1,51 @@
+# Teams and the manager relay
+
+Rules for managers, their teams, mutes, and the relay of muted members' events
+(`src/agents/teams.rs`, `src/agents/mutes.rs`, `src/agents/relay.rs`, the relay's routing in
+`src/worker/notifications.rs`, `integrations/manager-prompt.md`). Launches and the rest of
+the agents area: `docs/dev/agents.md`.
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here.
+
+- A manager is an agent with a team; every client shows members beneath it, wherever
+  they run, and the apps collapse them under it. Its brief tells it to delete members it
+  no longer needs. Agents it creates take its team's model and effort for their provider,
+  else `[harnesses.PROVIDER] team`'s, unless it names them; the owner sets a team's in the
+  chooser and apps, at the manager's creation or later, and a manager sets only its own,
+  when the owner asks. The chooser and apps offer a model and effort at creation. An
+  agent may have several managers, kept oldest first: `assign_agents` adds one, never
+  moves a member; each manager hears its events and may prompt, answer, mute, and
+  release it; every client shows it beneath each, marked with the others. Teams nest
+  to any depth: a manager may be a member of others' teams, never in a cycle (no agent
+  is its own manager at any depth), and the Master neither manages nor joins one. A
+  manager a manager creates is a muted member of its team; a member's events reach its
+  direct managers only. An agent releases only its own members; the owner may name any
+  manager, or none (every team). `delete_agent` refuses a member another manager
+  leads. Teams are kept by conversation key (process key until
+  the provider names one) and follow resumes. A new manager is briefed once, as its
+  first prompt, after it takes input; a manager that did not ask is told of team
+  changes through `send_message`'s guards. A refused or failed notice never undoes the
+  change and is never retried. Agents a manager creates start muted. A muted agent
+  alerts the owner nowhere but through its own alerts and timers; a muted member's
+  finished turns, questions, approvals, errors, and exit reach each of its managers, one
+  notice per manager per 20 s, its text quoted as untrusted, through `send_message`'s
+  guards. A muted member's approval also gives the owner its alert (owner, 2026-11-18:
+  only the owner answers one). An event no manager took gives the owner its alert; none is retried. A manager turn a notice
+  starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
+  manager flags it during the turn (`vendetta agent notify`); a turn anyone else
+  prompts is never quiet. A member's finished turn, question, or error a manager was
+  told of and has not acted on since (no prompt, answer, interrupt, close, rename,
+  release, or deletion of it from that manager, and no owner prompt) brings that
+  manager one reminder team update `[teams] remind_after` later (default 15m, `off`
+  never), a newer event replacing it; kept in memory only.
+
+## Validation
+
+Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
+releases fixture agents through an owned worker on an owned tmux server, and
+`python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
+Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
+members finish, ask, wait on approval, and exit, and checks their managers' notices and the
+owner's HUD notifications.
