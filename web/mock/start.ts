@@ -89,8 +89,11 @@ function next(topic: string, delay: number) {
       if (!topics[topic].start) start.then?.();
       return;
     }
-    if (held) return;
-    // The first message shows with the chat.
+    // The first message shows with the chat; a hold stops only before the next phase.
+    if (held) {
+      while (frames.length && frames[0].type !== "topic") play(topic, start, frames.shift()!);
+      return;
+    }
     next(topic, frames[0].type === "message" && !start.shown ? 0 : script.step);
   };
   if (delay) later(run, delay);

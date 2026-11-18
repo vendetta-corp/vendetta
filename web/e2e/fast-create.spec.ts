@@ -36,7 +36,8 @@ for (const size of [
 
     test(`opens the chat at once with the first message waiting, then each phase until ready (${size.name})`, async ({ page }) => {
       await open(page);
-      await script({ scenario: "ready", step: 900 });
+      // Each phase holds until the test moves it on, so none passes unseen.
+      await script({ scenario: "ready", step: 200, hold: "launching" });
       await create(page);
       // Open at once, before the agent takes input: the owner's message waiting under the start.
       await expect(page).toHaveURL(/#\/topic\/t\w+$/);
@@ -46,12 +47,15 @@ for (const size of [
       await expect(card(page).getByRole("status")).toHaveText("Starting the agent…");
       await expect(chatOf(page).locator(".chat__head .chat__state")).toHaveText("Starting the agent…");
       await shot(page, `start-launching-${size.name}`);
+      await script({ step: 200, hold: "waiting", go: 1 });
       await expect(card(page)).toHaveAttribute("data-phase", "waiting");
       await expect(card(page).getByRole("status")).toHaveText("Waiting for the agent to take input…");
-      // The trust dialog in its terminal: what it asks, and the way there.
+      // The trust dialog in its terminal: what it asks.
+      await script({ step: 200, hold: "needs_you", go: 1 });
       await expect(card(page)).toHaveAttribute("data-phase", "needs_you");
       await expect(card(page).getByRole("status")).toHaveText("Answer the prompt in its terminalClaude asks whether to trust this folder.");
       // Ready: the start goes, the message is read, and the agent answers.
+      await script({ step: 200, go: 1 });
       await expect(card(page)).toHaveCount(0, { timeout: 10_000 });
       await expect(chatOf(page).locator(".bubble--agent, .message--agent").last()).toContainText("On it.", { timeout: 5000 });
       await expect(chatOf(page).locator(".chat__head .chat__state")).not.toHaveText(/Starting/);
