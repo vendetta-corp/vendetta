@@ -7,5 +7,5 @@
   "height": 1464,
   "alt": "A Claude Code agent in its own terminal pane, partway through a turn: the prompt, its tool calls and their results, a test loop in progress, and the prompt box",
   "frame": "terminal",
-  "phone": "agent-question"
+  "phone": "still-agent-terminal-phone"
 }

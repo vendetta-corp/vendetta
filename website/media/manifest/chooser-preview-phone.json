@@ -1,0 +1,13 @@
+{
+  "slug": "chooser-preview-phone",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/chooser-preview-phone.mp4",
+  "poster": "/media/chooser-preview-phone.jpg",
+  "width": 912,
+  "height": 960,
+  "seconds": 10.5,
+  "alt": "The chooser's compact layout with an idle agent selected; Shift+Enter shows its terminal on the whole screen, a prompt is typed into its prompt box and sent, and the chooser returns with the agent working",
+  "frame": "terminal",
+  "phone": "chooser-preview-phone"
+}
