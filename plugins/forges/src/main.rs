@@ -88,7 +88,10 @@ struct HostSettings {
 enum HostToken {
     Source(TokenSource),
     Secret(
-        #[expect(dead_code, reason = "the worker reads the reference from the config itself")]
+        #[expect(
+            dead_code,
+            reason = "the worker reads the reference from the config itself"
+        )]
         SecretSource,
     ),
 }
