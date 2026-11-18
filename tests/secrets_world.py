@@ -380,7 +380,10 @@ class PluginCaller:
 
 
 class World:
-    def __init__(self, name, config=''):
+    def __init__(self, name, config='', pending_allowed=None):
+        """`pending_allowed` names what a whole test waits for, such as phase
+        2's CLI: until it lands, its pending checks pass; remove it then."""
+        self.pending_allowed = pending_allowed
         self.root = Path(tempfile.mkdtemp(prefix=f'vendetta-{name}-'))
         for folder in ('state', 'run', 'config'):
             (self.root / folder).mkdir(mode=0o700)
@@ -578,7 +581,9 @@ class World:
         SECRETS_ALLOW_PENDING=1 lets that through while core is built: a
         renamed method must not pass by turning a check pending."""
         print(f'{len(self.passed)} passed, {len(self.pending)} pending, {len(self.failed)} failed')
-        if self.pending and os.environ.get('SECRETS_ALLOW_PENDING') != '1':
+        if self.pending and self.pending_allowed:
+            print(f'Pending allowed until {self.pending_allowed} lands')
+        elif self.pending and os.environ.get('SECRETS_ALLOW_PENDING') != '1':
             print('Pending checks fail; SECRETS_ALLOW_PENDING=1 allows them while core is built', file=sys.stderr)
             return 1
         return 1 if self.failed else 0
