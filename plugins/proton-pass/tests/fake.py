@@ -7,6 +7,8 @@ ROOT holds the fixtures and what the fake saw:
 - `fixtures.json`: `{token, name, shares, items}`; items change on create.
 - `keyring.json`: `{attributes, token}`, what `secret-tool lookup` finds.
 - `locked`: `false` (default), `true`, or `fail` for the login keyring.
+- `session_root`: the plugin's session folder's parent, `ROOT/state/proton-pass`
+  by default; a pass-cli run in a session elsewhere is a violation.
 - `fail.json`: `{command, stderr}`: the next pass-cli `command` (such as
   `item view`) fails with `stderr`; removed once used.
 - `calls.jsonl`: each run: tool, argv, which pass-cli variables were set,
@@ -126,7 +128,9 @@ def pass_cli(root, args):
             or os.environ.get('PROTON_PASS_LINUX_KEYRING') != 'dbus':
         violate(root, f'{command}: not the keyring backend over D-Bus')
     session = os.environ.get('PROTON_PASS_SESSION_DIR', '')
-    if not session.startswith(str(root / 'state' / 'proton-pass' / 'session-')):
+    sessions = Path((root / 'session_root').read_text().strip()) if (root / 'session_root').exists() \
+        else root / 'state' / 'proton-pass'
+    if not session.startswith(str(sessions / 'session-')):
         violate(root, f'{command}: a session outside the plugin\'s own')
     if command == 'logout':
         violate(root, 'logout')
