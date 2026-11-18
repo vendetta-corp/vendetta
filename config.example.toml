@@ -110,6 +110,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # url = "https://ntfy.example.com/my-protected-topic"
 # token = { env = "VENDETTA_NTFY_TOKEN" } # Or { command = [...] }; omit for an open topic.
 # app_links = false # Tapping opens the chat in the Vendetta app; sends only a hash.
+# Optional Proton Pass for secrets (pass://VAULT/ITEM): the vendetta-proton-pass plugin,
+# with a pass-cli token of its own in your GNOME keyring. See docs/plugins.md.
+# [plugins.proton-pass]
+# pass_cli = "~/.local/bin/pass-cli"   # default: pass-cli on PATH, else this
+# keyring = { application = "vendetta", credential = "proton-pass" }
 [plugins.dashboard]
 # The apps' Overview page (lanes of agents, filters, what comes up) and its place in
 # the sidebar. Without it, the apps open on the chat list. See docs/plugins.md.

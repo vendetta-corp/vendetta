@@ -101,7 +101,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 19] = [
+const SHIPPED: [(&str, Manifest); 20] = [
     (
         APP,
         Manifest {
@@ -180,6 +180,7 @@ const SHIPPED: [(&str, Manifest); 19] = [
     ),
     (SPEECH, NONE),
     ("personal-hub", HOST_ONLY),
+    ("proton-pass", NONE),
     (
         "tui",
         Manifest {
