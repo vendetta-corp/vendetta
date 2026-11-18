@@ -100,7 +100,7 @@ pathlib.Path(sys.argv[1]).write_text("ran")
 
 
 def main():
-    world = secrets_world.World('secrets-exec', pending_allowed="phase 2's `vendetta secret exec` and `save`")
+    world = secrets_world.World('secrets-exec', pending_allowed="the worker's `secret_save`")
     code = 1
     try:
         world.start()
