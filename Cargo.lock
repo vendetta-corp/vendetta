@@ -3842,6 +3842,7 @@ dependencies = [
  "vendetta-kit",
  "vendetta-media",
  "vendetta-protocol",
+ "vendetta-provider",
  "vendetta-schedule",
  "vendetta-tmux",
  "vendetta-ui-common",
@@ -4245,6 +4246,16 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-credentials",
  "vendetta-kit",
+]
+
+[[package]]
+name = "vendetta-provider"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
 ]
 
 [[package]]

@@ -8,32 +8,18 @@
 //! through its native bridge; the others take them typed into their terminal,
 //! so an agent no terminal shows gets none.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashSet;
 use vendetta_protocol::Provider;
+pub(crate) use vendetta_provider::commands::{
+    Command, MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name,
+};
 
 mod claude;
 mod codex;
 mod omp;
 
-/// The most commands one list carries.
-pub(crate) const MAX_COMMANDS: usize = 512;
-const MAX_NAME_BYTES: usize = 128;
-const MAX_DESCRIPTION_CHARS: usize = 240;
 const MAX_HINT_CHARS: usize = 120;
-
-/// One command as a client offers it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Command {
-    /// Exactly what follows the `/`.
-    pub name: String,
-    pub description: String,
-    /// The argument hint, when the provider has one.
-    pub hint: Option<String>,
-    /// `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`,
-    /// or `prompt`.
-    pub source: &'static str,
-}
 
 /// An agent's commands, sorted by name.
 #[derive(Debug, PartialEq, Serialize)]
@@ -42,32 +28,6 @@ pub(crate) struct Commands {
     /// The list came from the running agent.
     pub live: bool,
     pub commands: Vec<Command>,
-}
-
-/// One command as the running agent reports it, over its private bridge.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Reported {
-    pub name: String,
-    #[serde(default)]
-    pub description: String,
-    pub source: String,
-}
-
-impl Reported {
-    /// A bounded name the bridge can run.
-    pub(crate) fn validate(list: &[Self]) -> anyhow::Result<()> {
-        anyhow::ensure!(list.len() <= MAX_COMMANDS, "Too many native commands");
-        for command in list {
-            anyhow::ensure!(
-                valid_name(&command.name)
-                    && command.description.chars().count() <= MAX_DESCRIPTION_CHARS + 1
-                    && command.source.len() <= 32,
-                "Invalid native command"
-            );
-        }
-        Ok(())
-    }
 }
 
 /// A built-in of a vendored table.
@@ -125,14 +85,6 @@ fn finish(commands: Vec<Command>) -> Vec<Command> {
     kept
 }
 
-/// A name typed after `/` as one word.
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && !name.starts_with('/')
-        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
 /// One line of at most `limit` characters, ending in `…` when cut.
 fn clip(text: &str, limit: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -157,6 +109,7 @@ fn builtin(entry: &Builtin) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vendetta_provider::commands::MAX_NAME_BYTES;
 
     pub(super) fn reported(name: &str, source: &str) -> Reported {
         Reported {

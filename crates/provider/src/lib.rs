@@ -1,0 +1,370 @@
+//! The contract each agent provider implements: what core asks of one
+//! provider, as a trait whose defaults mean "not supported", so a provider
+//! Vendetta only observes implements `id` and nothing else.
+
+pub mod commands;
+mod session;
+mod transcript;
+
+pub use commands::{Command, Reported};
+pub use session::{ResumeTarget, SessionLayout, resume_from_file, safe_session_id};
+pub use transcript::{Message, ParseContext, ProgressBlocks, TurnEvent};
+
+use anyhow::{Result, bail, ensure};
+use serde_json::Value;
+use std::{
+    fs::File,
+    io::BufRead,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+use vendetta_protocol::Provider;
+
+/// What a provider can do, as data. Mirrors the capability methods on
+/// `Provider` and the provider-wide facts core reads from transcripts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Vendetta starts agents of it.
+    pub launchable: bool,
+    /// Transcripts Vendetta can read, resolve, and resume exactly.
+    pub transcripts: bool,
+    /// The guarded native bridge accepts image input.
+    pub native_images: bool,
+    /// A native extension or Mod answers questions and delivers images.
+    pub native_interaction: bool,
+    /// The Claude Mod runs inside it.
+    pub has_mod: bool,
+    /// The native bridge reports the agent's todos and slash commands.
+    pub native_reports: bool,
+    /// Takes a conversation's display name as a launch argument.
+    pub names_at_launch: bool,
+    /// Resumes an exact conversation from its transcript file.
+    pub resumes_from_file: bool,
+    /// `/new` from a chat resets its idle conversation in the same process.
+    pub resets_from_chat: bool,
+    /// `/queue` from a chat queues a prompt behind the running turn.
+    pub queues_prompts: bool,
+    /// Its native questions take a free-text note beside the chosen options.
+    pub question_notes: bool,
+    /// Launches with and resumes under a session capability profile.
+    pub session_profiles: bool,
+    /// Creates the transcript only after the first input.
+    pub defers_baseline: bool,
+    /// Atomically rewrites earlier transcript records during a live turn.
+    pub rewrites_transcripts: bool,
+}
+
+impl Capabilities {
+    pub const fn of(provider: Provider) -> Self {
+        let mut launchable = false;
+        let mut index = 0;
+        while index < vendetta_protocol::LAUNCHABLE.len() {
+            launchable |= vendetta_protocol::LAUNCHABLE[index] as u8 == provider as u8;
+            index += 1;
+        }
+        Self {
+            launchable,
+            transcripts: provider.has_transcripts(),
+            native_images: provider.has_native_images(),
+            native_interaction: provider.has_native_interaction(),
+            has_mod: provider.has_mod(),
+            native_reports: provider.has_native_reports(),
+            names_at_launch: provider.names_at_launch(),
+            resumes_from_file: provider.resumes_from_file(),
+            resets_from_chat: provider.resets_from_chat(),
+            queues_prompts: provider.queues_prompts(),
+            question_notes: provider.has_question_notes(),
+            session_profiles: provider.has_session_profiles(),
+            defers_baseline: matches!(provider, Provider::Omp | Provider::Claude),
+            rewrites_transcripts: matches!(provider, Provider::Omp),
+        }
+    }
+}
+
+/// One agent provider. Implementations are unit structs registered once in
+/// the core's registry; every method is a plain dispatch, so hot paths pay a
+/// virtual call and no allocation beyond what the method itself returns.
+pub trait ProviderPlugin: Send + Sync {
+    fn id(&self) -> Provider;
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::of(self.id())
+    }
+
+    // Sessions.
+
+    /// The folders holding its transcripts, under the home folder `home`.
+    fn session_roots(&self, _home: Option<&Path>) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// How the transcript of conversation `id` is named and nested.
+    fn session_layout(&self, _id: &str) -> Option<SessionLayout> {
+        None
+    }
+
+    /// A session ID this provider could have written, beyond `safe_session_id`.
+    fn valid_session_id(&self, _id: &str) -> bool {
+        true
+    }
+
+    /// The transcript path may hold conversation `id`.
+    fn accepts_session_path(&self, _path: &Path, _id: &str) -> bool {
+        true
+    }
+
+    /// The saved ID and working directory of a transcript header, when it is `id`'s.
+    fn session_header(&self, _reader: &mut dyn BufRead, _id: &str) -> Option<(String, String)> {
+        None
+    }
+
+    // Launch and resume.
+
+    /// Arguments that resume this exact conversation. Core has already checked
+    /// the conversation exited and its working directory exists.
+    fn resume_arguments<'a>(&self, _target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
+        bail!("Cannot restore provider: {}", self.id())
+    }
+
+    /// The efforts a launch takes, lowest first.
+    fn efforts(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The flag that starts a launch on `effort`, one of `efforts()`.
+    fn effort_argument(&self, _effort: &str) -> Option<String> {
+        None
+    }
+
+    /// The flags that start a launch on `model` and `effort`.
+    fn launch_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
+        let provider = self.id();
+        ensure!(
+            self.capabilities().launchable,
+            "Unsupported launch provider: {provider}"
+        );
+        let mut arguments = Vec::new();
+        if let Some(model) = model {
+            ensure!(
+                valid_model(model),
+                "model must be one word of at most 256 bytes, not starting with -"
+            );
+            arguments.push(format!("--model={model}"));
+        }
+        if let Some(effort) = effort {
+            let efforts = self.efforts();
+            ensure!(!efforts.is_empty(), "{provider} takes no effort at launch");
+            ensure!(
+                efforts.contains(&effort),
+                "{provider}'s effort is one of {}",
+                efforts.join(", ")
+            );
+            arguments.extend(self.effort_argument(effort));
+        }
+        Ok(arguments)
+    }
+
+    /// What its own model picker offers, given a launch's environment assignments.
+    fn models(&self, _environment: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
+    // Processes.
+
+    /// A process named `name` with NUL-separated `command_line` is one of its agents.
+    fn identifies(&self, name: &str, _command_line: &[u8]) -> bool {
+        name == self.id().as_str()
+    }
+
+    /// Its executable on `PATH`, relative entries resolved against `cwd`.
+    fn executable(&self, cwd: &Path) -> Result<PathBuf> {
+        find_executable(self.id().as_str(), cwd)
+    }
+
+    /// Its slash commands, and whether they came from the running agent.
+    fn commands(
+        &self,
+        _reported: Option<Vec<Reported>>,
+        _terminal: bool,
+        _cwd: &str,
+    ) -> (bool, Vec<Command>) {
+        (false, Vec::new())
+    }
+
+    // Transcript records.
+
+    /// After a rewrite, the offset of one unchanged, already consumed record.
+    fn recover_offset(&self, _file: &mut File, _len: u64, _expected: u64) -> Result<Option<u64>> {
+        Ok(None)
+    }
+
+    /// The exact blob store for transcript-referenced images.
+    fn blob_root(&self, _session: &Path, _cwd: &str) -> Option<PathBuf> {
+        None
+    }
+
+    /// Where the agent's local files live beside its transcript.
+    fn local_root(&self, _transcript: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    /// Reject a record that cannot belong to this exact conversation.
+    fn validate_record(&self, _value: Option<&Value>, _session_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// The transcript's own identifier for a record.
+    fn record_id<'v>(&self, value: &'v Value) -> Option<&'v str> {
+        value["id"].as_str()
+    }
+
+    /// The identity of a final the provider may repeat, for dedupe.
+    fn final_uuid<'v>(&self, _value: &'v Value) -> Option<&'v str> {
+        None
+    }
+
+    /// The content blocks of a final answer and the type of its text blocks.
+    fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
+        (&value["payload"]["content"], "output_text")
+    }
+
+    /// A user input record that appeared after a deferred baseline.
+    fn is_user_input(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// An API error the agent's turn may be continued past.
+    fn is_transient_error(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// Vendetta's own prompt continuing a turn past a transient error.
+    fn is_continuation(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// The content of the user record that may carry a scheduled-reminder key.
+    fn reminder_content<'v>(&self, _value: &'v Value) -> Option<&'v Value> {
+        None
+    }
+
+    /// An assistant record that completes the turn.
+    fn is_final_record(&self, _value: &Value) -> bool {
+        false
+    }
+
+    fn turn_event(&self, _value: &Value, _offset: u64) -> TurnEvent {
+        TurnEvent::None
+    }
+
+    fn progress_blocks<'v>(&self, _value: &'v Value) -> Option<ProgressBlocks<'v>> {
+        None
+    }
+
+    /// A record's tool calls as `(id, name, input)`.
+    fn calls<'v>(&self, _value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
+        Vec::new()
+    }
+
+    /// The IDs of the tool calls a record answers.
+    fn answered<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+        self.result_ids(value)
+    }
+
+    /// The tool-call IDs a tool-result record answers.
+    fn result_ids<'v>(&self, _value: &'v Value) -> Vec<&'v str> {
+        Vec::new()
+    }
+
+    /// Tool calls of a record as `(id, input)`.
+    fn call_inputs<'v>(&self, _value: &'v Value) -> Vec<(&'v str, &'v Value)> {
+        Vec::new()
+    }
+
+    /// Prompts a record's tool result carries, delivered mid-turn.
+    fn steered_prompts(&self, _value: &Value) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn is_tool_result(&self, _value: &Value) -> bool {
+        false
+    }
+
+    /// The final-answer message of a record.
+    fn parse_final(&self, _value: &Value, _context: &ParseContext<'_>) -> Result<Option<Message>> {
+        Ok(None)
+    }
+
+    /// Images from a tool-result record, carrying no tool text or arguments.
+    fn parse_tool_images(
+        &self,
+        _value: &Value,
+        _context: &ParseContext<'_>,
+    ) -> Result<Option<Message>> {
+        Ok(None)
+    }
+}
+
+/// A model name a launch may pass: one word of at most 256 bytes, not a flag.
+pub fn valid_model(model: &str) -> bool {
+    !model.trim().is_empty()
+        && model.len() <= 256
+        && !model.starts_with('-')
+        && !model.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// The executable `name` on `PATH`, relative entries resolved against `cwd`.
+pub fn find_executable(name: &str, cwd: &Path) -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            let candidate = cwd.join(directory).join(name);
+            if candidate.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            }) {
+                return Ok(candidate);
+            }
+        }
+    }
+    bail!("The {name} executable is not available in PATH")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Observed;
+
+    impl ProviderPlugin for Observed {
+        fn id(&self) -> Provider {
+            Provider::Gemini
+        }
+    }
+
+    #[test]
+    fn observed_providers_support_nothing_by_default() {
+        let plugin: &dyn ProviderPlugin = &Observed;
+        assert!(!plugin.capabilities().launchable);
+        assert!(plugin.session_layout("id").is_none());
+        assert!(plugin.launch_arguments(None, None).is_err());
+        let target = ResumeTarget {
+            session_id: "id",
+            session_file: "",
+            cwd: "/",
+        };
+        assert!(plugin.resume_arguments(&target).is_err());
+        assert!(plugin.identifies("gemini", b"gemini\0"));
+    }
+
+    #[test]
+    fn capabilities_mirror_the_protocol() {
+        for provider in Provider::ALL {
+            let capabilities = Capabilities::of(provider);
+            assert_eq!(
+                capabilities.launchable,
+                vendetta_protocol::LAUNCHABLE.contains(&provider)
+            );
+            assert_eq!(capabilities.transcripts, provider.has_transcripts());
+            assert_eq!(capabilities.has_mod, provider.has_mod());
+        }
+    }
+}

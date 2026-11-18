@@ -35,15 +35,7 @@ pub(super) const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 pub(super) const NONBLOCK: i32 = libc::O_NONBLOCK;
 pub(super) const DIRECTORY: i32 = libc::O_DIRECTORY;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Message {
-    pub(crate) id: String,
-    pub(crate) text: String,
-    pub(crate) images: Vec<MessageImage>,
-    pub(crate) image_refs: Vec<String>,
-    pub(crate) final_reference: Option<FinalReference>,
-    pub(crate) schedule_run: Option<String>,
-}
+pub(crate) use vendetta_provider::Message;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReadResult {
