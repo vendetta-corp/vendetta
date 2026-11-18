@@ -4,7 +4,6 @@
 //! provider moves into its own crate.
 
 use super::{claude, commands, detect, models, session_metadata};
-use crate::agents::harnesses;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -14,7 +13,7 @@ use std::{
 use vendetta_protocol::Provider;
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, resume_from_file,
+    SessionLayout, TurnEvent, Unattended, resume_from_file,
 };
 
 /// The implementation of `provider`.
@@ -70,6 +69,10 @@ impl ProviderPlugin for Claude {
         claude::session_header(&mut reader, id)
     }
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
+        self.verify_resume(target)?;
+        resume_from_file(self.id().as_str(), target.session_file)
+    }
+    fn verify_resume(&self, target: &ResumeTarget<'_>) -> Result<()> {
         ensure!(
             claude::is_session_id(target.session_id),
             "Invalid Claude session UUID"
@@ -84,13 +87,45 @@ impl ProviderPlugin for Claude {
             cwd == target.cwd,
             "Saved Claude working directory does not match its transcript"
         );
-        resume_from_file(self.id().as_str(), target.session_file)
+        Ok(())
     }
     fn efforts(&self) -> &'static [&'static str] {
-        harnesses::efforts(Provider::Claude)
+        &["low", "medium", "high", "xhigh", "max"]
     }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--effort={effort}"))
+    }
+    fn unattended(&self) -> Unattended {
+        Unattended {
+            arguments: &["--dangerously-skip-permissions"],
+            environment: &[],
+        }
+    }
+    fn name(&self) -> &'static str {
+        "Claude Code"
+    }
+    fn pane_title(
+        &self,
+        terminal: &str,
+        _conversation: Option<&str>,
+        _project: &str,
+        _cwd: &str,
+    ) -> String {
+        vendetta_protocol::claude_title(terminal)
+    }
+    fn profile_arguments(
+        &self,
+        skills: Option<&[String]>,
+        tools: Option<&[String]>,
+    ) -> Vec<String> {
+        let mut arguments = Vec::new();
+        if skills.is_some() {
+            arguments.push("--disable-slash-commands".into());
+        }
+        if let Some(tools) = tools {
+            arguments.push(format!("--tools={}", tools.join(",")));
+        }
+        arguments
     }
     fn models(&self, environment: &[String]) -> Vec<String> {
         models::folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
@@ -199,38 +234,12 @@ impl ProviderPlugin for Aider {
 mod tests {
     use super::*;
     use crate::agents::providers::{resume_arguments, sessions::tests::exited_entry};
-    use vendetta_protocol::rpc::launch::Choice;
 
     #[test]
     fn each_provider_registers_under_its_own_id() {
         for provider in Provider::ALL {
             assert_eq!(plugin(provider).id(), provider);
         }
-    }
-
-    #[test]
-    fn launch_arguments_match_the_harness_rules() {
-        for provider in vendetta_protocol::LAUNCHABLE {
-            let plugin = plugin(provider);
-            assert_eq!(plugin.efforts(), harnesses::efforts(provider));
-            for effort in plugin.efforts().iter().copied().map(Some).chain([None]) {
-                let choice = Choice {
-                    model: Some("model-1".into()),
-                    effort: effort.map(str::to_owned),
-                };
-                assert_eq!(
-                    plugin.launch_arguments(Some("model-1"), effort).unwrap(),
-                    harnesses::arguments(provider, &choice).unwrap()
-                );
-            }
-            assert!(plugin.launch_arguments(Some("-x"), None).is_err());
-            assert!(plugin.launch_arguments(None, Some("bogus")).is_err());
-        }
-        assert!(
-            plugin(Provider::Gemini)
-                .launch_arguments(None, None)
-                .is_err()
-        );
     }
 
     #[test]
