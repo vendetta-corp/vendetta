@@ -329,6 +329,9 @@ fn effect(e: Effect) -> Value {
         Effect::GetMessage { topic, id } => {
             json!({ "kind": "get_message", "topic": topic, "id": id })
         }
+        Effect::Older { topic, before } => {
+            json!({ "kind": "older", "topic": topic, "id": before })
+        }
         Effect::Unshared { topic, project, by } => {
             json!({ "kind": "unshared", "topic": topic, "project": project, "by": by })
         }
@@ -531,6 +534,32 @@ impl WebChatEngine {
     pub fn discard(&mut self, client_id: &str) -> String {
         self.chat.discard(client_id);
         report(&mut self.chat, vec![], false, Map::new())
+    }
+
+    /// Asks for the chat's messages before the oldest held, as the owner
+    /// scrolls up to it: an `older` effect, when the server holds older ones
+    /// and none are on their way.
+    #[wasm_bindgen(js_name = loadOlder)]
+    pub fn load_older(&mut self, topic: Option<String>) -> String {
+        let effects = self
+            .chat
+            .load_older(topic.as_deref())
+            .map(|before| Effect::Older { topic, before })
+            .into_iter()
+            .collect();
+        report(&mut self.chat, effects, false, Map::new())
+    }
+
+    /// Whether the server holds older messages of the chat than those held.
+    #[wasm_bindgen(js_name = hasOlder)]
+    pub fn has_older(&self, topic: Option<String>) -> bool {
+        self.chat.has_older(topic.as_deref())
+    }
+
+    /// Whether the chat's older messages are on their way.
+    #[wasm_bindgen(js_name = loadingOlder)]
+    pub fn loading_older(&self, topic: Option<String>) -> bool {
+        self.chat.loading_older(topic.as_deref())
     }
 
     #[wasm_bindgen(js_name = markRead)]

@@ -307,6 +307,11 @@ RustBuffer uniffi_vendetta_kit_fn_method_chatengine_fail_unconfirmed(void*_Nonnu
 RustBuffer uniffi_vendetta_kit_fn_method_chatengine_forget_dropped(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_HAS_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_HAS_OLDER
+int8_t uniffi_vendetta_kit_fn_method_chatengine_has_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_CHAT
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, RustBuffer key, RustBuffer json, RustCallStatus *_Nonnull out_status
@@ -315,6 +320,16 @@ int8_t uniffi_vendetta_kit_fn_method_chatengine_load_chat(void*_Nonnull ptr, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_META
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_META
 int8_t uniffi_vendetta_kit_fn_method_chatengine_load_meta(void*_Nonnull ptr, RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOAD_OLDER
+RustBuffer uniffi_vendetta_kit_fn_method_chatengine_load_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOADING_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_LOADING_OLDER
+int8_t uniffi_vendetta_kit_fn_method_chatengine_loading_older(void*_Nonnull ptr, RustBuffer topic, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_CHATENGINE_MARK_ALL_READ
@@ -2416,6 +2431,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_forget_dropped(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_HAS_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_HAS_OLDER
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_has_older(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_CHAT
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_chat(void
@@ -2425,6 +2446,18 @@ uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_chat(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_META
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_META
 uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_meta(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOAD_OLDER
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_load_older(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOADING_OLDER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_CHATENGINE_LOADING_OLDER
+uint16_t uniffi_vendetta_kit_checksum_method_chatengine_loading_older(void
     
 );
 #endif

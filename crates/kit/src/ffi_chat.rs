@@ -497,6 +497,10 @@ fn effect(effect: Effect) -> KitEffect {
             (e.topic, e.id) = (topic, Some(id));
             "get_message"
         }
+        Effect::Older { topic, before } => {
+            (e.topic, e.id) = (topic, Some(before));
+            "older"
+        }
         Effect::Unshared { topic, project, by } => {
             (e.topic, e.project, e.by) = (Some(topic), Some(project), Some(by));
             "unshared"
@@ -746,6 +750,30 @@ impl ChatEngine {
             chat.forget_dropped(&topic);
             report(chat, vec![], false)
         })
+    }
+
+    /// Asks for the chat's messages before the oldest held, as the owner
+    /// scrolls up to it: an `older` effect, when the server holds older ones
+    /// and none are on their way.
+    pub fn load_older(&self, topic: Option<String>) -> KitReport {
+        self.with(|chat| {
+            let effects = chat
+                .load_older(topic.as_deref())
+                .map(|before| Effect::Older { topic, before })
+                .into_iter()
+                .collect();
+            report(chat, effects, false)
+        })
+    }
+
+    /// Whether the server holds older messages of the chat than those held.
+    pub fn has_older(&self, topic: Option<String>) -> bool {
+        self.with(|chat| chat.has_older(topic.as_deref()))
+    }
+
+    /// Whether the chat's older messages are on their way.
+    pub fn loading_older(&self, topic: Option<String>) -> bool {
+        self.with(|chat| chat.loading_older(topic.as_deref()))
     }
 
     pub fn mark_read(&self, topic: Option<String>, upto: u64) -> KitReport {
