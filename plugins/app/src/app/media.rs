@@ -254,13 +254,11 @@ impl App {
                 .map(|(bytes, _)| Arc::new(bytes))
                 .context("The attachment is no longer available; send it again");
         }
-        let state = self.hub.lock();
+        let mut state = self.hub.lock();
         Ok(state
-            .blobs
-            .get(id)
+            .take_blob(id)
             .context("The attachment is no longer available; send it again")?
-            .bytes
-            .clone())
+            .bytes)
     }
 
     /// The photos and videos each final reply in `entries` linked, by entry:

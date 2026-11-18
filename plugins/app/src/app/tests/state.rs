@@ -374,3 +374,49 @@ fn an_interrupt_marks_the_chats_newest_message_once_for_every_device() {
     // A chat with no messages has nothing to mark.
     assert!(!state.mark_interrupted(&Some("no-such-chat".into())));
 }
+
+#[test]
+fn blobs_past_the_bound_go_least_recently_read_first_but_never_unread_input() {
+    let (_directory, hub, _app) = hub();
+    let mut state = hub.lock();
+    let blob = |owner: bool| Blob {
+        bytes: Arc::new(vec![0; MAX_BLOB_BYTES / 4]),
+        mime: "text/html".into(),
+        owner,
+        topic: None,
+        file_name: None,
+        duration: None,
+    };
+    // The owner's document, then pages past the bound: the document stays
+    // until the router reads it.
+    state.add_blob("input".into(), blob(true)).unwrap();
+    for n in 0..4 {
+        state.add_blob(format!("page{n}"), blob(false)).unwrap();
+    }
+    assert!(state.blobs.contains_key("input"));
+    assert!(!state.blobs.contains_key("page0"));
+    // A page read just now outlasts one read longer ago.
+    assert!(state.touch_blob("page1").is_some());
+    state.add_blob("page4".into(), blob(false)).unwrap();
+    assert!(state.blobs.contains_key("page1") && !state.blobs.contains_key("page2"));
+    // Read by the router, the input goes like any other.
+    assert!(state.take_blob("input").is_some());
+    state.add_blob("page5".into(), blob(false)).unwrap();
+    state.add_blob("page6".into(), blob(false)).unwrap();
+    assert!(!state.blobs.contains_key("page3"));
+    assert!(state.touch_blob("input").is_some());
+    state.add_blob("page7".into(), blob(false)).unwrap();
+    assert!(state.blobs.contains_key("input") && !state.blobs.contains_key("page1"));
+    assert!(state.blob_bytes <= MAX_BLOB_BYTES);
+    assert!(
+        state
+            .add_blob(
+                "big".into(),
+                Blob {
+                    bytes: Arc::new(vec![0; MAX_BLOB + 1]),
+                    ..blob(false)
+                }
+            )
+            .is_err()
+    );
+}

@@ -599,25 +599,62 @@ impl State {
 
     pub(crate) fn add_blob(&mut self, id: String, blob: Blob) -> Result<()> {
         ensure!(
-            blob.bytes.len() <= MAX_BLOB_BYTES / 4,
+            blob.bytes.len() <= MAX_BLOB,
             "Attachment exceeds the app media bound"
         );
         // The same page in another reply is already held.
         if self.blobs.contains_key(&id) {
+            self.touch_blob(&id);
             return Ok(());
+        }
+        if blob.owner {
+            self.blob_held.insert(id.clone(), Instant::now());
         }
         self.blob_bytes += blob.bytes.len();
         self.blobs.insert(id.clone(), blob);
         self.blob_order.push_back(id);
-        while self.blob_bytes > MAX_BLOB_BYTES {
-            let Some(old) = self.blob_order.pop_front() else {
-                break;
-            };
-            if let Some(blob) = self.blobs.remove(&old) {
+        self.evict_blobs();
+        Ok(())
+    }
+
+    /// A held blob, now the most recently read.
+    pub(crate) fn touch_blob(&mut self, id: &str) -> Option<Blob> {
+        let blob = self.blobs.get(id)?.clone();
+        if let Some(at) = self.blob_order.iter().position(|held| held == id) {
+            let id = self.blob_order.remove(at).expect("found");
+            self.blob_order.push_back(id);
+        }
+        Some(blob)
+    }
+
+    /// A held blob as the router reads it: owner input it read is no longer
+    /// held past the bound.
+    pub(crate) fn take_blob(&mut self, id: &str) -> Option<Blob> {
+        let blob = self.touch_blob(id)?;
+        self.blob_held.remove(id);
+        Some(blob)
+    }
+
+    /// Drops the least recently read blobs past the bound, but never the
+    /// owner's input the router has yet to read, for up to [`BLOB_HOLD`].
+    fn evict_blobs(&mut self) {
+        let now = Instant::now();
+        let mut at = 0;
+        while self.blob_bytes > MAX_BLOB_BYTES && at < self.blob_order.len() {
+            let held = self
+                .blob_held
+                .get(&self.blob_order[at])
+                .is_some_and(|since| now.duration_since(*since) < BLOB_HOLD);
+            if held {
+                at += 1;
+                continue;
+            }
+            let id = self.blob_order.remove(at).expect("in bounds");
+            self.blob_held.remove(&id);
+            if let Some(blob) = self.blobs.remove(&id) {
                 self.blob_bytes -= blob.bytes.len();
             }
         }
-        Ok(())
     }
 
     pub(crate) fn register_callback(&mut self, connection: u64) -> String {
