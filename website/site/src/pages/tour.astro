@@ -2,12 +2,15 @@
 import Base from "../layouts/Base.astro";
 import Media from "../components/Media.astro";
 import { hasMedia } from "../lib/media";
+import Section from "../components/Section.astro";
+import Tiles from "../components/Tiles.astro";
 import { groups } from "../data/features";
 const page = Astro.url.pathname;
 const film = hasMedia("tour", page);
 const shown = groups
   .map((group) => ({ ...group, clips: group.features.filter((feature) => feature.slug && hasMedia(feature.slug, page)) }))
   .filter((group) => group.clips.length > 0);
+const clips = shown.flatMap((group) => group.clips.map((clip) => ({ slug: clip.slug, title: clip.title, meta: group.title, group: group.id })));
 ---
 <Base
   title={film ? "Tour: ninety seconds of Vendetta" : "Tour: Vendetta in short clips"}
@@ -16,47 +19,29 @@ const shown = groups
     : "Vendetta as short clips of the real product, from the chooser to schedules."}
 >
   <section class="page-head">
-    <div class="wrap">
+    <div class="col">
       <h1 class="rise">{film ? "Ninety seconds of Vendetta" : "Vendetta in short clips"}</h1>
       <p class="lead rise" style="--i:1">{film ? "The film, then every clip by capability." : "Each clip is the real product on a demo project."}</p>
     </div>
-    {film && <div class="wrap wide block rise" style="--i:2"><Media slug="tour" eager /></div>}
+    {film && <div class="col wide page-film rise" style="--i:2"><Media slug="tour" eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
   </section>
 
   {!film && shown.length === 0 && (
-    <section class="section">
-      <div class="wrap">
-        <div class="split bare">
-          <div class="split-head"><h2>Read what each part does</h2></div>
-          <div class="split-body">
-            <p>The features page says what each part of Vendetta does, and the use case pages follow five kinds of work from start to finish.</p>
-            <p class="actions"><a class="btn" href="/features">All features</a><a class="link" href="/use-cases">Use cases</a></p>
-          </div>
-        </div>
-      </div>
-    </section>
+    <Section title="Read what each part does" link={{ href: "/features", label: "All features" }}>
+      <p>The features page says what each part of Vendetta does, and the use case pages follow five kinds of work from start to finish.</p>
+    </Section>
   )}
 
   {shown.length > 0 && (
-    <section class="section">
-      <div class="wrap">
-        <h2 class="sr">Clips</h2>
+    <Section title="Every clip, by capability" wide link={{ href: "/features", label: "What each one does" }}>
+      <Fragment slot="visual">
         <div class="tabs filter" hidden data-filter>
           <button type="button" aria-pressed="true" data-group="">All</button>
           {shown.map((group) => <button type="button" aria-pressed="false" data-group={group.id}>{group.title}</button>)}
         </div>
-        <ul class="clips">
-          {shown.flatMap((group, g) => group.clips.map((clip, i) => (
-            <li data-group={group.id}>
-              <Media slug={clip.slug!} eager={g === 0 && i === 0} />
-              <h3>{clip.title}</h3>
-              <p>{group.title}</p>
-            </li>
-          )))}
-        </ul>
-        <p class="block"><a class="link" href="/features">What each one does</a></p>
-      </div>
-    </section>
+        <Tiles items={clips} n={4} eager />
+      </Fragment>
+    </Section>
   )}
 </Base>
 
@@ -66,7 +51,7 @@ const shown = groups
   if (filter) {
     filter.hidden = false;
     const buttons = filter.querySelectorAll<HTMLButtonElement>("button");
-    const clips = document.querySelectorAll<HTMLElement>(".clips li");
+    const clips = document.querySelectorAll<HTMLElement>(".tile");
     for (const button of buttons) {
       button.addEventListener("click", () => {
         for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
@@ -79,48 +64,5 @@ const shown = groups
 <style>
   .filter {
     border-top: 1px solid var(--color-rule);
-    margin-bottom: 40px;
-  }
-  .clips {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 40px var(--s-gap);
-    align-items: start;
-  }
-  .clips :global(.media-phone) {
-    height: 340px;
-    overflow: hidden;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .clips :global(.phone) {
-    width: min(100%, 250px);
-    margin-left: 0;
-  }
-  .clips h3,
-  .clips p {
-    position: relative;
-    background: var(--color-paper);
-  }
-  .clips h3 {
-    font-size: 1.125rem;
-    line-height: 1.4;
-    padding-top: 16px;
-  }
-  .clips p {
-    font-size: var(--s-small);
-    color: var(--color-muted);
-  }
-  .split-body .actions {
-    margin-top: 28px;
-  }
-  @media (max-width: 900px) {
-    .clips {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 560px) {
-    .clips {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 </style>

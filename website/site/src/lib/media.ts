@@ -83,3 +83,8 @@ export function getMedia(slug: string, pathname: string): Manifest | undefined {
 export function hasMedia(slug: string, pathname: string): boolean {
   return getMedia(slug, pathname) !== undefined;
 }
+
+/** Whether a slug has its manifest and files, without reporting it: for a capture a page prefers but can do without. */
+export function mediaReady(slug: string): boolean {
+  return load(slug).manifest !== undefined;
+}

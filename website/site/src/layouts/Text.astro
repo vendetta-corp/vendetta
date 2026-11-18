@@ -6,12 +6,12 @@ const { title, description, h1, lead, noindex } = Astro.props;
 ---
 <Base title={title} description={description} noindex={noindex}>
   <section class="page-head">
-    <div class="wrap text">
+    <div class="col">
       <h1 class="rise">{h1}</h1>
       {lead && <p class="lead rise" style="--i:1">{lead}</p>}
     </div>
   </section>
-  <div class="wrap text prose body"><slot /></div>
+  <div class="col prose body"><slot /></div>
 </Base>
 <style>
   .body {

@@ -8,14 +8,14 @@ import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
   description="Vendetta is open source under AGPL-3.0 and free to run yourself. A hosted version is planned, and a commercial licence is available."
 >
   <section class="page-head">
-    <div class="wrap">
+    <div class="col">
       <h1 class="rise">Free, and you run it</h1>
       <p class="lead rise" style="--i:1">The whole product is open source under AGPL-3.0. A hosted version is planned. A commercial licence is available if AGPL doesn't suit your company.</p>
     </div>
   </section>
 
-  <section class="section plain">
-    <div class="wrap">
+  <section class="plans-sec">
+    <div class="col">
       <div class="plans">
         <div class="plan">
           <h2>Self-hosted</h2>
@@ -46,76 +46,58 @@ import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
 </Base>
 
 <style>
-  .section.plain {
-    margin-top: var(--s-block);
+  .plans-sec {
+    margin-top: 48px;
   }
   .plans {
-    display: grid;
-    grid-template-columns: 2fr 1.25fr 1.25fr;
     border-top: 1px solid var(--color-rule);
-    border-bottom: 1px solid var(--color-rule);
   }
   .plan {
-    padding: 32px 32px 40px;
-    border-left: 1px solid var(--color-rule);
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .plan:first-child {
-    padding-left: 0;
-    border-left: 0;
-  }
-  .plan:last-child {
-    padding-right: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 24px;
+    align-items: center;
+    padding: 24px 0;
+    border-bottom: 1px solid var(--color-rule);
   }
   .plan h2 {
+    grid-column: 1 / -1;
     font: 500 var(--s-small) / 1.5 var(--font-body);
     letter-spacing: 0;
     color: var(--color-muted);
   }
   .price {
-    margin-top: 12px;
-    font-size: var(--s-h3);
+    grid-column: 1;
+    font-size: var(--s-h2);
     font-weight: 500;
     line-height: 1.25;
     letter-spacing: -0.01em;
   }
-  .plan:first-child .price {
-    font-size: var(--s-h1);
-    letter-spacing: -0.02em;
-    line-height: 1.08;
-  }
   .what {
-    margin-top: 12px;
+    grid-column: 1;
     color: var(--color-ink-2);
-    max-width: 24em;
   }
   .act {
-    margin-top: auto;
-    padding-top: 32px;
+    grid-column: 2;
+    grid-row: 2 / span 2;
+  }
+  .plan:has(form) .act {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin-top: 16px;
   }
   .providers {
-    margin-top: 32px;
+    margin-top: 24px;
     color: var(--color-ink-2);
-    max-width: 40em;
   }
-  @media (max-width: 900px) {
-    .plans {
+  @media (max-width: 560px) {
+    .plan {
       grid-template-columns: 1fr;
     }
-    .plan,
-    .plan:first-child,
-    .plan:last-child {
-      padding: 28px 0 32px;
-      border-left: 0;
-      border-top: 1px solid var(--color-rule);
-    }
-    .plan:first-child {
-      border-top: 0;
-    }
     .act {
-      padding-top: 24px;
+      grid-column: 1;
+      grid-row: auto;
+      margin-top: 12px;
     }
   }
 </style>

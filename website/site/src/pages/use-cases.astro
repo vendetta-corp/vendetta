@@ -1,155 +1,62 @@
 ---
 import Base from "../layouts/Base.astro";
-import Media from "../components/Media.astro";
-import { hasMedia } from "../lib/media";
+import Section from "../components/Section.astro";
+import Tiles from "../components/Tiles.astro";
+import Arrow from "../components/Arrow.astro";
 import { docs } from "../lib/site";
 import { usecases, more } from "../data/usecases";
-const page = Astro.url.pathname;
+const jobs = more.map((item) => ({
+  slug: item.slug,
+  title: item.title,
+  text: item.text,
+  link: { href: docs(item.guide), label: "Read how", aria: `Read how: ${item.title}` },
+}));
 ---
 <Base
   title="Use cases: what people do with Vendetta"
   description="Run several coding agents, give recurring work to a team of them, share a project with friends, keep a family list, or review an agent's video from your phone."
 >
   <section class="page-head">
-    <div class="wrap">
+    <div class="col">
       <h1 class="rise">What people do with Vendetta</h1>
       <p class="lead rise" style="--i:1">One person installs Vendetta on a computer that stays on. What happens next depends on who they add and what they ask the agents to do.</p>
     </div>
   </section>
 
-  <section class="section plain cases">
-    <div class="wrap">
-      <ul class="case-list">
-        {usecases.map((usecase) => (
-          <li>
-            <p class="case-label">{usecase.label}</p>
-            <div>
-              <h2><a href={`/${usecase.id}`}>{usecase.h1}</a></h2>
-              <p>{usecase.sub}</p>
-            </div>
-            <a class="link" href={`/${usecase.id}`} aria-label={`See how it goes ${usecase.label.toLowerCase()}`}>See how it goes</a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  </section>
+  <div class="col cases">
+    <ul class="case-list">
+      {usecases.map((usecase) => (
+        <li>
+          <h2><a href={`/${usecase.id}`}>{usecase.h1}</a></h2>
+          <p>{usecase.sub}</p>
+          <p><a class="more" href={`/${usecase.id}`} aria-label={`See how it goes ${usecase.label.toLowerCase()}`}>{usecase.label}<Arrow /></a></p>
+        </li>
+      ))}
+    </ul>
+  </div>
 
-  <section class="section">
-    <div class="wrap">
-      <h2>Five smaller jobs</h2>
-      <ul class="more block">
-        {more.map((item) => {
-          const shown = hasMedia(item.slug, page);
-          return (
-            <li class:list={[shown ? "has-media" : "plain"]}>
-              <div>
-                <h3>{item.title}</h3>
-                <div>
-                  <p>{item.text}</p>
-                  <p><a class="link" href={docs(item.guide)}>Read how</a></p>
-                </div>
-              </div>
-              {shown && <Media slug={item.slug} />}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  </section>
+  <Section title="Five smaller jobs" wide>
+    <Tiles slot="visual" items={jobs} n={3} />
+  </Section>
 </Base>
 
 <style>
   .cases {
-    margin-top: var(--s-block);
+    margin-top: 48px;
   }
   .case-list {
     border-top: 1px solid var(--color-rule);
   }
   .case-list li {
-    display: grid;
-    grid-template-columns: 2fr 7fr 3fr;
-    gap: 8px var(--s-gap);
-    align-items: baseline;
-    padding: 32px 0;
+    padding: 24px 0 20px;
     border-bottom: 1px solid var(--color-rule);
-  }
-  .case-label {
-    font: 500 var(--s-small) / 1.5 var(--font-body);
-    color: var(--color-muted);
-  }
-  .case-list h2 {
-    font-size: var(--s-h3);
-    line-height: 1.25;
-    letter-spacing: -0.01em;
-    max-width: 24em;
   }
   .case-list h2 + p {
     margin-top: 8px;
     color: var(--color-ink-2);
-    max-width: 38em;
   }
-  .case-list .link {
-    justify-self: end;
-    font-size: var(--s-ui);
-  }
-  .more {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 var(--s-gap);
-    border-top: 1px solid var(--color-rule);
-  }
-  .more li {
-    padding: 28px 24px 28px 0;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  /* Every job is one row on the same two columns: its clip on the right, or, without
-     one, its text there. */
-  .more li {
-    grid-column: 1 / -1;
-  }
-  .more li.plain > div {
-    display: grid;
-    grid-template-columns: 5fr 7fr;
-    gap: 0 var(--s-gap);
-    align-items: baseline;
-  }
-  .more li.plain p:first-child {
-    margin-top: 0;
-  }
-  .more li.has-media {
-    display: grid;
-    grid-template-columns: 5fr 7fr;
-    gap: var(--s-gap);
-    align-items: center;
-  }
-  .more h3 {
-    font-size: 1.25rem;
-    line-height: 1.35;
-  }
-  .more p {
+  .case-list p + p {
     margin-top: 8px;
-    color: var(--color-ink-2);
-    max-width: 34em;
     font-size: var(--s-ui);
-  }
-  .more :global(.media-phone .phone) {
-    width: min(100%, 240px);
-  }
-  @media (max-width: 900px) {
-    .case-list li,
-    .more,
-    .more li.has-media,
-    .more li.plain > div {
-      grid-template-columns: 1fr;
-    }
-    .more li.plain p:first-child {
-      margin-top: 8px;
-    }
-    .case-list .link {
-      justify-self: start;
-    }
-    .more li {
-      padding-right: 0;
-    }
   }
 </style>

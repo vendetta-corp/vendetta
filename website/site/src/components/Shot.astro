@@ -1,0 +1,11 @@
+---
+// One capture, with another take of it for a phone when the wide one would be too small to read.
+import Media from "./Media.astro";
+import { hasMedia } from "../lib/media";
+interface Props { slug: string; phone?: string; eager?: boolean; sizes?: string; mode?: "loop" | "player" }
+const { slug, phone, eager, sizes, mode } = Astro.props;
+const page = Astro.url.pathname;
+const alt = phone && hasMedia(slug, page) && hasMedia(phone, page) ? phone : undefined;
+---
+<Media slug={slug} eager={eager} sizes={sizes} mode={mode} class={alt ? "on-wide" : undefined} />
+{alt && <Media slug={alt} eager={eager} mode={mode} class="on-phone" sizes="(max-width: 700px) 100vw, 1px" />}
