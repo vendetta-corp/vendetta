@@ -144,7 +144,7 @@ changes. It is memory only: never in the cache on disk.
   off, and reads the projects' remotes again (else every 10 min, every 15 s while no project
   has a repo). `list_tmux_sessions` is asked on a connection of its own: one opened before the
   tmux host started never lists its sessions.
-- At most 64 repos, and 1,500 rows on the page (open items first).
+- At most 64 repos, and 1,500 rows or 1.5 MiB of them on the page (open items first).
 
 ## Cache on disk (`cache.rs`)
 
@@ -180,7 +180,7 @@ that are the owner's; `on_demand: ["item-"]`.
 | `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` "Role" (`assigned`, `authored`, `review` "Review requested"), `label` "Label" (menu: the 30 most used labels on the page, by name) |
 | `notices` | `list` `notices` of `notice:N`: a host or repo that failed, in words, `alarm`, → settings |
 | `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first |
-| `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, CI, review, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, `label`, search title/path/reference/author, `{page: "item-HASH"}` |
+| `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, CI, review, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, `label`, search title/path/reference/author, `{page: "item-HASH"}`, `actions` New agent, Send to agent, Copy link (the item page's `on`s below) |
 
 CI spans: "Checks passed" `ok`, "Checks failed" `alarm`, "Checks running" faint. Review:
 "Approved" `ok`, "Changes requested" `alarm`, "Review required" `ask`.
@@ -212,10 +212,12 @@ what it has.
   agent sheet's first message, project preselected; `forward`: a sheet of live agents (the
   chat list's, searchable), the chosen chat opens with `draft` in its composer after any draft.
   Item pages draw as documents (buttons in a row, wrapping on a phone).
-- **Web**: the same, `navigator.clipboard`; `forward` as a dialog of live chats.
+- **Web**: the same, `navigator.clipboard`; `forward` as a dialog of live chats. A row's
+  `actions`: a trailing ⋯ menu, also on right-click.
 - **Chooser**: `{copy}` through OSC 52 plus a status line; `new_agent.draft` prefills the
   first prompt of its new-agent flow; `forward`: its agent picker, then a prompt line
-  prefilled with `draft`, sent with `send_message` on Enter. Add `forward` to `ROUTES`.
+  prefilled with `draft`, sent with `send_message` on Enter. Add `forward` to `ROUTES`. A focused row's
+  `actions`: its actions menu (`a`, Menu, Shift+F10, or right-click), the hint naming it.
 
 ## Validation
 
@@ -234,5 +236,5 @@ and `isim`.
 
 ## Follow-ups
 
-Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; row actions (copy or send without opening the item); review comments and Markdown
+Webhooks in place of polling (CI and reviews especially); team review requests in `mine`; review comments and Markdown
 drawn as such on the item page; a default filter (open only); repos of people's shared projects.
