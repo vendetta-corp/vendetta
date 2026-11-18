@@ -32,8 +32,8 @@ These are the owner's rules.
   Its cards answer only; their agent's pane and actions are the overview's.
 - When `secret_requests` is refused or fails, the cards clear; they never answer from a
   stale list.
-- Settings is the last plugin tab: a row per `settings` contribution, by `order`; one from
-  a plugin other than `vendetta` says "from PLUGIN".
+- Settings is the last plugin tab, which the `settings` route opens: a row per `settings`
+  contribution, by `order`; one from a plugin other than `vendetta` says "from PLUGIN".
 - A `toggle_row` switch flips on Enter (a locked one says why), shows `…` until its call
   answers, and asks first as its `ask` or `confirm_off` says. An ask whose first choice
   is destructive opens with nothing selected, so Enter alone does nothing, and closes when
