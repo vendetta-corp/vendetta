@@ -3,8 +3,8 @@ export const SITE_URL = "https://vendetta.sh";
 export const DOCS_URL = "https://docs.vendetta.sh";
 /** The organisation isn't decided; this is the one place it is written. */
 export const GITHUB_URL = "https://github.com/vendetta-sh/vendetta";
-/** Empty until the public TestFlight link exists. */
-export const TESTFLIGHT_URL = "";
+/** The public TestFlight link (external group "Public"). */
+export const TESTFLIGHT_URL = "https://testflight.apple.com/join/qA6KMEuF";
 /** Empty until there is an address for licence questions and vulnerability reports. */
 export const CONTACT_EMAIL = "";
 
