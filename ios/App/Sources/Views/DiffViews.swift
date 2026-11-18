@@ -281,8 +281,13 @@ struct UiDocumentView: View {
         _doc = State(initialValue: DiffDocument(plugin: scope.plugin, pageID: scope.pageID, page: scope.page))
     }
 
+    /// The side margin: a diff's, narrower for its code; any other page (a
+    /// settings page) the app's own, as Settings and the page's header use.
+    private var gutter: CGFloat { scope.page.first("diff_file") == nil ? Quiet.Metrics.gutter : 16 }
+
     var body: some View {
         let blocks = Self.blocks(scope, wide: scope.wide)
+        let gutter = self.gutter
         let marks = PageMarks.takes(scope.page)
         let drafts = model.pageMarks(scope.plugin, scope.pageID)
         ScrollViewReader { proxy in
@@ -294,7 +299,7 @@ struct UiDocumentView: View {
                             DiffFileSection(key: key, doc: doc, split: split, marks: marks)
                         case .title(_, let text):
                             Text(text).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
-                                .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 8)
+                                .padding(.horizontal, gutter).padding(.top, 20).padding(.bottom, 8)
                         case .lead(let key):
                             PhoneHeader(
                                 data: scope.page, header: scope.node(key), plugin: scope.plugin, page: scope.pageID,
@@ -308,7 +313,7 @@ struct UiDocumentView: View {
                             )
                             .padding(.bottom, 12)
                         case .node(let key):
-                            DocNode(key: key, scope: scope, doc: doc) { file in
+                            DocNode(key: key, scope: scope, doc: doc, gutter: gutter) { file in
                                 doc.toggled[file] = true
                                 withAnimation(.snappy) { proxy.scrollTo(file, anchor: .top) }
                             }
@@ -376,6 +381,7 @@ private struct DocNode: View {
     var key: String
     var scope: UiScope
     var doc: DiffDocument
+    var gutter: CGFloat = 16
     var go: (String) -> Void
 
     var body: some View {
@@ -383,14 +389,14 @@ private struct DocNode: View {
         Group {
             switch node["kind"].string {
             case "segmented": UiSegmented(node: node, scope: scope).padding(.top, 12)
-            case "picker": UiPicker(node: node, scope: scope).padding(.horizontal, 16).padding(.top, 12)
+            case "picker": UiPicker(node: node, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
             case "file_tree": UiFileTree(node: node, scope: scope, go: go).padding(.top, 12)
-            case "notice": DocNotice(node: node, scope: scope).padding(.top, 12)
+            case "notice": DocNotice(node: node, scope: scope, gutter: gutter).padding(.top, 12)
             case "thread": UiThread(key: key, node: node).padding(.top, 8)
-            case "list", "sections", "grid": UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" ? 16 : 0)
-            case "row": UiNodeView(key: key, scope: scope).padding(.horizontal, 16).padding(.top, 8)
-            case "button": UiNodeView(key: key, scope: scope).padding(.horizontal, 16).padding(.top, 12)
-            default: UiNodeView(key: key, scope: scope).padding(.horizontal, 16).padding(.top, 8)
+            case "list", "sections", "grid": UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" ? gutter : 0)
+            case "row": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
+            case "button": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
+            default: UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -402,6 +408,7 @@ private struct DocNotice: View {
     @Environment(AppModel.self) private var model
     var node: JSON
     var scope: UiScope
+    var gutter: CGFloat = 16
 
     var body: some View {
         let tone = UiTone.color(node["tone"].string) ?? Quiet.ask
@@ -413,7 +420,7 @@ private struct DocNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 10)
         .overlay(alignment: .leading) { Rectangle().fill(tone).frame(width: 2) }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, gutter)
         if let on = UiOn(node["on"]) {
             Button {
                 Haptics.select()

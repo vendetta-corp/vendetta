@@ -175,7 +175,7 @@ final class MockSecrets: @unchecked Sendable {
             section("confirm", "Waiting for you", ["confirm:note", "confirm:0", "confirm:1", "confirm:button"])
         }
 
-        row("provider:pass", "Proton Pass", detail: "georgi@proton.me · pass://", status: "Ready", tone: "ok")
+        row("provider:pass", "Proton Pass", detail: "owner@example.test · pass://", status: "Ready", tone: "ok")
         section("providers", "Password managers", ["provider:pass"], always: true)
 
         var see: [String] = []
