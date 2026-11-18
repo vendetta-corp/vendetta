@@ -419,6 +419,10 @@ class World:
             raise Pending(f'vendetta secret {arguments[0]}')
         return done
 
+    def require(self, subcommand):
+        """`Pending` unless the CLI has `vendetta secret SUBCOMMAND`."""
+        self.cli(subcommand, '--help')
+
     def policy(self, **policy):
         """Replaces the apps' part of the policy (`secret_policy_set`)."""
         self.owner('secret_policy_set', {'policy': policy})
