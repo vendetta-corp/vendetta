@@ -56,8 +56,8 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
-own row stands for it; absent without a Master), `groups`, `topics`, recent
-`messages`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
+own row stands for it; absent without a Master), `groups`, `topics`, each chat's
+20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
 absent when none has one); `welcome` carries the same `epoch`,
 `seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
@@ -65,10 +65,21 @@ voice comes from the admin once their link is up, or goes when the admin stops g
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
 sends a new snapshot when the epoch changed (plugin restart) or the bounded log
 no longer reaches the cursor. Clients merge snapshots into their own history by
-message ID; the server keeps messages in memory only, and photos and videos
-as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
+message ID; the server keeps messages in memory only, and photos, videos, and voice
+recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
 history is read again from its conversation's transcript, an exited one's too, so a
 device paired later sees it.
+
+A snapshot's `older` lists the chats whose older messages the server holds
+past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
+limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
+ordered before message ID `before`, whether the server still holds that one or
+not, as `older_result {request, topic?, before, messages, more}`, oldest first, to
+that connection alone; `more` says it holds older ones still. A client asks when the
+owner scrolls up past the oldest message it holds, and when a snapshot's oldest
+message in an `older` chat is newer than the newest it held before: it asks
+before that message until it reaches what it held or `more` is false, so a
+reconnect leaves no gap.
 
 Several events sent at once, such as the missed ones, come as one
 `events` `{seq,events}` frame, which clients apply in one pass before taking its
@@ -367,6 +378,7 @@ with each step's strip and an item reply's prompt.
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
+| `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
 | `ping` | `pong` |
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
@@ -501,12 +513,15 @@ kept as a small WebVTT (`WEBVTT`, then per cue its number, times, and plain text
 escaped) that `media` grants and the URL serves as `text/vtt; charset=utf-8`;
 `cues` is 0 once the copy is gone.
 
-The server keeps every photo the app shows, the agent's and the owner's, and
-every video and audio file, as a private copy named by its SHA-256 (2 GiB and 512 files in all,
+The server keeps every photo the app shows, the agent's and the owner's, every
+video and audio file, and the owner's voice notes and spoken marks' clips, as a
+private copy named by its SHA-256 (2 GiB and 512 files in all,
 the oldest removed first). Their blob IDs, `m-` and 32 hex digits, survive
 restarts, and always show what the message first showed, whatever happens to
-the file later. A removed copy is gone, never replaced by another. `fetch`
-serves `m-` images; videos and audio are streamed.
+the file later; the owner's voice recordings have `v-` IDs instead, so they stay
+voice notes, never an agent's audio file. A removed copy is gone, never replaced
+by another. `fetch` serves `m-` images and `v-` recordings whole; videos and audio
+are streamed.
 
 A history copy of a final reply carries its photos, videos, and audio as `blobs` on that
 Markdown message: the copies its live delivery kept, or, for a reply never
