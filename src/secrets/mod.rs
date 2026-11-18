@@ -431,6 +431,32 @@ impl Secrets {
                     entry.items = audit_items(&open.items);
                     self.audit(store, entry);
                 }
+                let ended: Vec<Grant> = store
+                    .grants
+                    .iter()
+                    .filter(|grant| grant.expires_ms.is_some_and(|end| end <= now_ms))
+                    .cloned()
+                    .collect();
+                for grant in ended {
+                    let actor = match &grant.subject {
+                        Subject::Conversation { key } => Actor::Agent(AgentRef {
+                            conversation_key: key.clone(),
+                            title: None,
+                            provider: None,
+                            project: None,
+                            machine: None,
+                            person: None,
+                        }),
+                        Subject::Project { .. } => Actor::Owner,
+                    };
+                    let mut entry = Self::entry(AuditAction::Expire, actor, "ok");
+                    entry.items = grant_items(&grant.items);
+                    entry.scope = Some(grant.scope);
+                    entry.granted = Some(GrantedBy::Grant {
+                        grant: grant.id.clone(),
+                    });
+                    let _ = store.audit(entry);
+                }
                 let pruned = store.prune(now_ms, |_| false);
                 if pruned {
                     store.save_grants()?;
@@ -646,6 +672,13 @@ impl Secrets {
             return Err(error(ErrorCode::NotFound, ""));
         }
         let status = self.providers.status(scheme, stop)?;
+        // A locked or signed-out provider says so, which tells of no item.
+        match status.state {
+            ProviderState::Ready => {}
+            ProviderState::Locked => return Err(error(ErrorCode::Locked, "")),
+            ProviderState::SignedOut => return Err(error(ErrorCode::SignedOut, "")),
+            ProviderState::Error => return Err(error(ErrorCode::Failed, "")),
+        }
         let matching: Vec<&vendetta_protocol::secrets::Vault> = status
             .vaults
             .iter()
@@ -714,11 +747,7 @@ impl Secrets {
         let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
         let until = Instant::now() + wait;
         if let Some(id) = &ask.request {
-            let open = self
-                .requests
-                .get(id)
-                .filter(|open| requester_is(&open.request.requester, agent))
-                .ok_or_else(|| error(ErrorCode::NotFound, "no such request"))?;
+            let open = self.own_request(id, |requester| requester_is(requester, agent))?;
             return Ok(self.await_decision(open, until, stop));
         }
         let effective = self.effective()?;
@@ -816,6 +845,16 @@ impl Secrets {
         Ok(open)
     }
 
+    /// The caller's own request `id`: another's is not found; one the worker
+    /// no longer knows (it expired long ago, or the worker restarted) expired.
+    fn own_request(&self, id: &str, mine: impl Fn(&Actor) -> bool) -> Result<Open> {
+        match self.requests.get(id) {
+            None => Err(error(ErrorCode::Expired, "")),
+            Some(open) if mine(&open.request.requester) => Ok(open),
+            Some(_) => Err(error(ErrorCode::NotFound, "no such request")),
+        }
+    }
+
     fn await_decision(&self, open: Open, until: Instant, stop: &AtomicBool) -> Asked {
         let decision = self.requests.wait(&open.request.id, until, stop);
         let (state, granted) = match decision {
@@ -839,11 +878,7 @@ impl Secrets {
         let wait = Duration::from_millis(ask.wait_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
         let until = Instant::now() + wait;
         let asked = if let Some(id) = &ask.request {
-            let open = self
-                .requests
-                .get(id)
-                .filter(|open| open.request.requester == Actor::Owner)
-                .ok_or_else(|| error(ErrorCode::NotFound, "no such request"))?;
+            let open = self.own_request(id, |requester| *requester == Actor::Owner)?;
             self.await_decision(open, until, stop)
         } else {
             let items = self.resolve(&ask.references, None, stop)?;
@@ -1220,16 +1255,7 @@ impl Secrets {
             store.grants.retain(|grant| grant.id != id);
             store.save_grants()?;
             let mut entry = Self::entry(AuditAction::Revoke, actor, "ok");
-            entry.items = found
-                .items
-                .iter()
-                .map(|item| AuditItem {
-                    scheme: item.scheme.clone(),
-                    vault: item.vault.clone(),
-                    title: item.title.clone().unwrap_or_default(),
-                    field: item.field.clone(),
-                })
-                .collect();
+            entry.items = grant_items(&found.items);
             entry.scope = Some(found.scope);
             self.audit(store, entry);
             Ok(())
@@ -1449,6 +1475,18 @@ fn audit_item(scheme: &str, described: &Described) -> AuditItem {
         title: title.clone(),
         field: Some(described.field.clone()),
     }
+}
+
+fn grant_items(items: &[GrantItem]) -> Vec<AuditItem> {
+    items
+        .iter()
+        .map(|item| AuditItem {
+            scheme: item.scheme.clone(),
+            vault: item.vault.clone(),
+            title: item.title.clone().unwrap_or_default(),
+            field: item.field.clone(),
+        })
+        .collect()
 }
 
 fn audit_items(items: &[Resolved]) -> Vec<AuditItem> {

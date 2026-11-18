@@ -15,6 +15,7 @@ struct Calls {
 
 struct Fixture {
     served: Mutex<Vec<(String, String)>>,
+    state: Arc<Mutex<ProviderState>>,
     calls: Arc<Mutex<Calls>>,
 }
 
@@ -61,7 +62,7 @@ impl Providers for Fixture {
     fn status(&self, _: &str, _: &AtomicBool) -> Result<ProviderStatus> {
         Ok(ProviderStatus {
             name: "Fixture".into(),
-            state: ProviderState::Ready,
+            state: *self.state.lock().unwrap(),
             account: Some("owner@example.test".into()),
             vaults: vec![vault("v-a", "Agents"), vault("v-p", "Private")],
         })
@@ -114,6 +115,7 @@ token = { secret = "test://Agents/GitHub PAT" }
 struct Setup {
     secrets: Secrets,
     calls: Arc<Mutex<Calls>>,
+    state: Arc<Mutex<ProviderState>>,
     config: Arc<Mutex<String>>,
     alerts: Arc<Mutex<Vec<String>>>,
     dir: tempfile::TempDir,
@@ -136,6 +138,7 @@ fn setup() -> Setup {
 fn unconfirmed() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let calls = Arc::new(Mutex::new(Calls::default()));
+    let state = Arc::new(Mutex::new(ProviderState::Ready));
     let config = Arc::new(Mutex::new(CONFIG.to_owned()));
     let alerts = Arc::new(Mutex::new(Vec::new()));
     let read = {
@@ -147,6 +150,7 @@ fn unconfirmed() -> Setup {
         Box::new(Fixture {
             served: Mutex::new(vec![("test".into(), "fake".into())]),
             calls: calls.clone(),
+            state: state.clone(),
         }),
         read,
     );
@@ -157,6 +161,7 @@ fn unconfirmed() -> Setup {
     Setup {
         secrets,
         calls,
+        state,
         config,
         alerts,
         dir,
@@ -744,4 +749,46 @@ fn the_apps_part_is_edited_in_place_by_the_owner_or_the_app_plugin() {
             .edit_app_policy(&Who::Agent(agent("c1")), |_| Ok(()))
             .is_err()
     );
+}
+
+#[test]
+fn a_locked_provider_says_so_and_a_forgotten_request_expired() {
+    let setup = setup();
+    *setup.state.lock().unwrap() = ProviderState::Locked;
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        ),
+        Some(ErrorCode::Locked)
+    );
+    *setup.state.lock().unwrap() = ProviderState::Ready;
+    // A request the worker no longer knows, as after a restart.
+    let forgotten = Ask {
+        request: Some("r-unknown".into()),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    assert_eq!(
+        code(setup.secrets.ask(&agent("c1"), &forgotten, &stop())),
+        Some(ErrorCode::Expired)
+    );
+}
+
+#[test]
+fn a_grant_that_runs_out_is_audited() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    setup.secrets.upkeep(now_ms() + SESSION_MS + 1);
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].action, AuditAction::Expire);
+    assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
+    assert_eq!(entries[0].items[0].title, "GitHub PAT");
 }
