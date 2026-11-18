@@ -57,8 +57,5 @@ const img = { width: m?.width, height: m?.height, sizes, loading: eager ? "eager
       </div>
     </div>
     {caption && <figcaption>{caption}</figcaption>}
-    {!caption && !loop && m.captions && (
-      <figcaption>The words are on screen. <a class="link" href={m.captions}>Read them as text</a></figcaption>
-    )}
   </figure>
 )}
