@@ -76,8 +76,8 @@ def _marked(name, token):
 
 def kill_marked(name, token, grace=3.0):
     """Stops every process of this user whose environment has `name=token`: SIGTERM, then
-    SIGKILL after `grace` seconds. Returns the PIDs it signalled."""
-    signalled = set()
+    SIGKILL after `grace` seconds. Returns the command name of each process it signalled, by PID."""
+    signalled = {}
     deadline = time.monotonic() + grace
     while True:
         pids = _marked(name, token)
@@ -85,9 +85,13 @@ def kill_marked(name, token, grace=3.0):
             return signalled
         number = signal.SIGTERM if time.monotonic() < deadline else signal.SIGKILL
         for pid in pids:
+            if pid not in signalled:
+                try:
+                    signalled[pid] = Path(f'/proc/{pid}/comm').read_text().strip()
+                except OSError:
+                    signalled[pid] = '?'
             try:
                 os.kill(pid, number)
-                signalled.add(pid)
             except OSError:
                 pass
         if number == signal.SIGKILL and time.monotonic() > deadline + 2:
