@@ -36,6 +36,7 @@ export default defineConfig({
   ],
   webServer: [
     { command: `bun mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },
-    { command: `bunx vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { VENDETTA_APP: `ws://127.0.0.1:${mock}` } },
+    // vite as the server process itself, so stopping the server stops vite.
+    { command: `node node_modules/.bin/vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { VENDETTA_APP: `ws://127.0.0.1:${mock}` } },
   ],
 });

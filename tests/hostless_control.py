@@ -100,6 +100,7 @@ def main():
         launcher.write_text(LAUNCHER)
         pid = None
         rpc = None
+        screen = ['tmux', '-S', str(temp / 'screen.sock')]
         stack = contextlib.ExitStack()
         try:
             subprocess.run([sys.executable, str(launcher), str(hooks), str(ready), str(received)],
@@ -156,7 +157,6 @@ def main():
             # The chooser renders in an owned tmux used only as a screen; its
             # own --socket names a server that is not running. It lists agents
             # through the owned worker for that socket, which starts no server.
-            screen = ['tmux', '-S', str(temp / 'screen.sock')]
             subprocess.run([*screen, '-f', '/dev/null', 'new-session', '-d', '-x', '160', '-y', '40', '-e',
                             f'XDG_STATE_HOME={state}', '-e', f'PATH={env["PATH"]}',
                             '-e', f'CLAUDE_CONFIG_DIR={env["CLAUDE_CONFIG_DIR"]}',
@@ -202,7 +202,6 @@ def main():
             assert record['cwd'] == str(workdir) and record['tmux'] is None, record
             terminal_log.unlink()
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
-            subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
             print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
             # An alert from outside every agent is the root chat's, set through the worker.
@@ -244,6 +243,7 @@ def main():
             pid = None
             print('PASS vendetta agent close stops the exact process without a host')
         finally:
+            subprocess.run([*screen, 'kill-server'], env=env, capture_output=True, timeout=10)
             stack.close()
             if rpc is not None:
                 rpc.close()

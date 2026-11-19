@@ -9,7 +9,9 @@
 
 `--run` times each command: how long it ran, apart from any wait for its slot, and the load
 average as it ended. It prints a summary, slowest first, and appends each timing to
-`timings.tsv` beside the slot locks (VENDETTA_TIMINGS names another file).
+`timings.tsv` beside the slot locks (VENDETTA_TIMINGS names another file). It stops whatever a
+check leaves running, and before and after the run, fixture tmux servers whose /tmp/vendetta-*
+folder is gone (tests/fixtures/reaper.py).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands
@@ -30,8 +32,11 @@ import sys
 import tempfile
 import time
 import tomllib
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from fixtures import reaper
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = ROOT / 'tests/map.toml'
@@ -173,8 +178,15 @@ def run(command, integration, timings, exclusive=False, capture=False):
     if not capture:
         print(f'\n$ {command}', flush=True)
     asked = time.time()
-    done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL,
-                          **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+    token = uuid.uuid4().hex
+    try:
+        done = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL, env={**os.environ, reaper.RUN: token},
+                              **({'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT} if capture else {}))
+    finally:
+        # What the check left running: a web server's grandchild, a tmux server it forgot.
+        left = reaper.kill_marked(reaper.RUN, token)
+    if left:
+        print(f'(stopped {len(left)} processes {command!r} left running)', flush=True)
     code = done.returncode
     ended = time.time()
     if capture:
@@ -212,6 +224,12 @@ def record(timing):
                                    f'{timing["load"]:.2f}', timing['command']]) + '\n')
     except OSError as error:
         print(f'(timing not recorded: {error})', file=sys.stderr)
+
+
+def sweep():
+    """Stops fixture tmux servers of tests killed elsewhere, whose /tmp/vendetta-* folder is gone."""
+    for pid, socket in reaper.sweep():
+        print(f'(stopped orphaned fixture tmux server {pid}: {socket})', flush=True)
 
 
 def summary(timings):
@@ -303,6 +321,7 @@ def main():
         return 0
     failed = []
     timings = []
+    sweep()
     for name in befores:
         if run(config['before'][name], integration=False, timings=timings):
             summary(timings)
@@ -317,6 +336,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         list(pool.map(one, [entry for entry, _ in selected]))
     summary(timings)
+    sweep()
     print(f'\n{len(selected) - len(failed)} of {len(selected)} passed')
     for command in failed:
         print(f'failed: {command}')

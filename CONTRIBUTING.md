@@ -3,6 +3,12 @@
 See [AGENTS.md](AGENTS.md) for the map and the rules every change keeps; it points to each
 area's rules and tests. `python3 tests/run.py --changed` lists the checks a change needs.
 
+An integration test stops the tmux servers and other processes it starts in `finally`. Importing
+`fixtures` (or `owned_worker`) also stops them when the test dies without running it, as on
+SIGKILL, and `tests/run.py --run` stops what a check leaves behind
+(`tests/fixtures/reaper.py`; `python3 tests/fixtures/reaper.py sweep` stops fixture tmux servers
+whose /tmp/vendetta-* folder is gone).
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
