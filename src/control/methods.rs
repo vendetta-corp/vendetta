@@ -2156,6 +2156,9 @@ impl Control {
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
             "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start),
             "reload_pending":crate::claude_proxy::shared_reload::pending(&process_key)});
+        if let Some(at) = agent.bridge_stale_ms {
+            described["bridge_stale_ms"] = json!(at);
+        }
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),
@@ -2755,16 +2758,17 @@ impl Control {
             "protected master"
         );
         ensure!(agent.provider.has_transcripts(), "unsupported provider");
-        ensure!(
-            matches!(agent.state, State::Idle | State::Input),
-            "agent is not safely idle"
-        );
-        ensure!(!agent.question_pending, "native question pending");
         let identity = self
             .agents
             .get(id)
             .context("missing process identity")?
             .clone();
+        let (state, question, stale) = idle_state(&agent, &identity.start);
+        ensure!(
+            matches!(state, State::Idle | State::Input),
+            "agent is not safely idle"
+        );
+        ensure!(!question, "native question pending");
         ensure!(
             !identity.executable.as_os_str().is_empty(),
             "missing executable identity"
@@ -2781,7 +2785,12 @@ impl Control {
                     && other.session_id == agent.session_id),
             "conversation has multiple live processes"
         );
-        let inspection = crate::agents::interactive::inspect(&agent, &identity.start)?;
+        let inspection = match crate::agents::interactive::inspect(&agent, &identity.start) {
+            Ok(inspection) => inspection,
+            // A stale Mod's helper may be gone or hung: what it last knew stands in.
+            Err(_) if stale => None,
+            Err(error) => return Err(error),
+        };
         ensure!(
             !inspection
                 .as_ref()
@@ -2790,11 +2799,13 @@ impl Control {
         );
         ensure!(
             !agent.provider.has_mod()
+                || stale
                 || inspection
                     .as_ref()
                     .is_some_and(|inspection| inspection.can_submit == Some(true)),
             "Claude native bridge is not ready"
         );
+        self.composer_empty(&agent, &pane, stale)?;
         let mut entry = history::live_entries(std::slice::from_ref(&pane), &[])
             .into_iter()
             .find(|entry| entry.pid == agent.pid)
@@ -2817,6 +2828,25 @@ impl Control {
             .validate_idle_restore(&entry, identity.pane_pid, &identity.pane_start, false)?;
         let key = self.idle_activity_key(&identity, &pane, &file)?;
         Ok((entry, key))
+    }
+
+    /// Claude's composer shows no unsent text, which is activity; with its Mod
+    /// stale, nothing else vouches that it shows at all.
+    fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
+        if !agent.provider.has_mod() {
+            return Ok(());
+        }
+        let composer = self
+            .host
+            .screen(pane)
+            .ok()
+            .and_then(|screen| crate::claude::composer::holds_text(&screen.text));
+        ensure!(composer != Some(true), "unsent text in Claude's prompt");
+        ensure!(
+            !stale || composer == Some(false),
+            "Claude's prompt is not shown"
+        );
+        Ok(())
     }
 
     fn idle_activity_key(&self, identity: &Identity, pane: &Pane, path: &Path) -> Result<String> {
@@ -2937,15 +2967,18 @@ impl Control {
             return Ok(rejected());
         };
         let start = &self.agents.get(id).context("missing identity")?.start;
+        let (_, _, stale) = idle_state(&inspected, start);
         match crate::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
-                    || (inspected.provider.has_mod() && inspection.can_submit != Some(true)) =>
+                    || (inspected.provider.has_mod()
+                        && !stale
+                        && inspection.can_submit != Some(true)) =>
             {
                 return Ok(rejected());
             }
-            Ok(None) if inspected.provider.has_mod() => return Ok(rejected()),
-            Err(_) => return Ok(rejected()),
+            Ok(None) if inspected.provider.has_mod() && !stale => return Ok(rejected()),
+            Err(_) if !stale => return Ok(rejected()),
             _ => {}
         }
         // Refresh after native IPC and transcript/profile I/O, then check the
@@ -2953,9 +2986,14 @@ impl Control {
         let Ok((Some(pane), agent)) = self.controllable(id) else {
             return Ok(rejected());
         };
+        let (state, question, stale) = idle_state(
+            &agent,
+            &self.agents.get(id).context("missing identity")?.start,
+        );
         if pane.managed_project.is_none()
-            || !matches!(agent.state, State::Idle | State::Input)
-            || agent.question_pending
+            || !matches!(state, State::Idle | State::Input)
+            || question
+            || self.composer_empty(&agent, &pane, stale).is_err()
             || self
                 .idle_activity_key(
                     self.agents.get(id).context("missing identity")?,
@@ -3516,6 +3554,21 @@ fn activity_len_cached(provider: Provider, path: &Path, file: (u64, u64), len: u
     }
     read.insert(path.to_path_buf(), (file, len, through));
     Ok(through)
+}
+
+/// The state an idle stop judges `agent` by, whether it asks, and whether its
+/// Mod went stale: an unknown Claude whose Mod stopped reporting is judged by
+/// the state it last knew.
+fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
+    if agent.provider.has_mod()
+        && agent.state == State::Unknown
+        && agent.bridge_stale_ms.is_some()
+        && let Some(stale) = crate::claude::bridge::stale(agent.pid, start)
+        && stale.session_id == agent.session_id
+    {
+        return (stale.state, stale.question, true);
+    }
+    (agent.state, agent.question_pending, false)
 }
 
 fn idle_bookkeeping(provider: Provider) -> bool {

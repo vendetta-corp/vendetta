@@ -13,6 +13,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         detail: "claude-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
+        stale: false,
     };
     let native = dir.path().join(format!(
         "claude-native-{}-{}-{}-0.json",
@@ -34,6 +35,9 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     assert_eq!(records[0].state, State::Unknown);
     assert_eq!(records[0].session_id, "native-session");
     assert_eq!(records[0].activity, None);
+    // Marked stale, with when its Mod last reported.
+    assert!(records[0].stale);
+    assert_eq!(records[0].heartbeat_ms, record.heartbeat_ms);
     assert!(native.exists());
 }
 
@@ -51,6 +55,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         detail: String::new(),
         updated_ms: 0,
         heartbeat_ms: 0,
+        stale: false,
     };
     let live_path = dir.path().join("live.json");
     fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
@@ -203,6 +208,7 @@ fn gemini_lifecycle_records_metadata_without_prompt_or_tool_content() {
             detail,
             updated_ms: 0,
             heartbeat_ms: 0,
+            stale: false,
         };
         assert!(
             !serde_json::to_string(&record)
@@ -342,6 +348,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         detail: "claude-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
+        stale: false,
     };
     let native = dir
         .path()

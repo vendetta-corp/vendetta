@@ -31,6 +31,7 @@ fn team_fixture() -> App {
         updated_ms: 0,
         source: String::new(),
         cwd: "/tmp/project".into(),
+        bridge_stale_ms: None,
     };
     let mut fixture = panes();
     let mut other = fixture[2].clone();
@@ -855,6 +856,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         updated_ms: 0,
         source: String::new(),
         cwd: "/tmp/project".into(),
+        bridge_stale_ms: None,
     };
     let mut fixture = panes();
     fixture[0].agents.push(agent(200, "s-0", "Fix it"));
@@ -1132,6 +1134,7 @@ fn agents_are_found_by_the_state_the_legend_names() {
                 updated_ms: 0,
                 source: "hook".into(),
                 cwd: String::new(),
+                bridge_stale_ms: None,
             });
     }
     for (query, found, hidden) in [
@@ -1172,6 +1175,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
                 updated_ms: 0,
                 source: "hook".into(),
                 cwd: String::new(),
+                bridge_stale_ms: None,
             });
         app.rebuild();
         app.focus_master();
@@ -1281,6 +1285,7 @@ fn tracked_panes() -> Vec<Pane> {
                 updated_ms: 1,
                 source: "hook".into(),
                 cwd: String::new(),
+                bridge_stale_ms: None,
             });
             pane
         })
@@ -2645,6 +2650,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
             updated_ms: 1,
             source: "hook".into(),
             cwd: String::new(),
+            bridge_stale_ms: None,
         });
         app.panes.push(pane);
     }
@@ -3147,6 +3153,7 @@ fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
         updated_ms: 0,
         source: "hook".into(),
         cwd: String::new(),
+        bridge_stale_ms: None,
     });
     app.rebuild();
     assert_eq!(app.rows.len(), 2);
@@ -3184,6 +3191,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
                 updated_ms: 0,
                 source: "hook".into(),
                 cwd: String::new(),
+                bridge_stale_ms: None,
             });
     }
     app.panes.reverse();
@@ -3489,6 +3497,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
         updated_ms: 0,
         source: "hook".into(),
         cwd: cwd.to_string_lossy().into_owned(),
+        bridge_stale_ms: None,
     };
     app.unplaced = vec![
         agent(901, &cwd, State::Input),

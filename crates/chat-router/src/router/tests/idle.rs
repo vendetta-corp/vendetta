@@ -882,3 +882,23 @@ fn a_spoken_send_whose_threads_cannot_start_fails_with_its_outcome() {
     assert!(router.spoken.is_empty() && router.state.spoken.is_empty());
     assert!(mutations(&harness).is_empty());
 }
+
+#[test]
+fn idle_timeout_stops_a_claude_whose_mod_went_quiet_longer_ago_than_the_timeout() {
+    let (_directory, harness, mut router) = idle_fixture();
+    harness.lock().agents[0]["state"] = json!("unknown");
+    router.check_idle_timeouts().unwrap();
+    assert!(router.state.idle_observations.is_empty());
+    // Its Mod stopped reporting a moment ago: watched, never yet stopped.
+    let now = chrono::Utc::now().timestamp_millis();
+    harness.lock().agents[0]["bridge_stale_ms"] = json!(now - 1_000);
+    router.check_idle_timeouts().unwrap();
+    age_idle(&mut router);
+    router.check_idle_timeouts().unwrap();
+    assert!(idle_close_calls(&harness).is_empty());
+    // Quiet longer than the timeout, it stops once the worker agrees.
+    harness.lock().agents[0]["bridge_stale_ms"] = json!(now - 11_000);
+    age_idle(&mut router);
+    router.check_idle_timeouts().unwrap();
+    assert_eq!(idle_close_calls(&harness).len(), 1);
+}

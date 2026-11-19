@@ -555,6 +555,60 @@ fn carried(
         })
 }
 
+/// What a Claude's Mod last knew once every record of its process has gone
+/// stale.
+pub(crate) struct Stale {
+    pub(crate) session_id: String,
+    pub(crate) state: State,
+    pub(crate) question: bool,
+}
+
+/// The last known state of the root `root` started at `start`, when none of
+/// its records is fresh; `None` while one is, or none knows a state.
+pub(crate) fn stale(root: u32, start: &str) -> Option<Stale> {
+    stale_in(&crate::agents::hooks::directory(), root, start)
+}
+
+fn stale_in(dir: &Path, root: u32, start: &str) -> Option<Stale> {
+    let mut newest: Option<NativeRecord> = None;
+    for (path, _) in earlier_records(dir, root, start, Path::new("")) {
+        let Some(record) = fs::symlink_metadata(&path)
+            .ok()
+            .filter(|meta| meta.is_file() && meta.len() <= 64 * 1024)
+            .and_then(|_| fs::read(&path).ok())
+            .and_then(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
+        else {
+            continue;
+        };
+        let hook = &record.hook;
+        if hook.provider != Provider::Claude || hook.pid != root || hook.process_start != start {
+            continue;
+        }
+        if record_fresh(&path, hook) != Some(false) {
+            return None;
+        }
+        if newest
+            .as_ref()
+            .is_none_or(|newest| hook.heartbeat_ms > newest.hook.heartbeat_ms)
+        {
+            newest = Some(record);
+        }
+    }
+    let record = newest?;
+    let known = match record.hook.state {
+        State::Unknown => record.known?,
+        state => Known {
+            state,
+            question: record.hook.question_pending.unwrap_or(false),
+        },
+    };
+    Some(Stale {
+        session_id: record.hook.session_id,
+        state: known.state,
+        question: known.question,
+    })
+}
+
 /// Removes the records of this root's helpers that are gone; bounded to one root.
 fn prune(records: &[(PathBuf, bool)]) {
     for (path, gone) in records {
@@ -1154,6 +1208,7 @@ impl Host {
             detail: detail.into(),
             updated_ms,
             heartbeat_ms: now,
+            stale: false,
         };
         let known = if state == State::Unknown {
             known

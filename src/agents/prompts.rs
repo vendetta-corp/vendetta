@@ -518,6 +518,7 @@ fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
         updated_ms: 0,
         source: String::new(),
         cwd: String::new(),
+        bridge_stale_ms: None,
     };
     crate::agents::interactive::deliveries(&agent, &target.start)
 }

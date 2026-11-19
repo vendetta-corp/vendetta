@@ -69,6 +69,9 @@ pub(crate) struct HookState {
     /// Native marker liveness; never an activity time.
     #[serde(default)]
     pub(crate) heartbeat_ms: i64,
+    /// A native record no helper keeps fresh: its Mod stopped reporting.
+    #[serde(skip)]
+    pub(crate) stale: bool,
 }
 
 pub(crate) fn directory() -> PathBuf {
@@ -125,6 +128,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             hook.activity = None;
             hook.question_pending = None;
             hook.detail = "Native Claude integration is unavailable".into();
+            hook.stale = true;
         }
         records.push(hook);
     }
@@ -325,6 +329,7 @@ pub(crate) fn record(provider: Provider) -> Result<()> {
         detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: 0,
+        stale: false,
     };
     let dir = directory();
     fs::DirBuilder::new()
