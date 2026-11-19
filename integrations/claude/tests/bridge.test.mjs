@@ -249,6 +249,42 @@ test('explicit drop never restores readiness over newer activity or another prom
   }
 });
 
+test('a composer drawn while the start settles counts once it has, unless anything came since', () => {
+  const idle = { view: {}, isWorking: false, hasSurvey: false };
+  const drawn = new ComposerReadiness();
+  drawn.seen(idle, drawn.generation);
+  assert.equal(drawn.drawnBeforeStart(), false);
+  drawn.start(true);
+  assert.equal(drawn.drawnBeforeStart(), true);
+  // The last frame decides: a working or child frame after it is not idle.
+  const working = new ComposerReadiness();
+  working.seen(idle, working.generation);
+  working.seen({ ...idle, isWorking: true }, working.generation);
+  working.start(true);
+  assert.equal(working.drawnBeforeStart(), false);
+  // Activity after the frame, a stale frame, a headless session, or a clear.
+  const active = new ComposerReadiness();
+  active.seen(idle, active.generation);
+  active.activity();
+  active.start(true);
+  assert.equal(active.drawnBeforeStart(), false);
+  const stale = new ComposerReadiness();
+  const frame = stale.generation;
+  stale.activity();
+  stale.seen(idle, frame);
+  stale.start(true);
+  assert.equal(stale.drawnBeforeStart(), false);
+  const headless = new ComposerReadiness();
+  headless.seen(idle, headless.generation);
+  headless.start(false);
+  assert.equal(headless.drawnBeforeStart(), false);
+  const cleared = new ComposerReadiness();
+  cleared.seen(idle, cleared.generation);
+  cleared.clear();
+  cleared.start(true);
+  assert.equal(cleared.drawnBeforeStart(), false);
+});
+
 test('documented rejection can restore startup window but not override intervening activity', () => {
   const readiness = new ComposerReadiness();
   readiness.start(true);
@@ -263,7 +299,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness() {
+async function nativeHookHarness({ starting = async () => {} } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -321,7 +357,8 @@ async function nativeHookHarness() {
     assert.ok(hook, `Missing native hook ${event}`);
     return hook.fn($, e, next);
   };
-  await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' }, async () => ({ cwd: '/project' }));
+  await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' },
+    async () => { await starting(invoke); return { cwd: '/project' }; });
   await ready.promise;
   return {
     $, invoke, states, settled, settles, deliveries, store, pauses, clockNow,
@@ -1262,6 +1299,22 @@ test('held prompts Claude refuses as the turn ends, as after Escape, are dropped
     assert.deepEqual(harness.deliveries.map(({ id, state }) => [id[0], state]), [['4', 'dropped']]);
     assert.deepEqual(harness.store.get('held').value, []);
   } finally { await harness.close(); }
+});
+
+test('a composer drawn while the session starts reads idle once it has, with no frame after', { timeout: 2000 }, async () => {
+  const frame = props => invoke => invoke('ui.render', { surface: 'terminal', props: { hasSurvey: false, isWorking: false, view: {}, ...props } },
+    async () => null, { component: 'AbovePrompt' });
+  const harness = await nativeHookHarness({ starting: frame({}) });
+  try {
+    assert.equal((await harness.stateWhere(state => state.state === 'idle')).can_submit, true);
+  } finally { await harness.close(); }
+  // A working frame proves nothing.
+  const working = await nativeHookHarness({ starting: frame({ isWorking: true }) });
+  try {
+    working.heartbeat();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(working.states.at(-1).state, 'unknown');
+  } finally { await working.close(); }
 });
 
 test('a prompt submitted while idle settles as read', { timeout: 2000 }, async () => {

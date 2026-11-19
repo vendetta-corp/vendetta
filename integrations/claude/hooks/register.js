@@ -86,7 +86,13 @@ export const register = on => {
     await bridge.skillsAtStart(api);
     await bind(api);
     await bridge.flushHeld(api);
-    // Startup/resume alone does not prove an idle native input surface.
+    // Startup/resume alone does not prove an idle native input surface; a
+    // composer drawn meanwhile, with nothing since, does.
+    if (readiness.drawnBeforeStart() && turn === null && bridge.tools.size === 0 &&
+        !bridge.pending && !bridge.suspended && bridge.state === 'unknown') {
+      bridge.state = 'idle';
+      void bridge.publish(api);
+    }
     return result;
   });
   on('session.end', async ($, e, next) => {
@@ -282,9 +288,9 @@ export const register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const api = nativeApi($);
     const generation = readiness.generation;
-    const wasStarted = readiness.started;
     const result = await next(e);
-    if (wasStarted && readiness.eligible(e.props, generation)) {
+    if (!readiness.started) readiness.seen(e.props, generation);
+    else if (readiness.eligible(e.props, generation)) {
       await bind(api);
       // Never let a stale nonworking frame downgrade a running/failed turn.
       if (readiness.eligible(e.props, generation) && turn === null &&

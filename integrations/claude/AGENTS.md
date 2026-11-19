@@ -37,7 +37,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   last known state's time, and the next helper of the same root carries it.
   A reloaded Mod takes up the idle main loop the one before it settled in the same
   Claude process, kept in the session, unless a turn or any activity came since;
-  never at startup or a resume.
+  never at startup or a resume. At startup or a resume, the band Claude drew
+  above its prompt before the start settled, idle, counts once it has, unless
+  anything came since: Claude draws it again only when its props change.
   An upgrade replaces the helper at once while Claude keeps a running Mod until
   its turn ends: the helper reads a Mod from the release before or after it,
   ignoring fields it does not know and leaving out a part it cannot read, so a
