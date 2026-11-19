@@ -20,6 +20,8 @@ import subprocess
 import time
 import tomllib
 
+from fixtures import reaper  # noqa: F401  (stops this test's processes when it ends)
+
 # An agent Vendetta launched with a profile runs tests with its own launch
 # marker; fixture agents inheriting it would need a snapshot the test lacks.
 os.environ.pop('VENDETTA_SESSION_PROFILE', None)

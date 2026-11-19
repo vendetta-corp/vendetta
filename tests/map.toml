@@ -33,6 +33,7 @@ files = [
   "tests/web_push_browser.ts",
   "tests/fixtures/waiting.py",
   "tests/fixtures/build.py",
+  "tests/fixtures/reaper.py",
   "tests/fixtures/anthropic_model.py",
   "tests/fixtures/openai_model.py",
 ]

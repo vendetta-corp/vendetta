@@ -197,19 +197,20 @@ listen = "{relay_socket}"
         for key in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
         tmux = ['tmux', '-S', str(socket)]
-        subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
-                               '-x', '160', '-y', '40', '-c', str(shop), 'sleep', '100000'], env=env)
-        subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'Studio Company', '-c', str(studio),
-                               'sleep', '100000'], env=env)
-        # A bystander agent elsewhere, which tries to trust the folder.
-        subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'other', '-c', str(other),
-                               str(fake)], env=env)
         log = temp / 'worker.log'
         try:
+            subprocess.check_call([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'shop',
+                                   '-x', '160', '-y', '40', '-c', str(shop), 'sleep', '100000'], env=env)
+            subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'Studio Company', '-c', str(studio),
+                                   'sleep', '100000'], env=env)
+            # A bystander agent elsewhere, which tries to trust the folder.
+            subprocess.check_call([*tmux, 'new-session', '-d', '-s', 'other', '-c', str(other),
+                                   str(fake)], env=env)
             with owned_worker.worker(BINARY, socket, config, env, log):
                 run(temp, env, shop, sessions, socket, config, log)
         except BaseException:
-            print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
+            if log.exists():
+                print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
             raise
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
