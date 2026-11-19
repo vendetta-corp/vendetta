@@ -140,6 +140,9 @@ struct Teams {
     ephemeral: HashSet<String>,
     /// When auto-delete deletes each exited conversation it will, by conversation.
     deletes: HashMap<String, i64>,
+    /// When each live agent's status was last reported, while it reports no
+    /// more, by conversation.
+    stale: HashMap<String, i64>,
     /// Project machines' agents and conversations, by their handles.
     machines: crate::machines_ui::Machines,
     /// Conversations a project file declares, by conversation.
@@ -175,6 +178,9 @@ impl Teams {
             }
             if let Some(at) = value["deletes_ms"].as_i64() {
                 teams.deletes.insert(key.to_owned(), at);
+            }
+            if let Some(at) = value["bridge_stale_ms"].as_i64() {
+                teams.stale.insert(key.to_owned(), at);
             }
             let managers: Vec<String> = value["managers"]
                 .as_array()
@@ -2656,6 +2662,17 @@ impl App {
         }
         let at = *self.teams.deletes.get(&self.conversation(entry))?;
         Some(deletes_in(at, chrono::Utc::now().timestamp_millis()))
+    }
+
+    /// How long a live agent's status has gone unreported, as "status stale
+    /// for 3h".
+    fn stale_for(&self, entry: &vendetta_protocol::history::Entry) -> Option<String> {
+        if entry.exited {
+            return None;
+        }
+        let at = *self.teams.stale.get(&self.conversation(entry))?;
+        let words = vendetta_kit::words::stale_for(at, chrono::Utc::now().timestamp_millis());
+        Some(words.replacen("Status", "status", 1))
     }
 
     /// The conversations the keep key changes, the tagged agents' or else

@@ -567,6 +567,34 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
 }
 
 #[test]
+fn a_live_agent_whose_status_went_stale_says_for_how_long_in_history() {
+    let mut app = team_fixture();
+    let mut entry = activity(&app.panes[2], State::Unknown, 1);
+    entry.title = "Gone quiet".into();
+    entry.session_id = "s-quiet".into();
+    app.update_history(vec![entry.clone()]);
+    let now = chrono::Utc::now().timestamp_millis();
+    app.teams
+        .stale
+        .insert(entry.conversation(), now - 3 * 3_600_000 - 60_000);
+    app.focus = Focus::History;
+    let row = |app: &mut App| {
+        let screen = rendered(app, 200, 50);
+        screen
+            .split("Activity history")
+            .nth(1)
+            .and_then(|panel| panel.lines().find(|row| row.contains("Gone quiet")))
+            .map(str::to_owned)
+            .unwrap_or_else(|| panic!("no history row:\n{screen}"))
+    };
+    assert!(row(&mut app).contains("status stale for 3h"));
+    // Exited, it has no status to go stale.
+    entry.exited = true;
+    app.update_history(vec![entry]);
+    assert!(!row(&mut app).contains("stale"));
+}
+
+#[test]
 fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
     let mut app = team_fixture();
     let glyph = app.icons.get(Icon::Kept);
