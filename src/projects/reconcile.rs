@@ -807,7 +807,7 @@ impl Reconciler {
             let since = match &run.idle {
                 Some((held, since)) if eligible && *held == activity => *since,
                 _ => {
-                    run.idle = eligible.then(|| (activity, now));
+                    run.idle = eligible.then_some((activity, now));
                     continue;
                 }
             };
