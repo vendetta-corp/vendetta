@@ -6,7 +6,7 @@ import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } fro
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
-import { deletesIn, initials } from "../kit/support";
+import { deletesIn, initials, staleFor } from "../kit/support";
 import { isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { providerName } from "../kit/usage";
@@ -359,6 +359,17 @@ export function DeletesIn({ deletesMs, className }: { deletesMs?: number; classN
   if (!text || simple) return null;
   return (
     <span className={cx("deletes-in", className)} title={`Vendetta deletes this conversation ${new Date(deletesMs!).toLocaleString()}; its files stay. Keep it to stop that.`}>
+      {text}
+    </span>
+  );
+}
+
+/** How long an agent's status has gone unreported, where its state shows; nothing while it is reported. */
+export function StaleFor({ staleMs, className }: { staleMs?: number; className?: string }) {
+  const text = staleFor(staleMs);
+  if (!text) return null;
+  return (
+    <span className={cx("stale-for", className)} title={`Its status was last reported ${new Date(staleMs!).toLocaleString()}.`}>
       {text}
     </span>
   );

@@ -7,7 +7,7 @@ import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, StaleFor, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -205,6 +205,7 @@ export const TopicRow = memo(function TopicRow({
           )}
           {folded && team !== undefined && <FoldedTeam team={team} urgent={urgent} attention={attention} />}
           {!topic.start && <DeletesIn deletesMs={topic.deletesMs} className="row__deletes" />}
+          <StaleFor staleMs={topic.staleMs} className="row__stale" />
           {/* Simple says it in words, where the countdown would be. */}
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
           {letter && !selecting && <HintChip keys={letter} className="row__hint key-hint--jump" jumpFor={`topic:${topic.id}`} />}

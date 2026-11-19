@@ -10,7 +10,7 @@ import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
-import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
+import { Button, ChatMark, Chip, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, MachineMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
 import { ChatPictureDialog } from "./ChatPicture";
@@ -626,6 +626,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector }: { topic?: 
                     <span className="chat__state">{simple && info.state === "starting" ? "Starting…" : stateLabel[simple ? simpleState(info.state) : info.state]}</span>
                   </>
                 )}
+                <StaleFor staleMs={info.staleMs} className="chat__stale" />
                 {!info.start && <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />}
                 {project && <span className="chat__project">{project}</span>}
                 {/* The provider as its mark, as iOS's header shows it. */}
