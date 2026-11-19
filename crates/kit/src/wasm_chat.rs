@@ -265,6 +265,7 @@ fn topic(t: &Topic) -> Value {
         set("managers", json!(t.managers));
     }
     set("deletesMs", json!(t.deletes_ms));
+    set("staleMs", json!(t.stale_ms));
     set("machine", json!(t.machine));
     set("declared", json!(t.declared));
     set("shared", json!(t.shared));

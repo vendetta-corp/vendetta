@@ -243,8 +243,9 @@ impl Router {
                     shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
                     shared_key: history.shared.get(key).map(|(_, key)| key.clone()),
                     shares: history.shares.get(key).cloned().unwrap_or_default(),
-                    // Exited: nothing to reload.
+                    // Exited: nothing to reload, no status to go stale.
                     reload_pending: false,
+                    stale_ms: None,
                 };
                 (key.clone(), flags)
             })

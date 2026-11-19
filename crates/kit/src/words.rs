@@ -92,6 +92,15 @@ pub fn deletes_in(deletes_ms: i64, now_ms: i64) -> String {
     }
 }
 
+/// How long an agent's status has gone unreported, as its chat says it:
+/// "Status stale for 3h", from when it last was.
+pub fn stale_for(stale_ms: i64, now_ms: i64) -> String {
+    match ago(stale_ms, now_ms).as_str() {
+        "" | "now" => "Status stale".to_owned(),
+        span => format!("Status stale for {span}"),
+    }
+}
+
 /// A harness's name as it declares it; an id it does not know as itself, and
 /// "Agent" for none.
 pub fn provider_name(harnesses: &[Harness], provider: &str) -> String {

@@ -211,6 +211,8 @@ pub(crate) struct State {
     ephemeral: HashSet<String>,
     /// The chats whose session reloads for the admin's new tools once idle.
     reloading: HashSet<String>,
+    /// When each chat's Claude Mod last reported, while it reports no more.
+    stale: HashMap<String, i64>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -262,6 +264,7 @@ pub(crate) struct BoundChat {
     pub shared_key: Option<String>,
     pub shares: Vec<wire::ShareTo>,
     pub reload_pending: bool,
+    pub stale_ms: Option<i64>,
 }
 
 /// A chat's place in a team.
@@ -339,6 +342,7 @@ impl Hub {
                 kept: HashSet::new(),
                 ephemeral: HashSet::new(),
                 reloading: HashSet::new(),
+                stale: HashMap::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 shared: HashMap::new(),

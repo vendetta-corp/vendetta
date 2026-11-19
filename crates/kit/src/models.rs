@@ -135,6 +135,10 @@ pub struct Topic {
     pub ephemeral: bool,
     /// Live state, never saved.
     pub reload_pending: bool,
+    /// When its status was last reported, while it reports no more. Live
+    /// state, never saved.
+    #[serde(default)]
+    pub stale_ms: Option<i64>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
@@ -173,6 +177,7 @@ impl Topic {
             kept: topic.kept,
             ephemeral: topic.ephemeral,
             reload_pending: topic.reload_pending,
+            stale_ms: topic.stale_ms,
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),

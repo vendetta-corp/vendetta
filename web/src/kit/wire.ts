@@ -1138,6 +1138,12 @@ export interface Topic {
 	 */
 	reload_pending: boolean;
 	/**
+	 * When its agent's status was last reported, while it reports no more
+	 * (a Claude whose Mod stopped): its state is stale since then; live
+	 * state, never history.
+	 */
+	stale_ms?: number;
+	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */

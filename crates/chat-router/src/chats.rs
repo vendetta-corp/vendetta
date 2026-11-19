@@ -53,6 +53,8 @@ pub(super) struct Flags {
     pub(crate) shares: Vec<crate::app_wire::ShareTo>,
     /// It reloads for the admin's new tools once idle.
     pub(crate) reload_pending: bool,
+    /// When its Claude Mod last reported, while it reports no more.
+    pub(crate) stale_ms: Option<i64>,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -210,6 +212,7 @@ impl Router {
                         .map(crate::app_wire::share_from_given)
                         .collect(),
                     reload_pending: agent.reload_pending,
+                    stale_ms: agent.bridge_stale_ms,
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -229,6 +232,7 @@ impl Router {
                 shared_key: listed.shared_key,
                 shares: listed.shares,
                 reload_pending: listed.reload_pending,
+                stale_ms: listed.stale_ms,
             });
         }
         self.person_notes.set_shared(
