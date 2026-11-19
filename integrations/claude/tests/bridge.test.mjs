@@ -299,7 +299,7 @@ test('documented rejection can restore startup window but not override interveni
 
 // Exercise the registered lifecycle hooks and the real poll/dispatch path.
 // Only the declared host API is simulated; bridge state is observed over /state.
-async function nativeHookHarness({ starting = async () => {} } = {}) {
+async function nativeHookHarness({ starting = async () => {}, sessionId = async () => 'session', wait = true } = {}) {
   const hooks = [];
   const timers = new Map();
   const pauses = [];
@@ -315,7 +315,7 @@ async function nativeHookHarness({ starting = async () => {} } = {}) {
   let queued = null;
   register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
   const $ = {
-    session: { id: async () => 'session', cwd: async () => '/project' },
+    session: { id: () => sessionId(), cwd: async () => '/project' },
     clock: {
       now: async () => clockNow.value,
       every: (ms, fn) => { timers.set(ms, fn); return { cancel: () => timers.delete(ms) }; },
@@ -359,9 +359,9 @@ async function nativeHookHarness({ starting = async () => {} } = {}) {
   };
   await invoke('session.start', { cwd: '/project', isInteractive: true, surface: 'terminal' },
     async () => { await starting(invoke); return { cwd: '/project' }; });
-  await ready.promise;
+  if (wait) await ready.promise;
   return {
-    $, invoke, states, settled, settles, deliveries, store, pauses, clockNow,
+    $, invoke, states, settled, settles, deliveries, store, pauses, clockNow, timers, ready,
     poll(command) { queued = command; timers.get(250)(); },
     heartbeat() { timers.get(500)(); },
     stateWhere(matches) {
@@ -1724,4 +1724,58 @@ test('a reloaded Mod takes up the idle loop the one before it kept, in the same 
   const next = instance();
   await next.restoreLoop(api);
   assert.equal(next.state, 'unknown');
+});
+
+test('a session unread when bound is bound by the next heartbeat', { timeout: 2000 }, async () => {
+  let reads = 0;
+  const harness = await nativeHookHarness({ wait: false,
+    sessionId: async () => { if (++reads === 1) throw new Error('Not ready'); return 'session'; } });
+  try {
+    assert.equal(harness.states.length, 0);
+    assert.ok(harness.timers.has(500) && harness.timers.has(250));
+    harness.heartbeat();
+    await harness.ready.promise;
+    assert.equal(harness.states.at(-1).identity?.session_id ?? 'session', 'session');
+  } finally { await harness.close(); }
+});
+
+test('a timer Claude stopped is armed again by the other', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const heartbeat = harness.timers.get(500);
+    harness.timers.delete(500);
+    for (let i = 0; i < 17; i++) harness.timers.get(250)();
+    assert.ok(harness.timers.has(500));
+    assert.notEqual(harness.timers.get(500), heartbeat);
+    const poll = harness.timers.get(250);
+    harness.timers.delete(250);
+    for (let i = 0; i < 9; i++) harness.timers.get(500)();
+    assert.ok(harness.timers.has(250));
+    assert.notEqual(harness.timers.get(250), poll);
+    // Ticking alongside each other, neither is armed again.
+    const both = [harness.timers.get(500), harness.timers.get(250)];
+    for (let i = 0; i < 40; i++) { harness.timers.get(250)(); if (i % 2) harness.timers.get(500)(); }
+    assert.deepEqual([harness.timers.get(500), harness.timers.get(250)], both);
+  } finally { await harness.close(); }
+});
+
+test('a heartbeat stuck on a native call is left behind', { timeout: 2000 }, async () => {
+  let hang = false;
+  let reads = 0;
+  const harness = await nativeHookHarness({
+    sessionId: () => { reads++; return hang ? new Promise(() => {}) : Promise.resolve('session'); } });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    hang = true;
+    harness.heartbeat();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const stuck = reads;
+    for (let i = 0; i < 20; i++) harness.heartbeat();
+    assert.equal(reads, stuck);
+    hang = false;
+    const before = harness.states.length;
+    harness.heartbeat();
+    await harness.stateWhere(() => harness.states.length > before);
+    assert.ok(reads > stuck);
+  } finally { await harness.close(); }
 });

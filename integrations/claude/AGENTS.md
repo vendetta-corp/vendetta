@@ -40,6 +40,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   never at startup or a resume. At startup or a resume, the band Claude drew
   above its prompt before the start settled, idle, counts once it has, unless
   anything came since: Claude draws it again only when its props change.
+  The Mod keeps reporting with no event to wake it, as an idle session may see
+  none for days: a session it could not read when an event bound it is bound by
+  its heartbeat, each of its timers arms the other again once Claude has ended
+  it, and a heartbeat whose native call never settles is left behind.
   An upgrade replaces the helper at once while Claude keeps a running Mod until
   its turn ends: the helper reads a Mod from the release before or after it,
   ignoring fields it does not know and leaving out a part it cannot read, so a

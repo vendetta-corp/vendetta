@@ -8,6 +8,11 @@ const MAX_HELD = 16;
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
 const MAX_ASKS = 64;
+// Heartbeats (500 ms) without a poll tick, twice as many polls (250 ms)
+// without a heartbeat, before the stopped timer is armed again.
+const STOPPED_TICKS = 8;
+// Heartbeats spent waiting on one still busy before it is left behind.
+const STUCK_BEATS = 20;
 // Subagents' calls in flight, of which the snapshot shows the newest few.
 const MAX_CALLS = 64;
 const MAX_SHOWN = 4;
@@ -194,7 +199,16 @@ export class NativeBridge {
     this.loopRestored = false;
     this.enabled = false;
     this.suspended = false;
+    // Reading the session failed when an event bound it: the heartbeat binds it.
+    this.unbound = false;
     this.heartbeatBusy = false;
+    // Ticks of each timer since the other last ticked, and of the heartbeat
+    // while one is still busy: Claude ends an interval without a word when it
+    // refuses one of its periods, and a native call can stay unsettled.
+    this.pollsSinceBeat = 0;
+    this.beatsSincePoll = 0;
+    this.busyBeats = 0;
+    this.beatRun = 0;
     this.pollBusy = false;
     this.refreshing = null;
     this.pending = null;
@@ -259,7 +273,7 @@ export class NativeBridge {
       return;
     }
     const epoch = this.epoch;
-    this.refreshing = (async () => {
+    const refreshing = (async () => {
       const [id, cwd] = await Promise.all([api.session.id(), api.session.cwd()]);
       if (epoch !== this.epoch) throw new Error('Native session changed');
       if (typeof id !== 'string' || !id || typeof cwd !== 'string' || !cwd.startsWith('/')) throw new Error('Invalid native session');
@@ -270,7 +284,8 @@ export class NativeBridge {
       }
       this.cwd = cwd;
     })();
-    try { await this.refreshing; } finally { this.refreshing = null; }
+    this.refreshing = refreshing;
+    try { await refreshing; } finally { if (this.refreshing === refreshing) this.refreshing = null; }
   }
   // A prompt submitted during a turn is queued natively, never typed into a dialog,
   // so ordinary running tools allow it; questions and permission checks do not.
@@ -511,14 +526,44 @@ export class NativeBridge {
   start(api) {
     if (this.enabled) return;
     this.enabled = true;
-    this.timer = api.clock.every(500, () => { void this.heartbeat(api); });
-    this.pollTimer = api.clock.every(250, () => { void this.poll(api); });
+    this.armHeartbeat(api);
+    this.armPoll(api);
     void this.heartbeat(api);
   }
+  // Each timer arms the other again once it has stopped ticking. At a hot
+  // reload Claude stops both, and the new copy's session.start binds anew.
+  armHeartbeat(api) {
+    this.timer?.cancel();
+    this.pollsSinceBeat = 0;
+    this.timer = api.clock.every(500, () => {
+      this.pollsSinceBeat = 0;
+      if (this.enabled && ++this.beatsSincePoll > STOPPED_TICKS) this.armPoll(api);
+      void this.heartbeat(api);
+    });
+  }
+  armPoll(api) {
+    this.pollTimer?.cancel();
+    this.beatsSincePoll = 0;
+    this.pollTimer = api.clock.every(250, () => {
+      this.beatsSincePoll = 0;
+      if (this.enabled && ++this.pollsSinceBeat > 2 * STOPPED_TICKS) this.armHeartbeat(api);
+      void this.poll(api);
+    });
+  }
   async heartbeat(api) {
-    if (this.heartbeatBusy || !this.enabled) return;
+    if (!this.enabled) return;
+    // A heartbeat whose native call never settles is left behind.
+    if (this.heartbeatBusy && ++this.busyBeats <= STUCK_BEATS) return;
+    const run = ++this.beatRun;
+    if (this.heartbeatBusy) this.refreshing = null;
     this.heartbeatBusy = true;
+    this.busyBeats = 0;
     try {
+      if (this.unbound) {
+        await this.refresh(api);
+        this.unbound = false;
+        this.suspended = false;
+      }
       if (!this.suspended) {
         await this.refresh(api);
         await this.refreshAgents(api);
@@ -530,7 +575,7 @@ export class NativeBridge {
       await this.rememberLoop(api);
       await this.syncCommands(api);
     } catch { this.state = 'unknown'; }
-    finally { this.heartbeatBusy = false; }
+    finally { if (run === this.beatRun) this.heartbeatBusy = false; }
   }
   // Claude reloads a changed Mod only between turns, and a reloaded one starts
   // knowing nothing: the main loop's settled state, idle or running, is kept in
