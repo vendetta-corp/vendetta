@@ -121,7 +121,7 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
 
 /// A duration of days, hours, and minutes, largest first, each at most
 /// once: `72h`, `3d`, `90m`, `1d12h`.
-pub(super) fn duration_ms(text: &str) -> Result<i64> {
+pub(crate) fn duration_ms(text: &str) -> Result<i64> {
     let invalid = || format!("Invalid duration {text:?}; use a form like 72h, 3d, 90m, or 1d12h");
     let mut total = 0i64;
     let mut number = String::new();

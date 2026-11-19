@@ -8549,10 +8549,11 @@ public func declaredDetail(state: String, reason: String?) -> String  {
     )
 })
 }
-public func declaredLine(paused: Bool, failed: String?) -> String?  {
+public func declaredLine(paused: Bool, idleStopped: Bool, failed: String?) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_declared_line(
         FfiConverterBool.lower(paused),
+        FfiConverterBool.lower(idleStopped),
         FfiConverterOptionString.lower(failed),$0
     )
 })
@@ -9928,7 +9929,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_declared_detail() != 43047) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_declared_line() != 63448) {
+    if (uniffi_vendetta_kit_checksum_func_declared_line() != 31696) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_declared_setup() != 64823) {

@@ -21,6 +21,7 @@ pub fn declared_state_label(state: DeclaredState) -> &'static str {
         DeclaredState::Starting => "Starting",
         DeclaredState::Waiting => "Waiting to start",
         DeclaredState::Paused => "Paused",
+        DeclaredState::IdleStopped => "Stopped while idle",
         DeclaredState::Failed => "Failed",
         DeclaredState::Superseded => "Superseded",
         DeclaredState::AwaitingApproval => "Awaiting approval",
@@ -37,11 +38,13 @@ pub fn reason_label(reason: &str) -> &str {
     }
 }
 
-/// A chat's declaration while it is paused or failed, in words; none while it runs as declared.
-pub fn declared_line(paused: bool, failed: Option<&str>) -> Option<String> {
+/// A chat's declaration while it is paused, idle-stopped, or failed, in
+/// words; none while it runs as declared.
+pub fn declared_line(paused: bool, idle_stopped: bool, failed: Option<&str>) -> Option<String> {
     match failed {
         Some(failed) => Some(format!("Failed · {}", reason_label(failed))),
-        None => paused.then(|| "Paused".to_owned()),
+        None if paused => Some("Paused".to_owned()),
+        None => idle_stopped.then(|| "Stopped while idle".to_owned()),
     }
 }
 
@@ -506,7 +509,10 @@ pub fn view(file: &ProjectFile) -> FileView {
                 detail: agent_detail(agent),
                 setup: agent_setup(agent),
                 run: agent_run(file, agent),
-                startable: matches!(agent.state, DeclaredState::Paused | DeclaredState::Failed),
+                startable: matches!(
+                    agent.state,
+                    DeclaredState::Paused | DeclaredState::IdleStopped | DeclaredState::Failed
+                ),
             })
             .collect(),
         schedules: file

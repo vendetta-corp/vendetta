@@ -146,8 +146,8 @@ export interface Topic {
 
 export type Declared = Wire.Declared;
 
-/** A declared agent the owner can start: paused, or failed after a crash loop or an uncertain start. */
-export const startable = (declared?: Declared): boolean => !!declared && (declared.paused || !!declared.failed);
+/** A declared agent the owner can start: paused, idle-stopped, or failed after a crash loop or an uncertain start. */
+export const startable = (declared?: Declared): boolean => !!declared && (declared.paused || declared.idle_stopped || !!declared.failed);
 
 export type AgentMachine = Wire.AgentMachine;
 export type MachineState = Wire.MachineState;

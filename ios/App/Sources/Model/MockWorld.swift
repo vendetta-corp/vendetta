@@ -182,7 +182,7 @@ extension MockSocket {
         }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
-        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false] }
+        topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }
         for (key, value) in MockSharing.shared.fields(id, group: group) { topic[key] = value }
         return withKeep(.object(topic))
     }

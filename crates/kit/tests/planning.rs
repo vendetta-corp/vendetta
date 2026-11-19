@@ -40,7 +40,11 @@ fn project_files_read_as_on_ios() {
         );
     }
     for case in fixture["declared"].as_array().unwrap() {
-        let line = files::declared_line(case["paused"].as_bool().unwrap(), case["failed"].as_str());
+        let line = files::declared_line(
+            case["paused"].as_bool().unwrap(),
+            case["idle_stopped"].as_bool().unwrap(),
+            case["failed"].as_str(),
+        );
         assert_eq!(json!(line), case["line"], "{case}");
     }
 }

@@ -74,10 +74,12 @@ pub enum Icon {
     Given,
     /// A conversation deleted once idle.
     Ephemeral,
+    /// A declared agent stopped while idle, until something prompts it.
+    IdleStopped,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 42] = [
+const GLYPHS: [(&str, &str); 43] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{ec82}", "Claude"),   // nf-cod-claude
@@ -120,6 +122,7 @@ const GLYPHS: [(&str, &str); 42] = [
     ("\u{f04e1}", "⇄"),       // nf-md-swap_horizontal
     ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
     ("\u{f253}", "⧖"),        // nf-fa-hourglass_end
+    ("\u{f04b2}", "☾"),       // nf-md-sleep
 ];
 
 pub struct IconSet {

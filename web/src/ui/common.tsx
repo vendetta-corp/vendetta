@@ -335,13 +335,14 @@ export function MachineMark({ machine, className, named = true }: { machine?: Ag
 
 /**
  * An agent its project's vendetta.toml declares: "declared", and "paused" or
- * "failed" while it waits for the owner's Start. Failure alone takes colour.
+ * "failed" while it waits for the owner's Start, or "idle stopped" until a
+ * prompt starts it. Failure alone takes colour.
  */
-export function DeclaredMark({ declared, state, reason, className }: { declared?: { paused: boolean; failed?: string }; state?: string; reason?: string; className?: string }) {
+export function DeclaredMark({ declared, state, reason, className }: { declared?: { paused: boolean; idle_stopped?: boolean; failed?: string }; state?: string; reason?: string; className?: string }) {
   if (!declared && !state) return null;
-  const shown = state ?? (declared?.failed ? "failed" : declared?.paused ? "paused" : undefined);
+  const shown = state ?? (declared?.failed ? "failed" : declared?.paused ? "paused" : declared?.idle_stopped ? "idle_stopped" : undefined);
   const why = reasonText(reason ?? declared?.failed);
-  const title = `Declared in its project’s vendetta.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
+  const title = `Declared in its project’s vendetta.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "idle_stopped" ? ". Stopped while idle: a prompt, schedule, or team update starts it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
   return (
     <span className={cx("team-tag", "declared-mark", shown === "failed" && "is-failed", className)} title={title}>
       declared

@@ -947,7 +947,8 @@ export interface ClaudeLogin {
 
 /**
  * The `vendetta.toml` that declares an agent: always running, paused by a
- * stop, failed after a crash loop until the owner starts it.
+ * stop, failed after a crash loop until the owner starts it; one whose file
+ * lets it stop while idle is idle-stopped until something prompts it.
  */
 export interface Declared {
 	/** The project folder. */
@@ -955,13 +956,15 @@ export interface Declared {
 	/** Its id in the file. */
 	id: string;
 	paused: boolean;
+	/** Stopped while idle: a prompt, schedule, or team update starts it. */
+	idle_stopped: boolean;
 	/** Why it failed: `crash_loop` or `start_uncertain`. */
 	failed?: string;
 }
 
 export type ProjectFileState = "untrusted" | "invalid" | "missing" | "trusted";
 
-export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "failed" | "superseded" | "awaiting_approval" | "untrusted";
+export type DeclaredState = "running" | "starting" | "waiting" | "paused" | "idle_stopped" | "failed" | "superseded" | "awaiting_approval" | "untrusted";
 
 /** One agent a project file declares. */
 export interface DeclaredAgent {

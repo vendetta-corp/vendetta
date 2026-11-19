@@ -1040,8 +1040,8 @@ pub fn cron_words(cron: String) -> String {
 }
 
 #[uniffi::export]
-pub fn declared_line(paused: bool, failed: Option<String>) -> Option<String> {
-    crate::files::declared_line(paused, failed.as_deref())
+pub fn declared_line(paused: bool, idle_stopped: bool, failed: Option<String>) -> Option<String> {
+    crate::files::declared_line(paused, idle_stopped, failed.as_deref())
 }
 
 fn wire_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {

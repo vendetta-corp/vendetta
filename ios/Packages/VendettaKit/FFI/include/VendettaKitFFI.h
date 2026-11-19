@@ -429,7 +429,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_declared_detail(RustBuffer state, RustBuf
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_DECLARED_LINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_DECLARED_LINE
-RustBuffer uniffi_vendetta_kit_fn_func_declared_line(int8_t paused, RustBuffer failed, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_declared_line(int8_t paused, int8_t idle_stopped, RustBuffer failed, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_DECLARED_SETUP

@@ -52,9 +52,9 @@ export const topics: Record<string, J> = {
   t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, muted: true },
   // billing's vendetta.toml declares a team: its lead runs, one member is paused, one failed in a crash loop,
   // and a fourth, added after the folder was trusted, waits for approval with no chat yet.
-  t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, declared: { folder: "/home/demo/billing", id: "lead", paused: false } },
-  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true } },
-  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, failed: "crash_loop" } },
+  t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, declared: { folder: "/home/demo/billing", id: "lead", paused: false, idle_stopped: false } },
+  t17: { id: "t17", title: "Invoice API", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 29 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "backend", paused: true, idle_stopped: false } },
+  t18: { id: "t18", title: "Ledger tests", state: "exited", group: "g-billing", master: false, managers: ["t16"], read: "0", created_ms: now - 28 * 60 * minute, muted: true, declared: { folder: "/home/demo/billing", id: "tests", paused: false, idle_stopped: false, failed: "crash_loop" } },
   t15: { id: "t15", title: "Error codes table", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, muted: true },
 };
 

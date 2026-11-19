@@ -2431,7 +2431,7 @@ impl App {
             ));
         }
         let next = match agent.state {
-            "paused" | "failed" => format!(
+            "paused" | "idle_stopped" | "failed" => format!(
                 "{} starts it again.",
                 self.config.keys.label(Action::Confirm)
             ),

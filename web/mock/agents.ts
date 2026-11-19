@@ -554,7 +554,7 @@ export function handleAgents(ws: any, frame: J) {
       delete agent.reason;
       const chat = declaredTopic(file.folder, agent.id);
       if (chat) {
-        chat.declared = { folder: file.folder, id: agent.id, paused: false };
+        chat.declared = { folder: file.folder, id: agent.id, paused: false, idle_stopped: false };
         later(() => setState(chat.id, "idle"), 400);
       }
       emit({ type: "project_files", files: projectFiles });

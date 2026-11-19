@@ -20,7 +20,7 @@ pub(crate) type File = FileStatus;
 pub(crate) type Agent = AgentStatus;
 
 /// A listed agent's or conversation's `declared`: its file, id, and state
-/// (`running`, `paused`, `failed`, or `superseded`) with the failure's reason.
+/// (`running`, `paused`, `idle_stopped`, or `failed`) with the failure's reason.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Mark {
     pub folder: String,
@@ -42,6 +42,8 @@ pub(crate) fn mark(value: &Value) -> Option<Mark> {
             "failed"
         } else if declared["paused"] == true {
             "paused"
+        } else if declared["idle_stopped"] == true {
+            "idle_stopped"
         } else {
             "running"
         }
@@ -125,6 +127,7 @@ pub(crate) fn in_words(schedule: &ScheduleStatus) -> String {
 pub(crate) fn agent_icon(state: &str, reason: Option<&str>) -> Option<Icon> {
     Some(match state {
         "paused" => Icon::Paused,
+        "idle_stopped" => Icon::IdleStopped,
         "failed" if reason.is_some_and(|reason| reason.starts_with("start_uncertain")) => {
             Icon::Uncertain
         }
@@ -137,9 +140,10 @@ pub(crate) fn agent_icon(state: &str, reason: Option<&str>) -> Option<Icon> {
     })
 }
 
-/// Whether the owner's start applies: a paused or failed declared agent.
+/// Whether the owner's start applies: a paused, idle-stopped, or failed
+/// declared agent.
 pub(crate) fn startable(state: &str) -> bool {
-    matches!(state, "paused" | "failed")
+    matches!(state, "paused" | "idle_stopped" | "failed")
 }
 
 /// A `project_files` reply, read back into the core's types: anything they
@@ -494,6 +498,7 @@ fn agent_state(state: &str) -> &'static str {
         "starting" => "starting",
         "waiting" => "waiting to start",
         "paused" => "paused",
+        "idle_stopped" => "stopped while idle; a prompt, schedule, or team update starts it",
         "failed" => "failed",
         "superseded" => "no longer in the file; runs on as an ordinary agent",
         "awaiting_approval" => "waiting for your approval",

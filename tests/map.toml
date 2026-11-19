@@ -209,6 +209,12 @@ paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "src/control/owner
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/project_file_idle.py"
+paths = ["src/projects/file.rs", "src/projects/reconcile.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/scheduling/dispatch.rs", "src/agents/relay.rs"]
+before = ["itest"]
+note = "Declared agents that stop while idle, and what starts them again."
+
+[[test]]
 run = "python3 tests/tmux_project_file.py"
 paths = ["src/projects/file.rs", "apps/tui/src/project_file_ui.rs"]
 before = ["itest"]

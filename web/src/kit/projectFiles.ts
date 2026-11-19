@@ -24,7 +24,7 @@ export const filesOf = (files: readonly ProjectFile[] | undefined, project: stri
 
 /** What a declared agent's state reads as. */
 export const DECLARED_LABEL = Object.fromEntries(
-  (["running", "starting", "waiting", "paused", "failed", "superseded", "awaiting_approval", "untrusted"] as DeclaredState[]).map((state) => [state, kit.declaredWords(JSON.stringify({ id: "", state, provider: "" }))[1]]),
+  (["running", "starting", "waiting", "paused", "idle_stopped", "failed", "superseded", "awaiting_approval", "untrusted"] as DeclaredState[]).map((state) => [state, kit.declaredWords(JSON.stringify({ id: "", state, provider: "" }))[1]]),
 ) as Record<DeclaredState, string>;
 
 /** A failure's reason in words; one this client does not know shows as the worker wrote it. */
@@ -35,8 +35,8 @@ export function reasonText(reason?: string): string | undefined {
 /** Trust is offered only for an untrusted folder whose file checks; Untrust only for a trusted one (`trusted`). */
 export const canTrust = (file: ProjectFile): boolean => file.trusted !== true && !file.error;
 
-/** Start is offered while a declared agent is paused or failed. */
-export const canStart = (agent: DeclaredAgent): boolean => agent.state === "paused" || agent.state === "failed";
+/** Start is offered while a declared agent is paused, idle-stopped, or failed. */
+export const canStart = (agent: DeclaredAgent): boolean => agent.state === "paused" || agent.state === "idle_stopped" || agent.state === "failed";
 
 /** Whether a declared agent waits for the owner's approval in its trusted file. */
 export const awaitsApproval = (file: ProjectFile, agent: DeclaredAgent): boolean => agent.state === "awaiting_approval" || file.pending.some((p) => p.kind === "agent" && p.id === agent.id);

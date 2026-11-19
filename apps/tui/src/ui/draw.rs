@@ -947,8 +947,8 @@ impl App {
                 legend.insert_str(
                     at,
                     &format!(
-                        "\n{} declared in a project's vendetta.toml: {} paused  {} failed  {} start uncertain\n  {} no longer managed  {} awaiting approval  {} waiting to start\nOn a project: {} file waiting for trust  {} invalid  {} missing",
-                        icon(Icon::Declared), icon(Icon::Paused), icon(Icon::Failed), icon(Icon::Uncertain),
+                        "\n{} declared in a project's vendetta.toml: {} paused  {} stopped while idle  {} failed  {} start uncertain\n  {} no longer managed  {} awaiting approval  {} waiting to start\nOn a project: {} file waiting for trust  {} invalid  {} missing",
+                        icon(Icon::Declared), icon(Icon::Paused), icon(Icon::IdleStopped), icon(Icon::Failed), icon(Icon::Uncertain),
                         icon(Icon::Superseded), icon(Icon::Awaiting), icon(Icon::Clock),
                         icon(Icon::Untrusted), icon(Icon::Invalid), icon(Icon::Missing),
                     ),

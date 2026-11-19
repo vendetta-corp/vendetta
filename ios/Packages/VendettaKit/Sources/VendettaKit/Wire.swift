@@ -1573,20 +1573,24 @@ public struct WireClaudeLogin: Codable, Equatable, Sendable {
 }
 
 /// The `vendetta.toml` that declares an agent: always running, paused by a
-/// stop, failed after a crash loop until the owner starts it.
+/// stop, failed after a crash loop until the owner starts it; one whose file
+/// lets it stop while idle is idle-stopped until something prompts it.
 public struct WireDeclared: Codable, Equatable, Sendable {
 	/// The project folder.
 	public let folder: String
 	/// Its id in the file.
 	public let id: String
 	public let paused: Bool
+	/// Stopped while idle: a prompt, schedule, or team update starts it.
+	public let idle_stopped: Bool
 	/// Why it failed: `crash_loop` or `start_uncertain`.
 	public let failed: String?
 
-	public init(folder: String, id: String, paused: Bool, failed: String?) {
+	public init(folder: String, id: String, paused: Bool, idle_stopped: Bool, failed: String?) {
 		self.folder = folder
 		self.id = id
 		self.paused = paused
+		self.idle_stopped = idle_stopped
 		self.failed = failed
 	}
 }
@@ -1609,6 +1613,9 @@ public enum WireDeclaredState: String, Codable, Equatable, Sendable {
 	case waiting
 	/// The owner stopped it; `start_declared` starts it.
 	case paused
+	/// Stopped while idle, as its file allows: a prompt, schedule, or team
+	/// update starts it, as does `start_declared`.
+	case idleStopped = "idle_stopped"
 	/// It kept exiting, or its start is uncertain; `start_declared` starts it.
 	case failed
 	/// An old conversation left running unmanaged after its file changed.

@@ -11,8 +11,8 @@ extension WireDeclaredState {
 extension WireDeclaredAgent: Identifiable {
     public var title: String { name?.isEmpty == false ? name! : id }
 
-    /// Paused or failed: Start clears it, and the next pass starts it.
-    public var startable: Bool { state == .paused || state == .failed }
+    /// Paused, idle-stopped, or failed: Start clears it, and the next pass starts it.
+    public var startable: Bool { state == .paused || state == .idleStopped || state == .failed }
 
     /// Its state in words, with why where the worker says.
     public var detail: String { declaredDetail(state: state.rawValue, reason: reason) }
@@ -130,11 +130,11 @@ public struct ProjectFile: Equatable, Sendable, Identifiable {
 }
 
 extension WireDeclared {
-    /// Paused or failed: the owner starts it again.
-    public var startable: Bool { paused || failed != nil }
+    /// Paused, idle-stopped, or failed: the owner starts it again.
+    public var startable: Bool { paused || idle_stopped || failed != nil }
 
-    /// Paused or failed, in words; nil while it runs as declared.
-    public var stateLabel: String? { declaredLine(paused: paused, failed: failed) }
+    /// Paused, idle-stopped, or failed, in words; nil while it runs as declared.
+    public var stateLabel: String? { declaredLine(paused: paused, idleStopped: idle_stopped, failed: failed) }
 }
 
 extension Topic {
@@ -157,7 +157,7 @@ extension Topic {
             muted: agent.manager != nil,
             declared: WireDeclared(
                 folder: file.folder, id: agent.id, paused: agent.state == .paused,
-                failed: agent.state == .failed ? agent.reason ?? "failed" : nil))
+                idle_stopped: agent.state == .idleStopped, failed: agent.state == .failed ? agent.reason ?? "failed" : nil))
     }
 }
 
