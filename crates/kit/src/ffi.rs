@@ -870,6 +870,11 @@ pub fn words_ago(ms: i64, now_ms: i64) -> String {
 }
 
 #[uniffi::export]
+pub fn words_stale_for(stale_ms: i64, now_ms: i64) -> String {
+    crate::words::stale_for(stale_ms, now_ms)
+}
+
+#[uniffi::export]
 pub fn words_deletes_in(deletes_ms: i64, now_ms: i64) -> String {
     crate::words::deletes_in(deletes_ms, now_ms)
 }

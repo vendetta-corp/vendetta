@@ -62,6 +62,7 @@ impl State {
             kept: self.kept.contains(&topic.id),
             ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
+            stale_ms: self.stale.get(&topic.id).copied(),
             // A new agent's start is never counted down: its Retry stays.
             deletes_ms: topic
                 .start
@@ -128,6 +129,7 @@ impl State {
         let mut ephemeral = HashSet::new();
         let mut reloading = HashSet::new();
         let mut deletes = HashMap::new();
+        let mut stale = HashMap::new();
         let mut machines = HashMap::new();
         let mut declared = HashMap::new();
         let mut shared = HashMap::new();
@@ -168,6 +170,9 @@ impl State {
             if !chat.shares.is_empty() {
                 shares.insert(chat.topic.clone(), chat.shares);
             }
+            if let Some(at) = chat.stale_ms {
+                stale.insert(chat.topic.clone(), at);
+            }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
             }
@@ -204,7 +209,15 @@ impl State {
         self.muted = muted;
         self.kept = kept;
         self.ephemeral = ephemeral;
+        changed.extend(
+            self.stale
+                .keys()
+                .chain(stale.keys())
+                .filter(|topic| self.stale.get(*topic) != stale.get(*topic))
+                .cloned(),
+        );
         self.reloading = reloading;
+        self.stale = stale;
         self.deletes = deletes;
         changed.extend(
             self.shared

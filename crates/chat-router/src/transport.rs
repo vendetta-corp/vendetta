@@ -663,6 +663,9 @@ pub struct Chat {
     pub shares: Vec<crate::app_wire::ShareTo>,
     /// Its session reloads for the admin's new tools once idle.
     pub reload_pending: bool,
+    /// When its Claude Mod last reported, while it reports no more: its
+    /// status is stale since then.
+    pub stale_ms: Option<i64>,
 }
 
 /// A note between the people of a shared chat, as the sharer's worker lists it.

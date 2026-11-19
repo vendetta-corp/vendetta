@@ -84,7 +84,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?,start?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -128,6 +128,9 @@ Events (`type`):
   the admin shared once it is idle (it is working, asking, or waiting on approval
   now). Clients show a small quiet marker on the chat's row and header ("Updating
   tools" where words are shown), never as a state of its own.
+  `stale_ms`, live state, is when the agent's status was last reported, present only
+  while it reports no more (a Claude whose Mod stopped; its `state` is `unknown`).
+  Clients show "Status stale for 3h" in quiet text on the chat's row and header.
   `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,
   `idle_stopped` says its file let it stop while idle and a message starts it, and

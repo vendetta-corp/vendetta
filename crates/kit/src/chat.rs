@@ -1469,6 +1469,7 @@ impl Chat {
         for topic in state.topics.values_mut() {
             topic.tools.clear();
             topic.reload_pending = false;
+            topic.stale_ms = None;
         }
         serde_json::to_string(&state).unwrap_or_default()
     }

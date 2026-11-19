@@ -286,3 +286,21 @@ fn scrolling_up_loads_older_messages_until_the_server_has_no_more() {
     chat.apply(&snapshot("e2", 390..400, false));
     assert!(!chat.has_older(Some("t1")));
 }
+
+#[test]
+fn a_stale_status_shows_while_live_and_is_never_saved() {
+    let mut chat = Chat::new();
+    let mut frame = snapshot("e1", 0..1, false);
+    frame["topics"][0]["state"] = json!("unknown");
+    frame["topics"][0]["stale_ms"] = json!(1_000);
+    chat.apply(&frame);
+    assert_eq!(chat.state.topics["t1"].stale_ms, Some(1_000));
+    let saved: Value = serde_json::from_str(&chat.save_meta()).unwrap();
+    assert!(saved["topics"]["t1"]["stale_ms"].is_null());
+    let now = 1_000 + 3 * 3_600_000 + 5_000;
+    assert_eq!(
+        vendetta_kit::words::stale_for(1_000, now),
+        "Status stale for 3h"
+    );
+    assert_eq!(vendetta_kit::words::stale_for(1_000, 1_500), "Status stale");
+}

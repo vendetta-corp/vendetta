@@ -1162,6 +1162,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_words_plan_name(RustBuffer plan, RustCall
 RustBuffer uniffi_vendetta_kit_fn_func_words_provider_name(RustBuffer harnesses, RustBuffer provider, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_STALE_FOR
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_STALE_FOR
+RustBuffer uniffi_vendetta_kit_fn_func_words_stale_for(int64_t stale_ms, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_TOKENS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_TOKENS
 RustBuffer uniffi_vendetta_kit_fn_func_words_tokens(int64_t count, RustCallStatus *_Nonnull out_status
@@ -2374,6 +2379,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_words_plan_name(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_PROVIDER_NAME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_PROVIDER_NAME
 uint16_t uniffi_vendetta_kit_checksum_func_words_provider_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_STALE_FOR
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_STALE_FOR
+uint16_t uniffi_vendetta_kit_checksum_func_words_stale_for(void
     
 );
 #endif

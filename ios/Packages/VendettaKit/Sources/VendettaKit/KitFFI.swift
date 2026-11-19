@@ -5856,6 +5856,7 @@ public struct KitTopic {
     public var muted: Bool
     public var kept: Bool
     public var reloadPending: Bool
+    public var staleMs: Int64?
     public var deletesMs: Int64?
     public var machine: String?
     public var declared: String?
@@ -5868,7 +5869,7 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?, 
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?) {
@@ -5888,6 +5889,7 @@ public struct KitTopic {
         self.muted = muted
         self.kept = kept
         self.reloadPending = reloadPending
+        self.staleMs = staleMs
         self.deletesMs = deletesMs
         self.machine = machine
         self.declared = declared
@@ -5952,6 +5954,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.reloadPending != rhs.reloadPending {
             return false
         }
+        if lhs.staleMs != rhs.staleMs {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -5990,6 +5995,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(muted)
         hasher.combine(kept)
         hasher.combine(reloadPending)
+        hasher.combine(staleMs)
         hasher.combine(deletesMs)
         hasher.combine(machine)
         hasher.combine(declared)
@@ -6024,6 +6030,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 muted: FfiConverterBool.read(from: &buf), 
                 kept: FfiConverterBool.read(from: &buf), 
                 reloadPending: FfiConverterBool.read(from: &buf), 
+                staleMs: FfiConverterOptionInt64.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 machine: FfiConverterOptionString.read(from: &buf), 
                 declared: FfiConverterOptionString.read(from: &buf), 
@@ -6050,6 +6057,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.muted, into: &buf)
         FfiConverterBool.write(value.kept, into: &buf)
         FfiConverterBool.write(value.reloadPending, into: &buf)
+        FfiConverterOptionInt64.write(value.staleMs, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.machine, into: &buf)
         FfiConverterOptionString.write(value.declared, into: &buf)
@@ -9892,6 +9900,14 @@ public func wordsProviderName(harnesses: String, provider: String) -> String  {
     )
 })
 }
+public func wordsStaleFor(staleMs: Int64, nowMs: Int64) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_words_stale_for(
+        FfiConverterInt64.lower(staleMs),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
 public func wordsTokens(count: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_tokens(
@@ -10378,6 +10394,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_provider_name() != 34606) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_words_stale_for() != 41693) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_tokens() != 14606) {

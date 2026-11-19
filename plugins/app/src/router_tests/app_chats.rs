@@ -263,3 +263,29 @@ fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["reload_pending"], false);
 }
+
+#[test]
+fn app_chats_show_since_when_a_status_went_stale() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stale_ms").is_none());
+    let cursor = hub.lock().seq;
+    harness.lock().agents[0]["state"] = json!("unknown");
+    harness.lock().agents[0]["bridge_stale_ms"] = json!(1_000);
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["stale_ms"], 1_000);
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["stale_ms"] == 1_000
+        }),
+        "every device hears of it"
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().agents[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("bridge_stale_ms");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("stale_ms").is_none());
+}

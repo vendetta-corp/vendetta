@@ -753,6 +753,11 @@ pub fn words_ago(ms: f64, now_ms: f64) -> String {
     crate::words::ago(ms as i64, now_ms as i64)
 }
 
+#[wasm_bindgen(js_name = wordsStaleFor)]
+pub fn words_stale_for(stale_ms: f64, now_ms: f64) -> String {
+    crate::words::stale_for(stale_ms as i64, now_ms as i64)
+}
+
 #[wasm_bindgen(js_name = wordsDeletesIn)]
 pub fn words_deletes_in(deletes_ms: f64, now_ms: f64) -> String {
     crate::words::deletes_in(deletes_ms as i64, now_ms as i64)

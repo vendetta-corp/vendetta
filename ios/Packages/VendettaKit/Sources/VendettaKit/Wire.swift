@@ -1862,6 +1862,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// Its session reloads for new tools the admin shared once it is idle;
 	/// live state, never history.
 	public let reload_pending: Bool
+	/// When its agent's status was last reported, while it reports no more
+	/// (a Claude whose Mod stopped): its state is stale since then; live
+	/// state, never history.
+	public let stale_ms: Int64?
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
@@ -1877,7 +1881,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// the agent's state, and queue what the owner writes meanwhile.
 	public let start: WireStart?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1894,6 +1898,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.kept = kept
 		self.ephemeral = ephemeral
 		self.reload_pending = reload_pending
+		self.stale_ms = stale_ms
 		self.deletes_ms = deletes_ms
 		self.machine = machine
 		self.declared = declared
