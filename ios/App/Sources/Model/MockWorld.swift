@@ -180,6 +180,11 @@ extension MockSocket {
         if ["t-thinking", "t-approval"].contains(id), ["running", "question", "approval"].contains(topic["state"]?.string ?? "") {
             topic["reload_pending"] = true
         }
+        // Holiday banner's Claude stopped reporting its status three hours ago.
+        if id == "t-banner", topic["state"] == "idle" {
+            topic["state"] = "unknown"
+            topic["stale_ms"] = .number(base - 3 * 3_600_000)
+        }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
         topic["machine"] = machines[id]
         topic["declared"] = declaredChats[id].map { ["folder": .string(Self.shopFolder), "id": .string($0), "paused": false, "idle_stopped": false] }

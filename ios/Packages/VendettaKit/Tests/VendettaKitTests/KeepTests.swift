@@ -91,6 +91,16 @@ final class KeepTests: XCTestCase {
         XCTAssertFalse(ChatAction.menu(for: chat(["master": true]), interrupt: false, pinned: false).flatMap { $0 }.contains(.ephemeral))
     }
 
+    func testAStaleStatusShowsWhileLiveAndIsNeverSaved() throws {
+        let stale = chat(["state": "unknown", "stale_ms": .number(Double(nowMs - 3 * hour))])
+        XCTAssertEqual(stale.staleMs, nowMs - 3 * hour)
+        XCTAssertNil(chat(["state": "idle"]).staleMs)
+        XCTAssertEqual(staleFor(stale.staleMs, now: now), "Status stale for 3h")
+        XCTAssertNil(staleFor(nil, now: now))
+        let saved = try JSONDecoder().decode(Topic.self, from: JSONEncoder().encode(stale))
+        XCTAssertNil(saved.staleMs)
+    }
+
     func testTheCountdownRoundsDownToDaysHoursOrMinutes() {
         XCTAssertNil(deletesIn(nil, now: now))
         XCTAssertEqual(deletesIn(nowMs + 72 * hour, now: now), "Deletes in 3d")

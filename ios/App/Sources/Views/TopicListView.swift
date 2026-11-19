@@ -1910,6 +1910,7 @@ struct TopicRow: View {
                 }
                 HStack(spacing: 6) { TeamTagMark(topic: topic, under: under) }
                 if !topic.starting { DeletesIn(deletesMs: topic.deletesMs) }
+                StaleFor(staleMs: topic.staleMs)
                 if topic.starting {
                     StartLine(topic: topic, lineLimit: 3)
                 } else if state.needsAttention {
@@ -1991,6 +1992,7 @@ struct TopicRow: View {
                     }
                     Spacer(minLength: 4)
                     if !topic.starting { DeletesIn(deletesMs: topic.deletesMs, font: Quiet.Fonts.time) }
+                    StaleFor(staleMs: topic.staleMs, font: Quiet.Fonts.meta)
                     if let latest { age(latest.date) }
                 }
                 if let body = asked?.body { questionInset(body).padding(.top, 4) }
@@ -2513,6 +2515,28 @@ struct DeletesIn: View {
                         .fixedSize()
                         .accessibilityLabel("\(text). Keep it to stop that.")
                         .accessibilityIdentifier("deletes-in")
+                }
+            }
+        }
+    }
+}
+
+/// How long an agent's status has gone unreported, such as "Status stale for
+/// 3h", counting up each minute; nothing while it is reported.
+struct StaleFor: View {
+    var staleMs: Int64?
+    var font: Font = .caption
+
+    var body: some View {
+        if let staleMs {
+            TimelineView(.everyMinute) { context in
+                if let text = VendettaKit.staleFor(staleMs, now: context.date) {
+                    Text(text)
+                        .font(font.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityIdentifier("stale-for")
                 }
             }
         }
