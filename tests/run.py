@@ -186,7 +186,8 @@ def run(command, integration, timings, exclusive=False, capture=False):
         # What the check left running: a web server's grandchild, a tmux server it forgot.
         left = reaper.kill_marked(reaper.RUN, token)
     if left:
-        print(f'(stopped {len(left)} processes {command!r} left running)', flush=True)
+        names = ', '.join(f'{pid} {comm}' for pid, comm in sorted(left.items()))
+        print(f'(stopped what {command!r} left running: {names})', flush=True)
     code = done.returncode
     ended = time.time()
     if capture:
