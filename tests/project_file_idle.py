@@ -4,7 +4,7 @@ tmux server: an agent whose vendetta.toml lets it stop is stopped once idle for
 its timeout and shown as idle-stopped, not paused, and not restarted; a file
 schedule for it, and an agent's resume, start it again in its own conversation;
 one the file keeps running never stops; a manager waits while its team works,
-stops once its team is idle, and a member's finished turn starts it again with
+stops once its team is idle, and a member's question starts it again with
 the team update given once it takes input. Every agent is a harmless fixture
 `omp` that logs its input and keeps its conversation in an owned session
 folder."""
@@ -150,7 +150,7 @@ listen = "{temp / 'relay.sock'}"
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'VENDETTA_TEST_FAST_RESTARTS': '1',
-               'VENDETTA_TEST_RELAY_WINDOW_MS': '1000',
+               'VENDETTA_TEST_RELAY_WINDOW_MS': '1000', 'VENDETTA_TEST_ALERT_REPEAT_MS': '1000',
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
         for key in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
@@ -276,21 +276,22 @@ def run(temp, env, shop):
              timeout=60)
     assert declared('member'), 'The member stopped with its manager'
     before = len(typed(lead['session_id']))
-    set_state(member, state='running', detail='Working')
-    wait_for(lambda: declared('member')['state'] == 'running', 'The member did not run')
-    time.sleep(1.5)
-    set_state(member, state='idle', detail='Done')
+    set_state(member, state='input', question_pending=True, detail='WHICH BRANCH?')
     woken = wait_for(lambda: declared('lead'), 'A team update did not start the manager', timeout=60)
     assert woken['conversation_key'] == lead['conversation_key'], (woken, lead)
     wait_for(lambda: NOTICE in typed(lead['session_id'])[before:],
              'The woken manager did not get its team update', timeout=60)
+    assert 'WHICH BRANCH?' in typed(lead['session_id'])[before:], typed(lead['session_id'])[before:]
     time.sleep(1)
     assert typed(lead['session_id'])[before:].count(NOTICE) == 1, typed(lead['session_id'])[before:]
-    print('PASS a manager stops once its team is idle, and a team update starts it and is given once')
+    print('PASS a manager stops once its team is idle, and a member\'s question starts it, its team update given once')
 
     # The owner's stop still pauses it.
-    owner.call('close_agent', {'id': declared('solo')['id']}, timeout=60)
-    wait_for(lambda: state('solo') == 'paused', lambda: f'Closing did not pause solo: {states()}')
+    # The lead runs on: its member's question keeps its team at work.
+    owner.call('close_agent', {'id': declared('lead')['id']}, timeout=60)
+    wait_for(lambda: state('lead') == 'paused', lambda: f'Closing did not pause the lead: {states()}')
+    time.sleep(3)
+    assert declared('lead') is None, 'A paused agent was started again'
     print('PASS the owner\'s stop pauses an agent that may stop idle')
 
 
