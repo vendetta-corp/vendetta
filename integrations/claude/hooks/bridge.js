@@ -1000,11 +1000,21 @@ export class NativeBridge {
 
 // A render is readiness evidence only in the initial/cleared session window.
 // Root activity closes that window synchronously, before any awaited native API.
+// Claude draws the band above its prompt before the session's start settles,
+// and again only when the band's props change: that frame counts once the
+// start settles, unless anything happened since.
 export class ComposerReadiness {
-  constructor() { this.generation = 0; this.started = false; this.interactive = false; this.waiting = true; }
+  constructor() { this.generation = 0; this.started = false; this.interactive = false; this.waiting = true; this.drawn = null; }
   start(interactive) { this.started = true; this.interactive = interactive === true; }
   activity() { this.waiting = false; this.generation++; }
-  clear() { this.waiting = true; this.started = false; this.generation++; }
+  clear() { this.waiting = true; this.started = false; this.drawn = null; this.generation++; }
+  // A root composer frame drawn before the start settled, at this generation.
+  seen(props, generation) {
+    this.drawn = generation === this.generation && idleFrame(props) ? generation : null;
+  }
+  drawnBeforeStart() {
+    return this.started && this.interactive && this.waiting && this.drawn === this.generation;
+  }
   rejected(generation, waiting) {
     if (generation !== this.generation) return false;
     this.waiting = waiting;
@@ -1012,8 +1022,11 @@ export class ComposerReadiness {
     return true;
   }
   eligible(props, generation) {
-    return this.started && this.interactive && this.waiting && generation === this.generation &&
-      props.view !== undefined && props.view.agentId === undefined &&
-      props.isWorking === false && props.hasSurvey === false;
+    return this.started && this.interactive && this.waiting && generation === this.generation && idleFrame(props);
   }
+}
+
+function idleFrame(props) {
+  return props.view !== undefined && props.view.agentId === undefined &&
+    props.isWorking === false && props.hasSurvey === false;
 }
