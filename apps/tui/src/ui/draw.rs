@@ -146,6 +146,9 @@ impl App {
             if let Some(deletes) = self.deletes_in(entry) {
                 tail.push_str(&format!(" · {deletes}"));
             }
+            if let Some(stale) = self.stale_for(entry) {
+                tail.push_str(&format!(" · {stale}"));
+            }
             if !compact {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 tail.push_str(&detail);
