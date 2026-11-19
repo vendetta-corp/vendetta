@@ -2033,6 +2033,7 @@ fn claim_start(
         || agent.paused
         || agent.failed.is_some()
         || agent.starting.is_some()
+        || agent.idle_stopped
         || !agent.active()
         || agent.session_id != seen.session_id
         || agent.provider != seen.provider
