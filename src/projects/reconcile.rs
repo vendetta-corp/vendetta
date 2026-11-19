@@ -44,6 +44,12 @@ const MAX_ROOTS: usize = 512;
 const TELL_AGAIN: Duration = Duration::from_secs(30);
 /// A machine's agent starts in its container and is listed through its link.
 const MACHINE_STARTUP: Duration = Duration::from_secs(60);
+/// How often an agent that may stop while idle is checked.
+const IDLE_CHECK: Duration = Duration::from_secs(30);
+/// How long team updates held for a woken manager wait for it to take input.
+const HELD_FOR: Duration = Duration::from_secs(5 * 60);
+/// The longest prompt the held updates make together.
+const MAX_HELD_TEXT: usize = 60 * 1024;
 
 /// Tests pace restarts a second apart and lift the start limit.
 fn fast() -> bool {
@@ -152,6 +158,9 @@ struct Run {
     /// When a running machine's listing first lacked it: a listing can
     /// trail a start, so only a while gone counts as an exit.
     missing_since: Option<Instant>,
+    /// While it may stop idle: its activity key, unchanged since then.
+    idle: Option<(String, Instant)>,
+    idle_checked: Option<Instant>,
 }
 
 /// How long a machine agent must be missing from its running machine's
@@ -588,6 +597,7 @@ impl Reconciler {
             self.starts.pop_front();
         }
         let mut start: Option<(Declared, file::Agent, String)> = None;
+        let mut idle: Vec<(Declared, Value, u64, bool)> = Vec::new();
         for declared in &store.agents {
             let key = (declared.folder.clone(), declared.id.clone());
             let found = live.iter().find(|agent| {
@@ -628,6 +638,12 @@ impl Reconciler {
                     run.quick = 0;
                 }
                 record_live(declared, agent)?;
+                match spec.idle_stop {
+                    Some(timeout) if machine.is_none() => {
+                        idle.push((declared.clone(), agent.clone(), timeout, spec.manager));
+                    }
+                    _ => run.idle = None,
+                }
                 continue;
             }
             if let Some((_, up)) = machine {
@@ -654,8 +670,13 @@ impl Reconciler {
                 }
                 continue;
             }
-            if declared.paused || declared.failed.is_some() || declared.starting.is_some() {
+            if declared.paused
+                || declared.failed.is_some()
+                || declared.starting.is_some()
+                || declared.idle_stopped
+            {
                 run.started = None;
+                run.idle = None;
                 continue;
             }
             // It ran, but never named its conversation: a fresh start would
@@ -711,8 +732,196 @@ impl Reconciler {
             self.launch(&declared, &spec, &project, &store, heartbeat)?;
             heartbeat.beat();
         }
+        self.deliver_held(&live, &store, heartbeat);
+        self.idle_stops(idle, &live, heartbeat)?;
         self.teams_and_names(heartbeat)?;
         Ok(())
+    }
+
+    /// Stops declared agents their file lets stop once idle for their
+    /// timeout: idle as `close_idle_agent` judges it, its activity key
+    /// unchanged all that time, and, for a manager, no member of its team
+    /// at work. Each is checked every `IDLE_CHECK`.
+    fn idle_stops(
+        &mut self,
+        candidates: Vec<(Declared, Value, u64, bool)>,
+        live: &[Value],
+        heartbeat: &vendetta_protocol::Heartbeat,
+    ) -> Result<()> {
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let every = if fast() {
+            Duration::from_secs(1)
+        } else {
+            IDLE_CHECK
+        };
+        let teams = crate::agents::teams::current();
+        let at_rest = |agent: &Value| agent["state"] == "idle" && agent["question_pending"] != true;
+        for (declared, agent, timeout, manager) in candidates {
+            let key = (declared.folder.clone(), declared.id.clone());
+            let quiet = matches!(agent["state"].as_str(), Some("idle" | "input"))
+                && agent["question_pending"] != true;
+            // A manager stays while its team works: their updates go to it.
+            let team_busy = manager
+                && declared.key().is_some_and(|manager| {
+                    teams.members(manager).iter().any(|member| {
+                        live.iter().any(|agent| {
+                            (agent["conversation_key"] == member.as_str()
+                                || agent["process_key"] == member.as_str())
+                                && !at_rest(agent)
+                        })
+                    })
+                });
+            let run = self.runs.entry(key.clone()).or_default();
+            if !quiet || team_busy {
+                run.idle = None;
+                continue;
+            }
+            if run
+                .idle_checked
+                .is_some_and(|at| now.duration_since(at) < every)
+            {
+                continue;
+            }
+            run.idle_checked = Some(now);
+            heartbeat.beat();
+            let (control, _) = self.control()?;
+            let listed = listed(control);
+            let Some(id) = listed
+                .iter()
+                .find(|listed| listed["process_key"] == agent["process_key"])
+                .and_then(|listed| listed["id"].as_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let status = control.call("idle_agent_status", json!({"id": id}))?;
+            let activity = status["activity_key"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let eligible = status["eligible"] == true && !activity.is_empty();
+            let run = self.runs.entry(key.clone()).or_default();
+            let since = match &run.idle {
+                Some((held, since)) if eligible && *held == activity => *since,
+                _ => {
+                    run.idle = eligible.then(|| (activity, now));
+                    continue;
+                }
+            };
+            if now.duration_since(since) < Duration::from_secs(timeout) {
+                continue;
+            }
+            heartbeat.beat();
+            let (control, _) = self.control()?;
+            let closed = control.close_idle_declared(&id, &activity);
+            heartbeat.beat();
+            let run = self.runs.entry(key).or_default();
+            run.idle = None;
+            match closed {
+                Ok(closed) if closed["terminated"] == true => {
+                    // Not an exit: nothing counts toward a crash loop.
+                    run.started = None;
+                    eprintln!(
+                        "Project files: {} {}: stopped while idle",
+                        declared.folder, declared.id
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!(
+                    "Project files: {} {}: idle stop: {error:#}",
+                    declared.folder, declared.id
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives team updates held for a woken manager once it takes input,
+    /// each batch once: a refused one is not tried again, as the relay's.
+    fn deliver_held(
+        &mut self,
+        live: &[Value],
+        store: &file::Store,
+        heartbeat: &vendetta_protocol::Heartbeat,
+    ) {
+        let held = std::mem::take(&mut *file::HELD.lock().unwrap());
+        let mut keep = Vec::new();
+        for entry in held {
+            let Some(binding) = store.agents.iter().find(|agent| {
+                agent.folder == entry.folder && agent.id == entry.id && agent.active()
+            }) else {
+                continue;
+            };
+            let gone = binding.paused || binding.failed.is_some();
+            let ready = live.iter().any(|agent| {
+                ["conversation_key", "process_key"].iter().any(|field| {
+                    agent[*field]
+                        .as_str()
+                        .is_some_and(|value| binding.names(value))
+                }) && matches!(agent["state"].as_str(), Some("idle" | "input"))
+                    && agent["question_pending"] != true
+            });
+            let Some(manager) = binding.conversation_key().filter(|_| ready && !gone) else {
+                if !gone && entry.since.elapsed() < HELD_FOR {
+                    keep.push(entry);
+                } else {
+                    eprintln!(
+                        "Project files: {} {}: {} team updates not given: it did not take input",
+                        entry.folder,
+                        entry.id,
+                        entry.updates.len()
+                    );
+                }
+                continue;
+            };
+            // The newest that fit in one prompt, oldest first.
+            let mut text = String::new();
+            for update in entry.updates.iter().rev() {
+                if text.len() + update.len() + 2 > MAX_HELD_TEXT {
+                    break;
+                }
+                text = if text.is_empty() {
+                    update.clone()
+                } else {
+                    format!("{update}\n\n{text}")
+                };
+            }
+            let manager = manager.to_owned();
+            heartbeat.beat();
+            let refused = match self.control() {
+                Ok((control, _)) => control.tell_team_update(&manager, &text),
+                Err(error) => Some(format!("{error:#}")),
+            };
+            heartbeat.beat();
+            if let Some(reason) = refused {
+                eprintln!(
+                    "Project files: {} {}: held team updates not taken: {reason}",
+                    entry.folder, entry.id
+                );
+            }
+        }
+        if !keep.is_empty() {
+            let mut held = file::HELD.lock().unwrap();
+            for entry in keep.into_iter().rev() {
+                match held
+                    .iter_mut()
+                    .find(|held| held.folder == entry.folder && held.id == entry.id)
+                {
+                    Some(newer) => {
+                        let mut updates = entry.updates;
+                        updates.append(&mut newer.updates);
+                        let over = updates.len().saturating_sub(file::MAX_HELD);
+                        updates.drain(..over);
+                        newer.updates = updates;
+                        newer.since = entry.since;
+                    }
+                    None => held.insert(0, entry),
+                }
+            }
+        }
     }
 
     /// Starts one declared agent: fresh, or its conversation resumed.
@@ -1485,6 +1694,10 @@ impl Reconciler {
                     ),
                     Some(binding) if binding.paused => ("paused", None),
                     Some(binding) if binding.starting.is_some() => ("starting", None),
+                    Some(binding) if binding.idle_stopped && !running => (
+                        "idle_stopped",
+                        Some("stopped while idle; a prompt, schedule, or team update starts it".into()),
+                    ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),
                 };
@@ -2030,6 +2243,7 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 conversation_key: None,
                 session_id: None,
                 paused: false,
+                idle_stopped: false,
                 failed: None,
                 superseded: false,
                 untrusted: false,
@@ -2074,6 +2288,7 @@ mod tests {
             conversation_key: None,
             session_id: session.map(str::to_owned),
             paused: false,
+            idle_stopped: false,
             failed: None,
             superseded: false,
             untrusted: false,

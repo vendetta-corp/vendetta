@@ -458,13 +458,17 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         current.pid,
         &current.process_start,
     );
+    // One stopped while idle starts again for anyone who prompts it.
     let declared = if crate::projects::file::is_declared(&conversation, &process) {
-        if let Err(why) = control.owner_check() {
-            bail!(
-                "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
-            );
+        match control.owner_check() {
+            Ok(()) => crate::projects::file::claim_owner_resume(&[&conversation, &process])?,
+            Err(why) => match crate::projects::file::claim_wake(&[&conversation, &process])? {
+                Some(claim) => Some(claim),
+                None => bail!(
+                    "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared): {why}"
+                ),
+            },
         }
-        crate::projects::file::claim_owner_resume(&[&conversation, &process])?
     } else {
         None
     };

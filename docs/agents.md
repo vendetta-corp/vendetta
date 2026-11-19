@@ -88,7 +88,9 @@ no pending question or approval. It never stops:
 
 - the Master;
 - agents you started by hand;
-- agents that are running or in an unknown state.
+- agents that are running or in an unknown state;
+- agents a project's `vendetta.toml` declares: those stop while idle only as their
+  file's `idle_stop` allows ([Project file](project-file.md#stopping-while-idle)).
 
 Typing in the preview or in a terminal showing the agent counts as activity, and so
 do new transcript records and clients attaching to its pane. Status polling does not.

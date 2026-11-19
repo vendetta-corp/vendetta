@@ -26,6 +26,7 @@ pub(crate) fn declared_from_info(declared: &vendetta_protocol::Declared) -> Decl
         folder: declared.folder.clone(),
         id: declared.id.clone(),
         paused: declared.paused,
+        idle_stopped: declared.idle_stopped,
         failed: declared.failed.clone(),
     }
 }
@@ -37,6 +38,7 @@ pub fn declared_from_entry(entry: &serde_json::Value) -> Option<Declared> {
         folder: declared["folder"].as_str()?.to_owned(),
         id: declared["id"].as_str()?.to_owned(),
         paused: declared["paused"] == true,
+        idle_stopped: declared["idle_stopped"] == true,
         failed: declared["failed"].as_str().map(str::to_owned),
     })
 }

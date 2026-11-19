@@ -81,10 +81,11 @@ describe("project files", () => {
     expect(changedRefusal("That folder is not trusted")).toBe(false);
   });
 
-  it("starts a declared agent while it is paused or failed", () => {
-    expect(startable({ folder: "/a", id: "x", paused: false, failed: "crash_loop" })).toBe(true);
-    expect(startable({ folder: "/a", id: "x", paused: true })).toBe(true);
-    expect(startable({ folder: "/a", id: "x", paused: false })).toBe(false);
+  it("starts a declared agent while it is paused, idle-stopped, or failed", () => {
+    expect(startable({ folder: "/a", id: "x", idle_stopped: false, paused: false, failed: "crash_loop" })).toBe(true);
+    expect(startable({ folder: "/a", id: "x", idle_stopped: false, paused: true })).toBe(true);
+    expect(startable({ folder: "/a", id: "x", idle_stopped: false, paused: false })).toBe(false);
+    expect(startable({ folder: "/a", id: "x", idle_stopped: true, paused: false })).toBe(true);
     expect(startable(undefined)).toBe(false);
   });
 

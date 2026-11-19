@@ -1006,6 +1006,11 @@ impl Control {
                 .flatten()
                 .find(|agent| agent["conversation_key"] == manager)
             else {
+                // An idle-stopped declared manager starts again for its
+                // team's update, and gets it once it takes input.
+                if update && crate::projects::file::hold_for_wake(manager, text)? {
+                    return Ok(None);
+                }
                 return Ok(Some("The manager is not running".into()));
             };
             let id = agent["id"].as_str().unwrap_or_default().to_owned();
@@ -2867,12 +2872,38 @@ impl Control {
         &mut self,
         args: vendetta_protocol::rpc::agents::CloseIdleAgent,
     ) -> Result<Value> {
+        self.close_idle(args, false)
+    }
+
+    /// The project files' reconciler stops a declared agent its file lets
+    /// stop while idle, behind every check `close_idle_agent` makes; it is
+    /// marked idle-stopped before the signal, so it is not restarted.
+    pub(crate) fn close_idle_declared(&mut self, id: &str, activity_key: &str) -> Result<Value> {
+        self.close_idle(
+            vendetta_protocol::rpc::agents::CloseIdleAgent {
+                id: id.to_owned(),
+                activity_key: activity_key.to_owned(),
+            },
+            true,
+        )
+    }
+
+    fn close_idle(
+        &mut self,
+        args: vendetta_protocol::rpc::agents::CloseIdleAgent,
+        declared_stop: bool,
+    ) -> Result<Value> {
         let id = &args.id;
         let rejected = || json!({"id":id,"terminated":false,"rejected":true});
-        // Its project file keeps it running: stopping it idle would only restart it.
-        if let Ok((conversation, process)) = self.identity_keys(id)
-            && crate::projects::file::is_declared(&conversation, &process)
-        {
+        // Its project file keeps it running: stopping it idle would only
+        // restart it, unless the file lets it stop and the reconciler does.
+        let declared = self
+            .identity_keys(id)
+            .ok()
+            .filter(|(conversation, process)| {
+                crate::projects::file::is_declared(conversation, process)
+            });
+        if declared.is_some() != declared_stop {
             return Ok(rejected());
         }
         let Ok((entry, key)) = self.idle_target(id, false) else {
@@ -2937,7 +2968,20 @@ impl Control {
         {
             return Ok(rejected());
         }
-        process.terminate()?;
+        let marked = match &declared {
+            Some((conversation, process)) => {
+                let marked = crate::projects::file::idle_stopping(&[conversation, process])?;
+                if marked.is_empty() {
+                    return Ok(rejected());
+                }
+                marked
+            }
+            None => Vec::new(),
+        };
+        if let Err(error) = process.terminate() {
+            let _ = crate::projects::file::idle_unstop(&marked);
+            return Err(error);
+        }
         process.wait_for_exit(Duration::from_secs(5))?;
         Ok(json!({"id":id,"terminated":true,"rejected":false}))
     }

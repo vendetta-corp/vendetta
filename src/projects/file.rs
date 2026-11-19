@@ -41,9 +41,19 @@ const AGENTS_LOCK: &str = "project-agents.lock";
 struct Raw {
     project: Option<String>,
     #[serde(default)]
+    defaults: RawDefaults,
+    #[serde(default)]
     agents: BTreeMap<String, RawAgent>,
     #[serde(default)]
     schedules: BTreeMap<String, RawSchedule>,
+}
+
+/// What each agent takes unless it says otherwise.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDefaults {
+    idle_stop: Option<bool>,
+    idle_timeout: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +66,8 @@ struct RawAgent {
     cwd: Option<String>,
     brief: Option<String>,
     manager: Option<RawManager>,
+    idle_stop: Option<bool>,
+    idle_timeout: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +117,59 @@ pub(super) struct Agent {
     pub(super) manager: bool,
     /// The declared agent whose team it is in.
     pub(super) managed_by: Option<String>,
+    /// Seconds idle before it is stopped until something needs it; none
+    /// keeps it always running.
+    pub(super) idle_stop: Option<u64>,
+}
+
+/// How long an idle-stopping agent waits by default.
+const IDLE_TIMEOUT: u64 = 6 * 60 * 60;
+
+/// An idle timeout: days, hours, and minutes (`6h`, `1d12h`, `90m`), or
+/// whole seconds (`30s`).
+fn idle_timeout(what: &str, text: &str) -> Result<u64> {
+    let text = text.trim();
+    let seconds = match text.strip_suffix('s') {
+        Some(seconds) if !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit()) => {
+            seconds.parse::<u64>().ok()
+        }
+        _ => crate::agents::auto_delete::duration_ms(text)
+            .ok()
+            .and_then(|ms| u64::try_from(ms / 1000).ok()),
+    };
+    seconds
+        .filter(|seconds| (1..=366 * 24 * 60 * 60).contains(seconds))
+        .with_context(|| {
+            format!(
+                "{what}: idle_timeout {text:?} is not a duration such as 6h, 90m, 1d12h, or 30s"
+            )
+        })
+}
+
+/// An agent's idle stop, its own settings over the file's defaults: off
+/// unless one of them turns it on.
+fn idle_stop(what: &str, agent: &RawAgent, defaults: &RawDefaults) -> Result<Option<u64>> {
+    let timeout = |text: &Option<String>, what: &str| {
+        text.as_deref()
+            .map(|text| idle_timeout(what, text))
+            .transpose()
+    };
+    let own = timeout(&agent.idle_timeout, what)?;
+    let default = timeout(&defaults.idle_timeout, "defaults")?;
+    ensure!(
+        !(agent.idle_stop == Some(false) && own.is_some()),
+        "{what}: idle_timeout needs idle_stop on; leave out idle_stop = false"
+    );
+    Ok(match agent.idle_stop {
+        Some(false) => None,
+        Some(true) => Some(own.or(default).unwrap_or(IDLE_TIMEOUT)),
+        None if own.is_some() => own,
+        None if defaults.idle_stop == Some(false) => None,
+        None if defaults.idle_stop == Some(true) || default.is_some() => {
+            Some(default.unwrap_or(IDLE_TIMEOUT))
+        }
+        None => None,
+    })
 }
 
 impl Agent {
@@ -117,6 +182,7 @@ impl Agent {
             effort: self.effort.clone(),
             manager: self.manager,
             managed_by: self.managed_by.clone(),
+            idle_stop: self.idle_stop,
         }
     }
 }
@@ -312,6 +378,11 @@ pub(super) fn check(
         "At most {MAX_AGENTS} agents"
     );
     ensure!(
+        !(raw.defaults.idle_stop == Some(false) && raw.defaults.idle_timeout.is_some()),
+        "defaults: idle_timeout needs idle_stop on; leave out idle_stop = false"
+    );
+    let mut note = note;
+    ensure!(
         raw.schedules.len() <= MAX_SCHEDULES,
         "At most {MAX_SCHEDULES} schedules"
     );
@@ -354,6 +425,18 @@ pub(super) fn check(
             brief: agent.brief.clone(),
             manager,
             managed_by,
+            idle_stop: idle_stop(&what, agent, &raw.defaults)?,
+        });
+    }
+    // A machine's agents run on there: nothing stops them idle yet.
+    if machine.is_some() && agents.iter().any(|agent| agent.idle_stop.is_some()) {
+        for agent in &mut agents {
+            agent.idle_stop = None;
+        }
+        let ignored = "idle_stop is ignored: a container project's agents keep running";
+        note = Some(match note {
+            Some(note) => format!("{note}; {ignored}"),
+            None => ignored.to_owned(),
         });
     }
     // A manager is one whose team another names; no cycles.
@@ -922,6 +1005,10 @@ pub(crate) struct Declared {
     pub(crate) session_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) paused: bool,
+    /// Stopped while idle: it starts again when something needs it, not
+    /// on its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) idle_stopped: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) failed: Option<Failure>,
     /// Left running unmanaged after its provider or folder changed.
@@ -981,6 +1068,9 @@ pub(super) struct Spec {
     pub(super) manager: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) managed_by: Option<String>,
+    /// Seconds idle before it stops until needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) idle_stop: Option<u64>,
 }
 
 impl Declared {
@@ -1004,6 +1094,7 @@ impl Declared {
                 brief: None,
                 manager: self.spec.manager,
                 managed_by: self.spec.managed_by.clone(),
+                idle_stop: self.spec.idle_stop,
             },
             project,
         ))
@@ -1014,6 +1105,11 @@ impl Declared {
         self.conversation_key
             .as_deref()
             .or(self.process_key.as_deref())
+    }
+
+    /// Its recorded conversation's key, once its provider named it.
+    pub(crate) fn conversation_key(&self) -> Option<&str> {
+        self.conversation_key.as_deref()
     }
 
     pub(crate) fn names(&self, key: &str) -> bool {
@@ -1142,6 +1238,143 @@ pub(crate) fn pause(keys: &[&str]) -> Result<Vec<(String, String)>> {
     })
 }
 
+/// Its file lets it stop while idle: marked idle-stopped, so it is not
+/// started again until something needs it. Returns the bindings this
+/// marked, which `idle_unstop` takes back.
+pub(crate) fn idle_stopping(keys: &[&str]) -> Result<Vec<(String, String)>> {
+    update(|store| Ok(mark_idle_stopping(store, keys))).inspect(|marked| {
+        if !marked.is_empty() {
+            bump();
+        }
+    })
+}
+
+fn mark_idle_stopping(store: &mut Store, keys: &[&str]) -> Vec<(String, String)> {
+    let mut marked = Vec::new();
+    for agent in &mut store.agents {
+        if agent.active()
+            && agent.spec.idle_stop.is_some()
+            && !agent.paused
+            && agent.failed.is_none()
+            && agent.starting.is_none()
+            && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+        {
+            agent.idle_stopped = true;
+            marked.push((agent.folder.clone(), agent.id.clone()));
+        }
+    }
+    marked
+}
+
+/// Takes back `idle_stopping`'s mark: the stop was refused, and it runs on.
+pub(crate) fn idle_unstop(marked: &[(String, String)]) -> Result<()> {
+    if marked.is_empty() {
+        return Ok(());
+    }
+    update(|store| {
+        for agent in &mut store.agents {
+            if marked
+                .iter()
+                .any(|(folder, id)| agent.folder == *folder && agent.id == *id)
+            {
+                agent.idle_stopped = false;
+            }
+        }
+        Ok(())
+    })?;
+    bump();
+    Ok(())
+}
+
+/// Something needs an idle-stopped agent: a prompt resumes its
+/// conversation. As the owner's resume, the start fence is set for it, but
+/// nothing the owner decided clears: only an idle stop that is all that
+/// keeps it from running. Returns the binding it claimed, or none when no
+/// idle-stopped binding names `keys`.
+pub(crate) fn claim_wake(keys: &[&str]) -> Result<Option<(String, String, i64)>> {
+    update(|store| Ok(wake_in(store, keys, chrono::Utc::now().timestamp_millis()))).inspect(
+        |claim| {
+            if let Some((folder, id, _)) = claim {
+                RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
+                bump();
+            }
+        },
+    )
+}
+
+fn wake_in(store: &mut Store, keys: &[&str], now: i64) -> Option<(String, String, i64)> {
+    let agent = store.agents.iter_mut().find(|agent| {
+        agent.active()
+            && agent.idle_stopped
+            && keys.iter().any(|key| !key.is_empty() && agent.names(key))
+    })?;
+    if agent.paused || agent.failed.is_some() || agent.starting.is_some() {
+        return None;
+    }
+    agent.idle_stopped = false;
+    agent.starting = Some(now);
+    Some((agent.folder.clone(), agent.id.clone(), now))
+}
+
+/// Team updates held for an idle-stopped manager the relay wakes: the
+/// reconciler starts it and gives them once it takes input. In memory: a
+/// worker restart loses them.
+pub(super) static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+/// The most updates held for one agent; older ones give way.
+pub(super) const MAX_HELD: usize = 16;
+
+pub(super) struct Held {
+    pub(super) folder: String,
+    pub(super) id: String,
+    /// When the first was held: given up on after a while.
+    pub(super) since: std::time::Instant,
+    pub(super) updates: Vec<String>,
+}
+
+/// A team update for `manager`, a declared agent that is idle-stopped or
+/// starting again: held, and the agent woken, so it gets the update once it
+/// takes input. False when no such binding names it.
+pub(crate) fn hold_for_wake(manager: &str, text: &str) -> Result<bool> {
+    let woken = update(|store| {
+        let Some(agent) = store.agents.iter_mut().find(|agent| {
+            agent.active()
+                && agent.names(manager)
+                && !agent.paused
+                && agent.failed.is_none()
+                && (agent.idle_stopped || agent.starting.is_some())
+        }) else {
+            return Ok(None);
+        };
+        agent.idle_stopped = false;
+        Ok(Some((agent.folder.clone(), agent.id.clone())))
+    })?;
+    let Some((folder, id)) = woken else {
+        return Ok(false);
+    };
+    RESTARTS.lock().unwrap().push((folder.clone(), id.clone()));
+    let mut held = HELD.lock().unwrap();
+    match held
+        .iter_mut()
+        .find(|held| held.folder == folder && held.id == id)
+    {
+        Some(held) => {
+            if held.updates.len() >= MAX_HELD {
+                held.updates.remove(0);
+            }
+            held.updates.push(text.to_owned());
+        }
+        None => held.push(Held {
+            folder,
+            id,
+            since: std::time::Instant::now(),
+            updates: vec![text.to_owned()],
+        }),
+    }
+    drop(held);
+    bump();
+    Ok(true)
+}
+
 /// Takes back `pause`'s pause of those bindings among `paused` that `keys`
 /// name: their stop failed, and they still run.
 pub(crate) fn unpause(paused: &[(String, String)], keys: &[String]) -> Result<()> {
@@ -1171,6 +1404,7 @@ pub(crate) fn forget_conversations(keys: &[String]) -> Result<()> {
         for agent in &mut store.agents {
             if keys.iter().any(|key| agent.names(key)) {
                 agent.paused = true;
+                agent.idle_stopped = false;
                 agent.conversation_key = None;
                 agent.process_key = None;
                 agent.session_id = None;
@@ -1223,6 +1457,7 @@ pub(crate) fn claim_owner_resume(keys: &[&str]) -> Result<Option<(String, String
         );
         let now = chrono::Utc::now().timestamp_millis();
         agent.paused = false;
+        agent.idle_stopped = false;
         agent.failed = None;
         agent.starting = Some(now);
         Ok(Some((agent.folder.clone(), agent.id.clone(), now)))
@@ -1268,6 +1503,7 @@ pub(crate) fn start(folder: &str, id: &str) -> Result<Value> {
         // Clearing a start in flight would lose the agent it starts.
         ensure!(agent.starting.is_none(), "{id} is starting already");
         agent.paused = false;
+        agent.idle_stopped = false;
         agent.failed = None;
         // One that never named its conversation starts a fresh one.
         if agent.session_id.is_none() {
@@ -1381,6 +1617,7 @@ pub(crate) fn adopt(
             conversation_key: Some(conversation.to_owned()),
             session_id: Some(session.to_owned()),
             paused: false,
+            idle_stopped: false,
             failed: None,
             superseded: false,
             untrusted: !trusted,
@@ -1501,6 +1738,7 @@ pub(crate) fn mark(entries: &mut [Value]) {
         });
         if let Some(agent) = found {
             entry["declared"] = json!({"folder": agent.folder, "id": agent.id, "paused": agent.paused,
+                "idle_stopped": agent.idle_stopped,
                 "failed": agent.failed.as_ref().map(|failed| &failed.reason)});
         }
     }
@@ -1581,6 +1819,7 @@ fn render(value: &Value) -> String {
             let state = match agent["state"].as_str().unwrap_or_default() {
                 "untrusted" => "waiting for trust",
                 "awaiting_approval" => "awaiting approval",
+                "idle_stopped" => "stopped while idle",
                 other => other,
             };
             out.push_str(&format!(
@@ -1815,6 +2054,102 @@ prompt = "Deps"
         fs::write(folder.join("real.toml"), "").unwrap();
         std::os::unix::fs::symlink(folder.join("real.toml"), folder.join(FILE_NAME)).unwrap();
         assert!(format!("{:#}", read(&folder).unwrap_err()).contains("symbolic link"));
+    }
+
+    #[test]
+    fn idle_stop_is_off_unless_the_agent_or_the_files_defaults_turn_it_on() {
+        let (_temp, folder) = folder();
+        let stops = |text: &str| -> Vec<(String, Option<u64>)> {
+            check(&folder, text, None, None)
+                .unwrap()
+                .agents
+                .into_iter()
+                .map(|agent| (agent.id, agent.idle_stop))
+                .collect()
+        };
+        let six = Some(6 * 60 * 60);
+        assert_eq!(
+            stops(
+                "[agents.a]\n[agents.b]\nidle_stop = true\n[agents.c]\nidle_timeout = \"2h\"\n[agents.d]\nidle_timeout = \"30s\"\n"
+            ),
+            [
+                ("a".into(), None),
+                ("b".into(), six),
+                ("c".into(), Some(7200)),
+                ("d".into(), Some(30)),
+            ]
+        );
+        assert_eq!(
+            stops(
+                "[defaults]\nidle_stop = true\n[agents.a]\n[agents.b]\nidle_stop = false\n[agents.c]\nidle_timeout = \"1d12h\"\n"
+            ),
+            [
+                ("a".into(), six),
+                ("b".into(), None),
+                ("c".into(), Some(36 * 60 * 60)),
+            ]
+        );
+        assert_eq!(
+            stops("[defaults]\nidle_timeout = \"90m\"\n[agents.a]\n[agents.b]\nidle_stop = true\n"),
+            [("a".into(), Some(5400)), ("b".into(), Some(5400))]
+        );
+        for bad in [
+            "[agents.a]\nidle_stop = false\nidle_timeout = \"1h\"\n",
+            "[defaults]\nidle_stop = false\nidle_timeout = \"1h\"\n",
+            "[agents.a]\nidle_timeout = \"soon\"\n",
+            "[agents.a]\nidle_timeout = \"0s\"\n",
+            "[defaults]\nmodel = \"opus\"\n",
+        ] {
+            assert!(check(&folder, bad, None, None).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_idle_stop_marks_only_an_opted_in_agent_and_a_wake_claims_it_once() {
+        let bound = |id: &str, idle_stop: Option<u64>| Declared {
+            folder: "/p".into(),
+            id: id.into(),
+            provider: "claude".into(),
+            cwd: "/p".into(),
+            process_key: Some(format!("process-{id}")),
+            conversation_key: Some(format!("conversation-{id}")),
+            session_id: Some(id.into()),
+            paused: false,
+            idle_stopped: false,
+            failed: None,
+            superseded: false,
+            untrusted: false,
+            starting: None,
+            spec: Spec {
+                idle_stop,
+                ..Spec::default()
+            },
+        };
+        let mut store = Store {
+            agents: vec![bound("always", None), bound("idle", Some(60))],
+        };
+        assert!(mark_idle_stopping(&mut store, &["conversation-always"]).is_empty());
+        assert_eq!(
+            mark_idle_stopping(&mut store, &["process-idle"]),
+            [("/p".to_owned(), "idle".to_owned())]
+        );
+        assert!(store.agents[1].idle_stopped && !store.agents[1].paused);
+        assert!(wake_in(&mut store, &["conversation-always"], 1).is_none());
+        assert_eq!(
+            wake_in(&mut store, &["conversation-idle"], 7),
+            Some(("/p".into(), "idle".into(), 7))
+        );
+        assert!(!store.agents[1].idle_stopped);
+        assert_eq!(store.agents[1].starting, Some(7));
+        assert!(
+            wake_in(&mut store, &["conversation-idle"], 8).is_none(),
+            "a second sender finds it starting"
+        );
+        // The owner's pause wins over a wake.
+        store.agents[1].starting = None;
+        store.agents[1].idle_stopped = true;
+        store.agents[1].paused = true;
+        assert!(wake_in(&mut store, &["conversation-idle"], 9).is_none());
     }
 
     #[test]

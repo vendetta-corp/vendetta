@@ -202,6 +202,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # timeout_secs = 21600 # Six hours of inactivity, not process age.
 # Telegram- and app-bound managed OMP/Codex/Claude only; requires saved immutable launch metadata.
 # Manual/older launches, Master, work and dialogs are protected.
+# Agents a vendetta.toml declares stop idle only by their file's idle_stop (docs/project-file.md).
 # Pausing is silent; a normal topic message resumes the same conversation.
 # [plugins.telegram.voice]
 # max_seconds = 900 # 60–1800: the most of one voice note, or of one app send's voice, transcribed.

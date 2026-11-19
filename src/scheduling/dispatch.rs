@@ -476,7 +476,11 @@ fn dispatch_declared(
         .with_context(|| format!("declared_not_running: {id} has no conversation yet"))?;
     let mut control = Control::new(host.clone());
     let listed = agents(&mut control)?;
-    let agent = exact_match(&listed, &schedule.provider, session)?.with_context(|| {
+    let found = exact_match(&listed, &schedule.provider, session)?;
+    if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
+        return wake_declared(&mut control, schedule, &declared, session, &listed);
+    }
+    let agent = found.with_context(|| {
         format!(
             "declared_not_running: {id} is {}",
             if declared.paused {
@@ -489,6 +493,62 @@ fn dispatch_declared(
         )
     })?;
     submit(&mut control, schedule, agent, "live")
+}
+
+/// A declared agent stopped while idle: its conversation resumed, as anyone
+/// who prompts it resumes it, and the run's prompt sent once it takes input.
+fn wake_declared(
+    control: &mut Control,
+    schedule: &Schedule,
+    declared: &crate::projects::file::Declared,
+    session: &str,
+    before: &[Value],
+) -> Result<Value> {
+    let key = declared
+        .conversation_key()
+        .with_context(|| {
+            format!(
+                "declared_not_running: {} has no conversation yet",
+                declared.id
+            )
+        })?
+        .to_owned();
+    let history = control.call(
+        "list_history",
+        json!({"conversation_key": key, "limit": 50}),
+    )?;
+    let entry = history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| {
+            entry["exited"] == true
+                && entry["resumed"] != true
+                && entry["session_id"] == session
+                && entry["provider"] == schedule.provider.as_str()
+        })
+        .with_context(|| {
+            format!(
+                "declared_not_running: {} is stopped while idle, and its conversation was not found to resume",
+                declared.id
+            )
+        })?
+        .clone();
+    let mut startup_receipt = json!({
+        "provider": schedule.provider, "expected_session_id": session,
+        "requested_tmux_session": schedule.tmux_session, "action": "resumed",
+    });
+    let resumed = control.call("resume_agent", json!({"id": entry["id"]}))?;
+    let location = TerminalRef::new(
+        field(&resumed, "server_key")?.to_owned(),
+        field(&resumed, "target")?.to_owned(),
+    );
+    startup_receipt["target"] = json!(location.target);
+    startup_receipt["server_key"] = json!(location.server);
+    let mut resuming = schedule.clone();
+    resuming.session_id = Some(session.to_owned());
+    await_startup(control, &resuming, before, &location, &mut startup_receipt)
+        .map_err(|error| uncertain(error, startup_receipt))
 }
 
 /// The machine a schedule's project runs in, if it is a machine project.

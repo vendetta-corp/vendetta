@@ -96,8 +96,8 @@ pub struct AgentStatus {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`,
-    /// `awaiting_approval`, or `untrusted`.
+    /// `running`, `starting`, `waiting`, `paused`, `idle_stopped`, `failed`,
+    /// `superseded`, `awaiting_approval`, or `untrusted`.
     #[serde(deserialize_with = "agent_state")]
     pub state: Known,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,6 +154,7 @@ fn agent_state<'de, D: serde::Deserializer<'de>>(
             "starting",
             "waiting",
             "paused",
+            "idle_stopped",
             "failed",
             "superseded",
             "awaiting_approval",

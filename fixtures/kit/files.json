@@ -152,26 +152,43 @@
  "declared": [
   {
    "failed": null,
+   "idle_stopped": false,
    "line": null,
    "paused": false
   },
   {
    "failed": null,
+   "idle_stopped": false,
+   "line": "Paused",
+   "paused": true
+  },
+  {
+   "failed": null,
+   "idle_stopped": true,
+   "line": "Stopped while idle",
+   "paused": false
+  },
+  {
+   "failed": null,
+   "idle_stopped": true,
    "line": "Paused",
    "paused": true
   },
   {
    "failed": "crash_loop",
+   "idle_stopped": false,
    "line": "Failed · kept exiting",
    "paused": false
   },
   {
    "failed": "start_uncertain",
+   "idle_stopped": false,
    "line": "Failed · start uncertain",
    "paused": true
   },
   {
    "failed": "x",
+   "idle_stopped": false,
    "line": "Failed · x",
    "paused": false
   }

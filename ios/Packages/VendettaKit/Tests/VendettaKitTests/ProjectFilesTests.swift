@@ -107,7 +107,7 @@ final class ProjectFilesTests: XCTestCase {
     func testAChatWithTheDeclarationReplacesItsPlaceholder() {
         let files = ProjectFiles(json: json)
         var api = Topic(id: "t-api", title: "API", state: .exited)
-        api.declared = WireDeclared(folder: "/src/shop", id: "api", paused: true, failed: nil)
+        api.declared = WireDeclared(folder: "/src/shop", id: "api", paused: true, idle_stopped: false, failed: nil)
         let placed = files.placing(TreeSection(id: "shop", title: "shop", rows: [TreeRow(topic: api)]), project: "shop")!
         // The lead has no chat here (none by key without history): a placeholder heads
         // its team, and docs, under the chat of api, sits beneath it.
@@ -121,7 +121,7 @@ final class ProjectFilesTests: XCTestCase {
     /// is Pause, and Start shows while it is paused or failed.
     func testDeclaredAgentsMenusOfferOnlyWhatTheWorkerTakes() {
         var topic = Topic(id: "a", title: "API", state: .idle, manager: true, managers: ["lead"])
-        topic.declared = WireDeclared(folder: "/src/shop", id: "api", paused: false, failed: nil)
+        topic.declared = WireDeclared(folder: "/src/shop", id: "api", paused: false, idle_stopped: false, failed: nil)
         var actions = ChatAction.menu(for: topic, interrupt: false, pinned: false).flatMap { $0 }
         XCTAssertFalse(actions.contains(.rename))
         XCTAssertFalse(actions.contains(.removeFromManager))
@@ -132,7 +132,7 @@ final class ProjectFilesTests: XCTestCase {
         XCTAssertTrue(actions.contains(.teamChoices))
         XCTAssertTrue(actions.contains(.delete))
         topic.state = .exited
-        topic.declared = WireDeclared(folder: "/src/shop", id: "api", paused: false, failed: "start_uncertain")
+        topic.declared = WireDeclared(folder: "/src/shop", id: "api", paused: false, idle_stopped: false, failed: "start_uncertain")
         actions = ChatAction.menu(for: topic, interrupt: false, pinned: false).flatMap { $0 }
         XCTAssertTrue(actions.contains(.start))
         XCTAssertFalse(actions.contains(.pause))
@@ -147,7 +147,7 @@ final class ProjectFilesTests: XCTestCase {
     func testATopicKeepsItsDeclaration() throws {
         let fields: JSON = [
             "id": "t", "title": "API", "state": "idle", "master": false, "manager": false, "read": "0", "created_ms": 0,
-            "muted": true, "kept": false, "ephemeral": false, "reload_pending": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false],
+            "muted": true, "kept": false, "ephemeral": false, "reload_pending": false, "declared": ["folder": "/src/shop", "id": "api", "paused": false, "idle_stopped": false],
         ]
         let wire = try fields.decode(WireTopic.self)
         let topic = Topic(wire: wire)

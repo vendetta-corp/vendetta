@@ -6706,6 +6706,7 @@
     "declared": {
      "folder": "/p",
      "id": "a",
+     "idle_stopped": false,
      "paused": true
     },
     "deletes_ms": 99,

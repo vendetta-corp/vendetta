@@ -107,7 +107,7 @@ final class SimpleModeTests: XCTestCase {
         XCTAssertTrue(ChatAction.menu(for: starting, interrupt: false, pinned: false, simple: true).joined().contains(.stop))
         // No Start for a declared agent in Simple.
         var declared = Topic(id: "d", title: "D", state: .exited)
-        declared.declared = WireDeclared(folder: "/p", id: "d", paused: true, failed: nil)
+        declared.declared = WireDeclared(folder: "/p", id: "d", paused: true, idle_stopped: false, failed: nil)
         XCTAssertFalse(ChatAction.menu(for: declared, interrupt: false, pinned: false, simple: true).joined().contains(.start))
     }
 

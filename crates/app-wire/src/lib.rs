@@ -1513,7 +1513,8 @@ pub enum MachineState {
 }
 
 /// The `vendetta.toml` that declares an agent: always running, paused by a
-/// stop, failed after a crash loop until the owner starts it.
+/// stop, failed after a crash loop until the owner starts it; one whose file
+/// lets it stop while idle is idle-stopped until something prompts it.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Declared {
@@ -1522,6 +1523,8 @@ pub struct Declared {
     /// Its id in the file.
     pub id: String,
     pub paused: bool,
+    /// Stopped while idle: a prompt, schedule, or team update starts it.
+    pub idle_stopped: bool,
     /// Why it failed: `crash_loop` or `start_uncertain`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
@@ -1650,6 +1653,9 @@ pub enum DeclaredState {
     Waiting,
     /// The owner stopped it; `start_declared` starts it.
     Paused,
+    /// Stopped while idle, as its file allows: a prompt, schedule, or team
+    /// update starts it, as does `start_declared`.
+    IdleStopped,
     /// It kept exiting, or its start is uncertain; `start_declared` starts it.
     Failed,
     /// An old conversation left running unmanaged after its file changed.

@@ -285,16 +285,16 @@ stops keeping it.
 
 A project's `vendetta.toml` ([Project file](project-file.md)) declares agents the worker
 keeps running and schedules it keeps in step. `list_agents` and `list_history` entries of
-a declared agent carry `declared: {folder, id, paused, failed}`; scheduler records of a
+a declared agent carry `declared: {folder, id, paused, idle_stopped, failed}`; scheduler records of a
 file schedule carry `source: {kind: "file", folder, id, agent?}`, and `update_schedule`
 and `delete_schedule` refuse them (`read_only`). The overview adds `project_files`, those
 untrusted, invalid, missing, or with items awaiting approval, as `{folder, project, state, trusted, error?, pending}`. `note` says how a file reads that the owner should know, such as a container project's `project` ignored.
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the folder is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `paused`, `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, and `manages` says it leads a team. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
+| `project_files {}` | `{files: [{folder, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the folder is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, and `manages` says it leads a team. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
 | `trust_project {folder, trusted, hash?}` | Trusts or stops trusting a folder, by canonical path. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner and supervised plugins only (`owner_only` otherwise, with why). `{folder, trusted}`. |
-| `start_declared {folder, id}` | Starts a paused or failed declared agent again, resetting its backoff. Same callers. |
+| `start_declared {folder, id}` | Starts a paused, idle-stopped, or failed declared agent again, resetting its backoff. Same callers. |
 | `approve_project_item {folder, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted, or in a shared container project changed since it was approved: until then it is listed in the file's `pending`, an added agent `awaiting_approval`, a changed one running as last approved. Same callers. |
 | `adopt_declared {folder, id, agent, hash}` | Binds declared agent `id` to `agent`, a running agent's handle, conversation key, or process key: of the declared provider, its conversation named, in the folder's machine or, for a host folder, in the folder, and no other declared agent. Allowed before trust, so trusting starts none beside it; `hash` as trusting takes it. A binding with another conversation keeps that one as superseded. `{folder, id, conversation_key}`. Same callers. |
 
@@ -302,6 +302,8 @@ A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
 `delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
 through `send_message` from anyone but the owner and supervised plugins; the owner's
 `close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
+One stopped while idle (`idle_stopped`) is the exception to `resume_agent`: anyone may
+resume it, unless it is also paused or failed.
 
 ## Auto-delete
 

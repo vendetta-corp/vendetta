@@ -38,8 +38,8 @@ final class PlanningFixturesTests: XCTestCase {
         })
         out["crons"] = .array(input["crons"].array!.map { ["cron": $0, "words": .string(CronWords.describe($0.string!))] })
         var declared: [JSON] = []
-        for (paused, failed) in [(false, nil), (true, nil), (false, "crash_loop"), (true, "start_uncertain"), (false, "x")] as [(Bool, String?)] {
-            declared.append(["paused": .bool(paused), "failed": s(failed), "line": s(WireDeclared(folder: "/", id: "a", paused: paused, failed: failed).stateLabel)])
+        for (paused, idle, failed) in [(false, false, nil), (true, false, nil), (false, true, nil), (true, true, nil), (false, false, "crash_loop"), (true, false, "start_uncertain"), (false, false, "x")] as [(Bool, Bool, String?)] {
+            declared.append(["paused": .bool(paused), "idle_stopped": .bool(idle), "failed": s(failed), "line": s(WireDeclared(folder: "/", id: "a", paused: paused, idle_stopped: idle, failed: failed).stateLabel)])
         }
         out["declared"] = .array(declared)
         let status = SchedulerStatus(json: ["running": true, "schedules": input["records"]])

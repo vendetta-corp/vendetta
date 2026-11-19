@@ -128,10 +128,12 @@ Events (`type`):
   the admin shared once it is idle (it is working, asking, or waiting on approval
   now). Clients show a small quiet marker on the chat's row and header ("Updating
   tools" where words are shown), never as a state of its own.
-  `declared` `{folder,id,paused,failed?}`, only for an agent a project's
+  `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,
-  and `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
-  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused or failed.
+  `idle_stopped` says its file let it stop while idle and a message starts it, and
+  `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
+  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused,
+  idle-stopped, or failed.
   `machine` `{name,state}`, only for an agent in a [project machine](machines.md),
   names it, with `state` `running`, `stopped` (its conversations are exited until
   resumed), `unreachable` (the state shown is the last one reported, and it takes

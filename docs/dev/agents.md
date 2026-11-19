@@ -98,7 +98,8 @@ Ephemeral changes also run `python3 tests/ephemeral.py`, which has an owned work
 auto-delete off, delete a stopped ephemeral fixture conversation and stop then delete an idle
 live one it created, leaving a busy one, and checks the refusals and that keeping and ephemeral
 clear each other.
-Project file changes also run `python3 tests/project_file.py`, and chooser changes to
+Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
+`python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
 owned worker and server and sees the declared team start (`--screens` prints the views).
 `vendetta agent` changes also run `python3 tests/agent_cli.py`, which drives real OMP
