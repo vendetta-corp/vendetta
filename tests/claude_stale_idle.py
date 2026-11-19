@@ -28,9 +28,13 @@ KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC STALE PROMPT about the owned fixture'
 REPLY = 'SYNTHETIC STALE REPLY'
 UNSENT = 'works now'
+# The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
+TITLE_ASK = 'Write a title of 3 to 6 words'
 
 
 def reply(text, request):
+    if TITLE_ASK in text:
+        return 'Synthetic stale fixture'
     return REPLY if PROMPT in text else 'ok'
 
 
@@ -81,7 +85,7 @@ def main():
         assert 'bridge_stale_ms' not in agent, agent
         sent = call('send_message', {'id': agent['id'], 'text': PROMPT})
         assert sent.get('submitted') is True, sent
-        wait(lambda: REPLY in screen(), f'The prompt did not run:\n{screen()}', timeout=60)
+        wait(lambda: f'● {REPLY}' in screen(), f'The prompt did not run:\n{screen()}', timeout=60)
         agent = wait(lambda: (a := listed()) and a['state'] == 'idle' and a,
                      f'Claude did not read idle after its turn:\n{screen()}', timeout=30)
         pid = agent['pid']
