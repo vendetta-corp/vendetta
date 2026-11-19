@@ -151,6 +151,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// is idle; it is working, asking, or waiting on approval now. Live state,
     /// never saved.
     public var reloadPending = false
+    /// When the agent's status was last reported, while it reports no more
+    /// (a Claude whose Mod stopped). Live state, never saved.
+    public var staleMs: Int64?
     /// When auto-delete will remove this stopped conversation, only while it
     /// is exited, not kept, and would be; or, for an ephemeral one, live or
     /// stopped, when it goes while it stays idle.
@@ -177,7 +180,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
         shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil
     ) {
         self.id = id
@@ -196,6 +199,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.kept = kept
         self.ephemeral = ephemeral && !kept
         self.reloadPending = reloadPending
+        self.staleMs = staleMs
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.machine = machine
         self.declared = declared
@@ -211,7 +215,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start)
     }
 

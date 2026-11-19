@@ -167,6 +167,11 @@ struct ChatView: View {
                 Text("·")
                 Text(line).accessibilityIdentifier("chat-shared-with")
             }
+            // An agent whose status went unreported says for how long.
+            if info.staleMs != nil {
+                Text("·")
+                StaleFor(staleMs: info.staleMs)
+            }
             // A stopped chat auto-delete will remove says when, as does an idle ephemeral one.
             if state == .exited || info.ephemeral, info.deletesMs != nil, !model.simple || info.ephemeral, !info.starting {
                 Text("·")

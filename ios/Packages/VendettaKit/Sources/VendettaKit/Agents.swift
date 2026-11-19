@@ -607,6 +607,12 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     }
 }
 
+/// How long an agent's status has gone unreported, as its chat says it:
+/// "Status stale for 3h"; nil while it is reported.
+public func staleFor(_ staleMs: Int64?, now: Date = Date()) -> String? {
+    staleMs.map { wordsStaleFor(staleMs: $0, nowMs: Int64(now.timeIntervalSince1970 * 1000)) }
+}
+
 /// When auto-delete removes a stopped conversation, as its row says it: in
 /// days, in hours under a day, in minutes under an hour, each rounded down,
 /// and "Deletes soon" once due; nil without a time.
