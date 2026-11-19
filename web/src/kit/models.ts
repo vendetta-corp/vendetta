@@ -130,6 +130,8 @@ export interface Topic {
   ephemeral: boolean;
   /** Its session reloads for new tools the admin shared once it is idle: live state, never a state of its own. */
   reloadPending: boolean;
+  /** When its status was last reported, while it reports no more (a Claude whose Mod stopped): live state, never saved. */
+  staleMs?: number;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */

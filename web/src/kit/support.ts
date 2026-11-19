@@ -133,6 +133,11 @@ export function parseHistory(value: unknown): HistoryEntry[] {
   });
 }
 
+/** How long an agent's status has gone unreported, as its chat says it: "Status stale for 3h". */
+export function staleFor(staleMs: number | undefined, now = Date.now()): string | undefined {
+  return staleMs === undefined ? undefined : kit.wordsStaleFor(staleMs, now);
+}
+
 /**
  * When auto-delete removes a stopped conversation, as its row says it: in days,
  * in hours under a day, in minutes under an hour; nothing without a time.

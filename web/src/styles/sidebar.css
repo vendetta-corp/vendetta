@@ -393,6 +393,13 @@
   white-space: nowrap;
   vertical-align: 0;
 }
+/* How long a status has gone unreported: words, in the quiet ink. */
+.stale-for {
+  flex: none;
+  color: var(--color-muted);
+  font: 400 var(--text-2xs) / 1 var(--font-body);
+  white-space: nowrap;
+}
 /* When auto-delete removes a stopped conversation: data, in the quiet ink. */
 .deletes-in {
   flex: none;
