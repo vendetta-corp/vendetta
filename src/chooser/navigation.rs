@@ -281,6 +281,7 @@ mod tests {
             source: "hook".into(),
             question_pending: false,
             cwd: String::new(),
+            bridge_stale_ms: None,
         };
         let mut shell = master_pane();
         shell.active = true;
@@ -368,6 +369,7 @@ mod tests {
             source: "hook".into(),
             question_pending: false,
             cwd: String::new(),
+            bridge_stale_ms: None,
         };
         let pane = |id: &str, agent: Option<&Agent>| {
             let mut pane = master_pane();

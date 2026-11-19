@@ -94,6 +94,10 @@ Bridge helper, Mod, install, or worker turn-end changes also run `python3 tests/
 from another release (or the release built in OLD_DIR): each reads its state throughout, a turn
 that ends while the worker restarts is told once it is back, a send meanwhile fails cleanly, and
 each takes prompts after.
+Native record staleness, Claude composer reading, or idle-stop changes also run
+`python3 tests/claude_stale_idle.py`, which checks a managed session whose Mod stops
+reporting reads unknown marked stale, is stopped for inactivity by its last known idle,
+and not while its prompt holds unsent text.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `vendetta` skill and its system prompt points at it once.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a

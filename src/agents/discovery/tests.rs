@@ -292,6 +292,7 @@ fn agents_started_by_another_agent_are_not_listed() {
             updated_ms: 0,
             source: "process".into(),
             cwd: "/project".into(),
+            bridge_stale_ms: None,
         })
     };
     // 30 runs `claude -p` (50) from a Bash tool shell (40); 60 is separate.

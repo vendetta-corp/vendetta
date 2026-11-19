@@ -157,6 +157,48 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     assert!(changed.updated_ms > first.updated_ms);
 }
 #[test]
+fn a_stale_mod_is_read_by_the_state_it_last_knew() {
+    let dir = crate::test_support::tempdir().unwrap();
+    // A helper long gone: its lifetime no longer matches.
+    let record = |helper: u32| {
+        dir.path()
+            .join(format!("claude-native-1-1-{helper}-1.json"))
+    };
+    let mut idle = host();
+    idle.hook = record(4_000_000);
+    idle.persist().unwrap();
+    // The Mod went quiet: the helper wrote unknown, keeping what it knew.
+    idle.healthy = None;
+    idle.persist().unwrap();
+    let raw: Value = serde_json::from_slice(&fs::read(&idle.hook).unwrap()).unwrap();
+    assert_eq!(raw["state"], "unknown");
+    let stale = stale_in(dir.path(), 1, "1").unwrap();
+    assert_eq!((stale.state, stale.question), (State::Idle, false));
+    assert_eq!(stale.session_id, "session");
+    // Another process's records say nothing of this one.
+    assert!(stale_in(dir.path(), 1, "2").is_none());
+
+    // Running when it went quiet: never idle.
+    let mut running = host();
+    running.hook = record(4_000_001);
+    running.snapshot.as_mut().unwrap().state = State::Running;
+    running.persist().unwrap();
+    running.healthy = None;
+    std::thread::sleep(Duration::from_millis(5));
+    running.persist().unwrap();
+    assert_eq!(stale_in(dir.path(), 1, "1").unwrap().state, State::Running);
+
+    // Unknown from its start, it knew nothing.
+    let unknown = dir.path().join("unknown");
+    fs::create_dir(&unknown).unwrap();
+    let mut never = host();
+    never.hook = unknown.join("claude-native-1-1-4000002-1.json");
+    never.healthy = None;
+    never.persist().unwrap();
+    assert!(stale_in(&unknown, 1, "1").is_none());
+}
+
+#[test]
 fn stale_state_never_allows_submission() {
     let mut host = host();
     assert!(host.ready());

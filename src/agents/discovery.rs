@@ -487,6 +487,16 @@ impl Monitor {
                 signal.updated_ms = hook.updated_ms;
                 source = plugin.status_source();
             }
+            // Its Mod's records went stale: shown, and its last known state
+            // may let an idle stop through (`idle_target`).
+            let bridge_stale_ms = hook
+                .filter(|hook| {
+                    hook.stale
+                        && hook.provider == provider
+                        && hook.session_id == session_id
+                        && hook.heartbeat_ms > 0
+                })
+                .map(|hook| hook.heartbeat_ms);
             let conversation_title = index_path.and_then(|index_path| {
                 let titles = self.titles.entry(index_path.clone()).or_default();
                 if used_indexes.insert(index_path.clone()) {
@@ -520,6 +530,7 @@ impl Monitor {
                     updated_ms: signal.updated_ms,
                     source: source.into(),
                     cwd,
+                    bridge_stale_ms,
                 },
                 ancestry,
                 terminal,

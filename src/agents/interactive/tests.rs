@@ -26,6 +26,7 @@ fn agent() -> Agent {
         updated_ms: 0,
         source: String::new(),
         cwd: String::new(),
+        bridge_stale_ms: None,
     }
 }
 

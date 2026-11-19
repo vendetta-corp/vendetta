@@ -230,6 +230,7 @@ mod tests {
             cwd: Default::default(),
             question_pending: false,
             starting: false,
+            bridge_stale_ms: None,
             launch_token: None,
             server_key: None,
             kept: false,

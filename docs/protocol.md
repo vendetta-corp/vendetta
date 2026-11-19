@@ -193,7 +193,9 @@ worker's of this state directory as its own record names it.
 `process_key`, `conversation_key`, `session_id`), its presentation (`title`,
 `state`, `detail`, `updated_ms`, `question_pending`, and `starting`: its
 provider has reported nothing since its process started, at most five minutes
-ago; `list_history` marks live entries the same way), and its place in tmux:
+ago; `list_history` marks live entries the same way; and `bridge_stale_ms`, when
+a Claude's Mod last reported, present only while it reports no more and its `state`
+reads `unknown`), and its place in tmux:
 `pane`, `pane_index`, `window`, `window_index`, `window_name`, `project`,
 `tmux_session_id`, `managed`, and `sessions`. A window linked into several
 sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
