@@ -71,9 +71,10 @@ export const register = on => {
   const continuation = new Continuation();
   let turn = null;
   const bind = async api => {
-    try { await bridge.refresh(api); }
-    catch { bridge.state = 'unknown'; bridge.suspended = true; return; }
-    bridge.suspended = false;
+    // Unread, the session is bound by the heartbeat: an idle one may see no
+    // other event for days.
+    try { await bridge.refresh(api); bridge.suspended = false; bridge.unbound = false; }
+    catch { bridge.state = 'unknown'; bridge.suspended = true; bridge.unbound = true; }
     bridge.start(api);
   };
 
@@ -101,6 +102,7 @@ export const register = on => {
     readiness.clear();
     continuation.reset();
     bridge.suspended = true;
+    bridge.unbound = false;
     bridge.invalidate();
     turn = null;
     void bridge.publish(api);
