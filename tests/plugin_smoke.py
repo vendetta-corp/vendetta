@@ -23,8 +23,12 @@ def test_binary(explicit, test):
     """The Telegram plugin's or chat router's unit-test executable that lists `test`."""
     if explicit:
         return explicit.resolve()
-    deps = ROOT / 'target/debug/deps'
-    candidates = sorted([*deps.glob('vendetta_telegram-*'), *deps.glob('vendetta_chat_router-*')],
+    # Cargo keeps test executables in target/debug/deps, or since 1.100 in each package's
+    # target/debug/build/<package>/<hash>/out.
+    debug = ROOT / 'target/debug'
+    candidates = sorted([*debug.glob('deps/vendetta_telegram-*'), *debug.glob('deps/vendetta_chat_router-*'),
+                         *debug.glob('build/vendetta-telegram/*/out/vendetta_telegram-*'),
+                         *debug.glob('build/vendetta-chat-router/*/out/vendetta_chat_router-*')],
                         key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in candidates:
         if path.suffix or not os.access(path, os.X_OK):
