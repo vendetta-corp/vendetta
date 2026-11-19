@@ -46,14 +46,15 @@ extension AppModelTests {
         addTeardownBlock { UserDefaults.standard.set(simple, forKey: AppModel.simpleKey) }
         model.simple = false
         let nav = model.uiSlot("nav")
-        // The diff plugin's Changes follows it, as the real plugin orders them.
-        XCTAssertEqual(nav.map(\.label), ["Overview", "Changes"])
+        // The diff plugin's Changes follows it, then the forges plugin's Issues, as the real plugins order them.
+        XCTAssertEqual(nav.map(\.label), ["Overview", "Changes", "Issues"])
         XCTAssertEqual(nav.first?.on, .page("overview"))
         XCTAssertEqual(nav.first?.badge, MockSocket.uiOwner?.overview()["attention"].array?.count, "the agents needing the owner")
         XCTAssertGreaterThan(nav.first?.badge ?? 0, 0)
         XCTAssertEqual(model.uiHome?.name, "overview")
         model.simple = true
-        XCTAssertTrue(model.uiSlot("nav").isEmpty, "Advanced only")
+        // Issues shows in both modes (docs/dev/forges-pages.md); the Overview and Changes are Advanced's.
+        XCTAssertEqual(model.uiSlot("nav").map(\.label), ["Issues"], "Overview and Changes are Advanced only")
         XCTAssertNil(model.uiHome, "Simple's home is the chat list")
         model.simple = false
         model.run(try XCTUnwrap(nav.first))
