@@ -48,7 +48,9 @@ call(0, "hello", {"plugin": "probe", "protocol": 1})
 asked = os.path.join(results, name + ".in")
 done = 0
 deadline = time.time() + 120
-while time.time() < deadline:
+# Outside the tmux server, the background and double-forked probes outlive its
+# kill-server; they end with the test's folder.
+while time.time() < deadline and os.path.isdir(results):
     lines = open(asked).read().splitlines() if os.path.exists(asked) else []
     for line in lines[done:]:
         method, params = line.split(" ", 1)
