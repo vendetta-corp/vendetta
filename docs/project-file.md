@@ -140,7 +140,8 @@ again.
 - It stops only when it is safe to: idle, no question or approval open, no prompt
   waiting, its terminal untouched and its transcript saved for that whole time, as
   the apps' idle timeout judges it. A manager also waits while any member of its
-  team is working.
+  team is working. A Claude whose Vendetta Mod stopped reporting reads unknown; it
+  stops once that has lasted the timeout if the Mod last read it idle with no question.
 - Stopped this way it shows as stopped while idle (☾ in the chooser), not paused
   or failed. Vendetta does not restart it on its own.
 - It starts again, resuming the same conversation, when something needs it: a

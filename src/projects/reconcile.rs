@@ -761,8 +761,8 @@ impl Reconciler {
         let at_rest = |agent: &Value| agent["state"] == "idle" && agent["question_pending"] != true;
         for (declared, agent, timeout, manager) in candidates {
             let key = (declared.folder.clone(), declared.id.clone());
-            let quiet = matches!(agent["state"].as_str(), Some("idle" | "input"))
-                && agent["question_pending"] != true;
+            // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
+            let quiet = crate::control::methods::listed_quiet(&agent);
             // A manager stays while its team works: their updates go to it.
             let team_busy = manager
                 && declared.key().is_some_and(|manager| {
@@ -811,7 +811,13 @@ impl Reconciler {
                     continue;
                 }
             };
-            if now.duration_since(since) < Duration::from_secs(timeout) {
+            if now.duration_since(since) < Duration::from_secs(timeout)
+                || !crate::control::methods::stale_long_enough(
+                    &agent,
+                    Duration::from_secs(timeout).as_millis() as i64,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+            {
                 continue;
             }
             heartbeat.beat();

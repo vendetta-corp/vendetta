@@ -472,7 +472,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_stale_idle.py"
-paths = ["src/claude/bridge.rs", "src/claude/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "integrations/claude/hooks/bridge.js", "tests/claude_stale_idle.py"]
+paths = ["src/claude/bridge.rs", "src/claude/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "integrations/claude/hooks/bridge.js", "tests/claude_stale_idle.py"]
 before = ["itest"]
 needs = "claude"
 

@@ -687,3 +687,34 @@ fn deliver_first_checks_its_bounds_and_says_when_the_agent_is_gone() {
         .unwrap();
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
 }
+
+#[test]
+fn a_listed_agent_is_quiet_idle_or_with_its_mod_stale_and_stops_once_stale_long_enough() {
+    let agent = |state: &str, stale: Option<i64>, question: bool| {
+        let mut agent = json!({"state": state, "question_pending": question});
+        if let Some(at) = stale {
+            agent["bridge_stale_ms"] = json!(at);
+        }
+        agent
+    };
+    assert!(listed_quiet(&agent("idle", None, false)));
+    assert!(listed_quiet(&agent("input", None, false)));
+    assert!(!listed_quiet(&agent("idle", None, true)));
+    assert!(!listed_quiet(&agent("running", None, false)));
+    // Unknown alone is never quiet; with its Mod stale it is, for the worker to judge.
+    assert!(!listed_quiet(&agent("unknown", None, false)));
+    assert!(listed_quiet(&agent("unknown", Some(1_000), false)));
+    assert!(!listed_quiet(&agent("unknown", Some(1_000), true)));
+    // Stale for less than the timeout, it waits; any other state passes.
+    assert!(!stale_long_enough(
+        &agent("unknown", Some(1_000), false),
+        10_000,
+        5_000
+    ));
+    assert!(stale_long_enough(
+        &agent("unknown", Some(1_000), false),
+        10_000,
+        11_000
+    ));
+    assert!(stale_long_enough(&agent("idle", None, false), 10_000, 0));
+}
