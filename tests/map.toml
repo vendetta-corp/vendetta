@@ -139,7 +139,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/transcript_status.py"
-paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks.rs", "src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "crates/provider-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks.rs", "src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
 before = ["itest"]
 
 [[test]]

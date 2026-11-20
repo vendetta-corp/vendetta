@@ -3996,7 +3996,6 @@ dependencies = [
  "vendetta-media",
  "vendetta-protocol",
  "vendetta-provider-claude",
- "vendetta-provider-codex",
  "vendetta-provider-omp",
  "vendetta-schedule",
  "vendetta-secret-exec",
@@ -4303,6 +4302,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-harness-codex"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-harness-gemini"
 version = "0.1.0"
 dependencies = [
@@ -4515,18 +4528,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "chrono",
- "serde_json",
- "tempfile",
- "vendetta-harness",
- "vendetta-protocol",
-]
-
-[[package]]
-name = "vendetta-provider-codex"
-version = "0.1.0"
-dependencies = [
- "anyhow",
  "chrono",
  "serde_json",
  "tempfile",

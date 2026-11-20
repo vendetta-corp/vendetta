@@ -8,8 +8,7 @@ use vendetta_harness::{Capabilities, Plugin};
 use vendetta_protocol::{Declaration, ProviderId};
 
 /// Every harness, in the order clients list them.
-const PLUGINS: [&dyn Plugin; 3] = [
-    &vendetta_provider_codex::Codex,
+const PLUGINS: [&dyn Plugin; 2] = [
     &vendetta_provider_omp::Omp,
     &vendetta_provider_claude::Claude,
 ];
@@ -172,7 +171,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["codex", "omp", "claude"]);
+        assert_eq!(ids, ["omp", "claude"]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -220,7 +219,6 @@ mod tests {
         let session = dir.path().join("omp session.jsonl");
         std::fs::write(&session, b"").unwrap();
         for (provider, file) in [
-            ("codex", String::new()),
             ("omp", String::new()),
             ("omp", session.to_string_lossy().into_owned()),
         ] {

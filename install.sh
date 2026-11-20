@@ -164,6 +164,11 @@ main() {
     fi
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
+    # Codex's hooks run its harness's binary: point them there before
+    # `vendetta`, which once ran them, is replaced.
+    install_binary target/release/vendetta-harness-codex "$HOME/.local/bin/vendetta-harness-codex"
+    "$HOME/.local/bin/vendetta-harness-codex" install \
+        || printf 'Skipped the Codex hooks; rerun `vendetta install codex` once Codex is installed.\n' >&2
     install_binary target/release/vendetta "$HOME/.local/bin/vendetta"
     ln -sfn vendetta "$HOME/.local/bin/vt"
     install_binary target/release/vendetta-tui "$HOME/.local/bin/vendetta-tui"
@@ -236,7 +241,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' install-hooks install-omp install-claude "install opencode" "install gemini" "install aider"
+    printf '%s\n' "install codex" install-omp install-claude "install opencode" "install gemini" "install aider"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

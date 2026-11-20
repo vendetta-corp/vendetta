@@ -194,12 +194,12 @@ mod tests {
 
     #[test]
     fn built_in_harnesses_answer_in_process_or_over_loopback_as_built() {
-        let link = link("codex").unwrap();
+        let link = link("omp").unwrap();
         assert_eq!(
             matches!(link, HarnessLink::Remote(_)),
             cfg!(feature = "harness-loopback")
         );
-        assert_eq!(link.get().hello().unwrap().id, "codex");
+        assert_eq!(link.get().hello().unwrap().id, "omp");
         assert!(link_error("no-such-harness").starts_with("Unknown harness"));
     }
 

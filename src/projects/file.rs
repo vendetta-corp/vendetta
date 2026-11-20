@@ -1915,7 +1915,7 @@ name = "Lead"
 provider = "claude"
 brief = "Lead it"
 [agents.backend]
-provider = "codex"
+provider = "omp"
 manager = "lead"
 cwd = "backend"
 [agents.db]
@@ -1926,7 +1926,7 @@ cron = "0 3 * * *"
 agent = "lead"
 prompt = "Review"
 [schedules.deps]
-provider = "codex"
+provider = "omp"
 reuse = true
 prompt = "Deps"
 "#,

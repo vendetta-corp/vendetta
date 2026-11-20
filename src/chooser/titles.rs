@@ -59,54 +59,6 @@ mod tests {
     }
 
     #[test]
-    fn codex_titles_require_matching_header_and_use_exact_index_identity() {
-        let dir = crate::test_support::tempdir().unwrap();
-        let sessions = dir.path().join("sessions");
-        std::fs::create_dir(&sessions).unwrap();
-        let path = sessions.join("rollout-first.jsonl");
-        std::fs::write(
-            &path,
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"first\",\"cwd\":\"/work\"}}\n",
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("session_index.jsonl"),
-            "{\"id\":\"first\",\"thread_name\":\"Original name\"}\n{\"id\":\"other\",\"thread_name\":\"Other conversation\"}\n{\"id\":\"first\",\"thread_name\":\"Renamed conversation\"}\n").unwrap();
-        assert_eq!(
-            conversation(&path, "codex", "first").as_deref(),
-            Some("Renamed conversation")
-        );
-        assert_eq!(conversation(&path, "codex", "other"), None);
-        assert_eq!(conversation(&path, "omp", "first"), None);
-        let other_path = sessions.join("rollout-other.jsonl");
-        std::fs::write(
-            &other_path,
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            conversation(&other_path, "codex", "other").as_deref(),
-            Some("Other conversation")
-        );
-        // Each read sees the index as it is now, a rewrite included, while
-        // each transcript must still match its requested ID.
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"id\":\"first\",\"thread_name\":\"Next refresh name\"}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            conversation(&path, "codex", "first").as_deref(),
-            Some("Next refresh name")
-        );
-        std::fs::write(
-            &path,
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
-        )
-        .unwrap();
-        assert_eq!(conversation(&path, "codex", "first"), None);
-    }
-
-    #[test]
     fn title_size_is_bounded_without_truncating_metadata_into_a_valid_record() {
         let file = tempfile::NamedTempFile::new().unwrap();
         for size in [4096, 4097] {
@@ -149,7 +101,7 @@ mod tests {
             Some("Deploy profiles")
         );
         assert_eq!(conversation(file.path(), "omp", "second"), None);
-        assert_eq!(conversation(file.path(), "codex", "first"), None);
+        assert_eq!(conversation(file.path(), "claude", "first"), None);
         assert_eq!(conversation(file.path(), "omp", ""), None);
     }
 

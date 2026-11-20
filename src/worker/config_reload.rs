@@ -297,7 +297,7 @@ mod tests {
 
         let new = loaded(
             "tui.view = 'agents'\n[notifications]\ndesktop = false\n\
-             [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'codex'\n",
+             [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'omp'\n",
         );
         let plan = Plan::new(&old, &new);
         assert_eq!(

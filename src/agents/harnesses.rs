@@ -507,13 +507,6 @@ mod tests {
             ["--model=opus", "--effort=high"]
         );
         assert_eq!(
-            arguments("codex", &choice(Some("gpt-5.5"), Some("xhigh"))).unwrap(),
-            [
-                "--model=gpt-5.5",
-                "--config=model_reasoning_effort=\"xhigh\""
-            ]
-        );
-        assert_eq!(
             arguments("omp", &choice(None, Some("max"))).unwrap(),
             ["--thinking=max"]
         );
@@ -556,7 +549,6 @@ mod tests {
             ("claude", choice(None, Some("off"))),
             ("claude", choice(Some("two words"), None)),
             ("claude", choice(Some("-x"), None)),
-            ("codex", choice(Some("gpt-5.5"), None)),
             ("opencode", choice(Some("x"), None)),
         ] {
             assert!(
@@ -570,7 +562,7 @@ mod tests {
     fn team_choices_and_models_are_configured_per_provider() {
         let settings: Settings = toml::from_str(
             "[claude]\nmodels = [\"opus\"]\nteam = { effort = \"high\" }\n\
-             [codex]\nteam = { model = \"gpt-5.5\", effort = \"low\" }",
+             [omp]\nteam = { model = \"anthropic/claude-opus-5-5\", effort = \"low\" }",
         )
         .unwrap();
         assert_eq!(
@@ -582,8 +574,8 @@ mod tests {
             Some("high")
         );
         assert_eq!(
-            settings.harness("codex").unwrap().team.model.as_deref(),
-            Some("gpt-5.5")
+            settings.harness("omp").unwrap().team.model.as_deref(),
+            Some("anthropic/claude-opus-5-5")
         );
         assert_eq!(Settings::default().harness("claude").unwrap().models, None);
         for bad in [
@@ -599,7 +591,6 @@ mod tests {
         let host = Settings::defaults(false);
         let machine = Settings::defaults(true);
         for (provider, flag) in [
-            ("codex", "--dangerously-bypass-approvals-and-sandbox"),
             ("omp", "--approval-mode=yolo"),
             ("claude", "--dangerously-skip-permissions"),
         ] {

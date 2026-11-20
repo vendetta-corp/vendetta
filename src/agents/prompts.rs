@@ -681,27 +681,6 @@ mod tests {
     }
 
     #[test]
-    fn codex_user_messages_count_and_other_records_do_not() {
-        let line = json!({"type":"event_msg","payload":{"type":"user_message","message":"Fix it"}});
-        assert_eq!(
-            crate::agents::providers::registry::plugin("codex")
-                .user_text(&line)
-                .as_deref(),
-            Some("Fix it")
-        );
-        let item =
-            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[]}});
-        assert_eq!(
-            crate::agents::providers::registry::plugin("codex").user_text(&item),
-            None
-        );
-        assert_eq!(
-            crate::agents::providers::registry::plugin("claude").user_text(&line),
-            None
-        );
-    }
-
-    #[test]
     fn a_waiting_prompt_whose_process_ended_is_dropped() {
         let prompts = std::sync::Mutex::new(Prompts::default());
         let id = prompts.lock().unwrap().track(

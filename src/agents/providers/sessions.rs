@@ -218,6 +218,7 @@ pub(crate) mod tests {
     fn unsafe_resume_values_are_rejected_without_a_shell_fallback() {
         let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
+        entry.provider = "omp".into();
         for id in [
             "",
             "--last",
@@ -241,12 +242,16 @@ pub(crate) mod tests {
     fn stale_exited_flag_cannot_resume_a_live_process() {
         let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
+        entry.provider = "omp".into();
         entry.pid = std::process::id();
         entry.process_start = crate::agents::discovery::process_start(entry.pid);
         assert!(resume_arguments(&entry).is_err());
         // An old lifetime of this PID remains eligible, not the current process.
         entry.process_start = "0".into();
-        assert_eq!(resume_arguments(&entry).unwrap(), ["resume", "thread-123"]);
+        assert_eq!(
+            resume_arguments(&entry).unwrap(),
+            ["--resume", "thread-123"]
+        );
         entry.exited = false;
         assert!(resume_arguments(&entry).is_err());
     }
@@ -296,7 +301,7 @@ pub(crate) mod tests {
             ["--resume", &entry.session_file]
         );
         assert!(session_metadata(&session, "omp", "different-thread").is_none());
-        assert!(session_metadata(&session, "codex", "thread-123").is_none());
+        assert!(session_metadata(&session, "claude", "thread-123").is_none());
         fs::remove_file(&session).unwrap();
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();
@@ -327,33 +332,5 @@ pub(crate) mod tests {
             Some(("exact".into(), dir.path().to_string_lossy().into_owned()))
         );
         assert!(session_metadata(&path, "omp", "exact").is_none());
-    }
-
-    #[test]
-    fn recovery_requires_exact_header_identity_and_rejects_ambiguous_copies() {
-        let dir = crate::test_support::tempdir().unwrap();
-        let root = dir.path().join("sessions/2026/09/13");
-        fs::create_dir_all(&root).unwrap();
-        let candidate = root.join("rollout-time-thread-123.jsonl");
-        let wrong = serde_json::json!({"type": "session_meta", "payload": {"id": "another-thread", "cwd": dir.path()}});
-        fs::write(&candidate, format!("{wrong}\n")).unwrap();
-        let roots = [dir.path().join("sessions")];
-        assert!(
-            find_session("codex", &roots, "thread-123")
-                .unwrap()
-                .is_none()
-        );
-        let exact = serde_json::json!({"type": "session_meta", "payload": {"id": "thread-123", "cwd": dir.path(), "instructions": "x".repeat(96 * 1024)}});
-        fs::write(&candidate, format!("{exact}\nnot a JSON message\n")).unwrap();
-        assert_eq!(
-            find_session("codex", &roots, "thread-123").unwrap(),
-            Some((candidate.clone(), dir.path().to_string_lossy().into_owned()))
-        );
-        fs::write(
-            root.join("rollout-copy-thread-123.jsonl"),
-            format!("{exact}\n"),
-        )
-        .unwrap();
-        assert!(find_session("codex", &roots, "thread-123").is_err());
     }
 }

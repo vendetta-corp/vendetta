@@ -1,17 +1,6 @@
 use super::*;
 use crate::agents::discovery::process_start;
-use crate::agents::providers::registry::Harness;
 use crate::chooser::history::Activity;
-use serde_json::json;
-use vendetta_harness::{HookSettings, install::merge};
-
-fn harness(id: &str) -> &'static Harness {
-    registry::get(id).unwrap()
-}
-
-fn settings(id: &str) -> HookSettings {
-    harness(id).plugin.hook_settings().unwrap()
-}
 
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
@@ -89,43 +78,6 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
     assert!(unknown.exists());
 }
 
-#[test]
-fn merge_preserves_existing_hooks_and_is_idempotent() {
-    let existing =
-        json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
-    let mut value = json!({"description":"mine","hooks":{"PreToolUse":[existing.clone()]}});
-    assert!(merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
-    assert_eq!(value["hooks"]["PreToolUse"][0], existing);
-    assert_eq!(value["description"], "mine");
-    assert!(!merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
-}
-#[test]
-fn installed_codex_hooks_name_their_harness() {
-    let mut value = json!({});
-    assert!(merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
-    for event in value["hooks"].as_object().unwrap().values() {
-        let command = event[0]["hooks"][0]["command"].as_str().unwrap();
-        assert_eq!(command, "'/opt/vendetta' hook --provider codex");
-    }
-}
-
-#[test]
-fn a_reinstall_replaces_this_executables_earlier_hook_and_keeps_others() {
-    let earlier =
-        |command: &str| json!({"hooks":[{"type":"command","command":command,"timeout":3}]});
-    let mine = "'/opt/vendetta' hook";
-    let other = "'/elsewhere/vendetta' hook";
-    let mut value = json!({"hooks":{"Stop":[earlier(mine), earlier(other)]}});
-    assert!(merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
-    let commands: Vec<_> = value["hooks"]["Stop"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|group| group["hooks"][0]["command"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(commands, [other, "'/opt/vendetta' hook --provider codex"]);
-    assert!(!merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
-}
 #[test]
 fn a_native_record_a_listing_missed_keeps_its_session() {
     let dir = crate::test_support::tempdir().unwrap();
