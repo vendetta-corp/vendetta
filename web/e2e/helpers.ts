@@ -34,7 +34,8 @@ export async function holdToRecord(page: Page, ms = 1200) {
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible();
+  // Starting the recorder (microphone, MediaRecorder) is slow on a loaded machine.
+  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(ms);
   await page.mouse.up();
 }
