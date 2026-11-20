@@ -50,7 +50,7 @@ pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;
 pub use harness::{
     Capability, Declaration, Detect, HarnessIcon, HarnessInfo, Harnesses, IconRef, Logo,
-    LogoFormat, LogoRef, ProviderId, Refusals, Runtime, Script, Services,
+    LogoFormat, LogoRef, PaneTitle, ProviderId, Refusals, Runtime, Script, Services, TitleStep,
 };
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{

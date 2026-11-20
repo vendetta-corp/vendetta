@@ -49,6 +49,9 @@ impl ProviderPlugin for Aider {
             efforts: Vec::new(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
+            status_source: "hook".into(),
+            open_transcript_prefix: None,
+            pane_title: Default::default(),
         }
     }
     /// The launcher, in `~/.local/bin`; it runs the plugin's `hook` from

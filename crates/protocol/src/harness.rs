@@ -155,6 +155,9 @@ pub enum Capability {
     RepeatsFinals,
     /// Idle, it appends untimed bookkeeping records that are not activity.
     IdleBookkeeping,
+    /// Its agents' status comes from the transcript each holds open, which
+    /// the worker finds by `open_transcript_prefix` and the harness watches.
+    TranscriptStatus,
     /// One this build does not know.
     #[serde(other)]
     Other,
@@ -209,6 +212,128 @@ pub struct Declaration {
     pub profile_tools: Vec<String>,
     #[serde(default)]
     pub refusals: Refusals,
+    /// What an agent's status reads as coming from once its own records
+    /// speak: one word, such as `hook`, `extension`, or `plugin`.
+    #[serde(default = "hook")]
+    pub status_source: String,
+    /// How its live transcript is named among an agent's open files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_transcript_prefix: Option<String>,
+    /// How its pane's title reads as the agent's.
+    #[serde(default)]
+    pub pane_title: PaneTitle,
+}
+
+fn hook() -> String {
+    "hook".into()
+}
+
+/// How a pane's terminal title becomes an agent's title: the steps that
+/// take off what the harness adds, in order, each trimming after it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneTitle {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<TitleStep>,
+    /// Titles that are no title, besides an empty one, the project, and the
+    /// working directory's name: the conversation's own title replaces them.
+    /// None: a pane title never gives way to the conversation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generic: Option<Vec<String>>,
+    /// A title the steps leave empty stays the terminal's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub empty_keeps_terminal: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum TitleStep {
+    /// The first of these the title starts with, taken off once.
+    Prefix { any: Vec<String> },
+    /// A leading character of `chars`, followed by a space when `space`;
+    /// again and again when `repeat`.
+    Leading {
+        chars: String,
+        space: bool,
+        repeat: bool,
+    },
+    /// Whitespace and braille spinner frames (U+2800–U+28FF) at the start.
+    Spinner,
+}
+
+impl TitleStep {
+    fn apply<'t>(&self, title: &'t str) -> &'t str {
+        match self {
+            Self::Prefix { any } => any
+                .iter()
+                .find_map(|prefix| title.strip_prefix(prefix.as_str()))
+                .unwrap_or(title),
+            Self::Leading {
+                chars,
+                space,
+                repeat,
+            } => {
+                let mut title = title;
+                while let Some(rest) =
+                    title
+                        .strip_prefix(|c: char| chars.contains(c))
+                        .and_then(|rest| {
+                            if *space {
+                                rest.strip_prefix(' ')
+                            } else {
+                                Some(rest)
+                            }
+                        })
+                {
+                    title = rest.trim_start();
+                    if !repeat {
+                        break;
+                    }
+                }
+                title
+            }
+            Self::Spinner => title.trim_start_matches(|c: char| {
+                c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c)
+            }),
+        }
+    }
+}
+
+impl PaneTitle {
+    /// The agent's title from its pane's `terminal` title, the
+    /// conversation's own title, and the pane's project and working directory.
+    pub fn apply(
+        &self,
+        terminal: &str,
+        conversation: Option<&str>,
+        project: &str,
+        cwd: &str,
+    ) -> String {
+        let mut title = terminal.trim();
+        for step in &self.steps {
+            title = step.apply(title).trim();
+        }
+        if title.is_empty() && self.empty_keeps_terminal {
+            return terminal.trim().to_owned();
+        }
+        if let Some(generic) = &self.generic {
+            let directory = std::path::Path::new(cwd)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            let no_title = title.is_empty()
+                || [project, directory]
+                    .into_iter()
+                    .chain(generic.iter().map(String::as_str))
+                    .any(|name| title.eq_ignore_ascii_case(name));
+            if no_title {
+                return conversation
+                    .filter(|conversation| !conversation.is_empty())
+                    .unwrap_or(title)
+                    .to_owned();
+            }
+        }
+        title.to_owned()
+    }
 }
 
 impl Declaration {

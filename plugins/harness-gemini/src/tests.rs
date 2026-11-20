@@ -36,6 +36,7 @@ fn it_conforms() {
                 ("SessionEnd", json!({}), Some(State::Idle)),
                 ("Future", json!({}), Some(State::Unknown)),
             ],
+            pane_titles: &[("  A task  ", Some("Named"), "app", "/w/app", "A task")],
         },
     );
 }

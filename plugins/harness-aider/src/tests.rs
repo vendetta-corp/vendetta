@@ -40,6 +40,7 @@ fn it_conforms() {
                 ("InputReady", json!({"completed": true}), Some(State::Input)),
                 ("Future", json!({}), Some(State::Unknown)),
             ],
+            pane_titles: &[("  A task  ", Some("Named"), "app", "/w/app", "A task")],
         },
     );
 }

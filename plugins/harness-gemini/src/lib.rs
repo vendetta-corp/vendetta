@@ -58,6 +58,9 @@ impl ProviderPlugin for Gemini {
             efforts: Vec::new(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
+            status_source: "hook".into(),
+            open_transcript_prefix: None,
+            pane_title: Default::default(),
         }
     }
     fn hook_settings(&self) -> Option<HookSettings> {
