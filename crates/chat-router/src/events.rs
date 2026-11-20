@@ -183,6 +183,7 @@ impl Router {
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
+                | Event::Harnesses
                 | Event::Choosers => {}
             }
         }

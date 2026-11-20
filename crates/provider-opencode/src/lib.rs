@@ -2,7 +2,7 @@
 //! transcripts are not read.
 
 use anyhow::Result;
-use vendetta_protocol::Provider;
+use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId};
 use vendetta_provider::{ProviderPlugin, ResumeTarget, Unattended};
 
 pub struct OpenCode;
@@ -10,6 +10,33 @@ pub struct OpenCode;
 impl ProviderPlugin for OpenCode {
     fn id(&self) -> Provider {
         Provider::OpenCode
+    }
+    fn declaration(&self) -> Declaration {
+        Declaration {
+            id: ProviderId::new("opencode").expect("valid id"),
+            name: "OpenCode".into(),
+            icon: HarnessIcon {
+                glyph: "\u{f121}".into(), // nf-fa-code
+                fallback: "OpenCode".into(),
+                color: "#cdd6f4".into(),
+                logo: Some(Logo {
+                    svg: include_str!("../logo/light.svg").into(),
+                    svg_dark: Some(include_str!("../logo/dark.svg").into()),
+                }),
+            },
+            capabilities: vec![
+                Capability::Launch,
+                Capability::NativeImages,
+                Capability::NativeInteraction,
+            ],
+            detect: Detect {
+                names: vendetta_provider::owned(&["opencode"]),
+                ..Detect::default()
+            },
+            efforts: Vec::new(),
+            profile_tools: Vec::new(),
+            refusals: Default::default(),
+        }
     }
     fn name(&self) -> &'static str {
         "OpenCode"

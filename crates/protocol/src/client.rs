@@ -172,6 +172,13 @@ impl Client {
         Ok(serde_json::from_value(reply)?)
     }
 
+    /// The worker's harnesses; read again on [`crate::Event::Harnesses`].
+    pub fn harnesses(&self) -> Result<crate::Harnesses> {
+        Ok(self
+            .request(&crate::rpc::harnesses::ListHarnesses {})?
+            .harnesses)
+    }
+
     pub fn request_timeout<R: crate::rpc::Request>(
         &self,
         request: &R,

@@ -14,10 +14,12 @@ use std::{
     io::BufRead,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::Provider;
+use vendetta_protocol::{
+    Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Services,
+};
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, resume_from_file,
+    SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
 };
 
 /// omp's `--thinking` levels, lowest first.
@@ -28,6 +30,54 @@ pub struct Omp;
 impl ProviderPlugin for Omp {
     fn id(&self) -> Provider {
         Provider::Omp
+    }
+
+    fn declaration(&self) -> Declaration {
+        use Capability::*;
+        Declaration {
+            id: ProviderId::new("omp").expect("valid id"),
+            name: "OMP".into(),
+            icon: HarnessIcon {
+                glyph: "\u{e22c}".into(), // nf-fae-pi
+                fallback: "pi".into(),
+                color: "#94e2d5".into(),
+                logo: Some(Logo {
+                    svg: include_str!("../logo/light.svg").into(),
+                    svg_dark: Some(include_str!("../logo/dark.svg").into()),
+                }),
+            },
+            capabilities: vec![
+                Launch,
+                Transcripts,
+                NativeImages,
+                NativeInteraction,
+                NativeReports,
+                ResumesFromFile,
+                ResetsFromChat,
+                QueuesPrompts,
+                QuestionNotes,
+                ChangesModelLive,
+                SessionProfiles,
+                DefersBaseline,
+                RewritesTranscripts,
+                ConversationTitles,
+            ],
+            detect: Detect {
+                names: owned(&["omp"]),
+                services: Some(Services {
+                    commands: owned(SERVICES),
+                    prefixes: owned(&[WORKER_PREFIX]),
+                    ends: owned(ENDS),
+                    value_options: owned(VALUE_OPTIONS),
+                    switches: owned(SWITCHES),
+                    optional_values: owned(&["-r"]),
+                }),
+                ..Detect::default()
+            },
+            efforts: owned(EFFORTS),
+            profile_tools: Vec::new(),
+            refusals: Default::default(),
+        }
     }
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
         records::session_roots(home)
@@ -198,13 +248,82 @@ impl ProviderPlugin for Omp {
     }
 }
 
+/// omp's service entry points, as its first positional argument.
+const SERVICES: &[&str] = &["browser-relay", "auth-broker", "auth-gateway"];
+/// The first argument of omp's internal workers.
+const WORKER_PREFIX: &str = "__omp_worker_";
+/// Arguments after which nothing is a service.
+const ENDS: &[&str] = &["--", "--help", "-h", "--version", "-v"];
+/// omp's options whose value is the next argument.
+const VALUE_OPTIONS: &[&str] = &[
+    "--cwd",
+    "--config",
+    "--add-dir",
+    "--mode",
+    "--fork",
+    "--provider",
+    "--model",
+    "--smol",
+    "--slow",
+    "--plan",
+    "--prewalk-into",
+    "--plan-yolo-into",
+    "--max-time",
+    "--service-tier",
+    "--api-key",
+    "--system-prompt",
+    "--system-prompt-template",
+    "--append-system-prompt",
+    "--provider-session-id",
+    "--prompt-cache-key",
+    "--session-dir",
+    "--models",
+    "--tools",
+    "--thinking",
+    "--export",
+    "--hook",
+    "--extension",
+    "-e",
+    "--trusted-extension",
+    "--plugin-dir",
+    "--skills",
+    "--approval-mode",
+    "--profile",
+    "--alias",
+];
+/// omp's long options that take no value.
+const SWITCHES: &[&str] = &[
+    "--allow-home",
+    "--continue",
+    "--from-claude",
+    "--from-codex",
+    "--no-session",
+    "--no-tools",
+    "--no-lsp",
+    "--no-pty",
+    "--hide-thinking",
+    "--advisor",
+    "--external-thinking",
+    "--prewalk",
+    "--no-prewalk",
+    "--plan-yolo",
+    "--print",
+    "--print-thoughts",
+    "--no-extensions",
+    "--no-skills",
+    "--no-rules",
+    "--no-title",
+    "--auto-approve",
+    "--yolo",
+];
+
 /// An omp service entry point (browser relay, auth broker or gateway, an
 /// internal worker), never a conversational agent.
 pub fn is_service(command_line: &[u8]) -> bool {
     let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
     if args
         .peek()
-        .is_some_and(|arg| arg.starts_with(b"__omp_worker_"))
+        .is_some_and(|arg| arg.starts_with(WORKER_PREFIX.as_bytes()))
     {
         return true;
     }
@@ -212,80 +331,21 @@ pub fn is_service(command_line: &[u8]) -> bool {
         let Ok(argument) = std::str::from_utf8(argument) else {
             return false;
         };
-        if matches!(argument, "--" | "--help" | "-h" | "--version" | "-v") {
+        if ENDS.contains(&argument) {
             return false;
         }
         if !argument.starts_with('-') {
-            return matches!(argument, "browser-relay" | "auth-broker" | "auth-gateway");
+            return SERVICES.contains(&argument);
         }
         // OMP routes the first positional argument, skipping flag values. Never
         // search later prompts, explicit `launch` arguments, or values for modes.
         if argument.starts_with("--") && argument.contains('=') {
             continue;
         }
-        if matches!(
-            argument,
-            "--cwd"
-                | "--config"
-                | "--add-dir"
-                | "--mode"
-                | "--fork"
-                | "--provider"
-                | "--model"
-                | "--smol"
-                | "--slow"
-                | "--plan"
-                | "--prewalk-into"
-                | "--plan-yolo-into"
-                | "--max-time"
-                | "--service-tier"
-                | "--api-key"
-                | "--system-prompt"
-                | "--system-prompt-template"
-                | "--append-system-prompt"
-                | "--provider-session-id"
-                | "--prompt-cache-key"
-                | "--session-dir"
-                | "--models"
-                | "--tools"
-                | "--thinking"
-                | "--export"
-                | "--hook"
-                | "--extension"
-                | "-e"
-                | "--trusted-extension"
-                | "--plugin-dir"
-                | "--skills"
-                | "--approval-mode"
-                | "--profile"
-                | "--alias"
-        ) {
+        if VALUE_OPTIONS.contains(&argument) {
             args.next();
-        } else if !matches!(
-            argument,
-            "--allow-home"
-                | "--continue"
-                | "--from-claude"
-                | "--from-codex"
-                | "--no-session"
-                | "--no-tools"
-                | "--no-lsp"
-                | "--no-pty"
-                | "--hide-thinking"
-                | "--advisor"
-                | "--external-thinking"
-                | "--prewalk"
-                | "--no-prewalk"
-                | "--plan-yolo"
-                | "--print"
-                | "--print-thoughts"
-                | "--no-extensions"
-                | "--no-skills"
-                | "--no-rules"
-                | "--no-title"
-                | "--auto-approve"
-                | "--yolo"
-        ) && (argument.starts_with("--") || argument == "-r")
+        } else if !SWITCHES.contains(&argument)
+            && (argument.starts_with("--") || argument == "-r")
             && args.peek().is_some_and(|value| !value.starts_with(b"-"))
         {
             // Optional values and unknown long options consume a non-flag
