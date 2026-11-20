@@ -785,6 +785,16 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     assert_eq!(remembered(&paths), None);
     request_at(&paths, &socket, update(reusing("daily", "omp", &cwd)), None).unwrap();
     assert_eq!(remembered(&paths), Some(id("old")));
+    // Another harness's conversation is another conversation.
+    fs::remove_file(&old).unwrap();
+    request_at(
+        &paths,
+        &socket,
+        update(reusing("daily", "strict", &cwd)),
+        None,
+    )
+    .unwrap();
+    assert_eq!(remembered(&paths), None);
 }
 
 #[test]
@@ -1008,15 +1018,14 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     }
     request_at(&paths, &socket, update(retimed), None).unwrap();
     assert_eq!(remembered().unwrap().session_id, "kept");
-    remember();
-    request_at(
-        &paths,
-        &socket,
-        update(reusing("daily", "omp", &other_cwd)),
-        None,
-    )
-    .unwrap();
-    assert_eq!(remembered(), None);
+    for changed in [
+        reusing("daily", "strict", &paths.dir),
+        reusing("daily", "omp", &other_cwd),
+    ] {
+        remember();
+        request_at(&paths, &socket, update(changed), None).unwrap();
+        assert_eq!(remembered(), None);
+    }
     remember();
     let mut fresh = reusing("daily", "omp", &paths.dir);
     if let Command::Add { new, reuse, .. } = &mut fresh {

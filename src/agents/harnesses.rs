@@ -512,6 +512,8 @@ mod tests {
             ("omp", choice(Some("--dangerous"), None)),
             ("omp", choice(Some("two words"), None)),
             ("omp", choice(Some(""), None)),
+            // An effort another harness declares is refused by one that does not.
+            ("strict", choice(None, Some("minimal"))),
         ] {
             assert!(arguments(provider, &bad).is_err(), "{provider} {bad:?}");
         }

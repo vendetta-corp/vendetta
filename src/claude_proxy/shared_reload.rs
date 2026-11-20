@@ -89,6 +89,7 @@ struct Pending {
     from: Option<String>,
     id: String,
     conversation_key: String,
+    provider: String,
     pid: u32,
     start: String,
     /// When it went out, and the Mod's helper then.
@@ -122,10 +123,12 @@ fn reloader() -> &'static Mutex<Reloader> {
     RELOADER.get_or_init(Mutex::default)
 }
 
-/// One live Claude session of this user, outside machines and shares.
+/// One live session of this user with a Mod bridge, outside machines and shares.
 #[derive(Clone, Debug)]
 struct Session {
     id: String,
+    /// Its harness, which names its helper's native records.
+    provider: String,
     process_key: String,
     conversation_key: String,
     pid: u32,
@@ -140,7 +143,12 @@ fn sessions(client: &vendetta_protocol::Client) -> Result<Vec<Session>> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|agent| agent["provider"] == "claude" && agent.get("shared").is_none())
+        .filter(|agent| {
+            agent["provider"]
+                .as_str()
+                .is_some_and(|id| crate::agents::providers::capabilities(id).has_mod)
+                && agent.get("shared").is_none()
+        })
         .filter_map(|agent| {
             let process_key = agent["process_key"].as_str()?.to_owned();
             if vendetta_protocol::machine_identity(&process_key).is_some() {
@@ -151,6 +159,7 @@ fn sessions(client: &vendetta_protocol::Client) -> Result<Vec<Session>> {
             let started_ms = vendetta_protocol::process::started_ms(&start)?;
             Some(Session {
                 id: agent["id"].as_str()?.to_owned(),
+                provider: agent["provider"].as_str()?.to_owned(),
                 conversation_key: agent["conversation_key"]
                     .as_str()
                     .unwrap_or(&process_key)
@@ -166,9 +175,9 @@ fn sessions(client: &vendetta_protocol::Client) -> Result<Vec<Session>> {
         .collect())
 }
 
-/// The Mod's helper for a Claude process: a plugin reload starts a new one.
-fn helper(pid: u32, start: &str) -> Option<String> {
-    let prefix = format!("claude-native-{pid}-{start}-");
+/// The Mod's helper for harness `provider`'s process: a plugin reload starts a new one.
+fn helper(provider: &str, pid: u32, start: &str) -> Option<String> {
+    let prefix = vendetta_harness::native::record_prefix(provider, pid, start);
     let native = |path: &std::path::Path| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -251,6 +260,7 @@ fn pass() -> Result<bool> {
                                 from: None,
                                 id: session.id.clone(),
                                 conversation_key: session.conversation_key.clone(),
+                                provider: session.provider.clone(),
                                 pid: session.pid,
                                 start: session.start.clone(),
                                 dispatched: None,
@@ -287,7 +297,7 @@ fn pass() -> Result<bool> {
         }
     }
     for (key, pending) in work {
-        let before = helper(pending.pid, &pending.start);
+        let before = helper(&pending.provider, pending.pid, &pending.start);
         // No Mod connection: nothing can reload it in place.
         if before.is_none() {
             let mut state = reloader().lock().unwrap();
@@ -331,7 +341,7 @@ fn pass() -> Result<bool> {
         let Some((at, before)) = &pending.dispatched else {
             continue;
         };
-        let now = helper(pending.pid, &pending.start);
+        let now = helper(&pending.provider, pending.pid, &pending.start);
         if now.is_some() && now != *before {
             done.push((key.clone(), true));
         } else if at.elapsed() >= CONFIRM {
@@ -436,6 +446,7 @@ pub(crate) fn request(from: Option<&str>) -> Result<Value> {
                     from: None,
                     id: session.id.clone(),
                     conversation_key: session.conversation_key.clone(),
+                    provider: session.provider.clone(),
                     pid: session.pid,
                     start: session.start.clone(),
                     dispatched: None,
@@ -448,7 +459,7 @@ pub(crate) fn request(from: Option<&str>) -> Result<Value> {
                 entry.from = from.map(str::to_owned);
             }
             // No Mod connection: told to restart now, not when idle.
-            if helper(session.pid, &session.start).is_none() {
+            if helper(&session.provider, session.pid, &session.start).is_none() {
                 give_up(&mut state, &session.process_key, &current.mcp);
                 sessions.push(json!({"conversation_key": session.conversation_key,
                     "state": "restart"}));
@@ -882,6 +893,7 @@ mod tests {
     fn a_session_predates_the_shared_servers_until_it_reloads() {
         let session = Session {
             id: "a".into(),
+            provider: "bridged".into(),
             process_key: "p".into(),
             conversation_key: "c".into(),
             pid: 1,
@@ -914,6 +926,7 @@ mod tests {
             from: Some("Georgi".into()),
             id: "a".into(),
             conversation_key: "c".into(),
+            provider: "bridged".into(),
             pid: 1,
             start: "1".into(),
             dispatched: None,
