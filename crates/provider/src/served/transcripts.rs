@@ -1802,3 +1802,126 @@ fn decode_cursor(provider: &Kit, value: &str) -> Result<Cursor> {
     );
     Ok(cursor)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use vendetta_protocol::{Declaration, Provider};
+
+    /// A harness whose tool calls are `{"call": {"id", "input"}}` and whose
+    /// results are `{"result": id}`.
+    struct Calls;
+
+    impl crate::ProviderPlugin for Calls {
+        fn id(&self) -> Provider {
+            Provider::Claude
+        }
+        fn declaration(&self) -> Declaration {
+            serde_json::from_value(json!({
+                "id": "calls", "name": "Calls",
+                "icon": {"glyph": "C", "fallback": "Calls", "color": "#000000"},
+                "capabilities": ["transcripts"], "detect": {"names": ["calls"]},
+            }))
+            .unwrap()
+        }
+        fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
+            value["result"].as_str().into_iter().collect()
+        }
+        fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
+            value["call"]["id"]
+                .as_str()
+                .map(|id| (id, &value["call"]["input"]))
+                .into_iter()
+                .collect()
+        }
+    }
+
+    fn kit() -> Kit {
+        super::super::Served::new(&Calls).kit
+    }
+
+    #[test]
+    fn images_read_back_from_owner_uploads_are_recognized_by_their_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let notifications = dir.path().join("notifications");
+        let media = notifications.join("chats-owner.media");
+        fs::create_dir_all(&media).unwrap();
+        let upload = media.join("image-1.jpg");
+        let other = dir.path().join("chart.png");
+        fs::write(&upload, b"x").unwrap();
+        fs::write(&other, b"x").unwrap();
+        let transcript = dir.path().join("t.jsonl");
+        let mut text = String::new();
+        for (id, file) in [("own", &upload), ("other", &other)] {
+            text += &format!(
+                "{}\n",
+                json!({"call": {"id": id, "input": {"file_path": file}}})
+            );
+        }
+        fs::write(&transcript, &text).unwrap();
+        let offset = text.len() as u64;
+        let kit = kit();
+        let reads = |id: &str, notifications: &Path| {
+            reads_owner_upload(
+                &kit,
+                &transcript,
+                offset,
+                &json!({"result": id}),
+                notifications,
+            )
+        };
+        assert!(reads("own", &notifications));
+        assert!(!reads("other", &notifications));
+        assert!(!reads("missing", &notifications));
+        // A folder that only looks like an upload folder elsewhere is not one.
+        assert!(!reads("own", dir.path()));
+        // A `path` input reads the upload too.
+        let paths = dir.path().join("paths.jsonl");
+        fs::write(
+            &paths,
+            format!(
+                "{}\n",
+                json!({"call": {"id": "c1", "input": {"path": upload}}})
+            ),
+        )
+        .unwrap();
+        let end = fs::metadata(&paths).unwrap().len();
+        assert!(reads_owner_upload(
+            &kit,
+            &paths,
+            end,
+            &json!({"result": "c1"}),
+            &notifications
+        ));
+    }
+
+    #[test]
+    fn progress_quotes_all_reasoning_lines_without_absorbing_commentary() {
+        let mut text = String::new();
+        append_progress_reasoning(&mut text, "First line\n\n**Second paragraph**\n");
+        append_progress_suffix(&mut text, "\n\nVisible commentary");
+        assert_eq!(
+            text,
+            "\n\n> First line\n> \n> **Second paragraph**\n> \n\nVisible commentary"
+        );
+    }
+
+    #[test]
+    fn progress_quote_tail_stays_bounded_with_unicode_and_many_lines() {
+        for part in [
+            format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)),
+            format!("{}newest", "界\n".repeat(MAX_PROGRESS_TEXT_BYTES)),
+        ] {
+            let mut text = String::from("Earlier commentary");
+            append_progress_reasoning(&mut text, &part);
+            assert!(text.starts_with("\n\n> "));
+            assert!(text.ends_with("newest"));
+            assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
+            assert!(!text.contains("Earlier"));
+            for line in text.trim_start_matches('\n').split('\n') {
+                assert!(line.starts_with("> "));
+            }
+        }
+    }
+}
