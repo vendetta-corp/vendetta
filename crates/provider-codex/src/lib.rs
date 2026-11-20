@@ -56,6 +56,7 @@ impl ProviderPlugin for Codex {
                 Launch,
                 Transcripts,
                 UsageLimits,
+                Completes,
                 ConversationTitles,
                 IndexTitles,
             ],

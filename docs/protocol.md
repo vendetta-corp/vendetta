@@ -232,7 +232,8 @@ id no harness has as the id itself with their generic agent icon.
   slash commands), `names_at_launch`, `resumes_from_file`, `resets_from_chat` (a chat's
   `/new`), `queues_prompts` (a chat's `/queue`), `question_notes`, `changes_model_live`
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
-  `machines` (it runs in project machines), and what the worker itself reads:
+  `machines` (it runs in project machines), `completes` (it answers one prompt headless:
+  the app's listening rewrite), and what the worker itself reads:
   `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`.
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.

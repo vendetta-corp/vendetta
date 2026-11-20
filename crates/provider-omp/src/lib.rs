@@ -59,6 +59,7 @@ impl ProviderPlugin for Omp {
                 QuestionNotes,
                 ChangesModelLive,
                 SessionProfiles,
+                Completes,
                 DefersBaseline,
                 RewritesTranscripts,
                 ConversationTitles,
