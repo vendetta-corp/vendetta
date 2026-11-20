@@ -1,4 +1,17 @@
 use super::*;
+use crate::agents::providers::{detect, registry::Harness};
+use crate::agents::discovery::process_start;
+use crate::chooser::history::Activity;
+use serde_json::{Value, json};
+use vendetta_provider::{HookSettings, install::merge};
+
+fn hook_ancestor(
+    pid: u32,
+    tree: &std::collections::HashMap<u32, (u32, String)>,
+    harness: &Harness,
+) -> Option<u32> {
+    vendetta_provider::hooks::ancestor(pid, tree, harness.plugin, &harness.declaration.detect)
+}
 
 fn harness(id: &str) -> &'static Harness {
     registry::get(id).unwrap()

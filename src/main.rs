@@ -465,7 +465,7 @@ fn main() -> Result<()> {
         return agents::hooks::install("codex");
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
-        return agents::hooks::install_omp();
+        return agents::hooks::install("omp");
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude::install::install();
@@ -474,7 +474,7 @@ fn main() -> Result<()> {
         return agents::hooks::install("gemini");
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
-        return agents::hooks::install_opencode();
+        return agents::hooks::install("opencode");
     }
     if let Some(Action::Config { command }) = cli.command {
         return worker::config_reload::command(cli.config, command);

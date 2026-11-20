@@ -7,7 +7,7 @@ mod usage;
 
 pub use records::{conversation_title, read_blob, read_image};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
     fs::File,
@@ -18,8 +18,8 @@ use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Services,
 };
 use vendetta_provider::{
-    Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
+    Command, Extension, ExtensionFile, Message, ParseContext, ProgressBlocks, ProviderPlugin,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
 };
 
 /// omp's `--thinking` levels, lowest first.
@@ -238,6 +238,26 @@ impl ProviderPlugin for Omp {
             context.text_end,
             false,
         )
+    }
+
+    /// The extension in `~/.omp/agent/extensions`, beside the interactive
+    /// helper it loads.
+    fn extension(&self) -> Result<Option<Extension>> {
+        let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
+            .join(".omp/agent/extensions");
+        Ok(Some(Extension {
+            files: vec![
+                ExtensionFile {
+                    path: dir.join(".vendetta/interactive.ts"),
+                    contents: include_str!("../../../integrations/.vendetta/interactive.ts"),
+                },
+                ExtensionFile {
+                    path: dir.join("vendetta.ts"),
+                    contents: include_str!("../../../integrations/omp.ts"),
+                },
+            ],
+            next: "Restart omp and resume your conversation to load the extension.",
+        }))
     }
 }
 

@@ -1,8 +1,15 @@
-//! Observer hooks: a harness that reports its agents' status by running
-//! `vendetta hook --provider ID` from its own hook settings.
+//! Observer hooks: a harness that reports its agents' status by running a
+//! hook command from its own hook settings, and what one hook event records.
 
+use crate::ProviderPlugin;
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use vendetta_protocol::{State, history::Activity};
+use std::collections::HashMap;
+use vendetta_harness::{detect, status::HookRecord};
+use vendetta_protocol::{Detect, Runtime, State, history::Activity};
+
+/// The most hook input one event may carry.
+pub const MAX_HOOK_INPUT: usize = 8 * 1024 * 1024;
 
 /// What one hook event says of its agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,4 +47,68 @@ pub struct HookSettings {
     pub handler: fn(&str) -> Value,
     /// What the owner does next, shown after an install.
     pub next: &'static str,
+}
+
+/// What hook input `raw` says of `plugin`'s agent among this process's
+/// ancestors: the record to write, or nothing for an event it ignores or
+/// a hook no agent of it ran.
+pub fn observe(plugin: &dyn ProviderPlugin, raw: &[u8]) -> Result<Option<HookRecord>> {
+    ensure!(raw.len() <= MAX_HOOK_INPUT, "Hook input too large");
+    let value: Value = serde_json::from_slice(raw)?;
+    let session_id = value["session_id"].as_str().context("Missing session_id")?;
+    ensure!(plugin.hook_session_id(session_id), "Invalid session_id");
+    let event = value["hook_event_name"].as_str().unwrap_or_default();
+    let Some(status) = plugin.hook_status(event, &value) else {
+        return Ok(None);
+    };
+    let declaration = plugin.declaration();
+    let tree = vendetta_protocol::process::table();
+    let Some(pid) = ancestor(std::process::id(), &tree, plugin, &declaration.detect) else {
+        return Ok(None);
+    };
+    let start = vendetta_protocol::process::process_start(pid);
+    ensure!(!start.is_empty(), "Missing process start time");
+    Ok(Some(HookRecord {
+        provider: declaration.id.to_string(),
+        pid,
+        process_start: start,
+        session_id: session_id.into(),
+        state: status.state,
+        activity: Some(status.activity),
+        question_pending: Some(status.activity == Activity::Input),
+        detail: status.detail,
+        updated_ms: chrono::Utc::now().timestamp_millis(),
+        heartbeat_ms: 0,
+        stale: false,
+    }))
+}
+
+/// The process among `pid` and its ancestors in `tree` (pid to parent and
+/// name) that is `plugin`'s agent, by `detect`, and may record its hooks.
+pub fn ancestor(
+    mut pid: u32,
+    tree: &HashMap<u32, (u32, String)>,
+    plugin: &dyn ProviderPlugin,
+    detect: &Detect,
+) -> Option<u32> {
+    for _ in 0..128 {
+        let (parent, name) = tree.get(&pid)?;
+        let needs_command_line = Runtime::of(name).is_some()
+            || (detect.services.is_some() && detect.names.iter().any(|own| own == name));
+        let command_line = if needs_command_line {
+            vendetta_protocol::process::command_line(pid).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if detect::identifies(detect, name, &command_line)
+            && plugin.records_hooks(name, &command_line)
+        {
+            return Some(pid);
+        }
+        if *parent == pid {
+            break;
+        }
+        pid = *parent;
+    }
+    None
 }

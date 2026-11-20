@@ -3,13 +3,15 @@
 //! Vendetta only observes implements `id` and nothing else.
 
 pub mod commands;
-mod hooks;
+pub mod hooks;
+pub mod install;
 mod session;
 mod transcript;
 pub mod usage;
 
 pub use commands::{Command, Reported};
 pub use hooks::{HookSettings, HookStatus};
+pub use install::{Extension, ExtensionFile, install_extension_file};
 pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
     session_metadata, session_metadata_file,
@@ -241,6 +243,22 @@ pub trait ProviderPlugin: Send + Sync {
     /// What hook `event`, with its input `value`, says; nothing to ignore it.
     fn hook_status(&self, _event: &str, _value: &Value) -> Option<HookStatus> {
         None
+    }
+
+    /// What `install` writes besides its hook settings: the extension it
+    /// runs inside the harness.
+    fn extension(&self) -> Result<Option<Extension>> {
+        Ok(None)
+    }
+
+    /// Installs its integration, `executable` being what its hooks run.
+    fn install(&self, executable: &Path) -> Result<()> {
+        install::install(
+            &self.declaration().name,
+            self.hook_settings(),
+            self.extension()?,
+            executable,
+        )
     }
 
     /// Its hooks name a session by `id`.
