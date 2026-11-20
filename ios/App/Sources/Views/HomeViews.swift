@@ -488,20 +488,8 @@ struct NewAgentSheet: View {
     @State private var message = ""
     @FocusState private var writing: Bool
 
-    /// Without the server's options, the providers a launch takes.
-    static let providers = ["claude", "codex", "omp", "opencode"]
     /// The projects a manager's list shows before "Show all".
     static let managerProjects = 5
-
-    static func providerName(_ provider: String) -> String {
-        switch provider {
-        case "claude": return "Claude"
-        case "codex": return "Codex"
-        case "omp": return "OMP"
-        case "opencode": return "OpenCode"
-        default: return provider.prefix(1).uppercased() + provider.dropFirst()
-        }
-    }
 
     /// `manager` opens on Manager with `members` as its team.
     /// `here` opens it from that project, which it offers alone.
@@ -597,12 +585,12 @@ struct NewAgentSheet: View {
                 .disabled(LaunchPick.model(typedModel) == nil)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Any model \(Self.providerName(effectiveProvider)) takes: one word, as its --model flag names it.")
+                Text("Any model \(model.harnessName(effectiveProvider)) takes: one word, as its --model flag names it.")
             }
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
                 chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
-                if inMachine { provider = "claude" }
+                if inMachine { provider = model.machineProvider(provider) ?? "" }
                 async let containers: Void = model.refreshContainerProjects()
                 await model.refreshProjects()
                 await containers
@@ -680,7 +668,7 @@ struct NewAgentSheet: View {
         provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
     }
 
-    /// Opened from a container project for it alone: its machine has Claude only.
+    /// Opened from a container project for it alone: its machine runs only the harnesses with `machines`.
     private var inMachine: Bool {
         here && !otherProjects && project.map(model.isContainerProject) == true
     }
@@ -691,15 +679,15 @@ struct NewAgentSheet: View {
         session.group != nil || model.isContainerProject(session.name)
     }
 
-    /// A project in a machine, while another provider than Claude is picked.
-    private func claudeOnly(_ session: ProjectSession) -> Bool {
-        // Simple mode names no provider: a machine's agent is Claude.
-        !simple && effectiveProvider != "claude" && inMachine(session)
+    /// A project in a machine, while a harness machines do not run is picked.
+    private func machineRefuses(_ session: ProjectSession) -> Bool {
+        // Simple mode names no provider: a machine's agent is one it runs.
+        !simple && inMachine(session) && !model.harnesses.has(effectiveProvider, "machines")
     }
 
-    /// The provider a launch in `session` names: Claude in a machine.
+    /// The provider a launch in `session` names: in a machine, one it runs.
     private func provider(for session: ProjectSession) -> String? {
-        inMachine(session) ? "claude" : (provider.isEmpty ? nil : provider)
+        inMachine(session) ? model.machineProvider(provider) : (provider.isEmpty ? nil : provider)
     }
 
     /// Provider, model, and effort, side by side so the projects stay in view.
@@ -712,13 +700,15 @@ struct NewAgentSheet: View {
         layout {
             LaunchChoice(title: "Provider", value: providerLabel, id: "new-agent-provider") {
                 Picker("Provider", selection: $provider) {
-                    // A container project's machine has Claude alone: that is all it offers.
+                    // A container project's machine runs only the harnesses with `machines`: those are all it offers.
                     if inMachine {
-                        ProviderIcon.item("claude").tag("claude")
+                        ForEach(model.harnesses.inMachines.map(\.id), id: \.self) {
+                            ProviderIcon.item($0, in: model).tag($0)
+                        }
                     } else {
-                        Text(options.map { "Default (\(Self.providerName($0.defaultProvider)))" } ?? "Default").tag("")
-                        ForEach(options?.providers.map(\.provider) ?? Self.providers, id: \.self) {
-                            ProviderIcon.item($0, title: Self.providerName($0)).tag($0)
+                        Text(options.map { "Default (\(model.harnessName($0.defaultProvider)))" } ?? "Default").tag("")
+                        ForEach(options?.providers.map(\.provider) ?? model.harnesses.launchable.map(\.id), id: \.self) {
+                            ProviderIcon.item($0, in: model).tag($0)
                         }
                     }
                 }
@@ -765,7 +755,7 @@ struct NewAgentSheet: View {
     }
 
     private var providerLabel: String {
-        provider.isEmpty ? "Default" : Self.providerName(provider)
+        provider.isEmpty ? "Default" : model.harnessName(provider)
     }
 
     /// The projects, best matches first while searching, else most recently
@@ -862,9 +852,9 @@ struct NewAgentSheet: View {
                                 .padding(.vertical, 2)
                                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                         }
-                        if claudeOnly(session) {
-                            // Its machine's image has Claude alone.
-                            Text("Claude only").font(.caption).foregroundStyle(.secondary)
+                        if machineRefuses(session) {
+                            // Its machine runs only the harnesses with `machines`.
+                            Text(model.machineOnly).font(.caption).foregroundStyle(.secondary)
                         } else if starting == session.id && !managing && !simple {
                             ProgressView()
                         } else if here && !managing && !simple && session.name == project {
@@ -875,7 +865,7 @@ struct NewAgentSheet: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .disabled(starting != nil || claudeOnly(session))
+                .disabled(starting != nil || machineRefuses(session))
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(
                     managing || simple ? "Chooses this project" : "Starts an agent in this project")
@@ -1140,7 +1130,7 @@ struct TeamChoicesSheet: View {
                 .disabled(LaunchPick.model(typedModel) == nil)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Any model \(NewAgentSheet.providerName(typingFor)) takes: one word, as its --model flag names it.")
+                Text("Any model \(model.harnessName(typingFor)) takes: one word, as its --model flag names it.")
             }
             .task { await load() }
         }
@@ -1174,7 +1164,7 @@ struct TeamChoicesSheet: View {
         } header: {
             HStack(spacing: 6) {
                 ProviderIcon(provider: name).accessibilityHidden(true)
-                Text(NewAgentSheet.providerName(name))
+                Text(model.harnessName(name))
                 if editor.isSending(name) {
                     Spinner(color: .secondary, lineWidth: 1.5).frame(width: 11, height: 11)
                         .accessibilityLabel("Saving")

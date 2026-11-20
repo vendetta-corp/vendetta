@@ -477,7 +477,16 @@ struct ScheduleDetailView: View {
                 RuledTable {
                     RuledRow("Conversation", schedule.target == .session ? "Resumes one conversation" : schedule.target.label)
                     if schedule.target == .reuse { reused(schedule) }
-                    RuledRow("Provider", schedule.provider ?? "Default")
+                    RuledRow(label: "Provider") {
+                        if let provider = schedule.provider {
+                            HStack(spacing: 5) {
+                                ProviderIcon(provider: provider).accessibilityHidden(true)
+                                Text(model.harnessName(provider))
+                            }
+                        } else {
+                            Text("Default")
+                        }
+                    }
                     if let session = schedule.sessionId { RuledRow("Session", session, mono: true) }
                     RuledRow("Project", schedule.tmuxSession)
                     RuledRow("Folder", schedule.cwd, mono: true, divider: false)
@@ -743,8 +752,10 @@ struct ScheduleEditor: View {
             .onChange(of: tmuxSession) { fillFolder() }
             .onChange(of: target) { _, target in
                 // Each choice offers its own providers; one it lacks falls back.
-                if !target.providers.contains(provider) && !(target == .new && provider.isEmpty) {
-                    provider = target == .new ? "" : "claude"
+                let offered = target.providers
+                if !offered.contains(provider) && !(target == .new && provider.isEmpty) {
+                    let fallback = model.launchOptions?.defaultProvider ?? ""
+                    provider = target == .new ? "" : offered.contains(fallback) ? fallback : offered.first ?? ""
                 }
             }
             .onChange(of: model.projects) { fillFolder() }
@@ -806,7 +817,7 @@ struct ScheduleEditor: View {
             .accessibilityIdentifier("schedule-conversation")
             Picker("Provider", selection: $provider) {
                 if target == .new { Text("Default").tag("") }
-                ForEach(target.providers, id: \.self) { Text($0).tag($0) }
+                ForEach(target.providers, id: \.self) { ProviderIcon.item($0, in: model).tag($0) }
             }
             if target == .session {
                 TextField("Session ID", text: $sessionId)

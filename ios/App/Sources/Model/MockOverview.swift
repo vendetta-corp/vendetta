@@ -183,7 +183,7 @@ extension MockSocket {
                          ["id": "file-5a1c0ffee123-nightly-review", "provider": "claude", "project": "shop",
                           "prompt": "Review yesterday's merges.", "reminder": false, "file": true,
                           "next_ms": .number(now + 9 * 3_600_000)]],
-                "problems": [["id": "weekly-report", "provider": "omp", "project": "vendetta",
+                "problems": [["id": "weekly-report", "provider": "pi", "project": "vendetta",
                               "prompt": "Summarize last week's commits", "reminder": false, "problem": "recovery",
                               "at_ms": .number(now - 90_000_000)]],
             ],

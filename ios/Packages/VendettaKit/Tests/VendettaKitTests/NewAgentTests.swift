@@ -78,6 +78,30 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(changed.choices(for: "claude")?.models, ["opus", "sonnet"])
     }
 
+    /// Names, capabilities, and what each choice offers come from the list; an
+    /// id no harness has is named as itself and can do nothing.
+    func testHarnessesNameAndOfferWhatTheyDeclare() {
+        let list = harnesses([
+            ["id": "claude", "name": "Claude", "capabilities": ["launch", "transcripts", "machines"], "efforts": [], "launchable": true, "running": true],
+            ["id": "codex", "name": "Codex", "capabilities": ["launch", "transcripts"], "efforts": [], "launchable": true, "running": true],
+            ["id": "opencode", "name": "OpenCode", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
+            ["id": "gemini", "name": "Gemini", "capabilities": ["transcripts", "machines"], "efforts": [], "launchable": false, "running": true],
+        ])
+        KnownHarnesses.current = list
+        defer { KnownHarnesses.current = [] }
+        XCTAssertEqual(KnownHarnesses.name("codex"), "Codex")
+        XCTAssertEqual(KnownHarnesses.name("pi-agent"), "pi-agent")
+        XCTAssertEqual(KnownHarnesses.name(""), "Agent")
+        XCTAssertNil(list.harness("pi-agent"))
+        XCTAssertFalse(list.has("pi-agent", "launch"))
+        XCTAssertTrue(list.has("claude", "machines"))
+        XCTAssertEqual(list.launchable.map(\.id), ["claude", "codex", "opencode"])
+        XCTAssertEqual(list.inMachines.map(\.id), ["claude"])
+        XCTAssertEqual(ScheduleTarget.new.providers, ["claude", "codex", "opencode"])
+        XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex"])
+        XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "gemini"])
+    }
+
     /// Changing provider keeps only the choices the new one takes.
     func testChangingProviderResetsWhatNoLongerApplies() {
         let claude = options.choices(for: "claude"), codex = options.choices(for: "codex")

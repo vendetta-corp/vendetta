@@ -60,6 +60,50 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "huge.pdf: Attachments must be at most 256 MB.")
     }
 
+    /// The snapshot's harnesses name and draw each agent: every logo is
+    /// fetched once and kept on disk, where a later start finds it without
+    /// asking; an id no harness has is named as itself and has no logo, so it
+    /// draws the generic icon; machines offer only harnesses with `machines`.
+    func testHarnessLogosAreFetchedOnceAndAnUnknownHarnessIsItsId() async throws {
+        MockSocket.logoFetches = 0
+        let model = model()
+        model.start()
+        let loaded = await wait {
+            model.logos.image(model.harnesses.harness("claude"), dark: false) != nil
+                && model.logos.image(model.harnesses.harness("codex"), dark: true) != nil
+                && model.logos.image(model.harnesses.harness("aider"), dark: false) != nil
+        }
+        XCTAssertTrue(loaded)
+        // Each PNG once: light and dark for codex, omp, and opencode, light for the rest.
+        _ = await wait(2) { MockSocket.logoFetches > 9 }
+        XCTAssertEqual(MockSocket.logoFetches, 9)
+        let codex = model.harnesses.harness("codex")
+        XCTAssertNotIdentical(model.logos.image(codex, dark: true), model.logos.image(codex, dark: false))
+        // Claude has no dark variant: dark mode draws its one logo.
+        let claude = model.harnesses.harness("claude")
+        XCTAssertIdentical(model.logos.image(claude, dark: true), model.logos.image(claude, dark: false))
+        XCTAssertEqual(model.logos.menuImage(claude)?.size, CGSize(width: HarnessLogos.menuSide, height: HarnessLogos.menuSide))
+
+        XCTAssertEqual(model.harnessName("claude"), "Claude")
+        XCTAssertEqual(model.harnessName("pi-agent"), "pi-agent")
+        XCTAssertNil(model.logos.image(model.harnesses.harness("pi-agent"), dark: false))
+        XCTAssertNil(model.logos.menuImage(model.harnesses.harness("pi-agent")))
+
+        XCTAssertEqual(model.machineProvider(""), "claude")
+        XCTAssertEqual(model.machineProvider("codex"), "claude")
+        XCTAssertEqual(model.machineOnly, "Claude only")
+
+        // A later start reads them from the disk cache.
+        let later = HarnessLogos()
+        var asked: [String] = []
+        later.load(model.harnesses, cache: model.blobs) { id in
+            asked.append(id)
+            return nil
+        }
+        XCTAssertEqual(asked, [])
+        XCTAssertNotNil(later.image(claude, dark: false))
+    }
+
     /// A network the test changes by hand.
     @MainActor
     final class FakePaths: PathSource {

@@ -61,10 +61,10 @@ enum SecretWords {
         (card.save?.provider ?? card.items?.first?.provider).map(isolated) ?? "Secret"
     }
 
-    /// Who asks, beyond the agent's name: its provider, project, machine, and person.
+    /// Who asks, beyond the agent's name: its harness, project, machine, and person.
     static func requester(_ requester: WireSecretRequester) -> String {
         var parts: [String] = []
-        if let provider = requester.provider, !provider.isEmpty { parts.append(isolated(ProviderIcon.name(provider))) }
+        if let provider = requester.provider, !provider.isEmpty { parts.append(isolated(KnownHarnesses.name(provider))) }
         if let project = requester.project, !project.isEmpty { parts.append(isolated(project)) }
         if let machine = requester.machine, !machine.isEmpty { parts.append("in \(isolated(machine))") }
         if let person = requester.person, !person.isEmpty { parts.append("\(isolated(person))'s agent") }

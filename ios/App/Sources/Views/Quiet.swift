@@ -993,56 +993,49 @@ struct ProjectColorMenu: View {
     }
 }
 
-/// The provider as its own mark in the brand's own colours, its dark variant in dark
-/// mode (Assets' `provider-claude` and so on; any other as a chip in the text's colour);
-/// its name is what VoiceOver reads.
+/// A harness as its declared logo, the dark one in dark mode when it has one,
+/// fetched and cached by `HarnessLogos`; the generic agent icon for an id no
+/// harness has, one without a logo, or while its logo loads. Its name is what
+/// VoiceOver reads.
 struct ProviderIcon: View {
     var provider: String
     /// The mark's side; by default about a caption's cap height, following the reader's text size.
     var size: CGFloat? = nil
     @ScaledMetric(relativeTo: .footnote) private var standard: CGFloat = 11
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
 
-    static let marks: Set<String> = ["claude", "codex", "omp", "opencode", "gemini", "aider"]
+    /// The symbol every harness without a logo shows.
+    static let generic = "cpu"
 
-    /// The asset that draws a provider's mark, when it has one.
-    static func asset(_ provider: String) -> String? {
-        let key = provider.lowercased()
-        return marks.contains(key) ? "provider-\(key)" : nil
-    }
-
-    /// A provider as a menu or picker item: its mark and its name.
+    /// A harness as a menu or picker item: its logo and its name.
     @ViewBuilder
-    static func item(_ provider: String, title: String? = nil) -> some View {
-        if let asset = asset(provider) {
-            Label(title ?? name(provider), image: asset)
+    static func item(_ provider: String, in model: AppModel, title: String? = nil) -> some View {
+        let title = title ?? model.harnessName(provider)
+        if let image = model.logos.menuImage(model.harnesses.harness(provider)) {
+            Label { Text(title) } icon: { Image(uiImage: image) }
         } else {
-            Text(title ?? name(provider))
-        }
-    }
-
-    static func name(_ provider: String) -> String {
-        switch provider.lowercased() {
-        case "omp": "OMP"
-        case "opencode": "OpenCode"
-        default: provider.capitalized
+            Label(title, systemImage: generic)
         }
     }
 
     var body: some View {
         if !provider.isEmpty {
+            let side = size ?? standard
             Group {
-                if let asset = Self.asset(provider) {
-                    Image(asset)
+                if let image = model.logos.image(model.harnesses.harness(provider), dark: scheme == .dark) {
+                    Image(uiImage: image)
                         .renderingMode(.original)
                         .resizable()
+                        .interpolation(.high)
                         .scaledToFit()
-                        .frame(width: size ?? standard, height: size ?? standard)
                 } else {
-                    Image(systemName: "cpu").imageScale(.small)
+                    Image(systemName: Self.generic).resizable().scaledToFit()
                 }
             }
+            .frame(width: side, height: side)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Self.name(provider))
+            .accessibilityLabel(model.harnessName(provider))
             .accessibilityAddTraits(.isImage)
         }
     }

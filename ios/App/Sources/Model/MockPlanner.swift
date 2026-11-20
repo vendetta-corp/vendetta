@@ -32,7 +32,8 @@ final class MockPlanner: @unchecked Sendable {
                       "provider": "claude", "cwd": "/home/me/dot", "tmux_session": "dot", "prompt": "Daily cluster health check"],
          "recovery_needed": false,
          "last_outcome": ["status": "succeeded", "at_ms": .number((Date().timeIntervalSince1970 - 50_000) * 1000), "occurrence": "minute:1"]],
-        ["schedule": ["id": "weekly-report", "cron": "30 8 * * 1", "enabled": true, "provider": "omp", "session_id": "01a0e7bf",
+        // Resumes a conversation of a harness the server no longer lists.
+        ["schedule": ["id": "weekly-report", "cron": "30 8 * * 1", "enabled": true, "provider": "pi", "session_id": "01a0e7bf",
                       "cwd": "/home/me/vendetta", "tmux_session": "vendetta", "prompt": "Summarize last week's commits"],
          "recovery_needed": true,
          "last_outcome": ["status": "uncertain", "at_ms": .number((Date().timeIntervalSince1970 - 90_000) * 1000), "occurrence": "minute:2"]],
