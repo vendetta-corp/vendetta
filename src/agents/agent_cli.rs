@@ -87,8 +87,8 @@ pub(crate) enum Command {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// The newest prompts and final replies, oldest first (OMP, Codex,
-    /// Claude).
+    /// The newest prompts and final replies, oldest first, of a harness
+    /// whose transcripts Vendetta reads.
     Transcript {
         agent: String,
         /// At most this many, 1 to 60 (default 60).
@@ -184,7 +184,8 @@ pub(crate) enum Command {
         /// Its working directory (default: the current one).
         #[arg(long)]
         cwd: Option<PathBuf>,
-        /// codex, omp, claude, or opencode (default: [harnesses] default).
+        /// A launchable harness's id, as `vendetta agent options` lists them
+        /// (default: [harnesses] default).
         #[arg(long)]
         provider: Option<String>,
         /// The real project session whose Agents window shows it; required
@@ -196,7 +197,8 @@ pub(crate) enum Command {
         /// The terminal host, such as tmux or kitty (default: [launch] host).
         #[arg(long)]
         host: Option<String>,
-        /// Claude only: the session's name from the start.
+        /// The session's name from the start, for a harness that takes one
+        /// at launch.
         #[arg(long)]
         name: Option<String>,
         /// The provider's model, such as opus or gpt-5.5 (default: the
@@ -207,7 +209,8 @@ pub(crate) enum Command {
         /// each provider's (default: as --model).
         #[arg(long)]
         effort: Option<String>,
-        /// An immutable OMP or Claude session profile, as JSON.
+        /// An immutable session profile, as JSON, for a harness that takes
+        /// one.
         #[arg(long)]
         profile: Option<String>,
         /// Start a manager: it is briefed with its team and --task once it
@@ -249,7 +252,8 @@ pub(crate) enum Command {
     TeamDefaults {
         #[arg(long)]
         manager: Option<String>,
-        /// codex, omp, claude, or opencode (default: [harnesses] default).
+        /// A launchable harness's id, as `vendetta agent options` lists them
+        /// (default: [harnesses] default).
         #[arg(long)]
         provider: Option<String>,
         #[arg(long)]
@@ -365,7 +369,7 @@ pub(crate) enum Command {
     Options,
     /// The slash commands `send` can run in a live or exited conversation.
     Commands { agent: String },
-    /// Confirm the profile of an OMP or Claude agent `create` launched.
+    /// Confirm the session profile of an agent `create` launched.
     BindProfile {
         agent: String,
         /// The session profile, as JSON.

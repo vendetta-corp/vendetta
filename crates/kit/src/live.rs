@@ -78,7 +78,8 @@ pub struct Content {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<u32>,
     /// The status activity's usage: one provider's weekly and 5-hour
-    /// windows, or with several, each one's weekly, Claude first.
+    /// windows, or with several, each one's weekly, the Master's harness
+    /// first, then in the worker's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage: Vec<Usage>,
     /// The chat a tap opens; messaging sets it, absent opens the app.
