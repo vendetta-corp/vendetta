@@ -82,7 +82,8 @@ mode = "never"
 min_width = 60
 ''' + owned_worker.TREE_LAYOUT)
         # The owned worker's tmux host turns extended keys on, as it does for a
-        # server it binds a key in; its config below names one.
+        # server it binds a key in; its config below names one. The live server
+        # (--socket) needs them from the owner's own config (docs/install.md).
         startup = [] if args.socket else ['-f', '/dev/null']
         pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',
                     '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}',
@@ -131,8 +132,9 @@ min_width = 60
         original = tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}:#{pane_pid}')
         # The chooser gets its agents and history from a worker on this state.
         env['XDG_STATE_HOME'] = str(state)
-        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
-                          + '[plugins.host-tmux.keys]\nchooser = "alt+s"\n')
+        # A key only on the owned server: on the live one the owner's config decides.
+        keys = '' if args.socket else '[plugins.host-tmux.keys]\nchooser = "alt+s"\n'
+        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n' + keys)
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
         if not args.socket:
