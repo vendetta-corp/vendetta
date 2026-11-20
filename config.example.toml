@@ -475,7 +475,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 
 [tui]
 # The terminal chooser, `vendetta tui`, which checks these when it opens.
-# Initial filter: all, agents, codex, omp, claude, opencode, gemini, aider.
+# Initial filter: all, agents, or a provider's id (codex, omp, claude, ...).
 view = "agents"
 focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
 # Visible depth: sessions, tabs, panes. Left/Right change individual branches.
@@ -484,10 +484,9 @@ expand = "tabs"
 confirm_jumps = true
 # Number hints from the selection: current row 0, following rows 1, 2, 3...
 relative_jumps = true
-# Draw larger provider badges when the terminal supports graphics.
+# Draw provider badges two columns wide when the terminal supports graphics.
 # Image preparation runs in the background; ordinary badges remain usable.
-large_openai_icon = true
-large_pi_icon = true
+large_icons = true
 refresh_ms = 1000
 # name, activity, or status (approval/input first)
 sort = "activity"

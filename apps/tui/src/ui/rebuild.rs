@@ -88,14 +88,12 @@ impl App {
             };
             let recorded = entry.shown_title();
             let title = if !recorded.is_empty() {
-                &recorded
+                recorded
             } else if !title.is_empty() {
-                title
+                title.to_owned()
             } else {
                 // Outside tmux there is no tab to name it by.
-                Provider::parse(&entry.provider)
-                    .map(crate::dialog::provider_name)
-                    .unwrap_or(&entry.provider)
+                crate::harnesses::name(&entry.provider)
             };
             // A narrow row keeps the name ahead of the marker that would push it off.
             if compact {
@@ -124,10 +122,7 @@ impl App {
                 {
                     return false;
                 }
-                if !self
-                    .agent_filter
-                    .matches_provider(Provider::parse(&entry.provider))
-                {
+                if !self.agent_filter.matches_provider(&entry.provider) {
                     return false;
                 }
                 let text = format!(
@@ -294,9 +289,7 @@ impl App {
                 continue;
             };
             if self.hide_exited
-                || !self
-                    .agent_filter
-                    .matches_provider(Provider::parse(&entry.provider))
+                || !self.agent_filter.matches_provider(&entry.provider)
                 || (self.attention_only && !entry.activity().attention())
             {
                 continue;
@@ -361,7 +354,7 @@ impl App {
                 && !p
                     .agents
                     .iter()
-                    .any(|a| self.agent_filter.matches_provider(a.provider)))
+                    .any(|a| self.agent_filter.matches_provider(a.provider.as_str())))
                 || (self.attention_only
                     && !p
                         .agents
@@ -411,9 +404,7 @@ impl App {
                 schedule.prompt
             )
             .folded();
-            if !self
-                .agent_filter
-                .matches_provider(Provider::parse(&schedule.provider))
+            if !self.agent_filter.matches_provider(&schedule.provider)
                 || (self.attention_only && !record.recovery_needed)
                 || !passes(&schedule.tmux_session, &searchable)
             {
@@ -457,7 +448,7 @@ impl App {
                 agent.cwd
             )
             .folded();
-            if !self.agent_filter.matches_provider(agent.provider)
+            if !self.agent_filter.matches_provider(agent.provider.as_str())
                 || (self.attention_only && !matches!(agent.state, State::Input | State::Approval))
                 || !passes(&hostless_projects[index], &searchable)
             {
@@ -870,11 +861,14 @@ impl App {
                         agent.reason.as_deref().unwrap_or_default()
                     )
                     .folded();
-                    let provider = agent.provider_kind();
-                    if !provider.map_or(self.agent_filter == View::All, |provider| {
-                        self.agent_filter.matches_provider(provider)
-                    }) || (self.attention_only
-                        && !matches!(agent.state, "failed" | "awaiting_approval"))
+                    let shown = if agent.provider.is_empty() {
+                        self.agent_filter == View::All
+                    } else {
+                        self.agent_filter.matches_provider(&agent.provider)
+                    };
+                    if !shown
+                        || (self.attention_only
+                            && !matches!(agent.state, "failed" | "awaiting_approval"))
                         || !passes(&file.project, &searchable)
                     {
                         continue;
@@ -1202,7 +1196,7 @@ impl App {
             if title.is_empty() {
                 title = p.agents.first().map_or_else(
                     || p.window_name.clone(),
-                    |agent| crate::dialog::provider_name(agent.provider).to_owned(),
+                    |agent| crate::harnesses::name(agent.provider.as_str()),
                 );
             }
             // Its own pane row's key, so selection and tags follow it.

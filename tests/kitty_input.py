@@ -73,8 +73,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         config.write_text('''tui.view = "all"
 tui.focus = "history"
 icons = "text"
-tui.large_openai_icon = false
-tui.large_pi_icon = false
+tui.large_icons = false
 [tui.history]
 enabled = true
 [tui.compact]

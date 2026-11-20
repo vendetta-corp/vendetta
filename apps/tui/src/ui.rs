@@ -22,7 +22,6 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Provider;
 use vendetta_protocol::rpc::{
     Request,
     deletions::{DeleteHistory, DeleteSelection},
@@ -37,21 +36,34 @@ const GREEN: Color = Color::Rgb(166, 227, 161);
 const YELLOW: Color = Color::Rgb(249, 226, 175);
 const RED: Color = Color::Rgb(243, 139, 168);
 /// A manager's mark: its agents are listed beneath it.
-/// A provider's glyph in its colour, as the chooser draws it.
+/// A provider's glyph in its colour, as the chooser draws it: the harness's
+/// declared icon, or the generic agent icon for an id the worker did not list.
 pub(crate) trait Badge {
-    fn badge(
-        &self,
-        provider: impl Into<Option<vendetta_protocol::Provider>>,
-    ) -> (&'static str, Color);
+    fn badge(&self, provider: &str) -> (String, Color);
 }
 
 impl Badge for IconSet {
-    fn badge(
-        &self,
-        provider: impl Into<Option<vendetta_protocol::Provider>>,
-    ) -> (&'static str, Color) {
-        let (glyph, vendetta_ui_common::icons::Rgb(red, green, blue)) = self.provider(provider);
-        (glyph, Color::Rgb(red, green, blue))
+    fn badge(&self, provider: &str) -> (String, Color) {
+        // INTERIM until ui-common's icon API takes the declared icon.
+        let Some(harness) = crate::harnesses::get(provider) else {
+            return ("Agent".to_owned(), MUTED);
+        };
+        let nerd = self.get(Icon::Running) == "\u{f04b}";
+        let glyph = if nerd && !harness.icon.glyph.is_empty() {
+            harness.icon.glyph
+        } else {
+            harness.icon.fallback
+        };
+        let hex = harness.icon.color.trim_start_matches('#');
+        let channel = |at: usize| {
+            hex.get(at..at + 2)
+                .and_then(|c| u8::from_str_radix(c, 16).ok())
+        };
+        let color = match (channel(0), channel(2), channel(4)) {
+            (Some(red), Some(green), Some(blue)) => Color::Rgb(red, green, blue),
+            _ => MUTED,
+        };
+        (glyph, color)
     }
 }
 
@@ -129,7 +141,7 @@ impl Row {
 #[derive(Clone, Debug, Default)]
 struct Teams {
     /// Each live agent's conversation, by provider and PID.
-    live: HashMap<(Provider, u32), String>,
+    live: HashMap<(String, u32), String>,
     /// Conversations that manage a team.
     managers: HashSet<String>,
     /// Each member's managers, oldest first, by conversation.
@@ -201,8 +213,7 @@ impl Teams {
             } else if let Some(tab) = value["tab"].as_str().filter(|tab| !tab.is_empty()) {
                 tab
             } else {
-                Provider::parse(value["provider"].as_str().unwrap_or_default())
-                    .map_or("agent", crate::dialog::provider_name)
+                &crate::harnesses::name(value["provider"].as_str().unwrap_or_default())
             };
             teams
                 .names
@@ -211,13 +222,17 @@ impl Teams {
         }
         for value in agents {
             if let (Some(provider), Some(pid), Some(key)) = (
-                Provider::parse(value["provider"].as_str().unwrap_or_default()),
+                value["provider"]
+                    .as_str()
+                    .filter(|provider| !provider.is_empty()),
                 value["pid"]
                     .as_u64()
                     .and_then(|pid| u32::try_from(pid).ok()),
                 value["conversation_key"].as_str(),
             ) {
-                teams.live.insert((provider, pid), key.to_owned());
+                teams
+                    .live
+                    .insert((provider.to_owned(), pid), key.to_owned());
             }
         }
         // A link on a loop, which the worker never makes, nests nowhere.
@@ -263,7 +278,7 @@ impl Teams {
     /// A live agent's conversation.
     fn key(&self, agent: &vendetta_protocol::agent::Agent) -> Option<&str> {
         self.live
-            .get(&(agent.provider, agent.pid))
+            .get(&(agent.provider.to_string(), agent.pid))
             .map(String::as_str)
     }
 
@@ -323,7 +338,7 @@ struct TeamAgent {
     name: String,
     project: String,
     cwd: String,
-    provider: Option<Provider>,
+    provider: String,
     master: bool,
     manager: bool,
     /// Its managers, oldest first.
@@ -525,7 +540,7 @@ enum Mode {
 /// A live agent to stop, pinned by PID and process start.
 #[derive(Clone)]
 struct StopTarget {
-    provider: Provider,
+    provider: String,
     pid: u32,
     start: String,
     /// A machine agent's wrapped process key: the worker pins it, not `/proc` here.
@@ -680,7 +695,7 @@ struct App {
     help_scroll: u16,
     help_max_scroll: u16,
     icons: IconSet,
-    large_icons: [Option<LargeIcon>; 2],
+    large_icons: LargeIcons,
     config: Config,
     error: String,
     preview: Option<Preview>,
@@ -750,20 +765,31 @@ fn color(state: State) -> Color {
     }
 }
 
-fn provider_span(
-    provider: Provider,
-    icons: &IconSet,
-    large: &[Option<LargeIcon>; 2],
-) -> Span<'static> {
-    let large_icon = match provider {
-        Provider::Codex => large[0].as_ref(),
-        Provider::Omp => large[1].as_ref(),
-        _ => None,
-    };
-    large_icon.map(LargeIcon::span).unwrap_or_else(|| {
+/// Large provider icons drawn through Kitty graphics, by provider id.
+pub(crate) type LargeIcons = HashMap<String, LargeIcon>;
+
+fn provider_span(provider: &str, icons: &IconSet, large: &LargeIcons) -> Span<'static> {
+    large.get(provider).map(LargeIcon::span).unwrap_or_else(|| {
         let (badge, color) = icons.badge(provider);
         Span::styled(format!("{badge} "), color)
     })
+}
+
+/// The providers of `agents`, each once: the worker's harnesses in its order,
+/// then any it did not list, as they come.
+pub(crate) fn providers_of<'a>(agents: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut present: Vec<String> = Vec::new();
+    for provider in agents {
+        if !present.iter().any(|known| known == provider) {
+            present.push(provider.to_owned());
+        }
+    }
+    let listed = crate::harnesses::ids();
+    let (known, unknown): (Vec<String>, Vec<String>) =
+        present.into_iter().partition(|id| listed.contains(id));
+    let mut ordered: Vec<String> = listed.into_iter().filter(|id| known.contains(id)).collect();
+    ordered.extend(unknown);
+    ordered
 }
 
 /// How a confirmation names a process: by PID, or a machine agent by its
@@ -853,7 +879,7 @@ fn summary(
     unplaced: &[Agent],
     machines: &crate::machines_ui::Machines,
     icons: &IconSet,
-    large: &[Option<LargeIcon>; 2],
+    large: &LargeIcons,
 ) -> Line<'static> {
     let machine_badge = row
         .agents
@@ -888,13 +914,11 @@ fn summary(
         return Line::from(spans);
     }
     let mut spans = Vec::new();
-    for provider in Provider::ALL {
+    let providers = providers_of(row_agents(row, panes, unplaced).map(|a| a.provider.as_str()));
+    for provider in &providers {
         let agents: Vec<_> = row_agents(row, panes, unplaced)
-            .filter(|a| a.provider == provider)
+            .filter(|a| a.provider.as_str() == provider)
             .collect();
-        if agents.is_empty() {
-            continue;
-        }
         spans.push(provider_span(provider, icons, large));
         spans.extend(machine_badge.clone());
         spans.extend(shares.iter().cloned());
@@ -1001,7 +1025,7 @@ impl App {
             agent_windows: HashSet::new(),
             tags: HashSet::new(),
             query: String::new(),
-            agent_filter: config.view,
+            agent_filter: config.view.clone(),
             attention_only: false,
             hide_exited: false,
             hidden_matches: false,
@@ -1010,7 +1034,7 @@ impl App {
             help_scroll: 0,
             help_max_scroll: 0,
             icons: IconSet::detect(config.icons),
-            large_icons: [None, None],
+            large_icons: LargeIcons::new(),
             config,
             error: String::new(),
             preview: None,
@@ -1094,7 +1118,7 @@ impl App {
         }
         let key = match self.machine(agent.pid) {
             Some(_) => self.teams.key(agent)?.to_owned(),
-            None => crate::ui::live_key(agent.provider, agent.pid, &agent.session_id),
+            None => crate::ui::live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
         };
         Some((key, agent.title.clone()))
     }
@@ -2154,13 +2178,13 @@ impl App {
         let key = self.teams.key(agent)?.to_owned();
         Some(TeamAgent {
             name: if agent.title.is_empty() {
-                crate::dialog::provider_name(agent.provider).to_owned()
+                crate::harnesses::name(agent.provider.as_str())
             } else {
                 clean(&agent.title)
             },
             project: project.to_owned(),
             cwd: cwd.to_owned(),
-            provider: Some(agent.provider),
+            provider: agent.provider.to_string(),
             master: self.is_master(project),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
@@ -2172,19 +2196,15 @@ impl App {
     fn entry_agent(&self, entry: &vendetta_protocol::history::Entry) -> TeamAgent {
         let key = self.conversation(entry);
         let title = clean(&entry.shown_title());
-        let provider = Provider::parse(&entry.provider);
         TeamAgent {
             name: if title.is_empty() {
-                provider.map_or_else(
-                    || entry.provider.clone(),
-                    |provider| crate::dialog::provider_name(provider).to_owned(),
-                )
+                crate::harnesses::name(&entry.provider)
             } else {
                 title
             },
             project: entry.project.clone(),
             cwd: entry.cwd.clone(),
-            provider,
+            provider: entry.provider.clone(),
             master: self.is_master(&entry.project),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
@@ -2750,11 +2770,7 @@ impl Folded for str {
 }
 
 /// A live agent's conversation key, as `list_agents` reports it.
-pub(crate) fn live_key(
-    provider: vendetta_protocol::Provider,
-    pid: u32,
-    session_id: &str,
-) -> String {
+pub(crate) fn live_key(provider: &str, pid: u32, session_id: &str) -> String {
     let start = if session_id.is_empty() {
         vendetta_ui_common::process::process_start(pid)
     } else {
@@ -2762,7 +2778,7 @@ pub(crate) fn live_key(
     };
     vendetta_protocol::conversation_key(
         vendetta_ui_common::process::boot_id(),
-        provider.as_str(),
+        provider,
         pid,
         &start,
         session_id,

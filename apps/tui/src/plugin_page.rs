@@ -17,7 +17,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 use vendetta_kit::ui::{Filter, Page, Visible};
-use vendetta_protocol::{Provider, State};
+use vendetta_protocol::State;
 use vendetta_ui_common::icons::{Icon, IconSet};
 use vendetta_ui_common::team;
 
@@ -1448,9 +1448,13 @@ impl View {
         let width = usize::from(area.width.saturating_sub(1));
         let glyph = state(text(&agent["state"]));
         let icon = glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s));
-        let provider = Provider::parse(text(&agent["provider"]));
+        let provider = text(&agent["provider"]);
+        let named;
         let title = match text(&agent["title"]) {
-            "" => dialog::provider_name(provider.unwrap_or(Provider::Codex)),
+            "" => {
+                named = crate::harnesses::name(provider);
+                &named
+            }
             title => title,
         };
         let age = ago(agent["updated_ms"].as_i64().unwrap_or_default(), look.now);

@@ -244,7 +244,7 @@ impl App {
         };
         let mut lines = Vec::new();
         for agent in &agents {
-            let (glyph, provider_color) = self.icons.badge(agent.provider);
+            let (glyph, provider_color) = self.icons.badge(&agent.provider);
             let mut spans = vec![Span::styled(
                 format!("{glyph} "),
                 Style::default().fg(provider_color),
@@ -441,11 +441,11 @@ impl App {
         let muted = Style::default().fg(MUTED);
         let mut lines = Vec::new();
         for target in targets {
-            let (glyph, color) = self.icons.badge(target.provider);
+            let (glyph, color) = self.icons.badge(&target.provider);
             let key = self
                 .teams
                 .live
-                .get(&(target.provider, target.pid))
+                .get(&(target.provider.clone(), target.pid))
                 .cloned()
                 .unwrap_or_default();
             let mut spans = vec![Span::styled(
@@ -455,7 +455,7 @@ impl App {
             spans.extend(team_lead(&self.teams, &key));
             spans.push(Span::styled(
                 if target.title.is_empty() {
-                    target.provider.to_string()
+                    crate::harnesses::name(&target.provider)
                 } else {
                     clean(&target.title)
                 },
@@ -639,17 +639,13 @@ impl App {
                 YELLOW,
             ),
         ];
-        for provider in Provider::ALL {
+        // A counter for each provider with agents, in the worker's order.
+        for provider in providers_of(agents.iter().map(|agent| agent.provider.as_str())) {
             let count = agents
                 .iter()
-                .filter(|agent| agent.provider == provider)
+                .filter(|agent| agent.provider.as_str() == provider)
                 .count();
-            // Keep the original counters; additional providers occupy space only
-            // while present so ordinary two-provider layouts remain compact.
-            if count == 0 && !matches!(provider, Provider::Codex | Provider::Omp) {
-                continue;
-            }
-            header.push(provider_span(provider, &self.icons, &self.large_icons));
+            header.push(provider_span(&provider, &self.icons, &self.large_icons));
             header.push(Span::styled(format!("{count}  "), MUTED));
         }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
@@ -671,10 +667,11 @@ impl App {
         let mode = if self.attention_only {
             "NEEDS YOU"
         } else {
-            self.agent_filter
+            &self
+                .agent_filter
                 .provider()
                 .map(|provider| self.icons.badge(provider).0)
-                .unwrap_or_else(|| self.agent_filter.label())
+                .unwrap_or_else(|| self.agent_filter.label().to_owned())
         };
         let sort = match self.config.sort {
             Sort::Name => "name",
@@ -939,8 +936,21 @@ impl App {
         );
         match &self.mode {
             Mode::Help => {
-                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{} purple: Codex    {} teal: pi (omp)\n{} peach: Claude    {} white: OpenCode\n{} blue: Gemini     {} green: Aider\n[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n{} ephemeral: deleted once idle\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
-                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.badge(Provider::Codex).0, self.icons.badge(Provider::Omp).0, self.icons.badge(Provider::Claude).0, self.icons.badge(Provider::OpenCode).0, self.icons.badge(Provider::Gemini).0, self.icons.badge(Provider::Aider).0, self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.icons.get(Icon::Ephemeral), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
+                // Each harness the worker lists, two to a line.
+                let providers: String = crate::harnesses::ids()
+                    .chunks(2)
+                    .map(|pair| {
+                        let named: Vec<String> = pair
+                            .iter()
+                            .map(|id| {
+                                format!("{} {}", self.icons.badge(id).0, crate::harnesses::name(id))
+                            })
+                            .collect();
+                        format!("{}\n", named.join("    "))
+                    })
+                    .collect();
+                let legend = format!("Displayed hints {hint_action} a row; {} opens it.\n{hint_origin}.\nPreview terminal input inspects agents without leaving the project.\nOpening an agent switches to its exact tmux target; return with tmux switch-client -l.\nMouse: click selects; wheel scrolls the list or preview.\n\n{} green: running   {} yellow: waiting   {} red: approval\n{} blue: idle       {} gray: unknown\n{providers}[Manager] manages a team, listed beneath it\n↳ name: its manager, where not beneath it\n{} muted: only its own alerts and timers reach you\n{} kept: auto-delete never deletes it\n{} ephemeral: deleted once idle\n\n{} or {} returns.", self.config.keys.label(Action::Confirm),
+                self.icons.get(Icon::Running), self.icons.get(Icon::Input), self.icons.get(Icon::Approval), self.icons.get(Icon::Idle), self.icons.get(Icon::Unknown), self.icons.get(Icon::Muted), self.icons.get(Icon::Kept), self.icons.get(Icon::Ephemeral), self.config.keys.label(Action::Help), self.config.keys.label(Action::Cancel));
                 let icon = |icon| self.icons.get(icon);
                 let mut legend = legend;
                 let at = legend.rfind("\n\n").unwrap_or(legend.len());
@@ -997,12 +1007,10 @@ impl App {
             let filter = if self.attention_only {
                 format!(" {}", self.icons.get(Icon::Input))
             } else {
-                match self.agent_filter {
+                match &self.agent_filter {
                     View::All => String::new(),
                     View::Agents => " · agents".into(),
-                    provider => {
-                        format!(" {}", self.icons.badge(provider.provider().unwrap()).0)
-                    }
+                    View::Provider(provider) => format!(" {}", self.icons.badge(provider).0),
                 }
             };
             let name = match panel {
@@ -1316,7 +1324,7 @@ impl App {
                 continue;
             }
             if let Some((_, agent)) = self.placeholder(row) {
-                let (glyph, provider_color) = self.icons.badge(agent.provider_kind());
+                let (glyph, provider_color) = self.icons.badge(&agent.provider);
                 let mut badges = self.declared_badges(agent.state, agent.reason.as_deref());
                 if agent.manages {
                     badges.push_str(self.icons.get(Icon::Manager));
@@ -1334,9 +1342,7 @@ impl App {
                 continue;
             }
             if let Some(archive) = row.archive {
-                let (provider, _) = self
-                    .icons
-                    .provider(Provider::parse(&self.history[archive].provider));
+                let (provider, _) = self.icons.badge(&self.history[archive].provider);
                 let muted = if self.row_muted(row) {
                     format!(" {}", self.icons.get(Icon::Muted))
                 } else {
@@ -1392,6 +1398,7 @@ impl App {
                     _ => FG,
                 };
                 let label = clean(label);
+                let no_icons = LargeIcons::new();
                 let mut badges = summary(
                     row,
                     &self.panes,
@@ -1399,7 +1406,7 @@ impl App {
                     &self.teams.machines,
                     &self.icons,
                     if compact {
-                        &[None, None]
+                        &no_icons
                     } else {
                         &self.large_icons
                     },
@@ -1682,9 +1689,9 @@ impl App {
                 Paragraph::new(clean(&format!(
                     "{}{}\n{} machine {}{state}",
                     if agent.title.is_empty() {
-                        agent.provider.as_str()
+                        crate::harnesses::name(agent.provider.as_str())
                     } else {
-                        &agent.title
+                        agent.title.clone()
                     },
                     share_line(machine, &self.icons),
                     self.icons.get(Icon::Machine),
@@ -1699,9 +1706,9 @@ impl App {
                 Paragraph::new(clean(&format!(
                     "{}\n{}",
                     if agent.title.is_empty() {
-                        agent.provider.as_str()
+                        crate::harnesses::name(agent.provider.as_str())
                     } else {
-                        &agent.title
+                        agent.title.clone()
                     },
                     crate::dialog::short_path(&agent.cwd, usize::from(pieces[0].width))
                 )))
@@ -2105,8 +2112,7 @@ fn deletion_lines(
         lines.push(crate::dialog::heading("Deletes"));
     }
     for (entry, topics) in &deletion.entries {
-        let provider = Provider::parse(&entry.provider);
-        let (glyph, color) = icons.badge(provider);
+        let (glyph, color) = icons.badge(&entry.provider);
         // Named as the tree names it while it runs; its record can lag.
         let live = panes
             .iter()

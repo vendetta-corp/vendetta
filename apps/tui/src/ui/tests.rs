@@ -21,7 +21,7 @@ fn team_fixture() -> App {
     });
     app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let agent = |pid: u32, title: &str| vendetta_protocol::agent::Agent {
-        provider: Provider::Omp,
+        provider: "omp".parse().unwrap(),
         title: title.into(),
         pid,
         session_id: format!("s-{pid}"),
@@ -845,7 +845,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
         ..tree()
     });
     let agent = |pid: u32, session: &str, title: &str| vendetta_protocol::agent::Agent {
-        provider: Provider::Claude,
+        provider: "claude".parse().unwrap(),
         title: title.into(),
         pid,
         session_id: session.into(),
@@ -871,10 +871,7 @@ fn renaming_a_row_with_one_agent_names_its_conversation() {
     app.selected = row(&app, Kind::Pane, 0);
     assert_eq!(
         app.name_subject(),
-        Some((
-            crate::ui::live_key(Provider::Claude, 200, "s-0"),
-            "Fix it".into()
-        ))
+        Some((crate::ui::live_key("claude", 200, "s-0"), "Fix it".into()))
     );
     // A tab with two agents, a pane without one, and a session rename
     // in tmux as before.
@@ -1065,7 +1062,7 @@ fn escape_shows_every_project_even_one_with_no_agent() {
     app.panes = panes();
     app.query = "x".into();
     app.attention_only = true;
-    app.agent_filter = View::Codex;
+    app.agent_filter = View::Provider("codex".into());
     app.clear_filters();
     assert!(app.query.is_empty() && !app.attention_only);
     assert!(app.agent_filter == View::All);
@@ -1093,7 +1090,7 @@ fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
         app.focus = Focus::History;
         app.query = "no match".into();
         app.attention_only = true;
-        app.agent_filter = View::Codex;
+        app.agent_filter = View::Provider("codex".into());
         app.focus_master();
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.focus == Focus::Tree);
@@ -1126,7 +1123,7 @@ fn agents_are_found_by_the_state_the_legend_names() {
             .agents
             .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
-                provider: Provider::Claude,
+                provider: "claude".parse().unwrap(),
                 title: format!("agent {pane}"),
                 pid: 40 + pane as u32,
                 session_id: format!("s{pane}"),
@@ -1166,7 +1163,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
             .agents
             .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
-                provider: Provider::Claude,
+                provider: "claude".parse().unwrap(),
                 title: "Master".into(),
                 pid: 42,
                 session_id: "master".into(),
@@ -1275,7 +1272,7 @@ fn tracked_panes() -> Vec<Pane> {
         .map(|mut pane| {
             pane.agents.push(vendetta_protocol::agent::Agent {
                 question_pending: false,
-                provider: Provider::Codex,
+                provider: "codex".parse().unwrap(),
                 title: "Agent task".into(),
                 pid: pane.pid,
                 session_id: "thread".into(),
@@ -1500,7 +1497,7 @@ fn a_project_files_row_folds_by_folder_and_enter_shows_its_info() {
         "shop's vendetta.toml",
         "Folder   /p/shop",
         "State    Trusted",
-        "Lead (lead) · Claude Code · opus · ⚑ manages a team",
+        "Lead (lead) · Claude · opus · ⚑ manages a team",
         "Backend (backend) · Codex · in Lead's team, muted",
         "nightly · Daily at 03:00, Europe/Athens (0 3 * * *)",
         "prompts Lead",
@@ -2042,7 +2039,7 @@ fn the_overview_stops_or_closes_only_its_selected_agent() {
     let agent = &pane.agents[0];
     assert_eq!(
         *key,
-        crate::ui::live_key(agent.provider, agent.pid, &agent.session_id)
+        crate::ui::live_key(agent.provider.as_str(), agent.pid, &agent.session_id)
     );
     assert_eq!(*input, agent.title);
     app.mode = Mode::Normal;
@@ -2489,10 +2486,10 @@ fn archive_tree_uses_provider_search_and_namespace_filters_not_history_visibilit
         app.rows.iter().filter(|row| row.archive.is_some()).count(),
         1
     );
-    app.agent_filter = View::Omp;
+    app.agent_filter = View::Provider("omp".into());
     app.rebuild();
     assert!(app.rows.is_empty());
-    app.agent_filter = View::Codex;
+    app.agent_filter = View::Provider("codex".into());
     app.query = "agent task project".into();
     app.rebuild();
     assert_eq!(app.rows[1].label, "0: Agent task");
@@ -2590,7 +2587,7 @@ fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
             .collect();
         let start = text.find("0: Agent task (exited)").unwrap();
         assert_eq!(buffer[(app.tree_area.x + start as u16, row)].fg, MUTED);
-        let provider = text.find(app.icons.provider(Provider::Codex).0).unwrap();
+        let provider = text.find(&app.icons.badge("codex").0).unwrap();
         assert!(provider < start);
         assert_eq!(buffer[(app.tree_area.x + provider as u16, row)].fg, MUTED);
         let text: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
@@ -2621,14 +2618,25 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         ..tree()
     });
     let base = panes().remove(0);
-    for (index, provider) in Provider::ALL.into_iter().enumerate() {
+    // The shipped harnesses, then one the worker does not list, recorded only.
+    let providers = [
+        "codex", "omp", "claude", "opencode", "gemini", "aider", "newcode",
+    ];
+    for (index, provider) in providers.into_iter().enumerate() {
         let mut pane = base.clone();
         pane.id = format!("%{index}");
         pane.index = index as u32;
         pane.pid = 100 + index as u32;
+        let mut entry = activity(&pane, State::Input, 1);
+        entry.provider = provider.to_string();
+        app.history.push(entry);
+        if provider == "newcode" {
+            app.panes.push(pane);
+            continue;
+        }
         pane.agents.push(vendetta_protocol::agent::Agent {
             question_pending: false,
-            provider,
+            provider: provider.parse().unwrap(),
             title: format!("{provider} task"),
             pid: pane.pid,
             session_id: provider.to_string(),
@@ -2638,27 +2646,13 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
             source: "hook".into(),
             cwd: String::new(),
         });
-        let mut entry = activity(&pane, State::Input, 1);
-        entry.provider = provider.to_string();
-        app.history.push(entry);
         app.panes.push(pane);
     }
     let mut terminal = base;
-    terminal.id = "%6".into();
-    terminal.index = 6;
+    terminal.id = "%7".into();
+    terminal.index = 7;
     app.panes.push(terminal);
-    for (view, expected) in [
-        ("all", vec![0, 1, 2, 3, 4, 5, 6]),
-        ("agents", vec![0, 1, 2, 3, 4, 5]),
-        ("codex", vec![0]),
-        ("omp", vec![1]),
-        ("claude", vec![2]),
-        ("opencode", vec![3]),
-        ("gemini", vec![4]),
-        ("aider", vec![5]),
-    ] {
-        let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
-        assert_eq!(app.agent_filter, config.view);
+    let check = |app: &mut App, view: &str, expected: &[usize], recorded: &[usize]| {
         app.rebuild();
         let visible_panes: Vec<_> = app
             .rows
@@ -2673,15 +2667,31 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
             .iter()
             .map(|index| app.history[*index].pane.as_str())
             .collect();
-        let expected_history: Vec<_> = expected
-            .iter()
-            .filter(|i| **i < 6)
-            .map(|i| format!("%{i}"))
-            .collect();
+        let expected_history: Vec<_> = recorded.iter().map(|i| format!("%{i}")).collect();
         assert_eq!(visible_history, expected_history, "{view}");
+    };
+    // Cycling visits each listed harness in the worker's order.
+    let every = [0, 1, 2, 3, 4, 5, 6];
+    for (view, expected, recorded) in [
+        ("all", &[0, 1, 2, 3, 4, 5, 6, 7][..], &every[..]),
+        ("agents", &[0, 1, 2, 3, 4, 5], &every),
+        ("codex", &[0], &[0]),
+        ("omp", &[1], &[1]),
+        ("claude", &[2], &[2]),
+        ("opencode", &[3], &[3]),
+        ("gemini", &[4], &[4]),
+        ("aider", &[5], &[5]),
+    ] {
+        let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
+        assert_eq!(app.agent_filter, config.view);
+        check(&mut app, view, expected, recorded);
         app.agent_filter = app.agent_filter.next();
     }
     assert_eq!(app.agent_filter, View::All);
+    // One the worker does not list is still configurable.
+    app.agent_filter = toml::from_str::<Config>("view = 'newcode'").unwrap().view;
+    check(&mut app, "newcode", &[], &[6]);
+    assert!(toml::from_str::<Config>("view = 'Not An Id'").is_err());
 }
 
 #[test]
@@ -3128,7 +3138,7 @@ fn default_view_shows_agent_tabs_and_allows_expanding_panes() {
     app.panes = panes();
     app.panes[0].agents.push(vendetta_protocol::agent::Agent {
         question_pending: false,
-        provider: Provider::Codex,
+        provider: "codex".parse().unwrap(),
         title: "Build the dashboard".into(),
         pid: 42,
         session_id: "thread".into(),
@@ -3165,7 +3175,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
             .agents
             .push(vendetta_protocol::agent::Agent {
                 question_pending: false,
-                provider: Provider::parse(provider).unwrap(),
+                provider: provider.parse().unwrap(),
                 title: "Task".into(),
                 pid,
                 session_id: pid.to_string(),
@@ -3469,7 +3479,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
     let other = dir.path().join("elsewhere");
     std::fs::create_dir(&other).unwrap();
     let agent = |pid, cwd: &std::path::Path, state| vendetta_protocol::agent::Agent {
-        provider: Provider::Claude,
+        provider: "claude".parse().unwrap(),
         title: format!("Plain terminal {pid}"),
         pid,
         session_id: String::new(),
@@ -3512,7 +3522,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
             &app.unplaced,
             &app.teams.machines,
             &app.icons,
-            &[None, None]
+            &LargeIcons::new()
         )
         .to_string()
         .contains(app.icons.state(State::Input))
@@ -3627,7 +3637,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
             &app.unplaced,
             &app.teams.machines,
             &app.icons,
-            &[None, None],
+            &LargeIcons::new(),
         )
         .to_string()
     };
@@ -3810,7 +3820,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
             &app.unplaced,
             &app.teams.machines,
             &app.icons,
-            &[None, None],
+            &LargeIcons::new(),
         )
     };
     let machine = app.icons.get(Icon::Machine);
@@ -4160,4 +4170,48 @@ fn search_ignores_case_and_diacritics_as_the_apps_do() {
     use crate::ui::Folded;
     assert!("Café Déjà Vu".folded().contains(&"cafe DEJA".folded()));
     assert!(!"Cafe".folded().contains(&"tea".folded()));
+}
+
+#[test]
+fn the_header_counts_each_harness_present_in_the_workers_order() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = tracked_panes();
+    for agent in app.panes.iter_mut().flat_map(|pane| pane.agents.iter_mut()) {
+        agent.provider = "claude".parse().unwrap();
+    }
+    app.panes[0].agents[0].provider = "omp".parse().unwrap();
+    app.rebuild();
+    let screen = rendered(&mut app, 160, 30);
+    let header = screen.lines().next().unwrap();
+    let count = app
+        .panes
+        .iter()
+        .map(|pane| pane.agents.len())
+        .sum::<usize>()
+        - 1;
+    assert!(
+        header.contains(&format!("pi 1  Claude {count}")),
+        "{header}"
+    );
+    assert!(!header.contains("Codex"), "{header}");
+}
+
+#[test]
+fn an_unlisted_provider_shows_its_id_and_the_generic_icon() {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Nerd);
+    assert_eq!(icons.badge("newcode"), ("Agent".to_owned(), MUTED));
+    assert_eq!(crate::harnesses::name("newcode"), "newcode");
+    assert_eq!(crate::harnesses::name(""), "Agent");
+    // A listed one shows its declared glyph, fallback, and colour.
+    assert_eq!(
+        icons.badge("claude"),
+        ("\u{ec82}".to_owned(), Color::Rgb(0xfa, 0xb3, 0x87))
+    );
+    let text = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    assert_eq!(text.badge("omp").0, "pi");
+    assert_eq!(crate::harnesses::name("omp"), "OMP");
 }

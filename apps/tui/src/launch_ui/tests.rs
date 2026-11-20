@@ -6,13 +6,11 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
         name: "omp-reader".into(),
         ..Default::default()
     };
-    let claude = Profile {
-        name: "claude-reader".into(),
-        provider: vendetta_protocol::SessionProvider::Claude,
-        ..Default::default()
-    };
+    let claude: Profile =
+        serde_json::from_value(serde_json::json!({"name": "claude-reader", "provider": "claude"}))
+            .unwrap();
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![omp, claude]);
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     assert_eq!(dialog.profiles().count(), 1);
     assert!(dialog.arguments().unwrap().get("session_profile").is_none());
     dialog.profile = 1;
@@ -20,7 +18,7 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
     assert_eq!(args["provider"], "claude");
     assert_eq!(args["session_profile"]["name"], "claude-reader");
     assert_eq!(args["session_profile"]["provider"], "claude");
-    dialog.seed_provider(Provider::Omp);
+    dialog.seed_provider("omp");
     assert_eq!(dialog.profile, 0);
     assert!(dialog.arguments().unwrap().get("session_profile").is_none());
     dialog.profile = 1;
@@ -28,7 +26,7 @@ fn profiles_follow_provider_and_always_offer_inheritance() {
         dialog.arguments().unwrap()["session_profile"]["name"],
         "omp-reader"
     );
-    dialog.seed_provider(Provider::Codex);
+    dialog.seed_provider("codex");
     assert_eq!(dialog.profiles().count(), 0);
     dialog.profile = 1;
     assert!(dialog.arguments().is_err());
@@ -45,7 +43,7 @@ fn terminal_launches_take_their_project_from_cwd() {
     assert_eq!(dialog.project, "");
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": PROVIDERS[0], "cwd": "/tmp", "placement": "terminal"})
+        serde_json::json!({"provider": "claude", "cwd": "/tmp", "placement": "terminal"})
     );
     assert!(
         Dialog::new(String::new(), "/tmp".into(), vec![])
@@ -91,7 +89,7 @@ fn invalid_input_cannot_reach_launch_confirmation() {
 #[test]
 fn model_and_effort_follow_the_provider() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     let at = |dialog: &Dialog, wanted| {
         dialog
             .inputs()
@@ -128,27 +126,25 @@ fn model_and_effort_follow_the_provider() {
     // Another provider keeps an effort it has, never the model.
     dialog.field = 0;
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(PROVIDERS[dialog.provider], Provider::OpenCode);
+    assert_eq!(dialog.provider, "opencode");
     assert!(!dialog.inputs().contains(&Input::Effort));
     assert!(dialog.arguments().unwrap().get("effort").is_none());
     assert_eq!(dialog.model, "");
     press(&mut dialog, KeyCode::Right);
-    assert_eq!(PROVIDERS[dialog.provider], Provider::Codex);
+    assert_eq!(dialog.provider, "codex");
     assert!(dialog.arguments().unwrap().get("effort").is_none());
-    dialog.seed_provider(Provider::Omp);
+    dialog.seed_provider("omp");
     dialog.effort = 5;
     dialog.field = 0;
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.arguments().unwrap()["effort"], "high");
     // A profile that names its model leaves Model on the default.
-    let profile = Profile {
-        name: "fast".into(),
-        model: Some("haiku".into()),
-        provider: vendetta_protocol::SessionProvider::Claude,
-        ..Default::default()
-    };
+    let profile: Profile = serde_json::from_value(
+        serde_json::json!({"name": "fast", "model": "haiku", "provider": "claude"}),
+    )
+    .unwrap();
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![profile]);
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     dialog.profile = 1;
     dialog.model = "opus".into();
     assert!(dialog.arguments().is_err());
@@ -200,7 +196,7 @@ fn the_type_choice_starts_a_manager_with_an_optional_request() {
 #[test]
 fn a_new_manager_takes_its_teams_model_and_effort() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     let at = |dialog: &Dialog, wanted| {
         dialog
             .inputs()
@@ -261,14 +257,14 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
     dialog.team_model = "opus".into();
     dialog.field = 0;
     press(&mut dialog, KeyCode::Left);
-    assert_eq!(PROVIDERS[dialog.provider], Provider::Omp);
+    assert_eq!(dialog.provider, "omp");
     assert_eq!(dialog.team_model, "");
     assert_eq!(
         dialog.arguments().unwrap()["team"],
         serde_json::json!({"omp": {"effort": "max"}})
     );
     // A provider with no efforts hides the team effort.
-    dialog.seed_provider(Provider::OpenCode);
+    dialog.seed_provider("opencode");
     assert!(dialog.inputs().contains(&Input::TeamModel));
     assert!(!dialog.inputs().contains(&Input::TeamEffort));
     assert!(dialog.arguments().unwrap().get("team").is_none());
@@ -289,7 +285,7 @@ fn a_new_manager_takes_its_teams_model_and_effort() {
 #[test]
 fn a_new_managers_team_fields_render_after_its_type() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     dialog.manager = true;
     let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
     let line = |label: &str| {
@@ -337,11 +333,11 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     let mut dialog = TeamDialog::new("k-1".into(), "Lead".into());
     // The configured default provider first.
     assert_eq!(dialog.provider(), crate::launch_options::default_provider());
-    assert_eq!(dialog.provider(), Provider::Claude);
+    assert_eq!(dialog.provider(), "claude");
     // Nothing changes or saves before the team is read.
     press_team(&mut dialog, KeyCode::Right);
     press_team(&mut dialog, KeyCode::Enter);
-    assert!(!dialog.busy() && dialog.provider() == Provider::Claude);
+    assert!(!dialog.busy() && dialog.provider() == "claude");
     assert!(rendered(|frame| dialog.draw(frame, &Keys::default())).contains("…"));
     dialog.take_choices(serde_json::json!({
         "claude": {"model": "opus", "effort": "high"},
@@ -354,27 +350,27 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
     );
     // Another provider shows its own choice; one with none, the defaults.
     press_team(&mut dialog, KeyCode::Left);
-    assert_eq!(dialog.provider(), Provider::Omp);
+    assert_eq!(dialog.provider(), "omp");
     assert_eq!((dialog.model.as_str(), dialog.effort), ("", 3));
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"manager": "k-1", "provider": "omp", "effort": "low"})
     );
     press_team(&mut dialog, KeyCode::Left);
-    assert_eq!(dialog.provider(), Provider::Codex);
+    assert_eq!(dialog.provider(), "codex");
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"manager": "k-1", "provider": "codex"})
     );
     // OpenCode takes no effort, so shows none.
     press_team(&mut dialog, KeyCode::Left);
-    assert_eq!(dialog.provider(), Provider::OpenCode);
+    assert_eq!(dialog.provider(), "opencode");
     assert!(!dialog.inputs().contains(&TeamInput::Effort));
     let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(!screen.contains("Effort"), "{screen}");
     // Back on Claude: the model is typed, the effort cycled to default.
     press_team(&mut dialog, KeyCode::Left);
-    assert_eq!(dialog.provider(), Provider::Claude);
+    assert_eq!(dialog.provider(), "claude");
     press_team(&mut dialog, KeyCode::Tab);
     press_team(&mut dialog, KeyCode::Backspace);
     press_team(&mut dialog, KeyCode::Char('x'));
@@ -414,7 +410,7 @@ fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
         .unwrap();
     assert_eq!(
         dialog.outcome().as_deref(),
-        Some("Lead's new Claude Code agents run on model opux-y, effort default.")
+        Some("Lead's new Claude agents run on model opux-y, effort default.")
     );
     // A model that is no word is refused before anything is sent.
     dialog.model = "two words".into();
@@ -464,7 +460,7 @@ fn a_shared_project_launch_names_its_sharer_and_opens_nothing_here() {
             project: "groceries".into(),
             by: "Georgi".into(),
         });
-    dialog.seed_provider(Provider::Claude);
+    dialog.seed_provider("claude");
     assert!(!dialog.inputs().contains(&Input::Folder));
     let arguments = dialog.arguments().unwrap();
     assert_eq!(arguments["person"], "georgi");

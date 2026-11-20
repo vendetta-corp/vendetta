@@ -6,6 +6,7 @@ mod clipboard;
 mod config;
 mod dialog;
 mod graphics;
+mod harnesses;
 mod host;
 mod keys;
 mod launch_options;

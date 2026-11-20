@@ -9,10 +9,7 @@ use crate::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
-use vendetta_protocol::Provider;
-
-// Gemini and Aider remain discoverable, but have no shared launch policy.
-use vendetta_protocol::{LAUNCHABLE as PROVIDERS, Profile};
+use vendetta_protocol::Profile;
 
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
@@ -129,7 +126,7 @@ enum Input {
 /// The provider's suggested model after `current`, or before it; the
 /// provider's default, empty, is first. A typed model leaves the list where
 /// it starts.
-fn cycled_model(provider: Provider, current: &str, backwards: bool) -> String {
+fn cycled_model(provider: &str, current: &str, backwards: bool) -> String {
     let models = crate::launch_options::models(provider);
     let mut choices = vec![""];
     choices.extend(models.iter().map(String::as_str));
@@ -147,21 +144,35 @@ fn cycled(index: usize, count: usize, backwards: bool) -> usize {
     (index + if backwards { count - 1 } else { 1 }) % count
 }
 
+/// The launchable provider after `current`, or before it, in the worker's
+/// order; the first when `current` is not one.
+fn cycled_provider(current: &str, backwards: bool) -> String {
+    let providers = crate::harnesses::launchable();
+    let next = match providers.iter().position(|provider| provider == current) {
+        Some(index) => cycled(index, providers.len(), backwards),
+        None => 0,
+    };
+    providers
+        .into_iter()
+        .nth(next)
+        .unwrap_or_else(|| current.to_owned())
+}
+
 /// A provider's effort, 1-based; 0 is its default.
-fn effort_name(provider: Provider, effort: usize) -> Option<&'static str> {
+fn effort_name(provider: &str, effort: usize) -> Option<String> {
     effort
         .checked_sub(1)
-        .and_then(|index| crate::launch_options::efforts(provider).get(index).copied())
+        .and_then(|index| crate::harnesses::efforts(provider).into_iter().nth(index))
 }
 
 /// `effort`'s place among `provider`'s efforts, 1-based; 0 when it has none
 /// such.
-fn effort_index(provider: Provider, effort: Option<&str>) -> usize {
+fn effort_index(provider: &str, effort: Option<&str>) -> usize {
     effort
         .and_then(|effort| {
-            crate::launch_options::efforts(provider)
+            crate::harnesses::efforts(provider)
                 .iter()
-                .position(|known| *known == effort)
+                .position(|known| known == effort)
         })
         .map_or(0, |index| index + 1)
 }
@@ -199,7 +210,8 @@ fn default_model(fallback: Option<&str>, focused: bool) -> String {
 }
 
 pub struct Dialog {
-    provider: usize,
+    /// The provider's id; empty while the worker lists none to launch.
+    provider: String,
     project: String,
     cwd: String,
     profiles: Vec<Profile>,
@@ -253,7 +265,7 @@ pub struct SharedProject {
 impl Dialog {
     pub fn new(project: String, cwd: String, profiles: Vec<Profile>) -> Self {
         Self {
-            provider: 0,
+            provider: crate::launch_options::default_provider(),
             project,
             cwd,
             profiles,
@@ -342,11 +354,15 @@ impl Dialog {
         !self.warning.is_empty()
     }
 
-    pub fn seed_provider(&mut self, provider: Provider) {
-        self.provider = PROVIDERS
+    pub fn seed_provider(&mut self, provider: &str) {
+        self.provider = if crate::harnesses::launchable()
             .iter()
-            .position(|candidate| *candidate == provider)
-            .unwrap_or(0);
+            .any(|id| id == provider)
+        {
+            provider.to_owned()
+        } else {
+            cycled_provider(provider, false)
+        };
         self.profile = 0;
         self.model.clear();
         self.effort = 0;
@@ -354,21 +370,21 @@ impl Dialog {
         self.team_effort = 0;
     }
 
-    fn efforts(&self) -> &'static [&'static str] {
-        crate::launch_options::efforts(PROVIDERS[self.provider])
+    fn efforts(&self) -> Vec<String> {
+        crate::harnesses::efforts(&self.provider)
     }
 
     /// Switches provider, keeping the efforts when the new one has them too.
     /// Models are each provider's own, so the models go back to default.
     fn switch_provider(&mut self, backwards: bool) {
-        let old = PROVIDERS[self.provider];
-        self.provider = cycled(self.provider, PROVIDERS.len(), backwards);
-        let new = PROVIDERS[self.provider];
+        let old = std::mem::take(&mut self.provider);
+        self.provider = cycled_provider(&old, backwards);
+        let new = &self.provider;
         self.profile = 0;
         self.model.clear();
         self.team_model.clear();
-        self.effort = effort_index(new, effort_name(old, self.effort));
-        self.team_effort = effort_index(new, effort_name(old, self.team_effort));
+        self.effort = effort_index(new, effort_name(&old, self.effort).as_deref());
+        self.team_effort = effort_index(new, effort_name(&old, self.team_effort).as_deref());
     }
 
     /// Whether the dialog asks for a new manager's team model and effort.
@@ -379,7 +395,7 @@ impl Dialog {
     fn profiles(&self) -> impl Iterator<Item = &Profile> {
         self.profiles
             .iter()
-            .filter(|p| p.provider.as_str() == PROVIDERS[self.provider].as_str())
+            .filter(|p| p.provider.as_str() == self.provider)
     }
 
     /// The fields shown: the type only when nothing was tagged, after the
@@ -425,7 +441,7 @@ impl Dialog {
 
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
         if let Some(shared) = &self.shared {
-            let provider = PROVIDERS[self.provider];
+            let provider = &self.provider;
             let mut value = serde_json::json!({"provider": provider,
                 "person": shared.person, "project": shared.project});
             if let Some(model) = checked_model(&self.model)? {
@@ -454,9 +470,9 @@ impl Dialog {
             self.cwd
         );
         let mut value = if self.terminal {
-            serde_json::json!({"provider": PROVIDERS[self.provider], "cwd": self.cwd, "placement": "terminal"})
+            serde_json::json!({"provider": self.provider, "cwd": self.cwd, "placement": "terminal"})
         } else {
-            serde_json::json!({"provider": PROVIDERS[self.provider], "project": self.project, "cwd": self.cwd})
+            serde_json::json!({"provider": self.provider, "project": self.project, "cwd": self.cwd})
         };
         if let Some(host) = &self.host {
             value["host"] = host.clone().into();
@@ -472,7 +488,7 @@ impl Dialog {
             );
             value["session_profile"] = serde_json::to_value(profile)?;
         }
-        let provider = PROVIDERS[self.provider];
+        let provider = &self.provider;
         if let Some(model) = checked_model(&self.model)? {
             value["model"] = model.into();
         }
@@ -492,7 +508,7 @@ impl Dialog {
                 team.insert("effort".into(), effort.into());
             }
             if !team.is_empty() {
-                value["team"] = serde_json::json!({provider.as_str(): team});
+                value["team"] = serde_json::json!({provider: team});
             }
             if !self.members.is_empty() {
                 value["members"] = self
@@ -696,11 +712,10 @@ impl Dialog {
                     }
                     Input::Provider => self.switch_provider(backwards),
                     Input::Model => {
-                        self.model = cycled_model(PROVIDERS[self.provider], &self.model, backwards);
+                        self.model = cycled_model(&self.provider, &self.model, backwards);
                     }
                     Input::TeamModel => {
-                        self.team_model =
-                            cycled_model(PROVIDERS[self.provider], &self.team_model, backwards);
+                        self.team_model = cycled_model(&self.provider, &self.team_model, backwards);
                     }
                     Input::Effort => {
                         self.effort = cycled(self.effort, self.efforts().len() + 1, backwards);
@@ -740,11 +755,12 @@ impl Dialog {
         let shared_project = self.shared.as_ref().map_or_else(String::new, |shared| {
             format!("{} · {}'s machine", shared.project, shared.by)
         });
-        let effort = effort_name(PROVIDERS[self.provider], self.effort).unwrap_or("Default");
-        let fallback = crate::launch_options::team(PROVIDERS[self.provider]);
-        let team_effort = effort_name(PROVIDERS[self.provider], self.team_effort)
-            .map_or_else(|| team_default(fallback.effort.as_deref()), str::to_owned);
-        let provider = dialog::provider_name(PROVIDERS[self.provider]);
+        let effort =
+            effort_name(&self.provider, self.effort).unwrap_or_else(|| "Default".to_owned());
+        let fallback = crate::launch_options::team(&self.provider);
+        let team_effort = effort_name(&self.provider, self.team_effort)
+            .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
+        let provider = crate::harnesses::name(&self.provider);
         let editing = !self.confirming && !self.dispatched;
         let inputs = self.inputs();
         let focused = editing.then(|| self.field.min(inputs.len() - 1));
@@ -767,7 +783,7 @@ impl Dialog {
                 Input::Type => {
                     dialog::Field::choice("Type", if self.manager { "Manager" } else { "Agent" })
                 }
-                Input::Provider => dialog::Field::choice("Provider", provider),
+                Input::Provider => dialog::Field::choice("Provider", &provider),
                 Input::Project if self.terminal => {
                     dialog::Field::fixed("Project", &terminal_project)
                 }
@@ -784,7 +800,7 @@ impl Dialog {
                     dialog::Field::choice("Model", "Default · or type one")
                 }
                 Input::Model => dialog::Field::text("Model", &self.model),
-                Input::Effort => dialog::Field::choice("Effort", effort),
+                Input::Effort => dialog::Field::choice("Effort", &effort),
                 Input::TeamModel if self.team_model.is_empty() => {
                     dialog::Field::choice("Team model", &team_model)
                 }
@@ -962,7 +978,8 @@ pub struct TeamDialog {
     /// The manager's conversation.
     manager: String,
     name: String,
-    provider: usize,
+    /// The provider's id; empty while the worker lists none to launch.
+    provider: String,
     /// The provider's team model; empty leaves it to the config.
     model: String,
     /// Its team effort, 1-based; 0 leaves it to the config.
@@ -1000,10 +1017,7 @@ impl TeamDialog {
         Self {
             manager,
             name,
-            provider: PROVIDERS
-                .iter()
-                .position(|provider| *provider == crate::launch_options::default_provider())
-                .unwrap_or(0),
+            provider: crate::launch_options::default_provider(),
             model: String::new(),
             effort: 0,
             field: 0,
@@ -1029,13 +1043,13 @@ impl TeamDialog {
         self.saving.is_some()
     }
 
-    fn provider(&self) -> Provider {
-        PROVIDERS[self.provider]
+    fn provider(&self) -> &str {
+        &self.provider
     }
 
     fn inputs(&self) -> Vec<TeamInput> {
         let mut inputs = vec![TeamInput::Provider, TeamInput::Model];
-        if !crate::launch_options::efforts(self.provider()).is_empty() {
+        if !crate::harnesses::efforts(self.provider()).is_empty() {
             inputs.push(TeamInput::Effort);
         }
         inputs
@@ -1054,17 +1068,18 @@ impl TeamDialog {
 
     /// The fields from the selected provider's choice.
     fn prefill(&mut self) {
-        let provider = self.provider();
-        let choice = &self.choices.as_ref().unwrap_or(&serde_json::Value::Null)[provider.as_str()];
-        self.model = choice["model"].as_str().unwrap_or_default().to_owned();
-        self.effort = effort_index(provider, choice["effort"].as_str());
+        let choice = &self.choices.as_ref().unwrap_or(&serde_json::Value::Null)[&self.provider];
+        let model = choice["model"].as_str().unwrap_or_default().to_owned();
+        let effort = effort_index(&self.provider, choice["effort"].as_str());
+        self.model = model;
+        self.effort = effort;
     }
 
     /// The `set_team_choice` call for the shown provider: its whole pair, a
     /// default part left out.
     fn arguments(&self) -> anyhow::Result<serde_json::Value> {
         let provider = self.provider();
-        let mut value = serde_json::json!({"manager": self.manager, "provider": provider.as_str()});
+        let mut value = serde_json::json!({"manager": self.manager, "provider": provider});
         if let Some(model) = checked_model(&self.model)? {
             value["model"] = model.into();
         }
@@ -1075,7 +1090,7 @@ impl TeamDialog {
     }
 
     /// What a provider's agents run on, as a saved choice says.
-    fn described(provider: Provider, choice: &serde_json::Value) -> String {
+    fn described(provider: &str, choice: &serde_json::Value) -> String {
         let fallback = crate::launch_options::team(provider);
         let part = |name: &str, fallback: Option<&str>| {
             choice[name]
@@ -1083,7 +1098,7 @@ impl TeamDialog {
                 .map_or_else(|| team_default(fallback).to_lowercase(), str::to_owned)
         };
         let mut text = format!("model {}", part("model", fallback.model.as_deref()));
-        if !crate::launch_options::efforts(provider).is_empty() {
+        if !crate::harnesses::efforts(provider).is_empty() {
             text.push_str(&format!(
                 ", effort {}",
                 part("effort", fallback.effort.as_deref())
@@ -1118,8 +1133,8 @@ impl TeamDialog {
                 Some(format!(
                     "{}'s new {} agents run on {}.",
                     self.name,
-                    dialog::provider_name(provider),
-                    Self::described(provider, &reply["choices"][provider.as_str()])
+                    crate::harnesses::name(provider),
+                    Self::described(provider, &reply["choices"][provider])
                 ))
             }
             Err(error) => {
@@ -1175,14 +1190,14 @@ impl TeamDialog {
                 let backwards = matches!(action, Some(Action::Collapse | Action::Up));
                 match input {
                     TeamInput::Provider => {
-                        self.provider = cycled(self.provider, PROVIDERS.len(), backwards);
+                        self.provider = cycled_provider(&self.provider, backwards);
                         self.prefill();
                     }
                     TeamInput::Model => {
                         self.model = cycled_model(self.provider(), &self.model, backwards);
                     }
                     TeamInput::Effort => {
-                        let count = crate::launch_options::efforts(self.provider()).len() + 1;
+                        let count = crate::harnesses::efforts(self.provider()).len() + 1;
                         self.effort = cycled(self.effort, count, backwards);
                     }
                 }
@@ -1212,12 +1227,11 @@ impl TeamDialog {
             focused.is_some_and(|index| inputs[index] == TeamInput::Model),
         );
         let effort = effort_name(provider, self.effort)
-            .map_or_else(|| team_default(fallback.effort.as_deref()), str::to_owned);
+            .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
+        let provider_name = crate::harnesses::name(provider);
         let mut fields = vec![dialog::Field::fixed("Manager", &self.name)];
         fields.extend(inputs.iter().map(|input| match input {
-            TeamInput::Provider => {
-                dialog::Field::choice("Provider", dialog::provider_name(provider))
-            }
+            TeamInput::Provider => dialog::Field::choice("Provider", &provider_name),
             TeamInput::Model if !loaded => dialog::Field::fixed("Model", "…"),
             TeamInput::Model if self.model.is_empty() => dialog::Field::choice("Model", &model),
             TeamInput::Model => dialog::Field::text("Model", &self.model),
@@ -1234,7 +1248,7 @@ impl TeamDialog {
             (
                 format!(
                     "The {} agents {} creates run on these unless it names its own; Default is the configuration's.",
-                    dialog::provider_name(provider),
+                    crate::harnesses::name(provider),
                     self.name
                 ),
                 dialog::Tone::Info,

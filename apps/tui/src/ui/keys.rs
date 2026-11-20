@@ -735,7 +735,7 @@ pub(super) fn new_agent(
                 project: machine.sharer_project.clone(),
                 by: shared.by.clone(),
             });
-        dialog.seed_provider(provider);
+        dialog.seed_provider(&provider);
         app.launch_dialog = Some(dialog);
         return Ok(());
     }
@@ -765,7 +765,7 @@ pub(super) fn new_agent(
     if let Some(draft) = draft {
         dialog = dialog.with_draft(draft);
     }
-    dialog.seed_provider(provider);
+    dialog.seed_provider(&provider);
     app.launch_dialog = Some(dialog);
     Ok(())
 }
@@ -1184,7 +1184,7 @@ impl App {
                 return;
             }
             targets.push(StopTarget {
-                provider: agent.provider,
+                provider: agent.provider.to_string(),
                 pid: agent.pid,
                 start,
                 process_key,
@@ -1628,7 +1628,7 @@ fn stop_agents(hosts: &Hosts, targets: Vec<StopTarget>) -> mpsc::Receiver<(bool,
             let (mut stopped, mut skipped, mut uncertain) = (0, Vec::new(), Vec::new());
             for target in &targets {
                 let name = if target.title.is_empty() {
-                    target.provider.to_string()
+                    target.provider.clone()
                 } else {
                     clean(&target.title)
                 };
