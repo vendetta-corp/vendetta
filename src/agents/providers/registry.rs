@@ -257,14 +257,13 @@ mod tests {
     fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
         let declared = with_declared(vec![
             declaration("gemini", &["fixture-agent"]),
-            // Agents cannot carry this id yet.
             declaration("not-a-provider", &["other-agent"]),
         ]);
         let ids: Vec<_> = declared
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["codex", "omp", "claude", "gemini"]);
+        assert_eq!(ids, ["codex", "omp", "claude", "gemini", "not-a-provider"]);
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), "gemini");
@@ -273,7 +272,9 @@ mod tests {
             "Task"
         );
         assert!(found.plugin.session_roots(None).is_empty());
-        assert!(detect::harness_in(&declared, "other-agent", b"other-agent\0").is_none());
+        // Any harness a plugin declares is identified, whatever its id.
+        let other = detect::harness_in(&declared, "other-agent", b"other-agent\0").unwrap();
+        assert_eq!(other.plugin.id(), "not-a-provider");
         // The same declaration is the same harness; a changed one is new.
         let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
         assert!(std::ptr::eq(again[3], found));

@@ -296,13 +296,13 @@ pub(super) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
 /// The provider a declared agent or schedule names, one Vendetta resumes.
 fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
     let provider = match name {
-        Some(name) => crate::agents::providers::registry::get(name)
-            .map(|harness| harness.id().clone())
+        Some(name) => name
+            .parse::<vendetta_protocol::ProviderId>()
             .with_context(|| format!("{what}: unknown provider {name:?}"))?,
         None => crate::agents::harnesses::default_provider(),
     };
     ensure!(
-        crate::agents::providers::capabilities(provider.as_str()).transcripts,
+        crate::agents::providers::capabilities(&provider).transcripts,
         "{what}: {provider} cannot be declared; use one Vendetta resumes: {}",
         crate::agents::providers::registry::launchable()
             .filter(|harness| harness.capabilities.transcripts)
