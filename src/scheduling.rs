@@ -539,6 +539,24 @@ fn known_harness(schedule: &Schedule) -> Result<()> {
     Ok(())
 }
 
+/// `schedule` checked as one being added or changed: as any kept schedule,
+/// and against what its harness declared: a new agent's starts agents, and
+/// one reused is resumed exactly. A kept schedule is not checked against
+/// harnesses, which come and go with their plugins: its run fails.
+fn validate_new(schedule: &Schedule) -> Result<()> {
+    validate(schedule)?;
+    let capabilities = crate::agents::providers::capabilities(&schedule.provider);
+    ensure!(
+        schedule.session_id.is_some() || capabilities.launchable,
+        "This provider supports scheduling only against an exact live conversation"
+    );
+    ensure!(
+        !schedule.reuse || capabilities.transcripts,
+        "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
+    );
+    Ok(())
+}
+
 pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     validate_id(&schedule.id)?;
     if let Some(plugin) = &schedule.plugin {
@@ -612,9 +630,10 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     }
     // Any harness's id: one whose plugin is off schedules against a live
     // session, and the run says so if it is still off.
-    let provider = vendetta_protocol::ProviderId::new(&schedule.provider).ok();
-    ensure!(provider.is_some(), "Unsupported provider");
-    let provider = provider.as_deref();
+    ensure!(
+        vendetta_protocol::ProviderId::new(&schedule.provider).is_ok(),
+        "Unsupported provider"
+    );
     ensure!(
         schedule
             .session_id
@@ -631,24 +650,11 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         "Use exact provider session_id and tmux session name, never agent selection handles"
     );
     ensure!(
-        schedule.session_id.is_some()
-            || provider
-                .is_some_and(
-                    |provider| crate::agents::providers::capabilities(provider).launchable
-                ),
-        "This provider supports scheduling only against an exact live conversation"
-    );
-    ensure!(
         schedule.session_file.is_none() || schedule.session_id.is_some(),
         "Session file requires existing-session mode"
     );
     ensure!(
-        !schedule.reuse
-            || (schedule.session_id.is_none()
-                && provider
-                    .is_some_and(
-                        |provider| crate::agents::providers::capabilities(provider).transcripts
-                    )),
+        !schedule.reuse || schedule.session_id.is_none(),
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
     );
     ensure!(
@@ -935,7 +941,7 @@ fn request_at(
                         source: None,
                         plugin: None,
                     };
-                    validate(&schedule)?;
+                    validate_new(&schedule)?;
                     known_harness(&schedule)?;
                     validate_changed_at(
                         &schedule,
@@ -1251,7 +1257,7 @@ fn plugin_upsert_in(
         "A plugin keeps only its own schedules"
     );
     schedule.plugin = Some(plugin.to_owned());
-    validate(&schedule)
+    validate_new(&schedule)
         .and_then(|()| known_harness(&schedule))
         .with_context(|| {
             format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
