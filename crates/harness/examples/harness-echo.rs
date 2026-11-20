@@ -9,17 +9,12 @@ use anyhow::{Context, Result, bail};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
-    path::Path,
     sync::Arc,
 };
-use vendetta_harness::{CONTRACT, Harness, wire::*};
-use vendetta_protocol::{FinalReference, Profile, ProviderId};
+use vendetta_harness::{CONTRACT, Harness, wire::Hello};
+use vendetta_protocol::ProviderId;
 
 struct Echo(ProviderId);
-
-fn unsupported<T>(call: &str) -> Result<T> {
-    bail!("unsupported: the echo harness answers only hello, not {call}")
-}
 
 impl Harness for Echo {
     fn hello(&self) -> Result<Hello> {
@@ -28,63 +23,6 @@ impl Harness for Echo {
             contract: CONTRACT,
             pid: std::process::id(),
         })
-    }
-    fn locate(&self, _: &SessionRef) -> Result<Option<Located>> {
-        unsupported("locate")
-    }
-    fn messages(&self, _: &MessagesRead) -> Result<Messages> {
-        unsupported("messages")
-    }
-    fn prepare_input(&self, _: &MessagesRead) -> Result<Cursor> {
-        unsupported("prepare_input")
-    }
-    fn progress(&self, _: &ProgressRead) -> Result<Progress> {
-        unsupported("progress")
-    }
-    fn history(&self, _: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
-        unsupported("history")
-    }
-    fn peek(&self, _: &SessionRef) -> Result<Option<Peek>> {
-        unsupported("peek")
-    }
-    fn final_text(&self, _: &FinalReference) -> Result<String> {
-        unsupported("final_text")
-    }
-    fn user_input_since(&self, _: &InputWatch) -> Result<InputSeen> {
-        unsupported("user_input_since")
-    }
-    fn usage(&self, _: &SessionRef) -> Result<Usage> {
-        unsupported("usage")
-    }
-    fn titles(&self, _: &[TitleQuery]) -> Result<Titles> {
-        unsupported("titles")
-    }
-    fn watch(&self, _: &[Watched]) -> Result<()> {
-        unsupported("watch")
-    }
-    fn launch(&self, _: &LaunchRequest) -> Result<Arguments> {
-        unsupported("launch")
-    }
-    fn verify_resume(&self, _: &ResumeTarget) -> Result<()> {
-        unsupported("verify_resume")
-    }
-    fn resume(&self, _: &ResumeTarget) -> Result<Vec<String>> {
-        unsupported("resume")
-    }
-    fn live_commands(&self, _: &Choice) -> Result<Vec<String>> {
-        unsupported("live_commands")
-    }
-    fn models(&self, _: &[String]) -> Result<Vec<String>> {
-        unsupported("models")
-    }
-    fn check_profile(&self, _: &Profile) -> Result<()> {
-        unsupported("check_profile")
-    }
-    fn prepare(&self, _: &Path) -> Result<()> {
-        unsupported("prepare")
-    }
-    fn commands(&self, _: &CommandsRequest) -> Result<CommandList> {
-        unsupported("commands")
     }
 }
 

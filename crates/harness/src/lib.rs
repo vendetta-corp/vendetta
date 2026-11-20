@@ -3,10 +3,12 @@
 //! ([`Harness`]), their data ([`wire`]), and the private socket a harness
 //! plugin serves them on ([`rpc`]).
 
+mod declaration;
 pub mod detect;
 mod harness;
 pub mod rpc;
 pub mod status;
 pub mod wire;
 
+pub use declaration::{check, valid_model};
 pub use harness::{CONTRACT, Harness};

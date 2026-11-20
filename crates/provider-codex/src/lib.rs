@@ -385,6 +385,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &Codex,
+            &Fixtures {
+                agents: &[("codex", b"codex\0"), ("codex", b"codex\0resume\0--last\0")],
+                not_agents: &[("node", b"node\0codex\0"), ("bash", b"bash\0-c\0codex\0")],
+                hook_events: &[
+                    (
+                        "SessionStart",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Idle),
+                    ),
+                    (
+                        "UserPromptSubmit",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Running),
+                    ),
+                    ("Unheard", serde_json::json!({}), None),
+                ],
+            },
+        );
+    }
+
+    #[test]
     fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
         let title = |terminal, conversation| {
             Codex.pane_title(terminal, conversation, "project", "/work/project")

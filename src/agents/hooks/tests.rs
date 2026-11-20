@@ -1,6 +1,6 @@
 use super::*;
-use crate::agents::providers::{detect, registry::Harness};
 use crate::agents::discovery::process_start;
+use crate::agents::providers::{detect, registry::Harness};
 use crate::chooser::history::Activity;
 use serde_json::{Value, json};
 use vendetta_provider::{HookSettings, install::merge};

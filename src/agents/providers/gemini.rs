@@ -100,3 +100,41 @@ impl ProviderPlugin for Gemini {
         Some(HookStatus::new(state, detail, activity))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &Gemini,
+            &Fixtures {
+                agents: &[
+                    ("gemini", b"gemini\0"),
+                    (
+                        "node",
+                        b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js\0",
+                    ),
+                ],
+                not_agents: &[
+                    ("node", b"node\0/srv/app/dist/index.js\0"),
+                    ("bash", b"bash\0gemini\0"),
+                ],
+                hook_events: &[
+                    (
+                        "SessionStart",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Idle),
+                    ),
+                    (
+                        "BeforeAgent",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Running),
+                    ),
+                ],
+            },
+        );
+    }
+}

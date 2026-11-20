@@ -36,7 +36,7 @@ static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
         .into_iter()
         .filter_map(|plugin| {
             let declaration = plugin.declaration();
-            if let Err(error) = crate::agents::declared::check(&declaration) {
+            if let Err(error) = vendetta_harness::check(&declaration) {
                 eprintln!("Harness {} refused: {error:#}", declaration.id);
                 return None;
             }
