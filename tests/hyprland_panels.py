@@ -322,7 +322,9 @@ def smoke(owned, binary):
         run('toggle')
         wait_for(lambda: cards(lambda now: all((now[name]['w'], now[name]['h']) == (full[name]['w'], full[name]['h'])
                                                for name in NAMES)),
-                 'Toggling again did not restore every section')
+                 lambda: 'Toggling again did not restore every section: now '
+                 + str({name: (card['w'], card['h']) for name, card in (cards() or {}).items()})
+                 + ', expected ' + str({name: (full[name]['w'], full[name]['h']) for name in NAMES}))
         refused = subprocess.run([str(hud_cli), 'minimize', 'weather'], env=owned.env,
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and 'agents, todo, builds' in refused.stderr, refused.stderr
