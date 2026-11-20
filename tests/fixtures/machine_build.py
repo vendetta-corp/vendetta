@@ -1,0 +1,67 @@
+"""Builds the machine image's binaries for the tests that build an image (`[before] machine`).
+
+`vendetta machine image build --local` copies the running vendetta and the vendetta-host-tmux
+and vendetta-diff beside it into the image, so they must run on its Debian. A host with a
+newer glibc builds binaries the image cannot run, so this builds those three from this tree
+with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
+does), into `target/machine/itest`, and puts them in `target/machine/bin` beside links to
+every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
+image alike. Run it after the itest build; Podman, else Docker."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+try:
+    from fixtures import build
+except ImportError:  # run as a script
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import build  # noqa: E402
+
+IMAGE_BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-diff')
+TARGET = build.ROOT / 'target/machine'
+MACHINE_BIN = Path(os.environ.get('VENDETTA_MACHINE_BIN') or TARGET / 'bin')
+
+
+def base():
+    """The Rust image the Dockerfile builds its binaries in."""
+    dockerfile = (build.ROOT / 'integrations/machine/Dockerfile').read_text()
+    return re.search(r'^FROM (\S+) AS build$', dockerfile, re.M).group(1)
+
+
+def main():
+    runtime = shutil.which('podman') or shutil.which('docker')
+    if not runtime:
+        sys.exit('machine_build: needs Podman or Docker')
+    cargo_home = TARGET / 'cargo-home'
+    cargo_home.mkdir(parents=True, exist_ok=True)
+    # Rootless Podman's root is this user; Docker's runs as this user.
+    user = [] if runtime.endswith('podman') else ['--user', f'{os.getuid()}:{os.getgid()}']
+    packages = [arg for name in IMAGE_BINARIES for arg in ('-p', name)]
+    subprocess.run([
+        runtime, 'run', '--rm', *user,
+        '-v', f'{build.ROOT}:/src:ro', '-v', f'{TARGET}:/target', '-v', f'{cargo_home}:/cargo',
+        '-e', 'CARGO_TARGET_DIR=/target', '-e', 'CARGO_HOME=/cargo',
+        '-e', 'PATH=/usr/local/cargo/bin:/usr/bin:/bin',
+        *(['-e', f'CARGO_BUILD_JOBS={os.environ["CARGO_BUILD_JOBS"]}'] if 'CARGO_BUILD_JOBS' in os.environ else []),
+        '-w', '/src', base(),
+        'cargo', 'build', '--profile', 'itest', '--locked', *packages,
+    ], check=True)
+
+    bin_dir = MACHINE_BIN
+    if bin_dir.exists():
+        shutil.rmtree(bin_dir)
+    bin_dir.mkdir(parents=True)
+    for path in Path(build.BIN).iterdir():
+        if path.is_file() and os.access(path, os.X_OK) and path.name not in IMAGE_BINARIES:
+            (bin_dir / path.name).symlink_to(path)
+    for name in IMAGE_BINARIES:
+        shutil.copy2(TARGET / 'itest' / name, bin_dir / name)
+    print(f'machine binaries in {bin_dir}')
+
+
+if __name__ == '__main__':
+    main()

@@ -16,6 +16,7 @@ cargo test --workspace --locked
 bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --profile itest --locked   # what the integration tests run
+python3 tests/fixtures/machine_build.py  # and the machine tests, in the image's base
 python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
 python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
 python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
