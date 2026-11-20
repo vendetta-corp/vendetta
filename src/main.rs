@@ -266,8 +266,6 @@ enum Action {
     InstallOmp,
     /// Install the native Claude Code integration, preserving unrelated settings.
     InstallClaude,
-    /// Install the OpenCode observer in its config directory's plugins/.
-    InstallOpencode,
     /// Install a harness plugin's integration (`vendetta install gemini`): its
     /// observer hooks, extension, or launcher.
     Install {
@@ -473,9 +471,6 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude::install::install();
-    }
-    if matches!(cli.command, Some(Action::InstallOpencode)) {
-        return agents::hooks::install("opencode");
     }
     if let Some(Action::Install { id }) = &cli.command {
         return plugins::install_harness(cli.config.clone(), id);

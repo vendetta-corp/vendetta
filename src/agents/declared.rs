@@ -117,7 +117,7 @@ mod tests {
     fn listed_harnesses_carry_launchable_and_logo_hashes() {
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        assert_eq!(ids, ["codex", "omp", "claude", "opencode"]);
+        assert_eq!(ids, ["codex", "omp", "claude"]);
         for harness in &listed {
             assert_eq!(harness.launchable, harness.has(Capability::Launch));
             assert!(harness.running);

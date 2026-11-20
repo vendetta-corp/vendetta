@@ -43,6 +43,9 @@ args = []
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 ```
 
+A table names a harness Vendetta launches, or one a harness plugin `harness-ID` serves,
+such as `[harnesses.opencode]`, before that plugin has run.
+
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools
 are then auto-approved, and Codex runs without its sandbox: use it only in projects
 you trust.

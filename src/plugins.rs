@@ -117,7 +117,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 24] = [
+const SHIPPED: [(&str, Manifest); 25] = [
     (
         APP,
         Manifest {
@@ -221,6 +221,7 @@ const SHIPPED: [(&str, Manifest); 24] = [
             ..NONE
         },
     ),
+    ("harness-opencode", HARNESS),
     ("harness-gemini", HARNESS),
     ("harness-aider", HARNESS),
 ];
@@ -349,6 +350,14 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str) -> Result<()> {
 
 /// The enabled harness plugins, Vendetta's own first in `SHIPPED` order, then
 /// by name: the order a conflict between kept declarations is settled in.
+/// The harness plugins `config` turns on, installed or not.
+pub(crate) fn harness_plugin_names(config: &Config) -> Vec<String> {
+    enabled_where(config, |_| true)
+        .filter(|(name, plugin)| plugin.manifest(name).harness)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 fn harness_plugins(config: &Config) -> Vec<String> {
     let mut plugins: Vec<(usize, &String)> = enabled_plugins(config)
         .filter(|(name, plugin)| plugin.manifest(name).harness)
@@ -1094,12 +1103,18 @@ mod tests {
                 .collect()
         };
         let config = load("").unwrap();
-        assert_eq!(enabled(&config, true), ["harness-gemini", "harness-aider"]);
+        assert_eq!(
+            enabled(&config, true),
+            ["harness-opencode", "harness-gemini", "harness-aider"]
+        );
         let gemini = configured(&config, "harness-gemini").unwrap();
         assert!(gemini.manifest("harness-gemini").harness);
         assert!(gemini.argv("harness-gemini").unwrap()[0].ends_with("vendetta-harness-gemini"));
         let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
-        assert_eq!(enabled(&config, true), ["harness-aider"]);
+        assert_eq!(
+            enabled(&config, true),
+            ["harness-opencode", "harness-aider"]
+        );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());
     }

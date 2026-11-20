@@ -51,11 +51,14 @@ struct Configuration {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
-    /// Provider preselected for new launches when none is explicitly chosen:
-    /// the first launchable one unless configured.
-    pub(crate) default: Provider,
-    /// Each launchable provider's harness.
+    /// `[harnesses] default`: the provider preselected for new launches when
+    /// none is chosen; unset, the first launchable one.
+    default: Option<Provider>,
+    /// Each configured `[harnesses.ID]`; any other harness launches as its
+    /// default does.
     harnesses: BTreeMap<Provider, Harness>,
+    /// A machine's worker: harnesses start without approval prompts.
+    machine: bool,
 }
 
 impl Default for Settings {
@@ -69,24 +72,27 @@ impl Settings {
     /// The host's agents use each provider's own approvals, Codex its sandbox.
     /// A machine's run without prompts: the container is their boundary.
     fn defaults(machine: bool) -> Self {
-        let harnesses = registry::launchable()
-            .map(|registered| {
-                let harness = Harness {
-                    args: Vec::new(),
-                    environment: Vec::new(),
-                    models: None,
-                    team: Choice::default(),
-                    unattended: machine,
-                };
-                (registered.plugin.id(), harness)
+        Self {
+            default: None,
+            harnesses: BTreeMap::new(),
+            machine,
+        }
+    }
+
+    /// The configured default, else the first launchable harness.
+    pub(crate) fn default_provider(&self) -> Provider {
+        self.default
+            .or_else(|| {
+                registry::launchable().find_map(|harness| Provider::parse(harness.id().as_str()))
             })
-            .collect();
-        let default = registry::launchable()
-            .next()
             .expect("a launchable harness")
-            .plugin
-            .id();
-        Self { default, harnesses }
+    }
+
+    /// Each harness `[harnesses]` names: in `default`, or a table of its own.
+    fn named(&self) -> impl Iterator<Item = Provider> + '_ {
+        self.default
+            .into_iter()
+            .chain(self.harnesses.keys().copied())
     }
 }
 
@@ -94,27 +100,16 @@ impl<'de> Deserialize<'de> for Settings {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
-        let launchable = |name: &str| {
-            registry::get(name)
-                .filter(|harness| harness.capabilities.launchable)
-                .map(|harness| harness.plugin.id())
-                .ok_or_else(launchable_ids)
+        let provider = |name: &str| {
+            Provider::parse(name)
+                .ok_or_else(|| D::Error::custom(format!("unknown harness {name:?} in [harnesses]")))
         };
         if let Some(default) = configuration.default {
-            settings.default = launchable(&default).map_err(|names| {
-                D::Error::custom(format!("harnesses.default must be one of {names}"))
-            })?;
+            settings.default = Some(provider(&default)?);
         }
         for (name, overrides) in configuration.providers {
-            let provider = launchable(&name).map_err(|names| {
-                D::Error::custom(format!(
-                    "unknown harness {name:?}: harnesses take default and one of {names}"
-                ))
-            })?;
-            let harness = settings
-                .harnesses
-                .get_mut(&provider)
-                .expect("every launchable provider has a harness");
+            let provider = provider(&name)?;
+            let mut harness = settings.default_harness();
             if let Some(args) = overrides.args {
                 if args.iter().any(|arg| arg.contains('\0')) {
                     return Err(D::Error::custom(format!(
@@ -146,14 +141,42 @@ impl<'de> Deserialize<'de> for Settings {
                 harness.models = Some(models);
             }
             if let Some(team) = overrides.team {
-                check(provider, &team).map_err(|error| {
-                    D::Error::custom(format!("harnesses.{provider}.team: {error}"))
-                })?;
                 harness.team = team;
             }
+            settings.harnesses.insert(provider, harness);
         }
         Ok(settings)
     }
+}
+
+/// `settings`' harnesses checked against what the worker knows: each it
+/// names launches, or is the id of an enabled harness plugin `plugins`
+/// (each named `harness-ID`) whose declaration has not arrived yet. A
+/// manager's team choice is checked once its harness is known.
+pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
+    for provider in settings.named() {
+        match registry::get(provider.as_str()) {
+            Some(harness) => anyhow::ensure!(
+                harness.capabilities.launchable,
+                "harnesses: {provider} is not launched by Vendetta; harnesses take default and one of {}",
+                launchable_ids()
+            ),
+            None => anyhow::ensure!(
+                plugins
+                    .iter()
+                    .any(|plugin| plugin.strip_prefix("harness-") == Some(provider.as_str())),
+                "unknown harness {provider}: harnesses take default and one of {}",
+                launchable_ids()
+            ),
+        }
+    }
+    for (provider, harness) in &settings.harnesses {
+        if registry::get(provider.as_str()).is_some() {
+            check(*provider, &harness.team)
+                .map_err(|error| anyhow::anyhow!("harnesses.{provider}.team: {error}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// How long the models a harness's picker offers are kept.
@@ -197,10 +220,27 @@ pub(crate) struct LaunchPolicy {
 }
 
 impl Settings {
-    fn harness(&self, provider: Provider) -> Result<&Harness> {
-        self.harnesses
-            .get(&provider)
-            .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))
+    /// What a harness launches with before its `[harnesses.ID]`.
+    fn default_harness(&self) -> Harness {
+        Harness {
+            args: Vec::new(),
+            environment: Vec::new(),
+            models: None,
+            team: Choice::default(),
+            unattended: self.machine,
+        }
+    }
+
+    /// Launchable `provider`'s configuration, its own or the default.
+    fn harness(&self, provider: Provider) -> Result<std::borrow::Cow<'_, Harness>> {
+        anyhow::ensure!(
+            registry::get(provider.as_str()).is_some_and(|harness| harness.capabilities.launchable),
+            "Unsupported launch provider: {provider}"
+        );
+        Ok(match self.harnesses.get(&provider) {
+            Some(harness) => std::borrow::Cow::Borrowed(harness),
+            None => std::borrow::Cow::Owned(self.default_harness()),
+        })
     }
 
     pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy> {
@@ -253,7 +293,7 @@ pub(crate) fn configure(settings: &Settings) {
 }
 
 pub(crate) fn default_provider() -> Provider {
-    CONFIGURATION.get().unwrap_or(&DEFAULTS).default
+    CONFIGURATION.get().unwrap_or(&DEFAULTS).default_provider()
 }
 
 pub(super) fn policy(provider: Provider) -> Result<LaunchPolicy> {
@@ -355,14 +395,15 @@ pub(crate) fn resume(
         .resume(&target(session_id, session_file, cwd))
 }
 
-/// Readies `cwd` for a launch of `provider` there; a harness that cannot
-/// leaves the launch to ask what it would have answered.
-pub(crate) fn prepare(provider: Provider, cwd: &str) {
-    let prepared = harness_link::held(provider.as_str())
-        .and_then(|link| link.get().prepare(std::path::Path::new(cwd)));
-    if let Err(error) = prepared {
+/// Readies `cwd` for a launch of `provider` there. A harness that cannot be
+/// reached fails the launch; one that cannot ready it leaves the launch to
+/// ask what it would have answered.
+pub(crate) fn prepare(provider: Provider, cwd: &str) -> Result<()> {
+    let link = harness_link::held(provider.as_str())?;
+    if let Err(error) = link.get().prepare(std::path::Path::new(cwd)) {
         eprintln!("{provider} could not ready {cwd} for its launch: {error:#}");
     }
+    Ok(())
 }
 
 /// The arguments that start `provider` under session profile `profile`, from
@@ -417,7 +458,7 @@ pub(crate) fn team_choice(provider: Provider, chosen: Choice, manager: Option<&C
 /// The launchable provider `name` names, or the configured default.
 pub(crate) fn launchable(name: Option<&str>) -> Result<Provider> {
     let Some(name) = name else {
-        return Ok(settings().default);
+        return Ok(settings().default_provider());
     };
     registry::get(name)
         .filter(|harness| harness.capabilities.launchable)
@@ -448,7 +489,7 @@ pub(crate) fn options() -> serde_json::Value {
             }))
         })
         .collect();
-    serde_json::json!({"default_provider": settings.default.as_str(),
+    serde_json::json!({"default_provider": settings.default_provider().as_str(),
         "ephemeral_after_ms": crate::agents::auto_delete::ephemeral_after_ms(), "providers": providers})
 }
 
@@ -477,10 +518,6 @@ mod tests {
             arguments(Provider::Omp, &choice(None, Some("max"))).unwrap(),
             ["--thinking=max"]
         );
-        assert_eq!(
-            arguments(Provider::OpenCode, &choice(Some("anthropic/claude"), None)).unwrap(),
-            ["--model=anthropic/claude"]
-        );
         assert!(
             arguments(Provider::Claude, &Choice::default())
                 .unwrap()
@@ -488,7 +525,7 @@ mod tests {
         );
         for (provider, bad) in [
             (Provider::Claude, choice(None, Some("minimal"))),
-            (Provider::OpenCode, choice(None, Some("high"))),
+            (Provider::Omp, choice(None, Some("sideways"))),
             (Provider::Claude, choice(Some("--dangerous"), None)),
             (Provider::Claude, choice(Some("two words"), None)),
             (Provider::Claude, choice(Some(""), None)),
@@ -575,8 +612,6 @@ mod tests {
             None
         );
         for bad in [
-            "[claude]\nteam = { effort = \"minimal\" }",
-            "[opencode]\nteam = { effort = \"high\" }",
             "[claude]\nmodels = [\"-x\"]",
             "[claude]\nteam = { size = 3 }",
         ] {
@@ -603,13 +638,6 @@ mod tests {
             assert_eq!(policy.arguments, [flag], "{provider}");
             assert!(policy.environment.is_empty(), "{provider}");
         }
-        assert_eq!(
-            host.policy(Provider::OpenCode).unwrap().environment.len(),
-            0
-        );
-        let opencode = machine.policy(Provider::OpenCode).unwrap();
-        assert!(opencode.arguments.is_empty());
-        assert_eq!(opencode.environment, ["OPENCODE_PERMISSION=\"allow\""]);
         // Tests run on the host.
         assert!(!crate::people::machines::inside::inside());
         assert!(
