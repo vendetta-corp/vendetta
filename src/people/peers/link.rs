@@ -27,7 +27,8 @@ const AGENTS: u8 = 1;
 const HISTORY: u8 = 2;
 const SHARES: u8 = 4;
 const PROVIDERS: u8 = 8;
-const ALL: u8 = AGENTS | HISTORY | SHARES | PROVIDERS;
+const TEAMS: u8 = 32;
+const ALL: u8 = AGENTS | HISTORY | SHARES | PROVIDERS | TEAMS;
 /// A transcript grew: the overview's previews may have changed, though no
 /// listing did.
 const PREVIEWS: u8 = 16;
@@ -37,7 +38,9 @@ const PREVIEWS: u8 = 16;
 /// shows what a share reveals before the share.
 fn changed_by(event: &Event) -> u8 {
     match event {
-        Event::Agents => AGENTS | SHARES,
+        // Listing names a new conversation in its team.
+        Event::Agents => AGENTS | SHARES | TEAMS,
+        Event::Teams => TEAMS,
         Event::History => HISTORY | SHARES,
         // A page of theirs changed: their providers' state may have.
         Event::Ui { .. } => PROVIDERS,
@@ -70,7 +73,7 @@ fn prompts_changed(seen: &mut Option<u64>, read: Option<u64>) -> bool {
 const MAX_AGENTS: usize = 500;
 const MAX_HISTORY: usize = 2000;
 /// A link thread beats at least this often: its longest wait is a refresh,
-/// four calls of [`REFRESH_CALL`] and the directory's, or the backoff.
+/// seven calls of [`REFRESH_CALL`] and the directory's, or the backoff.
 const WATCH: Duration = Duration::from_secs(120);
 /// The longest frame another person's worker may send: a reply with its
 /// images fits.
@@ -102,6 +105,8 @@ pub struct Snapshot {
     pub overview: Option<Value>,
     /// Their own providers' state, for the admin: name, icon, status, account.
     pub providers: Vec<Value>,
+    /// Their `teams` of what they share: `{teams, managers}`.
+    pub teams: Value,
 }
 
 pub struct Link {
@@ -390,6 +395,7 @@ fn linked(
             topics: vec![
                 Topic::Agents,
                 Topic::History,
+                Topic::Teams,
                 Topic::Transcripts,
                 Topic::Prompts,
                 Topic::Shares,
@@ -562,6 +568,16 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
         next.by = shown_by(&link.person.lock().unwrap(), &shares, hello);
         next.shares = bounded(list(&shares, "shares"), 1024);
     }
+    // A teams reading that fails keeps the last one.
+    if due & TEAMS != 0
+        && let Ok(teams) = call("teams", json!({}))
+    {
+        next.teams = teams
+            .is_object()
+            .then_some(teams)
+            .filter(|teams| serde_json::to_vec(teams).is_ok_and(|raw| raw.len() <= MAX_ENTRY * 64))
+            .unwrap_or_default();
+    }
     let agents_moved = due & AGENTS != 0 && link.snapshot.lock().unwrap().agents != next.agents;
     if due & ALL == ALL || agents_moved || due & (HISTORY | PREVIEWS) != 0 {
         next.overview = call("overview", json!({})).ok().filter(|overview| {
@@ -583,13 +599,14 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
             Vec::new()
         };
     }
-    let (agents_changed, history_changed, shares_changed, providers_changed) = {
+    let (agents_changed, history_changed, shares_changed, providers_changed, teams_changed) = {
         let snapshot = link.snapshot.lock().unwrap();
         (
             snapshot.agents != next.agents,
             snapshot.history != next.history,
             snapshot.shares != next.shares,
             snapshot.providers != next.providers,
+            snapshot.teams != next.teams,
         )
     };
     *link.snapshot.lock().unwrap() = next;
@@ -604,6 +621,9 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
     }
     if providers_changed {
         (peers.context.publish)(&Event::People);
+    }
+    if teams_changed {
+        (peers.context.publish)(&Event::Teams);
     }
     Ok(())
 }
