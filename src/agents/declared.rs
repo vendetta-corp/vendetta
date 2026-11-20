@@ -4,7 +4,7 @@
 
 use super::logos::{self, Variant};
 use super::providers::registry;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use std::sync::LazyLock;
 use vendetta_protocol::{Capability, Declaration, HarnessInfo, IconRef, LogoFormat, LogoRef};
 
@@ -29,42 +29,6 @@ pub(crate) fn logo_of(declaration: &Declaration) -> Option<Variants> {
     variants
         .inspect_err(|error| eprintln!("Harness {}'s logo refused: {error:#}", declaration.id))
         .ok()
-}
-
-/// A declaration the worker keeps: one short name, a terminal icon, and
-/// single-word efforts.
-pub(crate) fn check(declaration: &Declaration) -> Result<()> {
-    let line = |text: &str, max: usize| {
-        !text.trim().is_empty()
-            && text.chars().count() <= max
-            && !text.chars().any(char::is_control)
-    };
-    ensure!(
-        line(&declaration.name, 64),
-        "its name is not one short line"
-    );
-    let icon = &declaration.icon;
-    ensure!(
-        line(&icon.glyph, 4) && line(&icon.fallback, 32),
-        "its glyph or fallback is not a short line"
-    );
-    ensure!(
-        icon.color.len() == 7
-            && icon.color.starts_with('#')
-            && icon.color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "its color is not #rrggbb"
-    );
-    ensure!(
-        declaration
-            .efforts
-            .iter()
-            .all(|effort| vendetta_provider::valid_model(effort)),
-        "its efforts are not single words"
-    );
-    if let Some(reset) = &declaration.refusals.reset {
-        ensure!(line(reset, 512), "its reset refusal is not one line");
-    }
-    Ok(())
 }
 
 /// A harness as clients get it: what it declared, its logo, and whether it
@@ -169,9 +133,9 @@ mod tests {
     fn a_bad_logo_leaves_the_harness_without_one_and_a_bad_icon_is_refused() {
         let mut declaration = registry::get("codex").unwrap().declaration.clone();
         declaration.icon.logo.as_mut().unwrap().svg_dark = Some("<svg><script/></svg>".into());
-        assert!(check(&declaration).is_ok());
+        assert!(vendetta_harness::check(&declaration).is_ok());
         assert!(logo_of(&declaration).is_none());
         declaration.icon.color = "red".into();
-        assert!(check(&declaration).is_err());
+        assert!(vendetta_harness::check(&declaration).is_err());
     }
 }

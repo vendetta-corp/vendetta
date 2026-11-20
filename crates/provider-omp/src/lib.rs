@@ -335,6 +335,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &Omp,
+            &Fixtures {
+                agents: &[
+                    ("omp", b"omp\0fix the browser-relay\0"),
+                    ("omp", b"omp\0--model\0x\0"),
+                ],
+                not_agents: &[
+                    ("omp", b"omp\0browser-relay\0--port\09224\0"),
+                    ("omp", b"omp\0auth-broker\0serve\0"),
+                    ("node", b"node\0omp\0"),
+                ],
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
     fn terminal_less_agents_get_no_commands() {
         let reported = Reported {
             name: "deploy".into(),

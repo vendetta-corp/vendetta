@@ -780,6 +780,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &Claude,
+            &Fixtures {
+                agents: &[
+                    ("claude", b"claude\0"),
+                    (
+                        "node",
+                        b"node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0",
+                    ),
+                    ("node", b"node\0/home/me/.local/bin/claude\0--resume\0"),
+                ],
+                not_agents: &[
+                    ("node", b"node\0/srv/app/cli.js\0"),
+                    ("python3", b"python3\0/home/me/.local/bin/claude\0"),
+                    ("bash", b"bash\0-c\0claude\0"),
+                ],
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
     fn profiles_inherit_or_disable_skills_but_never_list_them() {
         let profile = |skills: Option<&[&str]>| vendetta_protocol::Profile {
             name: "p".into(),

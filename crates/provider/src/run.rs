@@ -1,0 +1,104 @@
+//! A harness plugin's whole program: `fn main() -> ExitCode { run(&Its) }`.
+//!
+//! - With no argument it serves the harness to the worker that started it,
+//!   declares it, and runs until its standard input closes.
+//! - `hook` records one observer hook event read on standard input; it
+//!   never fails the harness that ran it.
+//! - `install` installs the harness's integration.
+//! - `declare` prints its declaration as JSON.
+
+use crate::{ProviderPlugin, served::Served};
+use anyhow::{Context, Result, bail};
+use std::{
+    io::Read,
+    os::unix::net::UnixStream,
+    process::ExitCode,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+/// How often the main thread shows it is alive.
+const BEAT: Duration = Duration::from_secs(30);
+/// Quiet longer than this, the plugin is hung and exits.
+const HUNG: Duration = Duration::from_secs(120);
+
+pub fn run(plugin: &'static dyn ProviderPlugin) -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let result = match arguments.first().map(String::as_str) {
+        None => serve(plugin),
+        Some("hook") => {
+            if let Err(error) = hook(plugin) {
+                eprintln!("{error:#}");
+            }
+            Ok(())
+        }
+        Some("install") => std::env::current_exe()
+            .map_err(Into::into)
+            .and_then(|executable| plugin.install(&executable)),
+        Some("declare") => declare(plugin).map(|json| println!("{json}")),
+        Some(other) => Err(anyhow::anyhow!(
+            "Unknown command {other}: run with no argument as a plugin, or hook, install, declare"
+        )),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The plugin's declaration as JSON.
+pub fn declare(plugin: &dyn ProviderPlugin) -> Result<String> {
+    Ok(serde_json::to_string_pretty(&plugin.declaration())?)
+}
+
+fn hook(plugin: &dyn ProviderPlugin) -> Result<()> {
+    let mut raw = Vec::new();
+    std::io::stdin()
+        .take(crate::hooks::MAX_HOOK_INPUT as u64 + 1)
+        .read_to_end(&mut raw)?;
+    if let Some(record) = crate::hooks::observe(plugin, &raw)? {
+        record.write(&vendetta_protocol::state_directory())?;
+    }
+    Ok(())
+}
+
+/// Serves `plugin` to the worker whose control socket started it, declares
+/// it, and waits for the worker to close standard input.
+fn serve(plugin: &'static dyn ProviderPlugin) -> Result<()> {
+    vendetta_protocol::exit_on_panic();
+    let declaration = plugin.declaration();
+    let control = std::env::var_os(vendetta_protocol::SOCKET_ENV)
+        .context("A harness plugin runs under a worker, which sets its control socket")?;
+    let stream = UnixStream::connect(&control).context("Connect to the worker")?;
+    // The worker serves the control socket: the one client the harness answers.
+    let (worker, _) = vendetta_protocol::process::peer(&stream)?;
+    let client = vendetta_protocol::Client::over(stream, &format!("harness-{}", declaration.id))?;
+    vendetta_harness::rpc::serve(Arc::new(Served(plugin)), worker)?;
+    client
+        .call(
+            "set_harness",
+            serde_json::json!({ "declaration": declaration }),
+        )
+        .context("The worker refused the harness")?;
+    let (closed, wait) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("harness-stdin".into())
+        .spawn(move || {
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            let _ = closed.send(());
+        })?;
+    let heartbeat = vendetta_protocol::Heartbeat::new("harness main", HUNG);
+    loop {
+        heartbeat.beat();
+        match wait.recv_timeout(BEAT) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+        if client.closed() {
+            bail!("The worker closed the control connection");
+        }
+    }
+}

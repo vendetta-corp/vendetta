@@ -5,6 +5,10 @@ edition = "2024"
 description = "The contract each Vendetta agent provider implements"
 license = "AGPL-3.0-only"
 
+[features]
+# The contract's checks, for each harness's own tests.
+conformance = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

@@ -14,4 +14,5 @@ vendetta-protocol = { path = "../protocol" }
 vendetta-provider = { path = "../provider" }
 
 [dev-dependencies]
+vendetta-provider = { path = "../provider", features = ["conformance"] }
 tempfile.workspace = true

@@ -87,3 +87,42 @@ impl ProviderPlugin for Aider {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &Aider,
+            &Fixtures {
+                agents: &[
+                    ("aider", b"aider\0"),
+                    ("python3", b"python3\0-m\0aider\0"),
+                    (
+                        "python3",
+                        b"python3\0-B\0/home/me/.local/bin/vendetta-aider\0",
+                    ),
+                ],
+                not_agents: &[
+                    ("python3", b"python3\0-c\0aider\0"),
+                    ("node", b"node\0/tmp/aider\0"),
+                ],
+                hook_events: &[
+                    (
+                        "UserPromptSubmit",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Running),
+                    ),
+                    (
+                        "PermissionRequest",
+                        serde_json::json!({}),
+                        Some(vendetta_protocol::State::Approval),
+                    ),
+                ],
+            },
+        );
+    }
+}

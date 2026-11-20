@@ -3,8 +3,12 @@
 //! Vendetta only observes implements `id` and nothing else.
 
 pub mod commands;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 pub mod hooks;
 pub mod install;
+mod run;
+pub mod served;
 mod session;
 mod transcript;
 pub mod usage;
@@ -12,6 +16,7 @@ pub mod usage;
 pub use commands::{Command, Reported};
 pub use hooks::{HookSettings, HookStatus};
 pub use install::{Extension, ExtensionFile, install_extension_file};
+pub use run::{declare, run};
 pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
     session_metadata, session_metadata_file,
@@ -21,6 +26,7 @@ pub use transcript::{
     ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,
 };
 pub use usage::{Info, UsageRecords};
+pub use vendetta_harness::valid_model;
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -431,14 +437,6 @@ pub trait ProviderPlugin: Send + Sync {
     }
 }
 
-/// A model name a launch may pass: one word of at most 256 bytes, not a flag.
-pub fn valid_model(model: &str) -> bool {
-    !model.trim().is_empty()
-        && model.len() <= 256
-        && !model.starts_with('-')
-        && !model.chars().any(|c| c.is_control() || c.is_whitespace())
-}
-
 /// The executable `name` on `PATH`, relative entries resolved against `cwd`.
 pub fn find_executable(name: &str, cwd: &Path) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("PATH") {
@@ -500,6 +498,12 @@ mod tests {
                 refusals: Default::default(),
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "gemini must declare how its agents are told apart")]
+    fn conformance_refuses_a_harness_that_names_no_agent() {
+        conformance::run(&Observed, &conformance::Fixtures::default());
     }
 
     #[test]

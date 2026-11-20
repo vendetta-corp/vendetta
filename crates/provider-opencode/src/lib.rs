@@ -87,6 +87,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn it_conforms() {
+        use vendetta_provider::conformance::{Fixtures, run};
+        run(
+            &OpenCode,
+            &Fixtures {
+                agents: &[("opencode", b"opencode\0")],
+                not_agents: &[
+                    ("node", b"node\0opencode\0"),
+                    ("bash", b"bash\0-c\0opencode\0"),
+                ],
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
     fn resumes_by_session() {
         let target = ResumeTarget {
             session_id: "ses_1",
