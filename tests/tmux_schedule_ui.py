@@ -109,12 +109,17 @@ def main():
             key('Enter')
             wait(lambda: 'cron missing-job' in screen() and 'cron alpha-job' not in screen(), 'cron search did not filter IDs')
             key('Escape')  # Clear search and show every project; keep ESC separate from text keys.
-            key('c')  # Agents.
-            key('c')  # OMP.
+            # The view cycles all, agents, then each harness in the worker's order.
+            control = owned_worker.Control(env)
+            order = [harness['id'] for harness in control.call('harnesses')['harnesses']]
+            control.close()
+            at = order.index('omp')
+            assert at + 1 < len(order), order
+            key(*['c'] * (at + 2))  # Agents, then up to OMP.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter lost matching cron')
-            key('c')  # Claude: both schedules are OMP.
+            key('c')  # The harness after omp: both schedules are OMP.
             wait(lambda: 'cron alpha-job' not in screen() and 'cron missing-job' not in screen(), 'provider filter leaked other schedules')
-            key('c', 'c', 'c', 'c', 'c', 'c')  # Return to Agents.
+            key(*['c'] * (len(order) - at))  # Past the rest and all, back to Agents.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter did not restore schedules')
             key('Home', 'Down')
             assert re.search(r'0\s+.*cron alpha-job', screen()), screen()
