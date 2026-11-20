@@ -12,6 +12,7 @@ import {
   type ProjectSession,
   type Resuming,
   conversationHash,
+  historyMoved,
   parseHistory,
 } from "../kit/support";
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
@@ -486,6 +487,16 @@ export class AppStore {
   private suppressed = new Set<string>();
   private shown?: { state: chat.ChatState; resuming: ReadonlyMap<string, Resuming>; view: chat.ChatState };
   private historyRecheck?: ReturnType<typeof setTimeout>;
+  private historyChanged?: ReturnType<typeof setTimeout>;
+
+  /** Reads the history held again shortly, once for a burst of chat changes. */
+  private historySoon() {
+    if (this.historyChanged) return;
+    this.historyChanged = setTimeout(() => {
+      this.historyChanged = undefined;
+      if (this.isOnline) void this.refreshHistory();
+    }, 300);
+  }
   private foreground = document.visibilityState === "visible" && document.hasFocus();
   /** Bumped when the commands are dropped, so a list asked for before is not kept. */
   commandsGeneration = 0;
@@ -953,8 +964,10 @@ export class AppStore {
     for (const event of events) this.observeInspection(event);
     const sharesBefore = this.state.shares;
     const jobsBefore = this.state.jobs;
+    const topicsBefore = this.state.topics;
     const [next, effects] = chat.apply(this.state, frame, text);
     this.state = next;
+    if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);
     this.applySuppression();

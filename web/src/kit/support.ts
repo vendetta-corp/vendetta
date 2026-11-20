@@ -179,6 +179,22 @@ export function stillResuming(
 }
 
 /**
+ * Whether a chat appeared, went, or changed state: a turn's start or end, a
+ * question, an exit. History orders and dates its conversations by that
+ * activity, and the app hears of it only through chat events, so a history
+ * held is read again. Chats the engine left as they were are skipped.
+ */
+export function historyMoved(before: ChatState["topics"], after: ChatState["topics"]): boolean {
+  if (before === after) return false;
+  for (const [id, topic] of Object.entries(after)) {
+    const was = before[id];
+    if (was !== topic && was?.state !== topic.state) return true;
+  }
+  for (const id of Object.keys(before)) if (!(id in after)) return true;
+  return false;
+}
+
+/**
  * A history entry as shown: an exited one whose chat has come back takes the
  * chat's state, and one being resumed reads as starting.
  */

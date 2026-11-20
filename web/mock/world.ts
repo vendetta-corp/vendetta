@@ -639,6 +639,8 @@ export const INITIAL_STARTED_BY: Record<string, string> = { t6: "daily-health-ch
 export const startedBy: Record<string, string> = { ...INITIAL_STARTED_BY };
 export const INITIAL_STOPPED: Record<string, number> = { t8: now - 4.8 * 60 * minute };
 export const stoppedMs: Record<string, number> = { ...INITIAL_STOPPED };
+/** When each live agent last changed state, as a turn's start or end moves its history `updated_ms`. */
+export const activeMs: Record<string, number> = {};
 /** When auto-delete removes a conversation, as `deletes_ms`: only one stopped, not kept, and in a project it covers. */
 export function deletesAt(key: string, state: string, project: string, stopped: number | undefined): J {
   // An ephemeral one goes once idle that long, live or stopped; the mock counts from now.
