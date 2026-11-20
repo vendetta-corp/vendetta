@@ -71,10 +71,12 @@ impl ProviderPlugin for OpenCode {
                 ExtensionFile {
                     path: dir.join(".vendetta/interactive.ts"),
                     contents: include_str!("../../../integrations/.vendetta/interactive.ts"),
+                    mode: 0o644,
                 },
                 ExtensionFile {
                     path: dir.join("vendetta.ts"),
                     contents: include_str!("../../../integrations/opencode.ts"),
+                    mode: 0o644,
                 },
             ],
             next: "Restart OpenCode to load the integration.",

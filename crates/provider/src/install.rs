@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -19,10 +19,12 @@ pub struct Extension {
     pub next: &'static str,
 }
 
-/// One file of an extension and its whole contents.
+/// One file of an extension, its whole contents, and its mode, such as
+/// 0o644, or 0o755 for a program.
 pub struct ExtensionFile {
     pub path: PathBuf,
     pub contents: &'static str,
+    pub mode: u32,
 }
 
 /// Installs `settings` with `executable` as the hook command, then
@@ -45,7 +47,9 @@ pub fn install(
             .last()
             .context("An extension has no files")?;
         let changed = extension.files.iter().try_fold(false, |changed, file| {
-            Ok::<_, anyhow::Error>(install_extension_file(&file.path, file.contents)? || changed)
+            Ok::<_, anyhow::Error>(
+                install_extension_file(&file.path, file.contents, Some(file.mode))? || changed,
+            )
         })?;
         if changed {
             println!("Installed {}. {}", last.path.display(), extension.next);
@@ -57,13 +61,25 @@ pub fn install(
 }
 
 /// Writes `source` at `path` unless it is there already, keeping a changed
-/// file's last contents beside it. Whether it wrote.
-pub fn install_extension_file(path: &Path, source: &str) -> Result<bool> {
+/// file's last contents beside it, and gives it `mode` when one is given (a
+/// file without one keeps its own, a new one the default). Whether it
+/// changed anything.
+pub fn install_extension_file(path: &Path, source: &str, mode: Option<u32>) -> Result<bool> {
     let directory = path.parent().context("Extension path has no parent")?;
     fs::create_dir_all(directory)?;
+    let moded = |changed: bool| -> Result<bool> {
+        let Some(mode) = mode else {
+            return Ok(changed);
+        };
+        if fs::metadata(path)?.permissions().mode() & 0o7777 == mode {
+            return Ok(changed);
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+        Ok(true)
+    };
     if path.exists() {
         if fs::read_to_string(path)? == source {
-            return Ok(false);
+            return moded(false);
         }
         let name = path
             .file_name()
@@ -78,7 +94,7 @@ pub fn install_extension_file(path: &Path, source: &str) -> Result<bool> {
         )?;
     }
     fs::write(path, source)?;
-    Ok(true)
+    moded(true)
 }
 
 /// Adds the hook `executable` runs to each of `settings`' events in `value`,
@@ -171,4 +187,28 @@ fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
     println!("Installed observer hooks in {}.", path.display());
     println!("{}", settings.next);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extension_file_is_written_once_with_its_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bin/launcher");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert!(install_extension_file(&path, "#!/bin/sh\n", Some(0o755)).unwrap());
+        assert_eq!(mode(&path), 0o755);
+        assert!(!install_extension_file(&path, "#!/bin/sh\n", Some(0o755)).unwrap());
+        // The same contents with another mode: only the mode changes.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(install_extension_file(&path, "#!/bin/sh\n", Some(0o755)).unwrap());
+        assert_eq!(mode(&path), 0o755);
+        // Without a mode, a file keeps its own.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(install_extension_file(&path, "#!/bin/sh\nexit\n", None).unwrap());
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "#!/bin/sh\nexit\n");
+    }
 }
