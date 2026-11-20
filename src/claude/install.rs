@@ -121,9 +121,10 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
             "export const executable = {};\n",
             serde_json::to_string(executable)?
         ),
+        None,
     )?;
     for (path, source) in FILES {
-        vendetta_provider::install_extension_file(&destination.join(path), source)?;
+        vendetta_provider::install_extension_file(&destination.join(path), source, None)?;
     }
     if changed {
         vendetta_provider::install_extension_file(
@@ -132,6 +133,7 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
                 "{}\n",
                 serde_json::to_string_pretty(parsed.as_ref().unwrap())?
             ),
+            None,
         )?;
     }
     Ok(destination)
