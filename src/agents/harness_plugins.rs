@@ -3,6 +3,7 @@
 //! `$STATE/harnesses/ID.json` so its agents stay identified while the plugin
 //! restarts, and whether the plugin is running now.
 
+use crate::agents::declared::{Variants, logo_of};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -33,6 +34,8 @@ pub(crate) struct Entry {
     /// The `[plugins.NAME]` that serves it.
     pub(crate) plugin: String,
     pub(crate) declaration: Declaration,
+    /// Its logo, drawn once; none when it declared none or it was refused.
+    logo: Option<Variants>,
     pub(crate) state: State,
 }
 
@@ -154,6 +157,7 @@ fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
             id,
             Entry {
                 plugin: kept.plugin,
+                logo: logo_of(&kept.declaration),
                 declaration: kept.declaration,
                 state: State::Down,
             },
@@ -309,11 +313,11 @@ pub(crate) fn set(
         .directory
         .clone()
         .context("set_harness: the worker is not serving harnesses")?;
-    let unchanged = registry
+    let kept = registry
         .entries
-        .get(&id)
-        .is_some_and(|entry| entry.declaration == declaration);
-    if !unchanged {
+        .remove(&id)
+        .filter(|entry| entry.declaration == declaration);
+    if kept.is_none() {
         keep(
             &directory,
             &Kept {
@@ -338,6 +342,7 @@ pub(crate) fn set(
         id,
         Entry {
             plugin: plugin.to_owned(),
+            logo: kept.map_or_else(|| logo_of(&declaration), |kept| kept.logo),
             declaration,
             state: State::Running { connection },
         },
@@ -352,10 +357,7 @@ fn check(registry: &Registry, plugin: &str, declaration: &Declaration) -> Result
     let id = &declaration.id;
     crate::agents::declared::check(declaration)?;
     let built_in = crate::agents::providers::registry::all();
-    if built_in
-        .iter()
-        .any(|harness| harness.declaration.id == *id)
-    {
+    if built_in.iter().any(|harness| harness.declaration.id == *id) {
         bail!("{id} is built in");
     }
     if let Some(entry) = registry.entries.get(id)
@@ -385,15 +387,26 @@ fn check(registry: &Registry, plugin: &str, declaration: &Declaration) -> Result
     Ok(())
 }
 
-/// Each plugin-served harness: its declaration and whether it is running.
-pub(crate) fn listed() -> Vec<(Declaration, bool)> {
+/// `view` of each plugin-served harness: its declaration, logo, and whether
+/// it is running, by id.
+pub(crate) fn each<T>(view: impl Fn(&Declaration, Option<&Variants>, bool) -> T) -> Vec<T> {
     REGISTRY
         .lock()
         .unwrap()
         .entries
         .values()
-        .map(|entry| (entry.declaration.clone(), entry.running()))
+        .map(|entry| view(&entry.declaration, entry.logo.as_ref(), entry.running()))
         .collect()
+}
+
+/// The logo of plugin-served harness `id`; none for an unknown id.
+pub(crate) fn logo(id: &str) -> Option<Option<Variants>> {
+    REGISTRY
+        .lock()
+        .unwrap()
+        .entries
+        .get(id)
+        .map(|entry| entry.logo.clone())
 }
 
 #[cfg(test)]

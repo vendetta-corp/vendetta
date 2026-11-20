@@ -64,6 +64,32 @@ def harness_plugin(worker, names):
     return None
 
 
+def control_call(env, method, params=None):
+    """One call on the owned worker's control socket, as any client of it makes."""
+    value = 0xcbf29ce484222325
+    for byte in os.fsencode(str(Path(env['XDG_STATE_HOME']) / 'vendetta')):
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    path = Path(env['XDG_RUNTIME_DIR']) / 'vendetta/control' / f'{value:016x}.sock'
+    with sock.socket(sock.AF_UNIX) as client:
+        client.settimeout(10)
+        client.connect(str(path))
+        reader = client.makefile('rb')
+        for id, (name, arguments) in enumerate((('hello', {'plugin': 'test', 'protocol': 1}),
+                                                (method, params or {})), 1):
+            client.sendall(json.dumps({'type': 'request', 'id': id, 'method': name,
+                                       'params': arguments}).encode() + b'\n')
+            while (frame := json.loads(reader.readline())).get('id') != id:
+                pass
+            assert frame.get('error') is None, frame
+        return frame['result']
+
+
+def listed_harness(env, id):
+    """Harness `id` as the worker lists it, or None."""
+    return next((harness for harness in control_call(env, 'harnesses')['harnesses']
+                 if harness['id'] == id), None)
+
+
 def harness_table(name, binary, id, names, report, enabled=True):
     return (f'[plugins.{name}]\ncommand = {json.dumps([str(binary), id, names, str(report)])}\n'
             f'harness = true\nenabled = {"true" if enabled else "false"}\n')
@@ -181,6 +207,10 @@ def main():
             assert file['v'] == 1 and file['plugin'] == 'harness-echo', file
             assert file['declaration']['detect']['names'] == ['vendetta-echo-agent'], file
             assert (kept / 'echo.json').stat().st_mode & 0o777 == 0o600
+            listed = wait_for(lambda: (h := listed_harness(env, 'echo')) and h['running'] and h,
+                              'The echo harness is not listed running')
+            assert listed['name'] == 'Echo echo' and listed['icon']['fallback'] == 'Echo', listed
+            assert not listed['launchable'], listed
             print('PASS a harness plugin declares its harness, which the worker keeps on disk')
 
             config_file.write_text(
@@ -198,10 +228,14 @@ def main():
             harness = wait_for(lambda: harness_plugin(worker.pid, 'vendetta-echo-agent'),
                                'The echo harness plugin was not found')
             os.kill(harness, signal.SIGKILL)
+            wait_for(lambda: (h := listed_harness(env, 'echo')) and not h['running'],
+                     'A killed harness plugin\'s harness is not listed down')
             wait_for(lambda: (p := harness_plugin(worker.pid, 'vendetta-echo-agent')) and p != harness,
                      'The echo harness plugin was not restarted')
             wait_for(lambda: reported('echo accepted') == 2, 'The restarted echo harness was not accepted')
-            print('PASS a killed harness plugin is restarted and declares its harness again')
+            wait_for(lambda: listed_harness(env, 'echo')['running'],
+                     'The restarted echo harness is not listed running')
+            print('PASS a killed harness plugin\'s harness is listed down, then up once it declares again')
 
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')
             stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,
@@ -218,6 +252,7 @@ def main():
             wait_for(running, 'Plugin did not report running')
             wait_for(lambda: not (kept / 'echo.json').exists(),
                      "A disabled harness plugin's kept declaration was not removed")
+            assert listed_harness(env, 'echo') is None
             print("PASS a worker started with a harness plugin disabled forgets its declaration")
             orphan = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')

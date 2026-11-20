@@ -85,7 +85,7 @@ fn harness_logo(_control: &mut Control, _name: &str, arguments: Value) -> Result
     use base64::{Engine, engine::general_purpose::STANDARD};
     let args: HarnessLogo = serde_json::from_value(arguments)?;
     let data = crate::agents::declared::logo(args.id.as_str(), &args.hash, args.format)?;
-    Ok(json!({"data": STANDARD.encode(data)}))
+    Ok(json!({"data": STANDARD.encode(&data)}))
 }
 
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
