@@ -266,6 +266,11 @@ pub trait ProviderPlugin: Send + Sync {
         Vec::new()
     }
 
+    /// What it refuses in `profile`, beyond its declared `profile_tools`.
+    fn check_profile(&self, _profile: &vendetta_protocol::Profile) -> Result<()> {
+        Ok(())
+    }
+
     /// Session capability profile flags for its launches.
     fn profile_arguments(
         &self,

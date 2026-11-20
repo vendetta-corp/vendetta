@@ -146,11 +146,10 @@ fn rejected_launch_does_not_consume_resume() {
 
 #[test]
 fn saved_profile_cannot_be_missing_or_substituted() {
-    let profile = crate::agents::session_profiles::Profile {
-        name: "restricted".into(),
-        tools: Some(vec![]),
-        ..Default::default()
-    };
+    let profile: crate::agents::session_profiles::Profile = serde_json::from_value(
+        serde_json::json!({"name": "restricted", "provider": "omp", "tools": []}),
+    )
+    .unwrap();
     let saved = SavedLaunch {
         provider: "omp".into(),
         cwd: "/tmp".into(),

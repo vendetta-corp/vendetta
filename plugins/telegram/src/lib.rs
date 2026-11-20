@@ -124,6 +124,7 @@ desktop = true
 project = "master"
 [[master.sessions.profiles]]
 name = "reader"
+provider = "omp"
 [plugins.telegram]
 command = ["vendetta-telegram"]
 enabled = true

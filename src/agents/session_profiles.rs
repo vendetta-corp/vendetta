@@ -14,15 +14,35 @@ pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
+use crate::agents::providers::registry::{self, Harness};
 pub(crate) use vendetta_protocol::Profile;
-#[cfg(test)]
-use vendetta_protocol::SessionProvider as Provider;
+
+/// `profile`, checked as text and against its harness's declaration: a
+/// harness with session profiles, only the tools it declares when it
+/// declares them, and its own rules.
+pub(crate) fn validate(profile: &Profile) -> Result<&'static Harness> {
+    profile.validate()?;
+    let harness = registry::get(profile.provider.as_str())
+        .filter(|harness| harness.capabilities.session_profiles)
+        .with_context(|| format!("{} takes no session profiles", profile.provider))?;
+    let declared = &harness.declaration.profile_tools;
+    if let Some(tools) = &profile.tools
+        && !declared.is_empty()
+    {
+        ensure!(
+            tools.iter().all(|tool| declared.contains(tool)),
+            "{} tools must be documented native built-in names, not unknown tools, permission rules, patterns or MCP tools",
+            harness.declaration.name
+        );
+    }
+    harness.plugin.check_profile(profile)?;
+    Ok(harness)
+}
 
 pub(super) fn arguments(profile: &Profile) -> Result<Vec<String>> {
-    profile.validate()?;
-    let provider = vendetta_protocol::Provider::parse(profile.provider.as_str())
-        .context("Unknown session profile provider")?;
-    let mut args = crate::agents::providers::registry::plugin(provider)
+    let harness = validate(profile)?;
+    let mut args = harness
+        .plugin
         .profile_arguments(profile.skills.as_deref(), profile.tools.as_deref());
     if let Some(model) = &profile.model {
         args.push(format!("--model={model}"));
@@ -154,7 +174,7 @@ impl Store {
                     && snapshot.provider == snapshot.profile.provider.as_str(),
                 "Invalid session profile snapshot identity"
             );
-            snapshot.profile.validate()?;
+            validate(&snapshot.profile)?;
             for session in &snapshot.sessions {
                 ensure!(
                     crate::agents::providers::safe_session_id(session)
@@ -198,7 +218,7 @@ impl Store {
     }
 
     fn prepare(&mut self, profile: &Profile) -> Result<String> {
-        profile.validate()?;
+        validate(profile)?;
         ensure!(
             self.snapshots.len() < LIMIT,
             "Session profile snapshot capacity reached; refusing an untracked launch"
@@ -223,9 +243,8 @@ impl Store {
         expected: Option<&Profile>,
     ) -> Result<Profile> {
         ensure!(
-            vendetta_protocol::Provider::parse(provider).is_some_and(|provider| {
-                crate::agents::providers::capabilities(provider.as_str()).session_profiles
-            }) && token_valid(token)
+            registry::capabilities(provider).session_profiles
+                && token_valid(token)
                 && crate::agents::providers::safe_session_id(session),
             "Invalid session profile binding identity"
         );
@@ -362,14 +381,22 @@ mod tests {
     fn profile() -> Profile {
         Profile {
             name: "limited".into(),
-            ..Profile::default()
+            description: String::new(),
+            provider: id("omp"),
+            skills: None,
+            tools: None,
+            model: None,
         }
+    }
+
+    fn id(id: &str) -> vendetta_protocol::ProviderId {
+        vendetta_protocol::ProviderId::new(id).unwrap()
     }
 
     #[test]
     fn claude_native_flags_and_unsupported_capabilities_fail_closed() {
         let mut p = Profile {
-            provider: Provider::Claude,
+            provider: id("claude"),
             ..profile()
         };
         assert!(arguments(&p).unwrap().is_empty());
@@ -401,8 +428,14 @@ mod tests {
             value[field] = serde_json::json!([]);
             assert!(serde_json::from_value::<Profile>(value).is_err());
         }
-        let legacy: Profile = serde_json::from_str(r#"{"name":"legacy"}"#).unwrap();
-        assert_eq!(legacy.provider, Provider::Omp);
+        assert!(serde_json::from_str::<Profile>(r#"{"name":"unnamed harness"}"#).is_err());
+        for provider in ["codex", "unknown"] {
+            let p = Profile {
+                provider: id(provider),
+                ..profile()
+            };
+            assert!(arguments(&p).is_err(), "{provider}");
+        }
     }
 
     #[test]
@@ -410,7 +443,7 @@ mod tests {
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = Profile {
-            provider: Provider::Claude,
+            provider: id("claude"),
             skills: Some(vec![]),
             tools: Some(vec!["Read".into()]),
             model: Some("sonnet".into()),

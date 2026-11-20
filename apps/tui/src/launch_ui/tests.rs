@@ -2,10 +2,9 @@ use super::*;
 
 #[test]
 fn profiles_follow_provider_and_always_offer_inheritance() {
-    let omp = Profile {
-        name: "omp-reader".into(),
-        ..Default::default()
-    };
+    let omp: Profile =
+        serde_json::from_value(serde_json::json!({"name": "omp-reader", "provider": "omp"}))
+            .unwrap();
     let claude: Profile =
         serde_json::from_value(serde_json::json!({"name": "claude-reader", "provider": "claude"}))
             .unwrap();

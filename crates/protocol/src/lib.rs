@@ -74,7 +74,7 @@ pub use services::{
     Caller, CallerKind, MethodDeclaration, PeopleDeclaration, ServiceCall, ServiceDeclaration,
     valid_service_name,
 };
-pub use session::{Profile, SessionProvider, SessionSettings};
+pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
     launch_lock, lock_state_file, notifications_directory, open_state_file,
