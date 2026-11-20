@@ -24,6 +24,11 @@ const MAX_SCHEDULES: usize = 1024;
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 const NONBLOCK: i32 = libc::O_NONBLOCK;
 
+/// A harness id, as `--provider` takes it.
+fn harness_id(id: &str) -> Result<String> {
+    vendetta_protocol::ProviderId::new(id).map(|id| id.to_string())
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Add a schedule. Numeric five-field cron (UTC unless --timezone) supports *, lists, ranges,
@@ -48,7 +53,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(crate::agents::providers::registry::all().iter().map(|harness| harness.id().as_str())))]
+        #[arg(long, value_parser = harness_id)]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]
@@ -99,7 +104,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(crate::agents::providers::registry::all().iter().map(|harness| harness.id().as_str())))]
+        #[arg(long, value_parser = harness_id)]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]
@@ -462,7 +467,7 @@ pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
         rest = remaining;
     }
     (rest.is_empty()
-        && crate::agents::providers::registry::id_of(parts[0]).is_some()
+        && vendetta_protocol::ProviderId::new(parts[0]).is_ok()
         && crate::agents::providers::safe_session_id(parts[1]))
     .then_some((parts[0], parts[1]))
 }
@@ -592,8 +597,11 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         ),
         _ => bail!("Choose one timing: cron, at, or on demand"),
     }
-    let provider = crate::agents::providers::registry::id_of(&schedule.provider);
+    // Any harness's id: one whose plugin is off schedules against a live
+    // session, and the run says so if it is still off.
+    let provider = vendetta_protocol::ProviderId::new(&schedule.provider).ok();
     ensure!(provider.is_some(), "Unsupported provider");
+    let provider = provider.as_deref();
     ensure!(
         schedule
             .session_id
