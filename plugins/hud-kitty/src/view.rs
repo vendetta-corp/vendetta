@@ -1,6 +1,6 @@
 //! The rows an owned panel shows, and the renderer that runs inside it.
 use anyhow::Result;
-use vendetta_protocol::{AgentInfo, Provider, State};
+use vendetta_protocol::{AgentInfo, Harnesses, IconRef, State};
 use vendetta_ui_common::{
     icons::{Icon, IconSet, Icons},
     process::process_start,
@@ -31,7 +31,8 @@ pub fn clipped(value: &str, width: usize) -> String {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
-    pub provider: Provider,
+    /// Its harness's icon; none for one the worker does not list.
+    pub icon: Option<IconRef>,
     pub state: State,
     pub label: String,
     /// Where the agent's name starts in `label`, after its place.
@@ -71,7 +72,7 @@ fn shown_title<'a>(item: &'a Ranked<'_>) -> &'a str {
 
 /// The panel rows: running agents first, then most recent. The panel lists
 /// every agent on its own, so a member names its manager.
-pub fn rows(agents: &[AgentInfo], count: usize) -> Vec<Row> {
+pub fn rows(agents: &[AgentInfo], harnesses: &Harnesses, count: usize) -> Vec<Row> {
     let mut teams = Roster::default();
     for item in ranked(agents, usize::MAX) {
         teams.add(
@@ -93,7 +94,9 @@ pub fn rows(agents: &[AgentInfo], count: usize) -> Vec<Row> {
             );
             let tags = teams.tags(&item.agent.conversation_key);
             Row {
-                provider: item.agent.provider,
+                icon: harnesses
+                    .get(item.agent.provider.as_str())
+                    .map(|harness| harness.icon.clone()),
                 state: item.agent.state,
                 name_at: place.len(),
                 label: format!("{place}{}", clipped(shown_title(item), 256)),
@@ -125,7 +128,7 @@ fn draw(frame: &mut ratatui::Frame, rows: &[Row], icons: &IconSet) {
     frame.render_widget(block, area);
     for (index, row) in rows.iter().take(inner.height as usize).enumerate() {
         let (provider, vendetta_ui_common::icons::Rgb(red, green, blue)) =
-            icons.provider(row.provider);
+            icons.icon(row.icon.as_ref());
         let provider_color = Color::Rgb(red, green, blue);
         let color = match row.state {
             State::Running => Color::Rgb(166, 227, 161),
@@ -215,9 +218,17 @@ mod tests {
     use super::*;
     use vendetta_protocol::Placement;
 
+    fn harnesses() -> Harnesses {
+        serde_json::from_value(serde_json::json!([{
+            "id": "codex", "name": "Codex", "capabilities": [],
+            "icon": {"glyph": "\u{ec81}", "fallback": "Codex", "color": "#cba6f7"},
+        }]))
+        .unwrap()
+    }
+
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {
-            provider: Provider::Codex,
+            provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: "界 Task".into(),
             state,
             pid,
@@ -264,7 +275,7 @@ mod tests {
     fn rectangular_rows_keep_icons_titles_and_literal_data() {
         let mut agents = vec![agent(1, State::Running, 1)];
         agents[0].title = "界 #[reverse]\x1b\nTask".into();
-        let rows = rows(&agents, 3);
+        let rows = rows(&agents, &harnesses(), 3);
         assert_eq!(rows[0].label, "project:1 界 #[reverse]Task");
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(48, 3)).unwrap();
@@ -281,10 +292,29 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_of_an_unknown_harness_shows_the_generic_icon() {
+        let rows = rows(&[agent(1, State::Running, 1)], &Harnesses::default(), 3);
+        assert!(rows[0].icon.is_none());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(48, 3)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &rows, &IconSet::detect(Icons::Text)))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Agent ▶ project:1"), "{text}");
+    }
+
+    #[test]
     fn empty_titles_fall_back_to_the_window_name() {
         let mut agents = vec![agent(2, State::Idle, 1)];
         agents[0].title.clear();
-        assert_eq!(rows(&agents, 3)[0].label, "project:2 tab");
+        assert_eq!(rows(&agents, &harnesses(), 3)[0].label, "project:2 tab");
     }
 
     #[test]
@@ -302,7 +332,7 @@ mod tests {
         agents[1].managers = vec!["lead".into()];
         agents[2].conversation_key = "stray".into();
         agents[2].managers = vec!["gone".into()];
-        let rows = rows(&agents, 3);
+        let rows = rows(&agents, &harnesses(), 3);
         assert!(rows[0].manager && rows[0].member.is_none());
         assert_eq!(rows[1].member.as_deref(), Some("↳ Lead"));
         assert_eq!(

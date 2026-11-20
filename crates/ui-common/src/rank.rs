@@ -54,11 +54,10 @@ pub fn ranked(agents: &[AgentInfo], count: usize) -> Vec<Ranked<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::Provider;
 
     fn agent(pid: u32, state: State, updated_ms: i64) -> AgentInfo {
         AgentInfo {
-            provider: Provider::Codex,
+            provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: String::new(),
             state,
             pid,

@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::{Duration, Instant},
 };
-use vendetta_protocol::{AgentInfo, Heartbeat, State};
+use vendetta_protocol::{AgentInfo, Harnesses, Heartbeat, State};
 use vendetta_tmux::Tmux;
 use vendetta_ui_common::team::width as cells;
 use vendetta_ui_common::{
@@ -42,7 +42,7 @@ fn label(tmux: &Tmux, icons: &IconSet, width: usize) -> Result<()> {
                 Err(error) => eprintln!("vendetta-host-tmux: {error:#}"),
             }
         }
-        let labels = labels(&agents, icons, width);
+        let labels = labels(&agents, icons, feed.harnesses(), width);
         if published.as_ref() != Some(&labels) || reconciled.elapsed() >= RECONCILE {
             if publish(tmux, &labels).is_ok() {
                 published = Some(labels);
@@ -105,7 +105,12 @@ pub fn title(value: &str, width: usize) -> String {
 
 /// One label per window that holds agents, keyed by tmux window ID. Agents
 /// follow pane order, then process ID; a managed window shows `Agents`.
-pub fn labels(agents: &[AgentInfo], icons: &IconSet, width: usize) -> HashMap<String, String> {
+pub fn labels(
+    agents: &[AgentInfo],
+    icons: &IconSet,
+    harnesses: &Harnesses,
+    width: usize,
+) -> HashMap<String, String> {
     let mut windows = BTreeMap::<_, BTreeMap<_, _>>::new();
     for agent in agents {
         windows
@@ -126,7 +131,8 @@ pub fn labels(agents: &[AgentInfo], icons: &IconSet, width: usize) -> HashMap<St
                     if !seen.insert((agent.provider, agent.pid)) {
                         return None;
                     }
-                    let (provider, provider_color) = icons.provider(agent.provider);
+                    let (provider, provider_color) =
+                        icons.harness(harnesses.get(agent.provider.as_str()));
                     let color = match agent.state {
                         State::Running => "#a6e3a1",
                         State::Input => "#f9e2af",
@@ -158,12 +164,11 @@ pub fn labels(agents: &[AgentInfo], icons: &IconSet, width: usize) -> HashMap<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::Provider;
     use vendetta_ui_common::icons::Icons;
 
     fn agent(pid: u32, pane_index: u32, title: &str) -> AgentInfo {
         AgentInfo {
-            provider: Provider::Codex,
+            provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: title.into(),
             state: State::Running,
             pid,
@@ -201,18 +206,35 @@ mod tests {
         }
     }
 
+    fn harnesses() -> Harnesses {
+        serde_json::from_value(serde_json::json!([{
+            "id": "codex", "name": "Codex", "capabilities": [],
+            "icon": {"glyph": "\u{ec81}", "fallback": "Codex", "color": "#cba6f7"},
+        }]))
+        .unwrap()
+    }
+
     #[test]
     fn labels_follow_pane_order_escape_hashes_and_name_managed_windows() {
         let icons = IconSet::detect(Icons::Text);
+        let harnesses = harnesses();
         let mut agents = vec![agent(9, 1, "Second #[x]"), agent(5, 0, "First")];
-        let label = &labels(&agents, &icons, 40)["@1"];
+        let label = &labels(&agents, &icons, &harnesses, 40)["@1"];
         assert!(label.find("First").unwrap() < label.find("Second").unwrap());
         assert!(label.contains("Second ##[x]") && label.contains(" · "));
+        assert!(label.starts_with("#[fg=#CBA6F7]Codex "), "{label}");
         assert_eq!(title("界界界", 4), "界…");
         agents[0].managed = true;
-        assert_eq!(labels(&agents, &icons, 40)["@1"], "Agents");
+        assert_eq!(labels(&agents, &icons, &harnesses, 40)["@1"], "Agents");
         agents[0].managed = false;
         agents[1].title.clear();
-        assert!(labels(&agents, &icons, 40)["@1"].contains("#[fg=#cdd6f4]tab"));
+        assert!(labels(&agents, &icons, &harnesses, 40)["@1"].contains("#[fg=#cdd6f4]tab"));
+    }
+
+    #[test]
+    fn an_agent_of_an_unknown_harness_shows_the_generic_icon() {
+        let icons = IconSet::detect(Icons::Text);
+        let label = &labels(&[agent(5, 0, "First")], &icons, &Harnesses::default(), 40)["@1"];
+        assert!(label.starts_with("#[fg=#7F849C]Agent "), "{label}");
     }
 }

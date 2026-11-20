@@ -116,11 +116,11 @@ pub fn watch(kitty: Arc<Kitty>, client: Arc<Client>) -> Result<JoinHandle<()>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::{Provider, State};
+    use vendetta_protocol::State;
 
     fn agent(pane: &str, window: &str, index: u32, title: &str) -> AgentInfo {
         AgentInfo {
-            provider: Provider::Codex,
+            provider: serde_json::from_value(serde_json::json!("codex")).unwrap(),
             title: title.into(),
             state: State::Running,
             pid: 1,

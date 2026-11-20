@@ -1,5 +1,5 @@
 use std::process::Command;
-use vendetta_protocol::{HarnessInfo, Provider, State};
+use vendetta_protocol::{HarnessInfo, IconRef, Provider, State};
 
 pub use vendetta_protocol::Icons;
 
@@ -206,7 +206,13 @@ impl IconSet {
     /// A harness's declared glyph, or its fallback where fonts lack it, and
     /// its colour; the generic agent icon for none.
     pub fn harness<'a>(&'a self, harness: Option<&'a HarnessInfo>) -> (&'a str, Rgb) {
-        let Some(icon) = harness.map(|harness| &harness.icon) else {
+        self.icon(harness.map(|harness| &harness.icon))
+    }
+
+    /// [`IconSet::harness`] for an icon a harness declared, as one carried
+    /// apart from its harness.
+    pub fn icon<'a>(&'a self, icon: Option<&'a IconRef>) -> (&'a str, Rgb) {
+        let Some(icon) = icon else {
             return (self.get(Icon::Agent), AGENT_COLOR);
         };
         let nerd = match self.mode {

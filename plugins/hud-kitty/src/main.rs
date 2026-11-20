@@ -136,7 +136,7 @@ impl Active {
                 Err(error) => eprintln!("vendetta HUD: {error:#}"),
             }
         }
-        let rows = view::rows(&self.agents, loaded.hud.max_agents);
+        let rows = view::rows(&self.agents, feed.harnesses(), loaded.hud.max_agents);
         self.displayed = rows.len();
         let display = Display {
             rows,
