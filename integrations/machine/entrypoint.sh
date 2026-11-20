@@ -10,6 +10,10 @@ socket="/tmp/tmux-$(id -u)/vendetta"
 cat > ~/.config/vendetta/config.toml <<CONFIG
 [plugins.host-tmux]
 socket = "$socket"
+[plugins.harness-gemini]
+enabled = false
+[plugins.harness-aider]
+enabled = false
 CONFIG
 /usr/bin/python3 - <<'PY'
 import json, os
