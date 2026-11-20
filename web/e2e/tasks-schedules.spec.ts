@@ -75,7 +75,7 @@ test("a schedule goes to the same agent each time or runs only on demand, and op
   await expect(dialog.getByLabel("Time zone")).toHaveCount(0);
   // Only providers whose conversations can be prompted again and resumed.
   await dialog.getByRole("radio", { name: "Same agent each time" }).click();
-  await expect(dialog.getByLabel("Provider").locator("option")).toHaveText(["Default provider", "Claude", "Codex", "OMP"]);
+  await expect(dialog.getByLabel("Provider").locator("option")).toHaveText(["Default provider", "Codex", "OMP", "Claude"]);
   await dialog.getByLabel("Provider").selectOption("codex");
   await expect(dialog.getByText("later runs prompt that same one, resuming it if it exited")).toBeVisible();
   await dialog.getByLabel("Folder").fill("/home/me/projects/vendetta");
