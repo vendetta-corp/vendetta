@@ -109,9 +109,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             value
         })
         .collect();
-    let local_root = crate::agents::providers::registry::id_of(&provider)
-        .zip(result.path.as_deref())
-        .and_then(|(provider, path)| crate::agents::providers::local_root(provider, path));
+    let local_root = result.local_root.clone();
     let mut messages = messages;
     if crate::people::machines::inside::inside() {
         // In a machine, its own images go out as bytes: the host

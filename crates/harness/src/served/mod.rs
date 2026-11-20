@@ -156,6 +156,10 @@ impl Harness for Served {
             messages: result.messages,
             has_more: result.has_more,
             reset: result.reset,
+            local_root: result
+                .path
+                .as_deref()
+                .and_then(|path| self.kit.local_root(path)),
             path: result.path,
         })
     }

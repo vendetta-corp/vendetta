@@ -58,6 +58,10 @@ pub struct Messages {
     pub reset: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    /// Where the agent's own files live beside the transcript, when the
+    /// harness keeps some there: what `image_refs` are read against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_root: Option<PathBuf>,
 }
 
 /// One completed reply read from a transcript.

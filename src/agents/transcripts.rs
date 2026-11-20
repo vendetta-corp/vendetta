@@ -24,6 +24,8 @@ pub(crate) struct ReadResult {
     pub(crate) has_more: bool,
     pub(crate) reset: bool,
     pub(crate) path: Option<PathBuf>,
+    /// Where `image_refs` are read against.
+    pub(crate) local_root: Option<PathBuf>,
 }
 
 pub(crate) struct ProgressResult {
@@ -229,6 +231,7 @@ pub(crate) fn read(
             has_more: false,
             reset: false,
             path: None,
+            local_root: None,
         });
     }
     let read = harness_link::link(provider)?
@@ -245,6 +248,7 @@ pub(crate) fn read(
         has_more: read.has_more,
         reset: read.reset,
         path: read.path,
+        local_root: read.local_root,
     })
 }
 

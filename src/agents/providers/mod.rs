@@ -16,7 +16,7 @@ pub(crate) use vendetta_harness::safe_session_id;
 
 use crate::chooser::history::Recorded as _;
 use anyhow::{Result, bail, ensure};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
     vendetta_harness::session_metadata(registry::plugin(provider), path, id)
@@ -32,7 +32,7 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         bail!("Cannot restore unknown provider: {}", entry.provider);
     };
     let id = &entry.session_id;
-    if provider != "omp" || entry.session_file.is_empty() {
+    if !capabilities(provider).resumes_from_file || entry.session_file.is_empty() {
         ensure!(
             safe_session_id(id),
             "This history has no safe session ID to resume"
@@ -47,9 +47,4 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         entry.cwd
     );
     crate::agents::harnesses::resume(provider, id, &entry.session_file, &entry.cwd)
-}
-
-/// Where the agent's local files live beside its transcript, when the provider has them.
-pub(crate) fn local_root(provider: &str, transcript: &Path) -> Option<PathBuf> {
-    registry::plugin(provider).local_root(transcript)
 }
