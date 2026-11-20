@@ -369,7 +369,7 @@ pub(crate) fn send_text(
 pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
     ensure!(
         crate::agents::providers::capabilities(agent.provider.as_str()).has_mod,
-        "Only Claude reports prompt fates"
+        "Only a harness with a Mod reports prompt fates"
     );
     let client = Client::new(agent, start, directory()?)?;
     let response = client

@@ -628,7 +628,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
                     .is_some_and(
                         |provider| crate::agents::providers::capabilities(provider).transcripts
                     )),
-        "Reusing a conversation needs a provider Vendetta resumes (omp, Codex, or Claude Code) and no session ID"
+        "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
     );
     ensure!(
         !schedule.prompt.trim().is_empty()

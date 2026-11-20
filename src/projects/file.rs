@@ -303,7 +303,12 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protoco
     };
     ensure!(
         crate::agents::providers::capabilities(provider.as_str()).transcripts,
-        "{what}: {provider} cannot be declared; use omp, codex, or claude, which Vendetta resumes"
+        "{what}: {provider} cannot be declared; use one Vendetta resumes: {}",
+        crate::agents::providers::registry::launchable()
+            .filter(|harness| harness.capabilities.transcripts)
+            .map(|harness| harness.id().as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     Ok(provider)
 }

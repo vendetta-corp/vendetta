@@ -219,7 +219,7 @@ fn launch_master(
         .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
         crate::agents::providers::capabilities(&schedule.provider).resumes_from_file,
-        "Managed master resume requires an OMP or Claude launcher with exact transcript resume"
+        "Managed master resume requires a harness that resumes exactly from its transcript file"
     );
     ensure!(
         settings.cwd == Path::new(&schedule.cwd),

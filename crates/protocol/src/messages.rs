@@ -194,7 +194,7 @@ impl InputBlockReason {
             Self::NotRunning => "The agent isn't working on a turn.",
             Self::Working => "The agent is working on a turn; try again once it is idle.",
             Self::Stopped => {
-                "Escape was pressed in this agent's terminal. Claude takes prompts from Vendetta again once something is typed there."
+                "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
             }
         }
     }
