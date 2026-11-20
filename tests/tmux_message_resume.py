@@ -141,7 +141,7 @@ def main():
             hook_fixture.write_text(
                 'import ctypes, json, os, subprocess, sys\nfrom pathlib import Path\n'
                 'ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)\n'
-                'subprocess.run([sys.argv[1], "hook", "--provider", "codex"], '
+                'subprocess.run([sys.argv[1], "hook"], '
                 'input=json.dumps({"session_id":"owned-hook-location","hook_event_name":"SessionStart"}), '
                 'text=True, env={**os.environ, "CODEX_THREAD_ID":"owned-hook-location"}, check=True)\n'
                 'Path(sys.argv[2]).write_text("done")\n'
@@ -151,7 +151,7 @@ def main():
             hook_pane = subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:7',
                 '-n', 'hook-fixture', '-c', str(root / 'project'), '--', sys.executable,
-                str(hook_fixture), str(tmux_control.BINARY), str(hook_done)], env=env, text=True).strip()
+                str(hook_fixture), str(tmux_control.BINARY.with_name('vendetta-harness-codex')), str(hook_done)], env=env, text=True).strip()
             wait_for(hook_done.exists, 'Owned native hook did not finish')
             # The worker journals the hook's record on its next scan, while
             # the agent that ran the hook lives.
