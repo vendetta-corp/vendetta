@@ -2049,3 +2049,26 @@ fn cron_reads_as_words_only_for_common_patterns() {
     assert!(describe_cron("0 9 1 1 *").is_none());
     assert!(describe_cron("0 9 * *").is_none());
 }
+
+#[test]
+fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() {
+    let (_root, paths) = setup();
+    let mut state = paths.state().unwrap();
+    // A plugin's harness, not declared here: its plugin is off or not yet up.
+    state.records[0].schedule.provider = "gemini".into();
+    state.records[0].schedule.session_id = None;
+    paths.save("state.json", &state).unwrap();
+    let kept = paths.state().unwrap().records[0].schedule.clone();
+    assert_eq!(kept.provider, "gemini");
+    let socket = paths.dir.join("absent.sock");
+    let error = request_at(&paths, &socket, update_command(&kept), None).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("only against an exact live conversation"),
+        "{error:#}"
+    );
+    let mut built_in = kept;
+    built_in.provider = "omp".into();
+    request_at(&paths, &socket, update_command(&built_in), None).unwrap();
+}

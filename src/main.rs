@@ -482,6 +482,7 @@ fn main() -> Result<()> {
         return agents::pages::command(command);
     }
     if let Some(Action::Schedule { command }) = cli.command {
+        plugins::identify_kept_harnesses(&config);
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
         return scheduling::command(Some(socket), *command);
     }
