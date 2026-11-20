@@ -117,7 +117,9 @@ fn frame(socket: &mut Client) -> Value {
             Err(tungstenite::Error::Io(error))
                 if matches!(
                     error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
                 ) && Instant::now() < deadline =>
             {
                 continue;
@@ -192,7 +194,7 @@ fn pair(fixture: &Fixture) -> (Client, String, Value) {
 /// the request arrives, the way a lost core leaves a call uncertain.
 fn fake_control(
     path: PathBuf,
-    reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + 'static,
+    reply: impl Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
 ) -> Arc<Mutex<Vec<(String, Value)>>> {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
@@ -207,10 +209,11 @@ fn fake_control(
 }
 
 /// A core stand-in that tells `reply` which connection, counted from 1, each
-/// call arrived on.
+/// call arrived on. Each connection is served on its own, as the worker
+/// serves them: a reply that takes a while holds up no other.
 fn serve_control(
     path: PathBuf,
-    reply: impl Fn(u64, &str, &Value) -> Option<Result<Value, String>> + Send + 'static,
+    reply: impl Fn(u64, &str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
 ) {
     use std::io::{BufRead, BufReader, Write};
     // A socket named `*tasks*` stands for a worker where a plugin serves tasks.
@@ -218,40 +221,44 @@ fn serve_control(
         .file_name()
         .is_some_and(|name| name.to_string_lossy().contains("tasks"));
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let reply = Arc::new(reply);
     thread::spawn(move || {
         for (connection, stream) in (1..).zip(listener.incoming()) {
             let Ok(stream) = stream else { return };
-            let mut writer = stream.try_clone().unwrap();
-            for line in BufReader::new(stream).lines() {
-                let Ok(line) = line else { break };
-                let frame: Value = serde_json::from_str(&line).unwrap();
-                let method = frame["method"].as_str().unwrap().to_owned();
-                let params = frame["params"].clone();
-                let response = if method == "hello" {
-                    Some(Ok(
-                        json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":"/x"}),
-                    ))
-                } else if method == "service_call" && params["method"] == "offer" {
-                    // The start's question whether the speech service narrates: no test's.
-                    Some(Ok(json!({"transcription": null, "narration": false})))
-                } else if method == "services" {
-                    // Whether tasks are served: asked at start and every few seconds.
-                    let served = if tasks {
-                        json!([{"name": "tasks", "plugin": "hub"}])
+            let reply = reply.clone();
+            thread::spawn(move || {
+                let mut writer = stream.try_clone().unwrap();
+                for line in BufReader::new(stream).lines() {
+                    let Ok(line) = line else { break };
+                    let frame: Value = serde_json::from_str(&line).unwrap();
+                    let method = frame["method"].as_str().unwrap().to_owned();
+                    let params = frame["params"].clone();
+                    let response = if method == "hello" {
+                        Some(Ok(
+                            json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":"/x"}),
+                        ))
+                    } else if method == "service_call" && params["method"] == "offer" {
+                        // The start's question whether the speech service narrates: no test's.
+                        Some(Ok(json!({"transcription": null, "narration": false})))
+                    } else if method == "services" {
+                        // Whether tasks are served: asked at start and every few seconds.
+                        let served = if tasks {
+                            json!([{"name": "tasks", "plugin": "hub"}])
+                        } else {
+                            json!([])
+                        };
+                        Some(Ok(json!({"services": served})))
                     } else {
-                        json!([])
+                        reply(connection, &method, &params)
                     };
-                    Some(Ok(json!({"services": served})))
-                } else {
-                    reply(connection, &method, &params)
-                };
-                let Some(response) = response else { break };
-                let frame = match response {
-                    Ok(result) => json!({"type":"response","id":frame["id"],"result":result}),
-                    Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
-                };
-                writeln!(writer, "{frame}").unwrap();
-            }
+                    let Some(response) = response else { break };
+                    let frame = match response {
+                        Ok(result) => json!({"type":"response","id":frame["id"],"result":result}),
+                        Err(error) => json!({"type":"response","id":frame["id"],"error":error}),
+                    };
+                    writeln!(writer, "{frame}").unwrap();
+                }
+            });
         }
     });
 }
