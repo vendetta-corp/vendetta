@@ -5,7 +5,7 @@ reach Vendetta. [Plugins](plugins.md) explains what they are and how to write on
 core performs every check; a plugin can ask, never decide.
 
 Rust plugins use `vendetta-protocol` (`crates/protocol`): `Client`, the wire
-types, `Provider`, and shared data such as questions and session profiles.
+types, `ProviderId`, and shared data such as questions and session profiles.
 
 ## Who may call
 
