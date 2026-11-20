@@ -50,6 +50,9 @@ pub enum Request {
     UserInputSince(InputWatch),
     Usage(SessionRef),
     Titles { sessions: Vec<TitleQuery> },
+    Account { transcript: PathBuf },
+    LiveLimits(LiveLimits),
+    Composer { screen: String },
     Watch { agents: Vec<Watched> },
     Launch(LaunchRequest),
     VerifyResume { target: ResumeTarget },
@@ -84,6 +87,9 @@ impl Request {
             Self::UserInputSince(_) => "user_input_since",
             Self::Usage(_) => "usage",
             Self::Titles { .. } => "titles",
+            Self::Account { .. } => "account",
+            Self::LiveLimits(_) => "live_limits",
+            Self::Composer { .. } => "composer",
             Self::Watch { .. } => "watch",
             Self::Launch(_) => "launch",
             Self::VerifyResume { .. } => "verify_resume",
@@ -116,6 +122,9 @@ impl Request {
             Self::UserInputSince(_) => limits(8 * KIB, 64, 2),
             Self::Usage(_) => limits(8 * KIB, 256 * KIB, 5),
             Self::Titles { .. } => limits(MIB, MIB, 2),
+            Self::Account { .. } => limits(8 * KIB, 8 * KIB, 2),
+            Self::LiveLimits(_) => limits(256 * KIB, 64 * KIB, 2),
+            Self::Composer { .. } => limits(256 * KIB, 64, 2),
             Self::Watch { .. } => limits(256 * KIB, 64, 2),
             Self::Launch(_)
             | Self::VerifyResume { .. }
@@ -313,6 +322,9 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::UserInputSince(watch) => json(harness.user_input_since(&watch)?),
         Request::Usage(session) => json(harness.usage(&session)?),
         Request::Titles { sessions } => json(harness.titles(&sessions)?),
+        Request::Account { transcript } => json(harness.account(&transcript)?),
+        Request::LiveLimits(live) => json(harness.live_limits(&live)?),
+        Request::Composer { screen } => json(harness.composer(&screen)?),
         Request::Watch { agents } => json(harness.watch(&agents)?),
         Request::Launch(launch) => json(harness.launch(&launch)?),
         Request::VerifyResume { target } => json(harness.verify_resume(&target)?),
@@ -537,6 +549,19 @@ macro_rules! by_requests {
         fn prepare(&self, cwd: &Path) -> Result<()> {
             self.call(&Request::Prepare {
                 cwd: cwd.to_owned(),
+            })
+        }
+        fn account(&self, transcript: &Path) -> Result<Option<PathBuf>> {
+            self.call(&Request::Account {
+                transcript: transcript.to_owned(),
+            })
+        }
+        fn live_limits(&self, live: &LiveLimits) -> Result<AccountLimits> {
+            self.call(&Request::LiveLimits(live.clone()))
+        }
+        fn composer(&self, screen: &str) -> Result<Option<bool>> {
+            self.call(&Request::Composer {
+                screen: screen.to_owned(),
             })
         }
         fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {

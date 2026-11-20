@@ -100,12 +100,12 @@ impl Approval {
 }
 /// The account's rate-limit windows as Claude's responses reported them, each
 /// as of when its value last changed, and what the session has cost so far.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Usage {
     pub limits: Vec<RateLimit>,
     pub cost_usd: Option<f64>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct RateLimit {
     /// `five_hour`, `seven_day`, or a gateway's `spend_limit`.
     pub kind: String,

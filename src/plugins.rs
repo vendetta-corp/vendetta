@@ -117,7 +117,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 27] = [
+const SHIPPED: [(&str, Manifest); 28] = [
     (
         APP,
         Manifest {
@@ -224,6 +224,7 @@ const SHIPPED: [(&str, Manifest); 27] = [
     // The order harnesses list in, as they did built in; Claude's goes after omp.
     ("harness-codex", HARNESS),
     ("harness-omp", HARNESS),
+    ("harness-claude", HARNESS),
     ("harness-opencode", HARNESS),
     ("harness-gemini", HARNESS),
     ("harness-aider", HARNESS),
@@ -1111,6 +1112,7 @@ mod tests {
             [
                 "harness-codex",
                 "harness-omp",
+                "harness-claude",
                 "harness-opencode",
                 "harness-gemini",
                 "harness-aider"
@@ -1125,6 +1127,7 @@ mod tests {
             [
                 "harness-codex",
                 "harness-omp",
+                "harness-claude",
                 "harness-opencode",
                 "harness-aider"
             ]

@@ -62,6 +62,20 @@ pub trait Harness: Send + Sync {
     fn titles(&self, _sessions: &[TitleQuery]) -> Result<Titles> {
         unsupported("titles")
     }
+    /// The configuration folder of the account whose conversation `transcript` is.
+    fn account(&self, _transcript: &Path) -> Result<Option<std::path::PathBuf>> {
+        unsupported("account")
+    }
+    /// `live.current`, with what the account's cache in `live.config` and its
+    /// live sessions' readings say of its plan and limits merged in.
+    fn live_limits(&self, _live: &LiveLimits) -> Result<AccountLimits> {
+        unsupported("live_limits")
+    }
+    /// Whether the agent's composer on `screen` (its text with SGR escapes,
+    /// as its host captures it) holds unsent text; `None` when none shows.
+    fn composer(&self, _screen: &str) -> Result<Option<bool>> {
+        unsupported("composer")
+    }
     /// The whole set of live agents whose status the harness derives from
     /// their transcripts. A newly watched path's status comes from its tail.
     fn watch(&self, _agents: &[Watched]) -> Result<()> {

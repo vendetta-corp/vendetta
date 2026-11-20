@@ -2327,8 +2327,8 @@ impl Control {
     }
 
     /// The agent and the pane that shows it, if any.
-    /// A live Claude session's own cost, and its account's limits from every
-    /// reading there is: Claude Code's cache on disk, which it refreshes only now
+    /// A live bridged session's own cost, and its account's limits from every
+    /// reading there is: its harness's cache on disk, which it refreshes only now
     /// and then, and each of the account's live sessions' Mod, which reads them
     /// from every response. Best effort.
     fn live_usage(&mut self, id: &str, info: &mut crate::agents::providers::info::Info) {
@@ -2347,25 +2347,13 @@ impl Control {
         let mut readings = vec![own];
         // A conversation with no response yet has no transcript to find the
         // account's cache by; the helper names its configuration.
-        if let Some((plan, cached)) = config
-            .as_deref()
-            .and_then(crate::agents::providers::claude::cached_account)
-        {
-            info.plan = info.plan.take().or(plan);
-            crate::agents::providers::claude::merge_limits(&mut info.limits, cached);
+        if let Some(config) = &config {
+            readings.extend(self.account_readings(config, Some(agent.pid)));
         }
-        if let Some(config) = config {
-            readings.extend(self.account_readings(&config, Some(agent.pid)));
-        }
-        for reading in &readings {
-            crate::agents::providers::claude::merge_limits(
-                &mut info.limits,
-                crate::agents::providers::claude::live_limits(reading),
-            );
-        }
+        merge_live_limits(&agent.provider, info, config, readings);
     }
 
-    /// What every live Claude session of the account `config` names, but
+    /// What every live bridged session of the account `config` names, but
     /// `except`, read of its limits as of its last response.
     fn account_readings(
         &mut self,
@@ -2846,11 +2834,14 @@ impl Control {
         if !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod {
             return Ok(());
         }
-        let composer = self
-            .host
-            .screen(pane)
-            .ok()
-            .and_then(|screen| crate::claude::composer::holds_text(&screen.text));
+        let composer = self.host.screen(pane).ok().and_then(|screen| {
+            crate::agents::harness_link::link(agent.provider.as_str())
+                .ok()?
+                .get()
+                .composer(&screen.text)
+                .ok()
+                .flatten()
+        });
         ensure!(composer != Some(true), "unsent text in its prompt");
         ensure!(!stale || composer == Some(false), "its prompt is not shown");
         Ok(())
@@ -3705,3 +3696,29 @@ const METHODS: &[&[Method]] = &[
 
 #[cfg(test)]
 mod tests;
+
+/// `info`'s plan and limits, with what harness `provider` merges in of its
+/// account's cache in `config` and the live `readings` of the account's
+/// sessions; unchanged when the harness cannot.
+pub(crate) fn merge_live_limits(
+    provider: &str,
+    info: &mut crate::agents::providers::info::Info,
+    config: Option<std::path::PathBuf>,
+    readings: Vec<vendetta_harness::native::Usage>,
+) {
+    use vendetta_harness::wire::{AccountLimits, LiveLimits};
+    let live = LiveLimits {
+        current: AccountLimits {
+            plan: info.plan.clone(),
+            limits: info.limits.clone(),
+        },
+        config,
+        readings,
+    };
+    let merged =
+        crate::agents::harness_link::link(provider).and_then(|link| link.get().live_limits(&live));
+    if let Ok(merged) = merged {
+        info.plan = merged.plan;
+        info.limits = merged.limits;
+    }
+}

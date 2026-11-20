@@ -3,11 +3,12 @@
 //! The Mod and its helper's bridge stay in core (`src/claude/`).
 
 mod commands;
+mod composer;
 mod models;
 mod usage;
 
 pub use models::offered as offered_models;
-pub use usage::{cached_account, config_root, merge_limits};
+pub use usage::{cached_account, config_root, live_limits, merge_limits};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -22,7 +23,7 @@ use std::{
 use vendetta_harness::{
     Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext, Plugin,
     ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords,
-    complete_line, header_identity, owned, resume_from_file, session_metadata,
+    complete_line, header_identity, owned, resume_from_file, session_metadata, wire::AccountLimits,
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
@@ -247,6 +248,26 @@ impl Plugin for Claude {
     /// Claude's workspace trust dialog.
     fn prepare(&self, cwd: &Path) -> Result<()> {
         trust_workspace(cwd)
+    }
+
+    fn account(&self, transcript: &Path) -> Option<std::path::PathBuf> {
+        config_root(transcript)
+    }
+
+    fn live_limits(&self, live: &vendetta_harness::wire::LiveLimits) -> AccountLimits {
+        let mut merged = live.current.clone();
+        if let Some((plan, cached)) = live.config.as_deref().and_then(cached_account) {
+            merged.plan = merged.plan.take().or(plan);
+            merge_limits(&mut merged.limits, cached);
+        }
+        for reading in &live.readings {
+            merge_limits(&mut merged.limits, live_limits(reading));
+        }
+        merged
+    }
+
+    fn composer(&self, screen: &str) -> Option<bool> {
+        composer::holds_text(screen)
     }
 
     fn models(&self, environment: &[String]) -> Vec<String> {

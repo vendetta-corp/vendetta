@@ -14,7 +14,7 @@ fn main() -> ExitCode {
         Some("bridge") => bridge::run(),
         Some("install") => install::install(),
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
-        _ => return vendetta_harness::run(&vendetta_provider_claude::Claude),
+        _ => return vendetta_harness::run(&vendetta_harness_claude::Claude),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

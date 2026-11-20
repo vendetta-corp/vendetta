@@ -467,7 +467,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                         tracked,
                         &args.text,
                         delivery,
-                        Some(crate::agents::prompts::Watch::Claude { command }),
+                        Some(crate::agents::prompts::Watch::Bridge { command }),
                     ),
                     None => control.track_prompt(
                         &mut receipt,

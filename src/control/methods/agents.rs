@@ -283,7 +283,7 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
     };
     let (mut info, path) =
         crate::agents::providers::info::read(&provider, &session_id, hint.as_deref())?;
-    // A Claude account's limits are as current as its live sessions'
+    // A bridged session's account limits are as current as its live sessions'
     // newest reading, however the conversation is named.
     if crate::agents::providers::capabilities(&provider).has_mod {
         match args
@@ -293,16 +293,17 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
         {
             Some(id) => control.live_usage(&id, &mut info),
             None => {
-                if let Some(config) = path
-                    .as_deref()
-                    .and_then(crate::agents::providers::claude::config_root)
-                {
-                    for reading in control.account_readings(&config, None) {
-                        crate::agents::providers::claude::merge_limits(
-                            &mut info.limits,
-                            crate::agents::providers::claude::live_limits(&reading),
-                        );
-                    }
+                let config = path.as_deref().and_then(|path| {
+                    crate::agents::harness_link::link(&provider)
+                        .ok()?
+                        .get()
+                        .account(path)
+                        .ok()
+                        .flatten()
+                });
+                if let Some(config) = config {
+                    let readings = control.account_readings(&config, None);
+                    super::merge_live_limits(&provider, &mut info, None, readings);
                 }
             }
         }

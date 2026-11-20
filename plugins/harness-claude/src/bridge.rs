@@ -250,7 +250,7 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let claude = &vendetta_provider_claude::Claude;
+        let claude = &vendetta_harness_claude::Claude;
         let roots = vendetta_harness::Plugin::session_roots(claude, None);
         let (path, _) =
             vendetta_harness::served::find_session(claude, &roots, session_id).ok()??;
@@ -303,7 +303,7 @@ const ID: &str = "claude";
 fn is_claude(name: &str, args: &[u8]) -> bool {
     use vendetta_harness::Plugin;
     vendetta_harness::detect::identifies(
-        &vendetta_provider_claude::Claude.declaration().detect,
+        &vendetta_harness_claude::Claude.declaration().detect,
         name,
         args,
     )

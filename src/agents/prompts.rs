@@ -94,8 +94,8 @@ pub(crate) struct Target {
 /// How the worker learns a waiting prompt's fate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Watch {
-    /// The Claude Mod names it by its helper's command id.
-    Claude { command: String },
+    /// The harness's native bridge names it by its helper's command id.
+    Bridge { command: String },
     /// The session's transcript shows it as user input past `offset`; a
     /// session with no transcript yet is found, and read from its start, later.
     Transcript {
@@ -444,7 +444,7 @@ pub(crate) fn refresh(prompts: &std::sync::Mutex<Prompts>) -> bool {
 }
 
 fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
-    let mut claude: HashMap<&Target, Option<Vec<(String, Delivery)>>> = HashMap::new();
+    let mut bridged: HashMap<&Target, Option<Vec<(String, Delivery)>>> = HashMap::new();
     let mut learned = Vec::new();
     for (id, target, watch) in waiting {
         // Only a live process can still read it.
@@ -457,10 +457,10 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
             continue;
         }
         match watch {
-            Some(Watch::Claude { command }) => {
-                let fates = claude
+            Some(Watch::Bridge { command }) => {
+                let fates = bridged
                     .entry(target)
-                    .or_insert_with(|| claude_fates(target).ok());
+                    .or_insert_with(|| bridge_fates(target).ok());
                 let delivery = fates.as_ref().and_then(|fates| {
                     fates
                         .iter()
@@ -495,7 +495,7 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
     learned
 }
 
-fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
+fn bridge_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
     let agent = Agent {
         provider: target.provider.clone(),
         title: String::new(),
@@ -679,7 +679,7 @@ mod tests {
         let id = prompts.lock().unwrap().track(
             target(u32::MAX - 1, "1", "claude"),
             Some(Delivery::Waiting),
-            Some(Watch::Claude {
+            Some(Watch::Bridge {
                 command: "a".repeat(32),
             }),
             Origin::owner(),
@@ -836,7 +836,7 @@ mod tests {
         let followed = prompts.track(
             target(pid, &start, "claude"),
             Some(Delivery::Waiting),
-            Some(Watch::Claude {
+            Some(Watch::Bridge {
                 command: "a".repeat(32),
             }),
             Origin::of(OriginKind::Worker, Some("Team update".into())),

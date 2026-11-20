@@ -157,10 +157,14 @@ pub(super) fn agent(entry: &Value) -> Value {
         _ if entry["starting"] == true => "starting",
         _ => "unknown",
     };
-    // The Claude bridge's detail marks its own records; it says nothing about the work.
+    // A native bridge's detail marks its own records; it says nothing about the work.
+    let native = entry["provider"]
+        .as_str()
+        .map(|id| vendetta_harness::native::detail(id, ""))
+        .unwrap_or_default();
     let detail = entry["detail"]
         .as_str()
-        .filter(|detail| !detail.starts_with("claude-native-"))
+        .filter(|detail| native.is_empty() || !detail.starts_with(&native))
         .unwrap_or_default();
     let mut agent = json!({"id":entry["id"],"title":entry["title"],"provider":entry["provider"],
         "project":entry["project"],"state":state,"detail":detail,

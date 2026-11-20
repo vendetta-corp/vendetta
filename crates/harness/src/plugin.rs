@@ -203,6 +203,23 @@ pub trait Plugin: Send + Sync {
         Ok(())
     }
 
+    // A live session's account and terminal, for a harness with a native bridge.
+
+    /// The configuration folder of the account a transcript belongs to.
+    fn account(&self, _transcript: &Path) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// `live.current` with the account's cached and live readings merged in.
+    fn live_limits(&self, live: &crate::wire::LiveLimits) -> crate::wire::AccountLimits {
+        live.current.clone()
+    }
+
+    /// Whether the composer on `screen` holds unsent text; `None` when none shows.
+    fn composer(&self, _screen: &str) -> Option<bool> {
+        None
+    }
+
     /// How a launch runs without approval prompts, as a machine's agents do.
     fn unattended(&self) -> Unattended {
         Unattended::default()

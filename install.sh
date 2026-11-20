@@ -173,7 +173,7 @@ main() {
     # Mod reinstalled names the harness's, before `vendetta` is replaced.
     install_binary target/release/vendetta-harness-claude "$HOME/.local/bin/vendetta-harness-claude"
     "$HOME/.local/bin/vendetta-harness-claude" install \
-        || printf 'Skipped the Claude Mod; rerun `vendetta-harness-claude install` once Claude Code is installed.\n' >&2
+        || printf 'Skipped the Claude Mod; rerun `vendetta install claude` once Claude Code is installed.\n' >&2
     install_binary target/release/vendetta "$HOME/.local/bin/vendetta"
     ln -sfn vendetta "$HOME/.local/bin/vt"
     install_binary target/release/vendetta-tui "$HOME/.local/bin/vendetta-tui"

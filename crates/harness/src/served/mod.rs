@@ -229,6 +229,18 @@ impl Harness for Served {
         titles::titles(self.transcripts()?, &self.indexes, sessions)
     }
 
+    fn account(&self, transcript: &Path) -> Result<Option<std::path::PathBuf>> {
+        Ok(self.kit.account(transcript))
+    }
+
+    fn live_limits(&self, live: &LiveLimits) -> Result<AccountLimits> {
+        Ok(self.kit.live_limits(live))
+    }
+
+    fn composer(&self, screen: &str) -> Result<Option<bool>> {
+        Ok(self.kit.composer(screen))
+    }
+
     fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
         calls::launch(&self.kit, launch)
     }

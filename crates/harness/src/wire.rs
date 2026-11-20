@@ -440,3 +440,22 @@ pub fn valid_name(name: &str) -> bool {
         && !name.starts_with('/')
         && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }
+
+/// An account's plan and limits, as far as they are known.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountLimits {
+    pub plan: Option<String>,
+    pub limits: Vec<Limit>,
+}
+
+/// What a live session's bridge reads of its account: the account's
+/// configuration folder (`account`, or what the helper names), and the
+/// newest reading of each of the account's live sessions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LiveLimits {
+    pub current: AccountLimits,
+    pub config: Option<PathBuf>,
+    pub readings: Vec<crate::native::Usage>,
+}

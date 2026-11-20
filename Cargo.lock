@@ -3996,7 +3996,6 @@ dependencies = [
  "vendetta-kit",
  "vendetta-media",
  "vendetta-protocol",
- "vendetta-provider-claude",
  "vendetta-schedule",
  "vendetta-secret-exec",
  "vendetta-tmux",
@@ -4306,6 +4305,7 @@ name = "vendetta-harness-claude"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "libc",
  "serde",
@@ -4313,7 +4313,6 @@ dependencies = [
  "tempfile",
  "vendetta-harness",
  "vendetta-protocol",
- "vendetta-provider-claude",
 ]
 
 [[package]]
@@ -4550,19 +4549,6 @@ dependencies = [
  "vendetta-protocol",
  "vendetta-ui-common",
  "zeroize",
-]
-
-[[package]]
-name = "vendetta-provider-claude"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "chrono",
- "serde_json",
- "tempfile",
- "vendetta-harness",
- "vendetta-protocol",
 ]
 
 [[package]]

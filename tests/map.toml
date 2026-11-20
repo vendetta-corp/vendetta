@@ -151,12 +151,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "plugins/harness-claude/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
+paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "plugins/harness-claude/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
@@ -166,7 +166,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "src/listing.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "plugins/harness-claude/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "src/listing.rs"]
 before = ["itest"]
 
 [[test]]
@@ -496,7 +496,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_stale_idle.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "src/claude/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "integrations/claude/hooks/bridge.js", "tests/claude_stale_idle.py"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "integrations/claude/hooks/bridge.js", "tests/claude_stale_idle.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -550,7 +550,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_model_choice.py"
-paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "src/agents/providers/claude.rs", "integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
