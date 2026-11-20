@@ -1710,13 +1710,13 @@ impl Router<'_> {
     }
 }
 
-/// What an agent asks or reports, unless it marks the Claude bridge's own records.
+/// What an agent asks or reports, unless it marks a native bridge's own
+/// records (`{id}-native-{state}`).
 fn asked(detail: &str) -> &str {
-    if detail.starts_with("claude-native-") {
-        ""
-    } else {
-        detail
-    }
+    let native = detail.split_once("-native-").is_some_and(|(id, state)| {
+        !id.is_empty() && vendetta_harness::native::STATES.contains(&state)
+    });
+    if native { "" } else { detail }
 }
 
 /// Markdown reduced to one plain, visible paragraph of at most REPLY_CHARS.

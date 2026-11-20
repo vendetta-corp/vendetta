@@ -1,16 +1,18 @@
 use super::*;
 use crate::agents::discovery::Agent;
-use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record, exited_entry};
+use crate::agents::providers::sessions::tests::exited_entry;
 use crate::hosts::host::tests::master_pane;
 
 #[test]
-fn claude_restore_requires_matching_persisted_metadata() {
+fn a_restore_requires_matching_persisted_metadata() {
     let dir = crate::test_support::tempdir().unwrap();
-    let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
-    fs::write(&path, format!("{}\n", claude_record(dir.path()))).unwrap();
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
+    let path = dir.path().join(format!("{id}.jsonl"));
+    let header = serde_json::json!({"type":"session","id":id,"cwd":dir.path()});
+    fs::write(&path, format!("{header}\n")).unwrap();
     let mut entry = exited_entry(dir.path());
-    entry.provider = "claude".into();
-    entry.session_id = CLAUDE_ID.into();
+    entry.provider = "omp".into();
+    entry.session_id = id.into();
     entry.session_file = path.to_string_lossy().into_owned();
     entry.cwd.clear();
     crate::agents::providers::recover_metadata(&mut entry).unwrap();
@@ -25,7 +27,7 @@ fn claude_restore_requires_matching_persisted_metadata() {
         command: vec![
             "env".into(),
             "--".into(),
-            "CLAUDE_CONFIG_DIR=/isolated fixture".into(),
+            "OMP_FIXTURE=/isolated fixture".into(),
             std::env::current_exe()
                 .unwrap()
                 .to_string_lossy()
@@ -42,14 +44,11 @@ fn claude_restore_requires_matching_persisted_metadata() {
     restored.validate(&entry).unwrap();
     let original = entry.clone();
     entry.cwd = "/".into();
-    assert!(crate::agents::providers::recover_metadata(&mut entry).is_err());
-    assert_eq!(entry.cwd, "/");
     assert!(restored.validate(&entry).is_err());
-    assert!(resume_arguments(&entry).is_err());
     entry = original;
-    fs::write(&path, "{\"type\":\"queue-operation\"}\n").unwrap();
+    // A conversation whose transcript is gone resumes nothing.
+    fs::remove_file(&path).unwrap();
     assert!(resume_arguments(&entry).is_err());
-    assert!(crate::agents::providers::recover_metadata(&mut entry).is_err());
 }
 
 /// A lock just released can stay held for a moment by a child another
@@ -435,18 +434,12 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
 #[test]
 fn a_launch_readies_the_harness_its_command_runs() {
     assert_eq!(
-        launches(&["claude", "--resume", "x"]),
-        Some("claude".parse().unwrap())
+        launches(&["omp", "--resume", "x"]),
+        Some("omp".parse().unwrap())
     );
     assert_eq!(
-        launches(&[
-            "env",
-            "--",
-            "A=1",
-            "/home/me/.local/bin/claude",
-            "--model=big"
-        ]),
-        Some("claude".parse().unwrap())
+        launches(&["env", "--", "A=1", "/home/me/.local/bin/omp", "--model=big"]),
+        Some("omp".parse().unwrap())
     );
     assert_eq!(
         launches(&["omp", "--provider", "claude"]),

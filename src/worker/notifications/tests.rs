@@ -28,7 +28,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
 
 #[test]
 fn a_machine_sends_a_bounded_number_of_alerts() {
-    let inner = vendetta_protocol::process_key("b", "claude", 7, "9");
+    let inner = vendetta_protocol::process_key("b", "omp", 7, "9");
     let machine = vendetta_protocol::machine_key("g", &inner).unwrap();
     let mut budget = MachineBudget::default();
     let now = Instant::now();
@@ -184,7 +184,7 @@ fn listing(agents: &[(&str, &str, bool, &str)]) -> Vec<serde_json::Value> {
     agents
         .iter()
         .map(|(process, state, question, detail)| {
-            serde_json::json!({"process_key": process, "provider": "claude",
+            serde_json::json!({"process_key": process, "provider": "omp",
                     "conversation_key": format!("conversation-{process}"), "state": state,
                     "question_pending": question, "detail": detail, "title": "Refactor"})
         })
@@ -204,11 +204,11 @@ fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
-    let gone = vendetta_protocol::process_key(boot, "claude", dead, "1");
+    let gone = vendetta_protocol::process_key(boot, "omp", dead, "1");
     let me = std::process::id();
     let alive = vendetta_protocol::process_key(
         boot,
-        "claude",
+        "omp",
         me,
         &crate::agents::discovery::process_start(me),
     );
@@ -324,7 +324,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     let me = std::process::id();
     let alive = vendetta_protocol::process_key(
         boot,
-        "claude",
+        "omp",
         me,
         &crate::agents::discovery::process_start(me),
     );
@@ -465,7 +465,7 @@ fn observed_questions_approvals_and_flickers() {
 #[test]
 fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     let notice = hud_notice(
-        "claude",
+        "omp",
         Activity::Completed,
         ("✳ Fix the build", "vendetta", "%12"),
         false,
@@ -475,7 +475,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     assert_eq!(
         notice,
         serde_json::json!({"agent": "Fix the build", "project": "vendetta",
-                "pane": "%12", "provider": "Claude", "event": "finished",
+                "pane": "%12", "provider": "OMP", "event": "finished",
                 "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
     );
     let master = hud_notice(
@@ -505,7 +505,8 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
         HUD_CHARS + 1
     );
     assert!(hud_notice("aider", Activity::Completed, ("t", "p", ""), false, "x").is_none());
-    assert_eq!(asked("claude-native-idle"), "");
+    assert_eq!(asked("bridged-native-idle"), "");
+    assert_eq!(asked("Fix the -native- parser"), "Fix the -native- parser");
     assert_eq!(
         asked("Permission: exec_command"),
         "Permission: exec_command"
@@ -531,7 +532,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         ..Settings::default()
     };
     let finished = Message::from_parts(
-        "claude",
+        "omp",
         Activity::Completed,
         "Refactor",
         "k",
@@ -545,7 +546,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         ("Refactor", "All set.")
     );
     let asked = Message::from_parts(
-        "claude",
+        "omp",
         Activity::Input,
         "Refactor",
         "k",
@@ -560,7 +561,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         "only finished turns carry a reply"
     );
     let master = Message::from_parts(
-        "claude",
+        "omp",
         Activity::Completed,
         "✳ Daily Kubernetes cluster health check",
         "k",

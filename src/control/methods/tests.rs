@@ -41,16 +41,14 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
 }
 
 #[test]
-fn only_claude_takes_a_one_line_launch_name() {
+fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
+    use crate::agents::providers::registry::BRIDGED;
     assert!(name_arguments("codex", None).unwrap().is_empty());
-    assert_eq!(
-        name_arguments("claude", Some("Gym refund")).unwrap(),
-        ["--name", "Gym refund"]
-    );
     assert!(name_arguments("omp", Some("Gym refund")).is_err());
+    // What a harness makes of a good name is its own: its plugin's tests.
     let long = "x".repeat(MAX_AGENT_NAME + 1);
     for bad in ["", " padded", "two\nlines", long.as_str()] {
-        assert!(name_arguments("claude", Some(bad)).is_err(), "{bad:?}");
+        assert!(name_arguments(BRIDGED, Some(bad)).is_err(), "{bad:?}");
     }
 }
 
@@ -95,7 +93,7 @@ fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
 }
 
 #[test]
-fn idle_claude_bookkeeping_records_are_not_activity() {
+fn idle_bookkeeping_records_are_not_activity() {
     let dir = crate::test_support::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");
     let turn = "{\"type\":\"assistant\",\"timestamp\":\"2026-10-22T08:06:13Z\"}\n";
@@ -108,12 +106,12 @@ fn idle_claude_bookkeeping_records_are_not_activity() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: "claude".parse().unwrap(),
+        provider: crate::agents::providers::registry::BRIDGED.parse().unwrap(),
         session_id: "conversation".into(),
-        executable: "/bin/claude".into(),
+        executable: "/bin/bridged-agent".into(),
     };
     let idle = idle_activity_key(&identity, &path).unwrap();
-    // Idle Claude appends untimed ledgers, titles, and latches.
+    // Idle, it appends untimed ledgers, titles, and latches.
     let ledger = "{\"type\":\"artifact-autoreact-ledger\",\"v\":1}\n";
     fs::write(&path, format!("{turn}{ledger}{ledger}")).unwrap();
     assert_eq!(idle, idle_activity_key(&identity, &path).unwrap());

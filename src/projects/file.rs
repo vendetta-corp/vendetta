@@ -1912,7 +1912,7 @@ mod tests {
             r#"
 [agents.lead]
 name = "Lead"
-provider = "claude"
+provider = "omp"
 brief = "Lead it"
 [agents.backend]
 provider = "omp"
@@ -1946,7 +1946,7 @@ prompt = "Deps"
             .find(|s| s.id.ends_with("-nightly"))
             .unwrap();
         assert!(nightly.id.starts_with(SCHEDULE_PREFIX));
-        assert_eq!(nightly.provider, "claude");
+        assert_eq!(nightly.provider, "omp");
         assert_eq!(nightly.tmux_session, "shop");
         assert_eq!(
             nightly.source.as_ref().unwrap().agent.as_deref(),

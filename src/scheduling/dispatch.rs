@@ -1130,27 +1130,20 @@ mod tests {
     }
 
     #[test]
-    fn claude_existing_schedule_validates_identity_and_metadata_cwd() {
+    fn existing_schedule_validates_identity_and_metadata_cwd() {
         let dir = crate::test_support::tempdir().unwrap();
         let id = "977e0895-9d0d-429f-976b-2241cf573f0a";
         let path = dir.path().join(format!("{id}.jsonl"));
-        let record = json!({"type":"user","sessionId":id,"isSidechain":false,"cwd":dir.path()});
-        std::fs::write(
-            &path,
-            format!("{{\"type\":\"queue-operation\"}}\n{record}\n"),
-        )
-        .unwrap();
+        let header = json!({"type":"session","id":id,"cwd":dir.path()});
+        std::fs::write(&path, format!("{header}\n")).unwrap();
         let master = json!({
-            "provider":"claude","session_id":id,"session_file":path,"cwd":"/stale-pane"
+            "provider":"omp","session_id":id,"session_file":path,"cwd":"/stale-pane"
         });
-        let mut schedule = hub_schedule(&master, "fixture").unwrap();
+        let schedule = hub_schedule(&master, "fixture").unwrap();
         assert_eq!(schedule.cwd, dir.path().to_string_lossy());
         assert_eq!(saved_session(&schedule).unwrap(), Some(path.clone()));
-        schedule.cwd = "/".into();
-        assert!(saved_session(&schedule).is_err());
-        schedule.cwd = dir.path().to_string_lossy().into_owned();
-        let mut foreign = record;
-        foreign["sessionId"] = json!("11111111-1111-4111-8111-111111111111");
+        let mut foreign = header;
+        foreign["id"] = json!("11111111-1111-4111-8111-111111111111");
         std::fs::write(&path, format!("{foreign}\n")).unwrap();
         assert!(saved_session(&schedule).is_err());
         std::fs::remove_file(&path).unwrap();

@@ -16,6 +16,38 @@ const PLUGINS: [&dyn Plugin; 0] = [];
 #[cfg(test)]
 const PLUGINS: [&dyn Plugin; 1] = [&vendetta_harness_omp::Omp];
 
+#[cfg(not(test))]
+fn fixtures() -> Vec<&'static dyn Plugin> {
+    Vec::new()
+}
+
+/// The harness the tests of what the worker does for a harness with a native
+/// bridge reach: its declaration alone, and none built in declares one.
+#[cfg(test)]
+pub(crate) const BRIDGED: &str = "bridged";
+
+#[cfg(test)]
+fn fixtures() -> Vec<&'static dyn Plugin> {
+    let declaration = serde_json::from_value(serde_json::json!({
+        "id": BRIDGED,
+        "name": "Bridged",
+        "icon": {"glyph": "B", "fallback": "Bridged", "color": "#123456"},
+        "capabilities": [
+            "mod_bridge",
+            "native_interaction",
+            "names_at_launch",
+            "idle_bookkeeping",
+            "titles_pane",
+        ],
+        "detect": {"names": ["bridged-agent"]},
+    }))
+    .unwrap();
+    vec![Box::leak(Box::new(Declared {
+        id: BRIDGED,
+        declaration,
+    }))]
+}
+
 /// A registered harness: its implementation and what it declared.
 pub(crate) struct Harness {
     pub(crate) plugin: &'static dyn Plugin,
@@ -32,6 +64,7 @@ impl Harness {
 static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
     PLUGINS
         .into_iter()
+        .chain(fixtures())
         .filter_map(|plugin| {
             let declaration = plugin.declaration();
             if let Err(error) = vendetta_harness::check(&declaration) {
@@ -174,7 +207,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["omp", "claude"]);
+        assert_eq!(ids, ["omp", BRIDGED]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -264,7 +297,7 @@ mod tests {
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["omp", "claude", "gemini", "not-a-provider"]);
+        assert_eq!(ids, ["omp", BRIDGED, "gemini", "not-a-provider"]);
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), "gemini");

@@ -207,6 +207,21 @@ impl Harness for Echo {
         ensure!(cwd.is_absolute(), "invalid: relative");
         Ok(())
     }
+    fn account(&self, transcript: &Path) -> Result<Option<PathBuf>> {
+        Ok(transcript.parent().map(Path::to_path_buf))
+    }
+    fn live_limits(&self, live: &LiveLimits) -> Result<AccountLimits> {
+        Ok(AccountLimits {
+            plan: live
+                .config
+                .as_ref()
+                .map(|config| config.display().to_string()),
+            limits: live.current.limits.clone(),
+        })
+    }
+    fn composer(&self, screen: &str) -> Result<Option<bool>> {
+        Ok((!screen.is_empty()).then(|| screen.contains('x')))
+    }
     fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
         Ok(CommandList {
             from_agent: request.reported.is_some(),
@@ -401,6 +416,24 @@ fn every_call_answers_over_the_socket_as_in_process() {
             .check_profile(launch.profile.as_ref().unwrap())
             .unwrap();
         harness.prepare(Path::new("/w")).unwrap();
+        assert_eq!(
+            harness.account(Path::new("/c/projects/p/s.jsonl")).unwrap(),
+            Some(PathBuf::from("/c/projects/p"))
+        );
+        let live = LiveLimits {
+            current: AccountLimits::default(),
+            config: Some("/c".into()),
+            readings: vec![crate::native::Usage {
+                limits: Vec::new(),
+                cost_usd: Some(1.5),
+            }],
+        };
+        assert_eq!(
+            harness.live_limits(&live).unwrap(),
+            local.live_limits(&live).unwrap()
+        );
+        assert_eq!(harness.composer("x").unwrap(), Some(true));
+        assert_eq!(harness.composer("").unwrap(), None);
         assert_eq!(
             harness.commands(&commands).unwrap(),
             local.commands(&commands).unwrap()
@@ -608,6 +641,17 @@ fn the_wire_names_methods_and_omits_what_is_absent() {
     assert_eq!(
         serde_json::to_string(&Request::Prepare { cwd: "/w".into() }).unwrap(),
         r#"{"method":"prepare","params":{"cwd":"/w"}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Request::Composer { screen: "x".into() }).unwrap(),
+        r#"{"method":"composer","params":{"screen":"x"}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Request::Account {
+            transcript: "/t".into()
+        })
+        .unwrap(),
+        r#"{"method":"account","params":{"transcript":"/t"}}"#
     );
     assert_eq!(request.method(), "locate");
 }

@@ -177,10 +177,7 @@ mod tests {
 
     #[test]
     fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
-        let providers = [
-            ("omp", "args = [\"--approval-mode=yolo\"]"),
-            ("claude", "args = [\"--dangerously-skip-permissions\"]"),
-        ];
+        let providers = [("omp", "args = [\"--approval-mode=yolo\"]")];
         for source in ["", "[harnesses]", "[harnesses.omp]"] {
             let config: Config = toml::from_str(source).unwrap();
             for (provider, _) in providers {
@@ -231,12 +228,12 @@ mod tests {
             "[harnesses]\nargs = []",
             "[harnesses.omp]\nyolo = true",
             "[harnesses.codex]\nyolo = false",
-            "[harnesses.claude]\nargs = '--verbose'",
-            "[harnesses.claude]\nargs = [1]",
+            "[harnesses.omp]\nargs = '--verbose'",
+            "[harnesses.omp]\nargs = [1]",
             "[harnesses.codex]\nenv = []",
             "[harnesses.codex]\nenv = { KEY = false }",
             "[harnesses.codex]\npermission = 'allow'",
-            "[harnesses.claude]\nteam = { effort = 'sideways' }",
+            "[harnesses.omp]\nteam = { effort = 'sideways' }",
         ] {
             assert!(parse(source).is_err(), "{source}");
         }
@@ -258,19 +255,24 @@ mod tests {
     fn harness_fields_override_independently_and_preserve_literal_values() {
         let config: Config = toml::from_str(
             r#"
-            [harnesses.claude]
+            [harnesses.omp]
             env = { TOKEN = 'a=b $HOME "quoted"', EMPTY = '', '-odd' = 'literal' }
+            "#,
+        )
+        .unwrap();
+        let omp = config.harnesses.policy("omp").unwrap();
+        assert!(omp.arguments.is_empty());
+        assert_eq!(
+            omp.environment,
+            ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
+        );
+        let config: Config = toml::from_str(
+            r#"
             [harnesses.omp]
             args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
             "#,
         )
         .unwrap();
-        let claude = config.harnesses.policy("claude").unwrap();
-        assert!(claude.arguments.is_empty());
-        assert_eq!(
-            claude.environment,
-            ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
-        );
         let omp = config.harnesses.policy("omp").unwrap();
         assert_eq!(
             omp.arguments,
@@ -285,18 +287,16 @@ mod tests {
         );
         assert!(omp.environment.is_empty());
 
-        let cleared: Config = toml::from_str(
-            "[harnesses.omp]\nargs = []\nenv = { KEY = 'value' }\n\
-             [harnesses.claude]\nenv = {}",
-        )
-        .unwrap();
+        let cleared: Config =
+            toml::from_str("[harnesses.omp]\nargs = []\nenv = { KEY = 'value' }\n").unwrap();
         let omp = cleared.harnesses.policy("omp").unwrap();
         assert!(omp.arguments.is_empty());
         assert_eq!(omp.environment, ["KEY=value"]);
+        let empty: Config = toml::from_str("[harnesses.omp]\nenv = {}").unwrap();
         assert!(
-            cleared
+            empty
                 .harnesses
-                .policy("claude")
+                .policy("omp")
                 .unwrap()
                 .environment
                 .is_empty()

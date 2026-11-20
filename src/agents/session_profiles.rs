@@ -390,37 +390,9 @@ mod tests {
     }
 
     #[test]
-    fn claude_native_flags_and_unsupported_capabilities_fail_closed() {
-        let mut p = Profile {
-            provider: id("claude"),
-            ..profile()
-        };
-        assert!(arguments(&p).unwrap().is_empty());
-        p.skills = Some(vec![]);
-        p.tools = Some(vec![]);
-        p.model = Some("sonnet".into());
-        assert_eq!(
-            arguments(&p).unwrap(),
-            ["--disable-slash-commands", "--tools=", "--model=sonnet"]
-        );
-        p.tools = Some(vec!["Read".into(), "Bash".into()]);
-        assert_eq!(arguments(&p).unwrap()[1], "--tools=Read,Bash");
-        p.skills = Some(vec!["git-*".into()]);
-        assert!(arguments(&p).is_err());
-        p.skills = None;
-        for tool in [
-            "read",
-            "Bash(*)",
-            "mcp__server__tool",
-            "*",
-            "UnknownTool",
-            "default",
-        ] {
-            p.tools = Some(vec![tool.into()]);
-            assert!(arguments(&p).is_err(), "{tool}");
-        }
+    fn unknown_profile_fields_and_unsupported_harnesses_fail_closed() {
         for field in ["plugins", "mcp_config", "allowedTools", "permission_mode"] {
-            let mut value = serde_json::json!({"name":"native","provider":"claude"});
+            let mut value = serde_json::json!({"name":"native","provider":"omp"});
             value[field] = serde_json::json!([]);
             assert!(serde_json::from_value::<Profile>(value).is_err());
         }
@@ -435,36 +407,34 @@ mod tests {
     }
 
     #[test]
-    fn claude_snapshot_preserves_flags_and_rejects_provider_and_capability_changes() {
+    fn a_snapshot_preserves_flags_and_rejects_provider_and_capability_changes() {
         let dir = crate::test_support::tempdir().unwrap();
         let root = dir.path().join("private");
         let p = Profile {
-            provider: id("claude"),
             skills: Some(vec![]),
-            tools: Some(vec!["Read".into()]),
-            model: Some("sonnet".into()),
+            tools: Some(vec!["read".into()]),
             ..profile()
         };
         let token = {
             let mut store = Store::open(&root).unwrap();
             let token = store.prepare(&p).unwrap();
-            assert!(store.bind("omp", "session", &token, Some(&p)).is_err());
+            assert!(store.bind("codex", "session", &token, Some(&p)).is_err());
             let changed = Profile {
-                model: Some("opus".into()),
+                tools: Some(vec!["bash".into()]),
                 ..p.clone()
             };
             assert!(
                 store
-                    .bind("claude", "session", &token, Some(&changed))
+                    .bind("omp", "session", &token, Some(&changed))
                     .is_err()
             );
             assert!(store.snapshots[0].sessions.is_empty());
-            store.bind("claude", "session", &token, Some(&p)).unwrap();
+            store.bind("omp", "session", &token, Some(&p)).unwrap();
             token
         };
         let mut store = Store::open(&root).unwrap();
         assert_eq!(
-            arguments(&store.bind("claude", "session", &token, None).unwrap()).unwrap(),
+            arguments(&store.bind("omp", "session", &token, None).unwrap()).unwrap(),
             arguments(&p).unwrap()
         );
     }

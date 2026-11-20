@@ -155,7 +155,7 @@ fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
 fn agents_are_discovered_before_any_pane_places_them() {
     let dir = crate::test_support::tempdir().unwrap();
     // A new session has no controlling terminal, like a headless agent.
-    let mut command = idler(dir.path(), Some("claude"));
+    let mut command = idler(dir.path(), Some("omp"));
     command.current_dir(dir.path());
     // SAFETY: setsid takes no arguments and allocates nothing.
     unsafe {
@@ -181,7 +181,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
     child.kill().unwrap();
     child.wait().unwrap();
     let found = found.expect("discovered without a pane");
-    assert_eq!(found.agent.provider, "claude");
+    assert_eq!(found.agent.provider, "omp");
     assert_eq!(
         found.agent.cwd,
         dir.path().canonicalize().unwrap().to_str().unwrap()
@@ -221,7 +221,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
 #[test]
 fn agents_in_another_pid_namespace_are_not_listed() {
     let dir = crate::test_support::tempdir().unwrap();
-    let claude = idler(dir.path(), Some("claude"));
+    let claude = idler(dir.path(), Some("omp"));
     let program = claude.get_program().to_owned();
     let spawn = |isolated: bool| {
         let mut command = std::process::Command::new("unshare");
@@ -238,7 +238,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
             let found = Monitor::default().all_agents().into_iter().any(|found| {
                 vendetta_protocol::process::cwd(found.agent.pid)
                     .is_some_and(|cwd| cwd == dir.path().canonicalize().unwrap())
-                    && found.agent.provider == "claude"
+                    && found.agent.provider == "omp"
             });
             if found || std::time::Instant::now() > deadline {
                 return found;
@@ -262,7 +262,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !vendetta_protocol::process::table()
         .iter()
-        .any(|(_, (parent, name))| *parent == isolated.id() && name == "claude")
+        .any(|(_, (parent, name))| *parent == isolated.id() && name == "omp")
     {
         assert!(
             std::time::Instant::now() < deadline,
