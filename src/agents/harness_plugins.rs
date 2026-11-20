@@ -50,12 +50,24 @@ struct Registry {
     entries: BTreeMap<ProviderId, Entry>,
     /// Where entries are kept; none until the supervisor configures it.
     directory: Option<PathBuf>,
+    /// The enabled harness plugins, in the order their harnesses list.
+    plugins: Vec<String>,
 }
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     entries: BTreeMap::new(),
     directory: None,
+    plugins: Vec::new(),
 });
+
+impl Registry {
+    /// The entries in their plugins' order.
+    fn ordered(&self) -> Vec<&Entry> {
+        let mut entries: Vec<&Entry> = self.entries.values().collect();
+        entries.sort_by_key(|entry| self.plugins.iter().position(|p| *p == entry.plugin));
+        entries
+    }
+}
 /// One `set_harness` at a time, so two plugins never both pass the checks.
 static SETTING: Mutex<()> = Mutex::new(());
 static WORKER: OnceLock<Worker> = OnceLock::new();
@@ -83,8 +95,8 @@ fn changed() {
 fn identify(registry: &Registry) {
     crate::agents::providers::registry::declared(
         registry
-            .entries
-            .values()
+            .ordered()
+            .into_iter()
             .map(|entry| entry.declaration.clone())
             .collect(),
     );
@@ -104,6 +116,7 @@ struct Kept {
 /// Reads the kept files the first time.
 pub(crate) fn configure(directory: &Path, plugins: &[String]) {
     let mut registry = REGISTRY.lock().unwrap();
+    registry.plugins = plugins.to_vec();
     if registry.directory.is_none() {
         registry.directory = Some(directory.to_owned());
         for (id, entry) in load(directory, plugins) {
@@ -407,8 +420,8 @@ pub(crate) fn each<T>(view: impl Fn(&Declaration, Option<&Variants>, bool) -> T)
     REGISTRY
         .lock()
         .unwrap()
-        .entries
-        .values()
+        .ordered()
+        .into_iter()
         .map(|entry| view(&entry.declaration, entry.logo.as_ref(), entry.running()))
         .collect()
 }
