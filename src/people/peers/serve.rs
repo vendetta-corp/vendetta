@@ -1029,7 +1029,7 @@ impl Session {
             "admin_only: only the admin's proxies serve an instance's machines"
         );
         let machine = params["machine"].as_str().unwrap_or_default();
-        let changed = crate::claude_proxy::request_instance_machine(&self.person.name, machine)?;
+        let changed = crate::proxies::request_instance_machine(&self.person.name, machine)?;
         if changed {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }

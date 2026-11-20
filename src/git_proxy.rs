@@ -57,7 +57,7 @@ pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<Pat
 pub fn targets(
     machines: &[(String, PathBuf)],
     people: &[String],
-    reported: &crate::claude_proxy::Reported,
+    reported: &crate::proxies::Reported,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
     for (name, directory) in machines {
@@ -103,7 +103,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     Ok(targets(
         &crate::people::connections::machines(),
         &people,
-        &crate::claude_proxy::reported_machines(),
+        &crate::proxies::reported_machines(),
     ))
 }
 
@@ -199,7 +199,7 @@ pub fn status_command(json_output: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&status)?);
         return Ok(());
     }
-    print!("{}", describe(&status, crate::claude_proxy::now_ms()));
+    print!("{}", describe(&status, crate::proxies::now_ms()));
     Ok(())
 }
 
@@ -231,7 +231,7 @@ pub fn describe(status: &Value, now: u64) -> String {
         let used = target["last_used_ms"]
             .as_u64()
             .map_or("never used".to_owned(), |at| {
-                format!("used {}", crate::claude_proxy::ago(now, at))
+                format!("used {}", crate::proxies::ago(now, at))
             });
         out.push_str(&format!(
             "  {:<40} {:<8} {}, {} requests, {} refused{}\n",

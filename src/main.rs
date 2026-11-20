@@ -12,6 +12,7 @@ mod listing;
 mod people;
 mod plugins;
 mod projects;
+mod proxies;
 mod scheduling;
 mod secrets;
 mod worker;

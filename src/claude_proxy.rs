@@ -17,7 +17,6 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
@@ -145,88 +144,6 @@ pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
     Ok(())
 }
 
-/// Each person's machines, as their link last reported them.
-pub(crate) type Reported = BTreeMap<String, Vec<String>>;
-
-/// Each person's machines: those their link last listed, and those they
-/// asked for (`proxy_target`) before the container exists.
-#[derive(Default)]
-struct PersonMachines {
-    listed: Reported,
-    requested: Reported,
-}
-
-/// A person has at most this many machine targets, listed and requested
-/// together.
-const MAX_PERSON_MACHINES: usize = 16;
-
-fn person_machines() -> &'static Mutex<PersonMachines> {
-    static MACHINES: OnceLock<Mutex<PersonMachines>> = OnceLock::new();
-    MACHINES.get_or_init(Mutex::default)
-}
-
-fn merged(known: &PersonMachines) -> Reported {
-    let mut merged = known.listed.clone();
-    for (person, machines) in &known.requested {
-        let entry = merged.entry(person.clone()).or_default();
-        entry.extend(machines.iter().cloned());
-        entry.sort();
-        entry.dedup();
-    }
-    merged
-}
-
-/// Each person's machines the admin's proxies serve: listed and requested.
-/// The git proxy's targets follow them too (`crate::git_proxy`).
-pub(crate) fn reported_machines() -> Reported {
-    merged(&person_machines().lock().unwrap())
-}
-
-/// The admin's link's listing of one person's machines. A requested
-/// machine that is listed is no longer only requested. Returns whether the
-/// targets changed, so the caller publishes `proxy_targets`.
-pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
-    machines.retain(|machine| vendetta_protocol::valid_machine_name(machine));
-    machines.sort();
-    machines.dedup();
-    machines.truncate(MAX_PERSON_MACHINES);
-    let mut known = person_machines().lock().unwrap();
-    let before = merged(&known);
-    if let Some(requested) = known.requested.get_mut(person) {
-        requested.retain(|machine| !machines.contains(machine));
-    }
-    known.listed.insert(person.to_owned(), machines);
-    merged(&known) != before
-}
-
-/// A person asks for their machine's targets before the container exists
-/// (the peer method `proxy_target`, on their own socket): the Claude proxy's
-/// and the git proxy's. Returns whether the targets changed.
-pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
-    anyhow::ensure!(
-        vendetta_protocol::valid_machine_name(machine),
-        "proxy_target: {machine:?} is not a machine name"
-    );
-    let mut known = person_machines().lock().unwrap();
-    let before = merged(&known);
-    let total = before.get(person).map_or(0, Vec::len);
-    let already = before
-        .get(person)
-        .is_some_and(|machines| machines.iter().any(|name| name == machine));
-    if !already {
-        anyhow::ensure!(
-            total < MAX_PERSON_MACHINES,
-            "proxy_target: a person has at most {MAX_PERSON_MACHINES} machines"
-        );
-        known
-            .requested
-            .entry(person.to_owned())
-            .or_default()
-            .push(machine.to_owned());
-    }
-    Ok(merged(&known) != before)
-}
-
 /// Every target, from the machines, the registry's people, and their
 /// reported machines. A person with their own Claude and nothing shared has
 /// none.
@@ -234,7 +151,7 @@ pub fn targets(
     machines: &[(String, PathBuf)],
     machines_shared: &crate::claude_proxy::shared_tools::Set,
     people: &[Served],
-    reported: &Reported,
+    reported: &crate::proxies::Reported,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
     for (name, directory) in machines {
@@ -289,7 +206,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
         })
         .collect::<Vec<_>>();
     let people = served_people(&state)?;
-    let reported = reported_machines();
+    let reported = crate::proxies::reported_machines();
     let machines_shared =
         crate::claude_proxy::shared_tools::picked_for(crate::claude_proxy::shared_tools::MACHINES);
     let mut targets = targets(&machines, &machines_shared, &people, &reported);
@@ -457,25 +374,8 @@ pub fn status_command(json_output: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&status)?);
         return Ok(());
     }
-    print!("{}", describe(&status, now_ms()));
+    print!("{}", describe(&status, crate::proxies::now_ms()));
     Ok(())
-}
-
-pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-pub(crate) fn ago(now: u64, then: u64) -> String {
-    let seconds = now.saturating_sub(then) / 1000;
-    match seconds {
-        0..60 => format!("{seconds}s ago"),
-        60..3600 => format!("{}m ago", seconds / 60),
-        3600..86400 => format!("{}h ago", seconds / 3600),
-        _ => format!("{}d ago", seconds / 86400),
-    }
 }
 
 /// The status as text: the login, then one line per target.
@@ -503,7 +403,7 @@ pub fn describe(status: &Value, now: u64) -> String {
     if let Some(refresh) = source["refresh"].as_str() {
         out.push_str(&format!("; last refresh {refresh}"));
         if let Some(at) = source["refreshed_ms"].as_u64() {
-            out.push_str(&format!(" {}", ago(now, at)));
+            out.push_str(&format!(" {}", crate::proxies::ago(now, at)));
         }
     }
     out.push('\n');
@@ -515,7 +415,7 @@ pub fn describe(status: &Value, now: u64) -> String {
         let used = target["last_used_ms"]
             .as_u64()
             .map_or("never used".to_owned(), |at| {
-                format!("used {}", ago(now, at))
+                format!("used {}", crate::proxies::ago(now, at))
             });
         out.push_str(&format!(
             "  {:<40} {:<8} {}, {} requests, {} in / {} out tokens{}\n",
@@ -553,7 +453,7 @@ mod tests {
             },
         };
         let people = vec![served("ana", true, &[]), served("eve", false, &["notes"])];
-        let mut reported = BTreeMap::new();
+        let mut reported = std::collections::BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
         reported.insert("eve".to_owned(), vec!["x".to_owned()]);
         // Not in this registry (unregistered, or with their own login): none.
@@ -580,34 +480,6 @@ mod tests {
             "{}",
             targets[1].dir.display()
         );
-    }
-
-    #[test]
-    fn person_machine_reports_say_when_they_change() {
-        assert!(set_instance_machines(
-            "test-ana",
-            vec!["b".into(), "a".into()]
-        ));
-        assert!(!set_instance_machines(
-            "test-ana",
-            vec!["a".into(), "b".into()]
-        ));
-        assert!(set_instance_machines("test-ana", vec!["a".into()]));
-    }
-
-    #[test]
-    fn a_person_gets_a_bounded_number_of_machines() {
-        let listed: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
-        set_instance_machines("test-many", listed);
-        for i in 0..6 {
-            request_instance_machine("test-many", &format!("r{i}")).unwrap();
-        }
-        // Listed and requested count together.
-        let refused = request_instance_machine("test-many", "r6").unwrap_err();
-        assert!(refused.to_string().contains("at most 16"), "{refused}");
-        // One they already have is no new machine.
-        assert!(request_instance_machine("test-many", "l3").is_ok());
-        assert!(request_instance_machine("test-many", "r2").is_ok());
     }
 
     #[test]
