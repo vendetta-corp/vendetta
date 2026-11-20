@@ -119,7 +119,8 @@ Rerun `install.sh`. It restarts the scheduler, and on macOS the worker too. Othe
 running processes keep their old code until restarted:
 
 - On Linux, restart the notification worker.
-- Restart omp, OpenCode, and Claude Code agents to load their updated integrations.
+- Restart omp and OpenCode agents to load their updated integrations. Claude Code
+  reloads its Mod by itself: an idle session at once, a working one when its turn ends.
 
 Gemini hooks use the new binary on their next event. Codex's hooks run its harness's binary once `vendetta install codex` rewrites them, which `install.sh` does; approve them under `/hooks` in Codex.
 

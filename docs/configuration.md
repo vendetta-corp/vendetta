@@ -187,13 +187,15 @@ vendetta secret audit         # what was read, asked, and decided
 
 ## How status is detected
 
-- **Discovery:** agents are found among your processes by provider. Process ancestry
+- **Discovery:** agents are found among your processes by the rules each harness
+  declares (its plugin's, [Plugins](plugins.md#writing-a-harness)). Process ancestry
   places each in its tmux pane; agents outside tmux are grouped by git project,
   unless their `XDG_STATE_HOME` or `HOME` names another Vendetta state directory.
 - **Status:** integrations write small status records to `~/.local/state/vendetta`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state.
-- **Codex fallback:** without hooks, Codex status comes from its rollout files.
+- **Transcript status:** a harness whose agents' status is their transcript, as Codex's,
+  reads it from there when no hook reports it.
 - **Quiet agents:** an agent never becomes idle just because it has gone quiet.
 
 `vendetta snapshot` prints the tmux panes and their agents as JSON. Its `source` field
