@@ -16,7 +16,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use vendetta_protocol::Provider;
 
 pub(super) const FILE_NAME: &str = "vendetta.toml";
 pub(crate) const MAX_FILE: u64 = 64 * 1024;
@@ -109,7 +108,7 @@ pub(super) struct Checked {
 pub(super) struct Agent {
     pub(super) id: String,
     pub(super) name: Option<String>,
-    pub(super) provider: Provider,
+    pub(super) provider: vendetta_protocol::ProviderId,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) cwd: String,
@@ -295,11 +294,11 @@ pub(super) fn still_inside(folder: &str, cwd: &str) -> Result<()> {
 }
 
 /// The provider a declared agent or schedule names, one Vendetta resumes.
-fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
+fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
     let provider = match name {
-        Some(name) => {
-            Provider::parse(name).with_context(|| format!("{what}: unknown provider {name:?}"))?
-        }
+        Some(name) => crate::agents::providers::registry::get(name)
+            .map(|harness| harness.id().clone())
+            .with_context(|| format!("{what}: unknown provider {name:?}"))?,
         None => crate::agents::harnesses::default_provider(),
     };
     ensure!(
@@ -402,7 +401,7 @@ pub(super) fn check(
             model: agent.model.clone(),
             effort: agent.effort.clone(),
         };
-        crate::agents::harnesses::arguments(provider, &choice).with_context(|| what.clone())?;
+        crate::agents::harnesses::arguments(&provider, &choice).with_context(|| what.clone())?;
         let (manager, managed_by) = match &agent.manager {
             None | Some(RawManager::Is(false)) => (false, None),
             Some(RawManager::Is(true)) => (true, None),
@@ -487,7 +486,7 @@ pub(super) fn check(
                         && !schedule.reuse,
                     "{what}: a schedule for a declared agent takes its provider and folder; leave out provider, cwd, new, and reuse"
                 );
-                (agent.provider, agent.cwd.clone(), false)
+                (agent.provider.clone(), agent.cwd.clone(), false)
             }
             None => {
                 ensure!(
@@ -495,8 +494,9 @@ pub(super) fn check(
                     "{what}: choose new or reuse, not both"
                 );
                 let provider = match schedule.provider.as_deref() {
-                    Some(name) => Provider::parse(name)
-                        .filter(|p| crate::agents::providers::capabilities(p.as_str()).launchable)
+                    Some(name) => crate::agents::providers::registry::get(name)
+                        .filter(|harness| harness.capabilities.launchable)
+                        .map(|harness| harness.id().clone())
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
                     None => crate::agents::harnesses::default_provider(),
                 };
@@ -1077,7 +1077,9 @@ impl Declared {
     /// The agent as its binding last recorded it, without its brief, and its
     /// project: what resumes it while its file is gone or invalid.
     pub(super) fn recorded(&self) -> Option<(Agent, String)> {
-        let provider = Provider::parse(&self.provider)?;
+        let provider = crate::agents::providers::registry::get(&self.provider)?
+            .id()
+            .clone();
         let project = self
             .spec
             .project

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use vendetta_harness::wire::LaunchRequest;
-use vendetta_protocol::Provider;
 
 use crate::agents::harness_link;
 use crate::agents::providers::registry;
@@ -53,10 +52,10 @@ struct Configuration {
 pub(crate) struct Settings {
     /// `[harnesses] default`: the provider preselected for new launches when
     /// none is chosen; unset, the first launchable one.
-    default: Option<Provider>,
+    default: Option<vendetta_protocol::ProviderId>,
     /// Each configured `[harnesses.ID]`; any other harness launches as its
     /// default does.
-    harnesses: BTreeMap<Provider, Harness>,
+    harnesses: BTreeMap<vendetta_protocol::ProviderId, Harness>,
     /// A machine's worker: harnesses start without approval prompts.
     machine: bool,
 }
@@ -80,19 +79,20 @@ impl Settings {
     }
 
     /// The configured default, else the first launchable harness.
-    pub(crate) fn default_provider(&self) -> Provider {
+    pub(crate) fn default_provider(&self) -> vendetta_protocol::ProviderId {
         self.default
+            .clone()
             .or_else(|| {
-                registry::launchable().find_map(|harness| Provider::parse(harness.id().as_str()))
+                registry::launchable()
+                    .next()
+                    .map(|harness| harness.id().clone())
             })
             .expect("a launchable harness")
     }
 
     /// Each harness `[harnesses]` names: in `default`, or a table of its own.
-    fn named(&self) -> impl Iterator<Item = Provider> + '_ {
-        self.default
-            .into_iter()
-            .chain(self.harnesses.keys().copied())
+    fn named(&self) -> impl Iterator<Item = &vendetta_protocol::ProviderId> + '_ {
+        self.default.iter().chain(self.harnesses.keys())
     }
 }
 
@@ -101,7 +101,8 @@ impl<'de> Deserialize<'de> for Settings {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
         let provider = |name: &str| {
-            Provider::parse(name)
+            crate::agents::providers::registry::get(name)
+                .map(|harness| harness.id().clone())
                 .ok_or_else(|| D::Error::custom(format!("unknown harness {name:?} in [harnesses]")))
         };
         if let Some(default) = configuration.default {
@@ -172,7 +173,7 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
     }
     for (provider, harness) in &settings.harnesses {
         if registry::get(provider.as_str()).is_some() {
-            check(*provider, &harness.team)
+            check(&*provider, &harness.team)
                 .map_err(|error| anyhow::anyhow!("harnesses.{provider}.team: {error}"))?;
         }
     }
@@ -186,20 +187,20 @@ impl Harness {
     /// The models offered when creating an agent: the configured ones, else
     /// what the provider's own picker offers, asked at most once a minute.
     /// A harness that cannot answer now offers none.
-    fn offered(&self, provider: Provider) -> Vec<String> {
-        type Kept = BTreeMap<(Provider, Vec<String>), (Instant, Vec<String>)>;
+    fn offered(&self, provider: &str) -> Vec<String> {
+        type Kept = BTreeMap<(String, Vec<String>), (Instant, Vec<String>)>;
         static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
         if let Some(models) = &self.models {
             return models.clone();
         }
-        let key = (provider, self.environment.clone());
+        let key = (provider.to_owned(), self.environment.clone());
         if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)
             && asked.elapsed() < MODELS_KEPT
         {
             return models.clone();
         }
-        let Ok(models) = harness_link::link(provider.as_str())
-            .and_then(|link| link.get().models(&self.environment))
+        let Ok(models) =
+            harness_link::link(provider).and_then(|link| link.get().models(&self.environment))
         else {
             return Vec::new();
         };
@@ -232,31 +233,28 @@ impl Settings {
     }
 
     /// Launchable `provider`'s configuration, its own or the default.
-    fn harness(&self, provider: Provider) -> Result<std::borrow::Cow<'_, Harness>> {
+    fn harness(&self, provider: &str) -> Result<std::borrow::Cow<'_, Harness>> {
         anyhow::ensure!(
-            registry::get(provider.as_str()).is_some_and(|harness| harness.capabilities.launchable),
+            registry::get(provider).is_some_and(|harness| harness.capabilities.launchable),
             "Unsupported launch provider: {provider}"
         );
-        Ok(match self.harnesses.get(&provider) {
+        Ok(match self.harnesses.get(provider) {
             Some(harness) => std::borrow::Cow::Borrowed(harness),
             None => std::borrow::Cow::Owned(self.default_harness()),
         })
     }
 
-    pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy> {
+    pub(crate) fn policy(&self, provider: &str) -> Result<LaunchPolicy> {
         let harness = self.harness(provider)?;
         let mut policy = LaunchPolicy {
             arguments: harness.args.clone(),
             environment: harness.environment.clone(),
         };
         if harness.unattended {
-            let unattended =
-                harness_link::held(provider.as_str())?
-                    .get()
-                    .launch(&LaunchRequest {
-                        unattended: true,
-                        ..LaunchRequest::default()
-                    })?;
+            let unattended = harness_link::held(provider)?.get().launch(&LaunchRequest {
+                unattended: true,
+                ..LaunchRequest::default()
+            })?;
             policy.arguments.splice(0..0, unattended.arguments);
             policy.environment.splice(0..0, unattended.environment);
         }
@@ -292,11 +290,11 @@ pub(crate) fn configure(settings: &Settings) {
     CONFIGURATION.set(settings.clone());
 }
 
-pub(crate) fn default_provider() -> Provider {
+pub(crate) fn default_provider() -> vendetta_protocol::ProviderId {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default_provider()
 }
 
-pub(super) fn policy(provider: Provider) -> Result<LaunchPolicy> {
+pub(super) fn policy(provider: &str) -> Result<LaunchPolicy> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
 }
 
@@ -306,8 +304,8 @@ fn settings() -> &'static Settings {
 
 /// `choice` checked against `provider`'s declaration: a launchable harness,
 /// a model that is one word, an effort it declares. Asks the harness nothing.
-pub(crate) fn check(provider: Provider, choice: &Choice) -> Result<()> {
-    let harness = registry::get(provider.as_str())
+pub(crate) fn check(provider: &str, choice: &Choice) -> Result<()> {
+    let harness = registry::get(provider)
         .filter(|harness| harness.capabilities.launchable)
         .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))?;
     if let Some(model) = &choice.model {
@@ -330,12 +328,12 @@ pub(crate) fn check(provider: Provider, choice: &Choice) -> Result<()> {
 
 /// The provider flags that start a launch on `choice`'s model and effort,
 /// checked, from the harness. They are part of the launch a restore repeats.
-pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
+pub(crate) fn arguments(provider: &str, choice: &Choice) -> Result<Vec<String>> {
     check(provider, choice)?;
     if choice.model.is_none() && choice.effort.is_none() {
         return Ok(Vec::new());
     }
-    Ok(harness_link::held(provider.as_str())?
+    Ok(harness_link::held(provider)?
         .get()
         .launch(&LaunchRequest {
             choice: wire(choice),
@@ -346,9 +344,9 @@ pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<Strin
 
 /// The provider's own commands that move a running agent to `choice`'s
 /// model, then its effort, as typed; checked as a launch's are.
-pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
+pub(crate) fn live_commands(provider: &str, choice: &Choice) -> Result<Vec<String>> {
     anyhow::ensure!(
-        crate::agents::providers::capabilities(provider.as_str()).changes_model_live,
+        crate::agents::providers::capabilities(provider).changes_model_live,
         "{provider} cannot change a running agent's model or effort"
     );
     anyhow::ensure!(
@@ -357,7 +355,7 @@ pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<S
     );
     // The launch's checks, so a live change takes what a launch takes.
     check(provider, choice)?;
-    harness_link::held(provider.as_str())?
+    harness_link::held(provider)?
         .get()
         .live_commands(&wire(choice))
 }
@@ -373,24 +371,24 @@ fn target(session_id: &str, session_file: &str, cwd: &str) -> vendetta_harness::
 /// Whether `provider`'s saved conversation still holds `session_id`, in its
 /// saved working directory, to resume.
 pub(crate) fn verify_resume(
-    provider: Provider,
+    provider: &str,
     session_id: &str,
     session_file: &str,
     cwd: &str,
 ) -> Result<()> {
-    harness_link::held(provider.as_str())?
+    harness_link::held(provider)?
         .get()
         .verify_resume(&target(session_id, session_file, cwd))
 }
 
 /// The arguments that resume `provider`'s exact conversation, verified first.
 pub(crate) fn resume(
-    provider: Provider,
+    provider: &str,
     session_id: &str,
     session_file: &str,
     cwd: &str,
 ) -> Result<Vec<String>> {
-    harness_link::held(provider.as_str())?
+    harness_link::held(provider)?
         .get()
         .resume(&target(session_id, session_file, cwd))
 }
@@ -398,8 +396,8 @@ pub(crate) fn resume(
 /// Readies `cwd` for a launch of `provider` there. A harness that cannot be
 /// reached fails the launch; one that cannot ready it leaves the launch to
 /// ask what it would have answered.
-pub(crate) fn prepare(provider: Provider, cwd: &str) -> Result<()> {
-    let link = harness_link::held(provider.as_str())?;
+pub(crate) fn prepare(provider: &str, cwd: &str) -> Result<()> {
+    let link = harness_link::held(provider)?;
     if let Err(error) = link.get().prepare(std::path::Path::new(cwd)) {
         eprintln!("{provider} could not ready {cwd} for its launch: {error:#}");
     }
@@ -409,10 +407,10 @@ pub(crate) fn prepare(provider: Provider, cwd: &str) -> Result<()> {
 /// The arguments that start `provider` under session profile `profile`, from
 /// the harness, `profile` checked first.
 pub(crate) fn profile_arguments(
-    provider: Provider,
+    provider: &str,
     profile: &vendetta_protocol::Profile,
 ) -> Result<Vec<String>> {
-    Ok(harness_link::held(provider.as_str())?
+    Ok(harness_link::held(provider)?
         .get()
         .launch(&LaunchRequest {
             profile: Some(profile.clone()),
@@ -422,8 +420,8 @@ pub(crate) fn profile_arguments(
 }
 
 /// The arguments that give `provider`'s new conversation display name `name`.
-pub(crate) fn name_arguments(provider: Provider, name: &str) -> Result<Vec<String>> {
-    Ok(harness_link::held(provider.as_str())?
+pub(crate) fn name_arguments(provider: &str, name: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider)?
         .get()
         .launch(&LaunchRequest {
             name: Some(name.into()),
@@ -443,7 +441,7 @@ pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
 /// What an agent its manager creates runs with, each part on its own: what
 /// the create names, else the manager's team's for the provider, else
 /// `[harnesses.PROVIDER] team`'s.
-pub(crate) fn team_choice(provider: Provider, chosen: Choice, manager: Option<&Choice>) -> Choice {
+pub(crate) fn team_choice(provider: &str, chosen: Choice, manager: Option<&Choice>) -> Choice {
     let team = settings()
         .harness(provider)
         .map(|harness| harness.team.clone())
@@ -456,13 +454,13 @@ pub(crate) fn team_choice(provider: Provider, chosen: Choice, manager: Option<&C
 }
 
 /// The launchable provider `name` names, or the configured default.
-pub(crate) fn launchable(name: Option<&str>) -> Result<Provider> {
+pub(crate) fn launchable(name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
     let Some(name) = name else {
         return Ok(settings().default_provider());
     };
     registry::get(name)
         .filter(|harness| harness.capabilities.launchable)
-        .map(|harness| harness.plugin.id())
+        .map(|harness| harness.id().clone())
         .ok_or_else(|| anyhow::anyhow!("provider must be one of {}", launchable_ids()))
 }
 
@@ -483,7 +481,7 @@ pub(crate) fn options() -> serde_json::Value {
             let provider = registered.plugin.id();
             let harness = settings.harness(provider).ok()?;
             Some(serde_json::json!({
-                "provider": provider.as_str(),
+                "provider": provider,
                 "models": harness.offered(provider),
                 "team": {"model": harness.team.model, "effort": harness.team.effort},
             }))
@@ -504,31 +502,27 @@ mod tests {
             effort: effort.map(str::to_owned),
         };
         assert_eq!(
-            arguments(Provider::Claude, &choice(Some("opus"), Some("high"))).unwrap(),
+            arguments("claude", &choice(Some("opus"), Some("high"))).unwrap(),
             ["--model=opus", "--effort=high"]
         );
         assert_eq!(
-            arguments(Provider::Codex, &choice(Some("gpt-5.5"), Some("xhigh"))).unwrap(),
+            arguments("codex", &choice(Some("gpt-5.5"), Some("xhigh"))).unwrap(),
             [
                 "--model=gpt-5.5",
                 "--config=model_reasoning_effort=\"xhigh\""
             ]
         );
         assert_eq!(
-            arguments(Provider::Omp, &choice(None, Some("max"))).unwrap(),
+            arguments("omp", &choice(None, Some("max"))).unwrap(),
             ["--thinking=max"]
         );
-        assert!(
-            arguments(Provider::Claude, &Choice::default())
-                .unwrap()
-                .is_empty()
-        );
+        assert!(arguments("claude", &Choice::default()).unwrap().is_empty());
         for (provider, bad) in [
-            (Provider::Claude, choice(None, Some("minimal"))),
-            (Provider::Omp, choice(None, Some("sideways"))),
-            (Provider::Claude, choice(Some("--dangerous"), None)),
-            (Provider::Claude, choice(Some("two words"), None)),
-            (Provider::Claude, choice(Some(""), None)),
+            ("claude", choice(None, Some("minimal"))),
+            ("omp", choice(None, Some("sideways"))),
+            ("claude", choice(Some("--dangerous"), None)),
+            ("claude", choice(Some("two words"), None)),
+            ("claude", choice(Some(""), None)),
         ] {
             assert!(arguments(provider, &bad).is_err(), "{provider} {bad:?}");
         }
@@ -541,28 +535,28 @@ mod tests {
             effort: effort.map(str::to_owned),
         };
         assert_eq!(
-            live_commands(Provider::Claude, &choice(Some("opus[1m]"), Some("max"))).unwrap(),
+            live_commands("claude", &choice(Some("opus[1m]"), Some("max"))).unwrap(),
             ["/model opus[1m]", "/effort max"]
         );
         assert_eq!(
             live_commands(
-                Provider::Omp,
+                "omp",
                 &choice(Some("anthropic/claude-opus-5-5"), Some("off"))
             )
             .unwrap(),
             ["/switch anthropic/claude-opus-5-5", "/effort off"]
         );
         assert_eq!(
-            live_commands(Provider::Claude, &choice(None, Some("low"))).unwrap(),
+            live_commands("claude", &choice(None, Some("low"))).unwrap(),
             ["/effort low"]
         );
         for (provider, wrong) in [
-            (Provider::Claude, choice(None, None)),
-            (Provider::Claude, choice(None, Some("off"))),
-            (Provider::Claude, choice(Some("two words"), None)),
-            (Provider::Claude, choice(Some("-x"), None)),
-            (Provider::Codex, choice(Some("gpt-5.5"), None)),
-            (Provider::OpenCode, choice(Some("x"), None)),
+            ("claude", choice(None, None)),
+            ("claude", choice(None, Some("off"))),
+            ("claude", choice(Some("two words"), None)),
+            ("claude", choice(Some("-x"), None)),
+            ("codex", choice(Some("gpt-5.5"), None)),
+            ("opencode", choice(Some("x"), None)),
         ] {
             assert!(
                 live_commands(provider, &wrong).is_err(),
@@ -579,38 +573,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            settings
-                .harness(Provider::Claude)
-                .unwrap()
-                .models
-                .as_deref(),
+            settings.harness("claude").unwrap().models.as_deref(),
             Some(&["opus".to_owned()][..])
         );
         assert_eq!(
-            settings
-                .harness(Provider::Claude)
-                .unwrap()
-                .team
-                .effort
-                .as_deref(),
+            settings.harness("claude").unwrap().team.effort.as_deref(),
             Some("high")
         );
         assert_eq!(
-            settings
-                .harness(Provider::Codex)
-                .unwrap()
-                .team
-                .model
-                .as_deref(),
+            settings.harness("codex").unwrap().team.model.as_deref(),
             Some("gpt-5.5")
         );
-        assert_eq!(
-            Settings::default()
-                .harness(Provider::Claude)
-                .unwrap()
-                .models,
-            None
-        );
+        assert_eq!(Settings::default().harness("claude").unwrap().models, None);
         for bad in [
             "[claude]\nmodels = [\"-x\"]",
             "[claude]\nteam = { size = 3 }",
@@ -624,12 +598,9 @@ mod tests {
         let host = Settings::defaults(false);
         let machine = Settings::defaults(true);
         for (provider, flag) in [
-            (
-                Provider::Codex,
-                "--dangerously-bypass-approvals-and-sandbox",
-            ),
-            (Provider::Omp, "--approval-mode=yolo"),
-            (Provider::Claude, "--dangerously-skip-permissions"),
+            ("codex", "--dangerously-bypass-approvals-and-sandbox"),
+            ("omp", "--approval-mode=yolo"),
+            ("claude", "--dangerously-skip-permissions"),
         ] {
             let policy = host.policy(provider).unwrap();
             assert!(policy.arguments.is_empty(), "{provider}");
@@ -642,7 +613,7 @@ mod tests {
         assert!(!crate::people::machines::inside::inside());
         assert!(
             Settings::default()
-                .policy(Provider::Claude)
+                .policy("claude")
                 .unwrap()
                 .arguments
                 .is_empty()
@@ -651,7 +622,7 @@ mod tests {
 
     #[test]
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
-        for provider in [Provider::Gemini, Provider::Aider] {
+        for provider in ["gemini", "aider"] {
             assert!(Settings::default().policy(provider).is_err(), "{provider}");
         }
     }

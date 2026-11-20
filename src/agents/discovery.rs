@@ -54,7 +54,7 @@ pub(crate) fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>
     }
     items.sort_by(|a, b| vendetta_ui_common::rank::compare(&key(a), &key(b)));
     let mut seen = HashSet::new();
-    items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
+    items.retain(|item| seen.insert((item.agent.provider.clone(), item.agent.pid)));
     items.truncate(count);
     items
 }
@@ -200,7 +200,7 @@ impl Monitor {
                     && agent.pid == pane.pid
                     && let Some(id) = crate::agents::launch::resumed_session(
                         &pane.server,
-                        agent.provider,
+                        &agent.provider,
                         pane.pid,
                         &process_start(pane.pid),
                     )
@@ -213,7 +213,7 @@ impl Monitor {
         if !names.is_empty() {
             let placed = panes.iter_mut().flat_map(|pane| pane.agents.iter_mut());
             for agent in placed.chain(unplaced.iter_mut().map(|found| &mut found.agent)) {
-                let key = crate::agents::names::key(agent.provider, agent.pid, &agent.session_id);
+                let key = crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id);
                 if let Some(name) = names.get(&key) {
                     agent.title.clone_from(name);
                 }
@@ -365,7 +365,7 @@ impl Monitor {
                 });
             discovered.push(Discovered {
                 agent: Agent {
-                    provider,
+                    provider: harness.id().clone(),
                     title,
                     pid,
                     session_id,

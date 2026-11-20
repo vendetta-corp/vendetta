@@ -16,7 +16,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Provider;
 
 /// Tells the owner something: a title and a line.
 pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -1085,7 +1084,7 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
-        crate::agents::providers::provider_executable(spec.provider, Path::new(&spec.cwd))
+        crate::agents::providers::provider_executable(&spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
@@ -1117,7 +1116,7 @@ impl Reconciler {
         // One bounded wait: for its process, or with a brief to send, for it
         // to take input. Each step below beats the heartbeat.
         let briefing = (!spec.manager).then_some(spec.brief.as_ref()).flatten();
-        let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
+        let found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
             .map_err(|error| never_showed(false, error))?;
         // Its keys, as soon as they are known: one that exits before its
         // session is named is then never taken for one never started.
@@ -1141,7 +1140,7 @@ impl Reconciler {
             }
         } else if let Some(brief) = briefing {
             // Its first prompt, once it takes input.
-            match await_agent(control, &receipt, spec.provider, true, heartbeat) {
+            match await_agent(control, &receipt, &spec.provider, true, heartbeat) {
                 Ok(ready) => {
                     heartbeat.beat();
                     match control.send_as_worker(&ready.id, brief, "Project brief") {
@@ -1187,7 +1186,7 @@ impl Reconciler {
         let (control, host) = self.control().map_err(Failed::Certain)?;
         let receipt = crate::agents::launch::declared(
             &**host,
-            spec.provider,
+            &spec.provider,
             &declared.cwd,
             project,
             choice,
@@ -1205,7 +1204,7 @@ impl Reconciler {
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
         heartbeat.beat();
-        let found = await_agent(control, &receipt, spec.provider, false, heartbeat)
+        let found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
             .map_err(|error| never_showed(true, error))?;
         Ok(Started {
             process_key: found.process_key,
@@ -1257,7 +1256,7 @@ impl Reconciler {
                 "The machine's launch named no pane"
             )));
         }
-        let provider = spec.provider;
+        let provider = &spec.provider;
         let ours = |agent: &Value| {
             agent["machine"]["name"] == machine
                 && agent["machine"]["pane"] == pane.as_str()
@@ -1344,7 +1343,7 @@ impl Reconciler {
             .call("resume_agent", json!({"id": id}))
             .map_err(machine_failure)?;
         heartbeat.beat();
-        let provider = spec.provider;
+        let provider = &spec.provider;
         let found = await_listed(
             control,
             &|agent| {
@@ -1848,7 +1847,7 @@ fn listed(control: &mut Control) -> Vec<Value> {
 fn await_agent(
     control: &mut Control,
     receipt: &Value,
-    provider: Provider,
+    provider: &str,
     ready: bool,
     heartbeat: &vendetta_protocol::Heartbeat,
 ) -> Result<Found> {
@@ -1863,7 +1862,7 @@ fn await_agent(
         &|agent| {
             agent["pane"] == pane.as_str()
                 && agent["server_key"] == server.as_str()
-                && agent["provider"] == provider.as_str()
+                && agent["provider"] == provider
         },
         ready,
         true,
@@ -1988,7 +1987,7 @@ fn choice_for(
     let teams = crate::agents::teams::current();
     let manager_key = manager_key(spec, store, folder);
     crate::agents::harnesses::team_choice(
-        spec.provider,
+        &spec.provider,
         chosen,
         manager_key
             .as_deref()

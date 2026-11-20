@@ -102,14 +102,14 @@ pub fn peer_identity(key: &str) -> Option<(&str, &str)> {
 }
 
 /// The provider a process, conversation, machine, or peer key names.
-pub fn key_provider(key: &str) -> Option<crate::Provider> {
+pub fn key_provider(key: &str) -> Option<&str> {
     let key = peer_identity(key).map_or(key, |(_, inner)| inner);
     let key = machine_identity(key).map_or(key, |(_, inner)| inner);
     let provider = match process_identity(key) {
         Some((_, provider, _, _)) => provider,
         None => serialized_parts::<2>(key, "conversation")?[0],
     };
-    crate::Provider::parse(provider)
+    crate::ProviderId::new(provider).is_ok().then_some(provider)
 }
 
 #[cfg(test)]
@@ -137,7 +137,7 @@ mod tests {
         let machine = machine_key("groceries", &conversation).unwrap();
         let key = peer_key("ana", &machine).unwrap();
         assert_eq!(peer_identity(&key), Some(("ana", machine.as_str())));
-        assert_eq!(key_provider(&key), Some(crate::Provider::Claude));
+        assert_eq!(key_provider(&key), Some("claude"));
         assert_eq!(process_identity(&key), None);
         assert_eq!(machine_identity(&key), None);
         assert!(peer_key("ana", &key).is_none(), "never nested");
@@ -186,13 +186,17 @@ mod tests {
             assert!(key.starts_with("vendetta:machine:v1/9:groceries/"));
             assert_eq!(machine_identity(&key), Some(("groceries", inner.as_str())));
             assert_eq!(process_identity(&key), None);
-            assert_eq!(key_provider(&key), Some(crate::Provider::Claude));
+            assert_eq!(key_provider(&key), Some("claude"));
             // No nesting: a machine's key is never another machine's inner key.
             assert_eq!(machine_key("other", &key), None);
         }
-        assert_eq!(key_provider(&process), Some(crate::Provider::Claude));
-        assert_eq!(key_provider(&conversation), Some(crate::Provider::Claude));
-        assert_eq!(key_provider("vendetta:conversation:v1/4:nope/1:s"), None);
+        assert_eq!(key_provider(&process), Some("claude"));
+        assert_eq!(key_provider(&conversation), Some("claude"));
+        assert_eq!(
+            key_provider("vendetta:conversation:v1/4:nope/1:s"),
+            Some("nope")
+        );
+        assert_eq!(key_provider("vendetta:conversation:v1/4:No P/1:s"), None);
         for name in ["", "Groceries", "-x", "a b", "a/b", &"a".repeat(64)] {
             assert_eq!(machine_key(name, &process), None, "{name:?}");
         }

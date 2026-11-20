@@ -44,7 +44,7 @@ impl Router {
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
                     && vendetta_protocol::key_provider(&agent.process_key)
-                        .is_some_and(|provider| provider.as_str() == agent.provider.as_str())
+                        .is_some_and(|provider| provider == agent.provider.as_str())
                     // A reset reopens the agent's own host pane; a machine
                     // agent has none.
                     && agent.machine.is_none()

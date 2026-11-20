@@ -3,8 +3,7 @@
 
 use serde_json::{Value, json};
 use vendetta_protocol::{
-    Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Runtime, Script, State,
-    history::Activity,
+    Declaration, Detect, HarnessIcon, Logo, ProviderId, Runtime, Script, State, history::Activity,
 };
 use vendetta_provider::{HookSettings, HookStatus, ProviderPlugin, owned};
 
@@ -21,8 +20,8 @@ const EVENTS: &[&str] = &[
 pub struct Gemini;
 
 impl ProviderPlugin for Gemini {
-    fn id(&self) -> Provider {
-        Provider::Gemini
+    fn id(&self) -> &'static str {
+        "gemini"
     }
     fn declaration(&self) -> Declaration {
         Declaration {

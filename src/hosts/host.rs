@@ -17,7 +17,6 @@ use std::{
     sync::Arc,
 };
 use vendetta_host::{Backend, client};
-use vendetta_protocol::Provider;
 
 pub(crate) use vendetta_host::{
     Input as Typed, KeyPress, LaunchDestination, LaunchReceipt, Pin, Screen, Session, TerminalRef,
@@ -153,7 +152,7 @@ pub(crate) trait Host: Send + Sync {
 
     fn launch_agent(
         &self,
-        provider: Provider,
+        provider: &str,
         cwd: &str,
         destination: LaunchDestination<'_>,
         choice: &crate::agents::harnesses::Choice,
@@ -164,7 +163,7 @@ pub(crate) trait Host: Send + Sync {
 
     fn launch_profile(
         &self,
-        provider: Provider,
+        provider: &str,
         cwd: &str,
         destination: LaunchDestination<'_>,
         profile: &crate::agents::session_profiles::Profile,
@@ -177,7 +176,7 @@ pub(crate) trait Host: Send + Sync {
     /// Start an agent for a schedule, resuming `session_id` when given.
     fn schedule_launch(
         &self,
-        provider: Provider,
+        provider: &str,
         cwd: &str,
         session: &str,
         arguments: &[&str],

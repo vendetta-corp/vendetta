@@ -40,7 +40,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::{Capability, Declaration, Provider};
+use vendetta_protocol::{Capability, Declaration};
 
 /// What a harness declared it can do, as flags read on hot paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,7 +135,8 @@ impl Capabilities {
 /// the core's registry; every method is a plain dispatch, so hot paths pay a
 /// virtual call and no allocation beyond what the method itself returns.
 pub trait ProviderPlugin: Send + Sync {
-    fn id(&self) -> Provider;
+    /// Its declared id.
+    fn id(&self) -> &'static str;
 
     /// What it says of itself: its name, look, capabilities, how its
     /// processes are told apart, and its efforts.
@@ -300,7 +301,7 @@ pub trait ProviderPlugin: Send + Sync {
 
     /// Its executable on `PATH`, relative entries resolved against `cwd`.
     fn executable(&self, cwd: &Path) -> Result<PathBuf> {
-        find_executable(self.id().as_str(), cwd)
+        find_executable(self.id(), cwd)
     }
 
     /// Its slash commands, and whether they came from the running agent.
@@ -489,8 +490,8 @@ mod tests {
     struct Observed;
 
     impl ProviderPlugin for Observed {
-        fn id(&self) -> Provider {
-            Provider::Gemini
+        fn id(&self) -> &'static str {
+            "gemini"
         }
         fn declaration(&self) -> Declaration {
             Declaration {

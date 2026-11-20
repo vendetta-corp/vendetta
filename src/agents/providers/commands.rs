@@ -11,7 +11,6 @@
 use serde::Serialize;
 use std::collections::HashSet;
 use vendetta_harness::wire::CommandsRequest;
-use vendetta_protocol::Provider;
 pub(crate) use vendetta_provider::commands::{
     Command, MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name,
 };
@@ -29,7 +28,7 @@ pub(crate) struct Commands {
 
 /// What a command list is built for.
 pub(crate) struct Agent<'a> {
-    pub provider: Provider,
+    pub provider: &'a str,
     /// What the running agent reported, when it could be asked.
     pub reported: Option<Vec<Reported>>,
     /// Typed commands reach it: a terminal shows it, or it is a recorded
@@ -46,7 +45,7 @@ pub(crate) fn list(agent: Agent<'_>) -> Commands {
         terminal: agent.terminal,
         cwd: agent.cwd.to_owned(),
     };
-    let list = crate::agents::harness_link::link(agent.provider.as_str())
+    let list = crate::agents::harness_link::link(agent.provider)
         .and_then(|link| link.get().commands(&request))
         .unwrap_or_default();
     Commands {
@@ -149,7 +148,7 @@ mod tests {
 
     #[test]
     fn other_providers_and_terminal_less_agents_get_no_provider_commands() {
-        for provider in [Provider::OpenCode, Provider::Aider] {
+        for provider in ["opencode", "aider"] {
             let commands = list(Agent {
                 provider,
                 reported: None,
@@ -157,9 +156,9 @@ mod tests {
                 cwd: "/",
             });
             assert!(!commands.live && commands.commands.is_empty());
-            assert_eq!(commands.provider, provider.as_str());
+            assert_eq!(commands.provider, provider);
         }
-        for provider in [Provider::Omp, Provider::Codex] {
+        for provider in ["omp", "codex"] {
             let commands = list(Agent {
                 provider,
                 reported: Some(vec![reported("extension-command", "extension")]),
@@ -173,7 +172,7 @@ mod tests {
     #[test]
     fn lists_are_built_for_claude_agents_with_or_without_a_terminal() {
         let commands = list(Agent {
-            provider: Provider::Claude,
+            provider: "claude",
             reported: Some(vec![reported("compact", "builtin")]),
             terminal: false,
             cwd: "",

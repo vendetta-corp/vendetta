@@ -29,12 +29,6 @@ impl std::fmt::Display for Rgb {
 #[derive(Clone, Copy)]
 #[repr(usize)]
 pub enum Icon {
-    Codex,
-    Pi,
-    Claude,
-    OpenCode,
-    Gemini,
-    Aider,
     Running,
     Input,
     Approval,
@@ -93,51 +87,45 @@ pub enum Icon {
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 44] = [
-    ("\u{ec81}", "Codex"),    // nf-cod-openai
-    ("\u{e22c}", "pi"),       // nf-fae-pi
-    ("\u{ec82}", "Claude"),   // nf-cod-claude
-    ("\u{f121}", "OpenCode"), // nf-fa-code
-    ("\u{f005}", "Gemini"),   // nf-fa-star
-    ("\u{f0ad}", "Aider"),    // nf-fa-wrench
-    ("\u{f04b}", "▶"),        // nf-fa-play
-    ("\u{f128}", "?"),        // nf-fa-question
-    ("\u{f0ecd}", "!"),       // nf-md-shield_alert_outline
-    ("\u{f04c}", "○"),        // nf-fa-pause
-    ("\u{f059}", "◇"),        // nf-fa-circle_question
-    ("\u{f011}", "×"),        // nf-fa-power_off
-    ("\u{eab4}", "▾"),        // nf-cod-chevron_down
-    ("\u{eab6}", "▸"),        // nf-cod-chevron_right
-    ("\u{ea85}", "└"),        // nf-cod-terminal
-    ("\u{f0da}", "›"),        // nf-fa-caret_right
-    ("\u{f02b}", "◆"),        // nf-fa-tag
-    ("\u{f01a4}", "↳"),       // nf-md-crosshairs_gps
-    ("\u{f0bb4}", "↔"),       // nf-md-pan
-    ("\u{f069}", "*"),        // nf-fa-asterisk
-    ("\u{f0ae}", "☐"),        // nf-fa-tasks
-    ("\u{f130}", "●"),        // nf-fa-microphone
-    ("\u{f0f3}", "◉"),        // nf-fa-bell
-    ("\u{f017}", "◷"),        // nf-fa-clock_o
-    ("\u{f0e8}", "⚑"),        // nf-fa-sitemap
-    ("\u{f1f6}", "⊘"),        // nf-fa-bell_slash
-    ("\u{f00c0}", "※"),       // nf-md-bookmark
-    ("\u{f308}", "▣"),        // nf-linux-docker
-    ("\u{f04d}", "■"),        // nf-fa-stop
-    ("\u{f127}", "⌁"),        // nf-fa-chain_broken
-    ("\u{f15c}", "≡"),        // nf-fa-file_text
-    ("\u{f28b}", "‖"),        // nf-fa-pause_circle
-    ("\u{f057}", "✗"),        // nf-fa-times_circle
-    ("\u{f071}", "⚠"),        // nf-fa-warning
-    ("\u{f05e}", "⊖"),        // nf-fa-ban
-    ("\u{f252}", "⧗"),        // nf-fa-hourglass_half
-    ("\u{f023}", "⚿"),        // nf-fa-lock
-    ("\u{f06a}", "‼"),        // nf-fa-exclamation_circle
-    ("\u{f016}", "∅"),        // nf-fa-file_o
-    ("\u{f04e1}", "⇄"),       // nf-md-swap_horizontal
-    ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
-    ("\u{f253}", "⧖"),        // nf-fa-hourglass_end
-    ("\u{f04b2}", "☾"),       // nf-md-sleep
-    ("\u{f06a9}", "Agent"),   // nf-md-robot
+const GLYPHS: [(&str, &str); 38] = [
+    ("\u{f04b}", "▶"),      // nf-fa-play
+    ("\u{f128}", "?"),      // nf-fa-question
+    ("\u{f0ecd}", "!"),     // nf-md-shield_alert_outline
+    ("\u{f04c}", "○"),      // nf-fa-pause
+    ("\u{f059}", "◇"),      // nf-fa-circle_question
+    ("\u{f011}", "×"),      // nf-fa-power_off
+    ("\u{eab4}", "▾"),      // nf-cod-chevron_down
+    ("\u{eab6}", "▸"),      // nf-cod-chevron_right
+    ("\u{ea85}", "└"),      // nf-cod-terminal
+    ("\u{f0da}", "›"),      // nf-fa-caret_right
+    ("\u{f02b}", "◆"),      // nf-fa-tag
+    ("\u{f01a4}", "↳"),     // nf-md-crosshairs_gps
+    ("\u{f0bb4}", "↔"),     // nf-md-pan
+    ("\u{f069}", "*"),      // nf-fa-asterisk
+    ("\u{f0ae}", "☐"),      // nf-fa-tasks
+    ("\u{f130}", "●"),      // nf-fa-microphone
+    ("\u{f0f3}", "◉"),      // nf-fa-bell
+    ("\u{f017}", "◷"),      // nf-fa-clock_o
+    ("\u{f0e8}", "⚑"),      // nf-fa-sitemap
+    ("\u{f1f6}", "⊘"),      // nf-fa-bell_slash
+    ("\u{f00c0}", "※"),     // nf-md-bookmark
+    ("\u{f308}", "▣"),      // nf-linux-docker
+    ("\u{f04d}", "■"),      // nf-fa-stop
+    ("\u{f127}", "⌁"),      // nf-fa-chain_broken
+    ("\u{f15c}", "≡"),      // nf-fa-file_text
+    ("\u{f28b}", "‖"),      // nf-fa-pause_circle
+    ("\u{f057}", "✗"),      // nf-fa-times_circle
+    ("\u{f071}", "⚠"),      // nf-fa-warning
+    ("\u{f05e}", "⊖"),      // nf-fa-ban
+    ("\u{f252}", "⧗"),      // nf-fa-hourglass_half
+    ("\u{f023}", "⚿"),      // nf-fa-lock
+    ("\u{f06a}", "‼"),      // nf-fa-exclamation_circle
+    ("\u{f016}", "∅"),      // nf-fa-file_o
+    ("\u{f04e1}", "⇄"),     // nf-md-swap_horizontal
+    ("\u{f1e0}", "⇉"),      // nf-fa-share_alt
+    ("\u{f253}", "⧖"),      // nf-fa-hourglass_end
+    ("\u{f04b2}", "☾"),     // nf-md-sleep
+    ("\u{f06a9}", "Agent"), // nf-md-robot
 ];
 
 /// The colour of the generic agent icon.
@@ -274,8 +262,6 @@ mod tests {
             Symbols NERD FONT,Symbols NF\tf0ecd\n\
             Broken Nerd Font\tnot-hex ec81- eab6-eab4 100000000\n";
         let icons = IconSet::resolve(Icons::Auto, nerd_font_coverage(inventory));
-        assert_eq!(icons.get(Icon::Codex), "Codex");
-        assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "\u{f04b}");
         assert_eq!(icons.state(State::Idle), "\u{f04c}");
         assert_eq!(icons.state(State::Approval), "\u{f0ecd}");
@@ -289,13 +275,13 @@ mod tests {
     fn automatic_fallback_is_independent_for_each_glyph() {
         let icons = IconSet::resolve(
             Icons::Auto,
-            Coverage(vec![(0xe22c, 0xe22c), (0xf121, 0xf121)]),
+            Coverage(vec![(0xf04b, 0xf04b), (0xf130, 0xf130)]),
         );
-        assert_eq!(icons.get(Icon::Codex), "Codex");
-        assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
-        assert_eq!(icons.state(State::Running), "▶");
+        assert_eq!(icons.state(State::Running), "\u{f04b}");
+        assert_eq!(icons.get(Icon::Microphone), "\u{f130}");
+        assert_eq!(icons.state(State::Idle), "○");
         let icons = IconSet::resolve(Icons::Auto, Coverage::default());
-        assert_eq!(icons.get(Icon::Pi), "pi");
+        assert_eq!(icons.get(Icon::Agent), "Agent");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
         assert_eq!(icons.get(Icon::Manager), "⚑");
         assert_eq!(icons.get(Icon::Machine), "▣");
@@ -310,12 +296,10 @@ mod tests {
     #[test]
     fn explicit_modes_do_not_probe_local_fonts() {
         let icons = IconSet::resolve(Icons::Nerd, Coverage::default());
-        assert_eq!(icons.get(Icon::Codex), "\u{ec81}");
-        assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
+        assert_eq!(icons.get(Icon::Agent), "\u{f06a9}");
         assert_eq!(icons.state(State::Approval), "\u{f0ecd}");
         let icons = IconSet::resolve(Icons::Text, Coverage::default());
-        assert_eq!(icons.get(Icon::Codex), "Codex");
-        assert_eq!(icons.get(Icon::Pi), "pi");
+        assert_eq!(icons.get(Icon::Agent), "Agent");
         assert_eq!(icons.state(State::Approval), "!");
     }
 

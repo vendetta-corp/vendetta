@@ -12,7 +12,6 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::io::Read;
 use std::path::PathBuf;
-use vendetta_protocol::Provider;
 
 /// Waiting prompts kept; the oldest past this is forgotten.
 const MAX_WAITING: usize = 256;
@@ -92,7 +91,7 @@ pub(crate) fn record_elsewhere(conversation_key: &str, text: &str, origin: &Orig
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Target {
     pub(crate) boot: String,
-    pub(crate) provider: Provider,
+    pub(crate) provider: vendetta_protocol::ProviderId,
     pub(crate) pid: u32,
     pub(crate) start: String,
     pub(crate) session_id: String,
@@ -148,7 +147,7 @@ fn session_file(target: &Target) -> Option<PathBuf> {
         &target.session_id,
     );
     crate::agents::providers::resolve_session_file(
-        target.provider,
+        &target.provider,
         &target.session_id,
         hint.as_deref(),
     )
@@ -489,7 +488,7 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
                 let Some(path) = path.clone().or_else(|| session_file(target)) else {
                     continue;
                 };
-                let (read, offset) = transcript_shows(target.provider, &path, *offset, *digest)
+                let (read, offset) = transcript_shows(&target.provider, &path, *offset, *digest)
                     .unwrap_or((false, *offset));
                 learned.push(Learned {
                     id: id.clone(),
@@ -505,7 +504,7 @@ fn observe(waiting: &[(String, Target, Option<Watch>)]) -> Vec<Learned> {
 
 fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
     let agent = Agent {
-        provider: target.provider,
+        provider: target.provider.clone(),
         title: String::new(),
         pid: target.pid,
         session_id: target.session_id.clone(),
@@ -523,12 +522,12 @@ fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
 /// Whether the transcript past `offset` has a user-input record whose text
 /// has `digest`, and the offset past its last whole line read.
 fn transcript_shows(
-    provider: Provider,
+    provider: &str,
     path: &std::path::Path,
     offset: u64,
     digest: u64,
 ) -> Result<(bool, u64)> {
-    let seen = crate::agents::harness_link::link(provider.as_str())?
+    let seen = crate::agents::harness_link::link(provider)?
         .get()
         .user_input_since(&vendetta_harness::wire::InputWatch {
             path: path.to_owned(),
@@ -614,10 +613,10 @@ mod tests {
     use std::io::Write;
     use vendetta_protocol::reference::prompt_hash;
 
-    fn target(pid: u32, start: &str, provider: Provider) -> Target {
+    fn target(pid: u32, start: &str, provider: &str) -> Target {
         Target {
             boot: "boot".into(),
-            provider,
+            provider: provider.parse().unwrap(),
             pid,
             start: start.into(),
             session_id: "session".into(),
@@ -641,7 +640,7 @@ mod tests {
         )
         .unwrap();
         let (pid, start) = own();
-        let target = target(pid, &start, Provider::Omp);
+        let target = target(pid, &start, "omp");
         let offset = std::fs::metadata(&path).unwrap().len();
         let prompts = std::sync::Mutex::new(Prompts::default());
         let watch = Watch::Transcript {
@@ -685,7 +684,7 @@ mod tests {
     fn codex_user_messages_count_and_other_records_do_not() {
         let line = json!({"type":"event_msg","payload":{"type":"user_message","message":"Fix it"}});
         assert_eq!(
-            crate::agents::providers::registry::plugin(Provider::Codex)
+            crate::agents::providers::registry::plugin("codex")
                 .user_text(&line)
                 .as_deref(),
             Some("Fix it")
@@ -693,11 +692,11 @@ mod tests {
         let item =
             json!({"type":"response_item","payload":{"type":"message","role":"user","content":[]}});
         assert_eq!(
-            crate::agents::providers::registry::plugin(Provider::Codex).user_text(&item),
+            crate::agents::providers::registry::plugin("codex").user_text(&item),
             None
         );
         assert_eq!(
-            crate::agents::providers::registry::plugin(Provider::Claude).user_text(&line),
+            crate::agents::providers::registry::plugin("claude").user_text(&line),
             None
         );
     }
@@ -706,7 +705,7 @@ mod tests {
     fn a_waiting_prompt_whose_process_ended_is_dropped() {
         let prompts = std::sync::Mutex::new(Prompts::default());
         let id = prompts.lock().unwrap().track(
-            target(u32::MAX - 1, "1", Provider::Claude),
+            target(u32::MAX - 1, "1", "claude"),
             Some(Delivery::Waiting),
             Some(Watch::Claude {
                 command: "a".repeat(32),
@@ -716,7 +715,7 @@ mod tests {
             1,
         );
         let read = prompts.lock().unwrap().track(
-            target(u32::MAX - 1, "1", Provider::Claude),
+            target(u32::MAX - 1, "1", "claude"),
             Some(Delivery::Read),
             None,
             Origin::owner(),
@@ -737,7 +736,7 @@ mod tests {
         let (pid, start) = own();
         for n in 0..300 {
             prompts.track(
-                target(pid, &start, Provider::Gemini),
+                target(pid, &start, "gemini"),
                 Some(Delivery::Waiting),
                 None,
                 Origin::owner(),
@@ -747,7 +746,7 @@ mod tests {
         }
         for n in 0..100 {
             prompts.track(
-                target(pid, &start, Provider::Gemini),
+                target(pid, &start, "gemini"),
                 Some(Delivery::Read),
                 None,
                 Origin::owner(),
@@ -782,7 +781,7 @@ mod tests {
         {
             let mut prompts = prompts.lock().unwrap();
             prompts.track(
-                target(pid, &start, Provider::Claude),
+                target(pid, &start, "claude"),
                 Some(Delivery::Waiting),
                 None,
                 brief.clone(),
@@ -863,7 +862,7 @@ mod tests {
         let mut prompts = Prompts::default();
         let (pid, start) = own();
         let followed = prompts.track(
-            target(pid, &start, Provider::Claude),
+            target(pid, &start, "claude"),
             Some(Delivery::Waiting),
             Some(Watch::Claude {
                 command: "a".repeat(32),
@@ -873,7 +872,7 @@ mod tests {
             1,
         );
         let untracked = prompts.track(
-            target(pid, &start, Provider::Gemini),
+            target(pid, &start, "gemini"),
             None,
             None,
             Origin {

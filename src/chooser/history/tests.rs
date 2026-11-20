@@ -1,12 +1,11 @@
 use super::*;
-use vendetta_protocol::Provider;
 use vendetta_protocol::{State, pane::same_server};
 
 #[test]
 fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
     let dir = crate::test_support::tempdir().unwrap();
     let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
-        provider: Provider::Claude,
+        provider: "claude".parse().unwrap(),
         title: String::new(),
         pid: u32::MAX,
         session_id: "gone".into(),
@@ -53,7 +52,7 @@ fn agents_outside_tmux_are_live_history_entries() {
     let dir = crate::test_support::tempdir().unwrap();
     let pid = std::process::id();
     let found = Discovered::outside_tmux(crate::agents::discovery::Agent {
-        provider: Provider::Codex,
+        provider: "codex".parse().unwrap(),
         title: String::new(),
         pid,
         session_id: "outside".into(),
@@ -310,7 +309,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: Provider::Omp,
+            provider: "omp".parse().unwrap(),
             title: "New conversation".into(),
             pid: std::process::id(),
             session_id: old.session_id.clone(),
@@ -329,7 +328,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
             .is_empty()
     );
     let mut claude = pane.clone();
-    claude.agents[0].provider = Provider::Claude;
+    claude.agents[0].provider = "claude".parse().unwrap();
     claude.agents[0].title = "Generic agent label".into();
     claude.title = "Observed native Claude title".into();
     assert_eq!(
@@ -782,7 +781,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: Provider::parse(&archived.provider).unwrap(),
+            provider: archived.provider.parse().unwrap(),
             title: "Restored conversation".into(),
             pid: archived.pid,
             session_id: archived.session_id.clone(),
@@ -1012,7 +1011,7 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: Provider::Claude,
+            provider: "claude".parse().unwrap(),
             title: String::new(),
             pid: std::process::id(),
             session_id: CLAUDE_ID.into(),

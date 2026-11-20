@@ -5,7 +5,6 @@
 use super::info::Limit;
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
-use vendetta_protocol::Provider;
 pub(crate) use vendetta_provider::usage::window_name;
 #[cfg(test)]
 pub(crate) use vendetta_provider_claude::parse_final;
@@ -14,10 +13,9 @@ pub(crate) use vendetta_provider_claude::{cached_account, config_root, merge_lim
 /// Recover the working directory and transcript path from the exact root record.
 pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
     let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
-    let path =
-        crate::agents::providers::resolve_session_file(Provider::Claude, &entry.session_id, hint)?
-            .context("The exact saved Claude conversation is unavailable")?;
-    let (_, cwd) = super::session_metadata(&path, Provider::Claude, &entry.session_id)
+    let path = crate::agents::providers::resolve_session_file("claude", &entry.session_id, hint)?
+        .context("The exact saved Claude conversation is unavailable")?;
+    let (_, cwd) = super::session_metadata(&path, "claude", &entry.session_id)
         .context("Claude transcript changed before metadata recovery")?;
     ensure!(
         entry.cwd.is_empty() || entry.cwd == cwd,

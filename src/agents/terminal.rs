@@ -7,7 +7,6 @@ use std::{
     process::{Command, Stdio},
     sync::LazyLock,
 };
-use vendetta_protocol::Provider;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -56,7 +55,7 @@ pub(crate) fn configured() -> bool {
 /// Start `provider` in `cwd` in a new terminal window, with an optional
 /// immutable session profile and extra arguments. Returns the profile's launch token.
 pub(crate) fn launch(
-    provider: Provider,
+    provider: &str,
     cwd: &str,
     profile: Option<&crate::agents::session_profiles::Profile>,
     choice: &crate::agents::harnesses::Choice,

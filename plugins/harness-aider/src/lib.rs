@@ -6,8 +6,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use vendetta_harness::detect::{self, Entry};
 use vendetta_protocol::{
-    Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Runtime, Script, State,
-    history::Activity,
+    Declaration, Detect, HarnessIcon, Logo, ProviderId, Runtime, Script, State, history::Activity,
 };
 use vendetta_provider::{Extension, ExtensionFile, HookStatus, ProviderPlugin, owned};
 
@@ -17,8 +16,8 @@ const LAUNCHER: &str = "vendetta-aider";
 pub struct Aider;
 
 impl ProviderPlugin for Aider {
-    fn id(&self) -> Provider {
-        Provider::Aider
+    fn id(&self) -> &'static str {
+        "aider"
     }
     fn declaration(&self) -> Declaration {
         let script = |basename: &str| Script {

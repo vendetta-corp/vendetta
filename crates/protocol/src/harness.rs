@@ -55,6 +55,14 @@ impl FromStr for ProviderId {
     }
 }
 
+impl std::ops::Deref for ProviderId {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl Borrow<str> for ProviderId {
     fn borrow(&self) -> &str {
         self.as_str()
@@ -82,6 +90,24 @@ impl PartialEq<&str> for ProviderId {
 impl PartialEq<String> for ProviderId {
     fn eq(&self, other: &String) -> bool {
         self.as_str() == other
+    }
+}
+
+impl PartialEq<ProviderId> for str {
+    fn eq(&self, other: &ProviderId) -> bool {
+        self == other.as_str()
+    }
+}
+
+impl PartialEq<ProviderId> for &str {
+    fn eq(&self, other: &ProviderId) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl PartialEq<ProviderId> for String {
+    fn eq(&self, other: &ProviderId) -> bool {
+        self == other.as_str()
     }
 }
 

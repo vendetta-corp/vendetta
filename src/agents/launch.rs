@@ -11,7 +11,6 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
-use vendetta_protocol::Provider;
 
 #[derive(Deserialize, Serialize)]
 struct SavedLaunch {
@@ -175,7 +174,7 @@ fn process_launch_name(server: &str, pid: u32, start: &str) -> String {
 /// its launch recorded it. Reads only: no journal means none.
 pub(super) fn resumed_session(
     server: &str,
-    provider: Provider,
+    provider: &str,
     pid: u32,
     start: &str,
 ) -> Option<String> {
@@ -191,14 +190,14 @@ pub(super) fn resumed_session(
 fn resumed_session_in(
     dir: &Path,
     server: &str,
-    provider: Provider,
+    provider: &str,
     pid: u32,
     start: &str,
 ) -> Option<String> {
     read_private_json::<SavedLaunch>(&dir.join(process_launch_name(server, pid, start)))
         .ok()
         .flatten()
-        .filter(|saved| saved.provider == provider.as_str())?
+        .filter(|saved| saved.provider == provider)?
         .resumed
         .filter(|id| safe_session_id(id))
 }
@@ -248,23 +247,21 @@ pub(crate) fn rechoose(
     server: &str,
     pane_pid: u32,
     pane_start: &str,
-    provider: Provider,
+    provider: &str,
     session: &str,
     choice: &crate::agents::harnesses::Choice,
 ) -> Result<bool> {
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let mut paths = vec![process_launch_path(server, pane_pid, pane_start)?];
     if safe_session_id(session) {
-        paths.push(conversation_launch_path(provider.as_str(), session)?);
+        paths.push(conversation_launch_path(provider, session)?);
     }
     let mut changed = false;
     for path in paths {
         let Some(mut saved) = read_private_json::<SavedLaunch>(&path)? else {
             continue;
         };
-        if saved.provider != provider.as_str()
-            || saved.session.as_deref().is_some_and(|id| id != session)
-        {
+        if saved.provider != provider || saved.session.as_deref().is_some_and(|id| id != session) {
             continue;
         }
         let Some(command) = rechosen(&saved.command, &chosen) else {
@@ -467,7 +464,7 @@ pub(crate) fn validate_idle_restore(
         safe_session_id(&entry.session_id),
         "missing durable session identity"
     );
-    if let Some(provider) = Provider::parse(&entry.provider) {
+    if let Some(provider) = crate::agents::providers::registry::id_of(&entry.provider) {
         crate::agents::harnesses::verify_resume(
             provider,
             &entry.session_id,
@@ -545,7 +542,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
         return Ok(receipt);
     }
     let resume = resume_arguments(&entry)?;
-    let provider = Provider::parse(&entry.provider)
+    let provider = crate::agents::providers::registry::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let profile = crate::agents::session_profiles::restore(&entry)?;
@@ -587,29 +584,25 @@ pub(crate) fn restore<H: Host + ?Sized>(
 /// The configured session names the real project session.
 pub(crate) fn scheduled<H: Host + ?Sized>(
     host: &H,
-    provider: Provider,
+    provider: &str,
     cwd: &str,
     session: &str,
     arguments: &[&str],
     session_id: Option<&str>,
 ) -> Result<LaunchReceipt> {
     let guard = session_id
-        .map(|id| ResumeGuard::acquire(host, provider.as_str(), id))
+        .map(|id| ResumeGuard::acquire(host, provider, id))
         .transpose()?;
     let destination = LaunchDestination::New { name: session };
     if let Some(id) = session_id
         && let Some(saved) =
-            read_private_json::<SavedLaunch>(&conversation_launch_path(provider.as_str(), id)?)?
+            read_private_json::<SavedLaunch>(&conversation_launch_path(provider, id)?)?
     {
         ensure!(
             provider == saved.provider && saved.session.as_deref() == Some(id) && saved.cwd == cwd,
             "Scheduled resume differs from original launch"
         );
-        saved.validate_profile(crate::agents::session_profiles::lookup(
-            provider.as_str(),
-            id,
-            None,
-        )?)?;
+        saved.validate_profile(crate::agents::session_profiles::lookup(provider, id, None)?)?;
         let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
         let base_len = command.len();
         command.extend_from_slice(arguments);
@@ -617,7 +610,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
         let guard = guard.as_ref().context("Missing resume guard")?;
         let receipt = remember_launch(
             host,
-            provider.as_str(),
+            provider,
             cwd,
             destination,
             &command,
@@ -628,7 +621,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
         return Ok(receipt);
     }
     let profile = session_id
-        .map(|id| crate::agents::session_profiles::lookup(provider.as_str(), id, None))
+        .map(|id| crate::agents::session_profiles::lookup(provider, id, None))
         .transpose()?
         .flatten();
     let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
@@ -658,7 +651,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
     validate_launch(cwd, &command)?;
     let receipt = remember_launch(
         host,
-        provider.as_str(),
+        provider,
         cwd,
         destination,
         &command,
@@ -675,13 +668,13 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
 /// project's Agents window, with the model and effort its file names now.
 pub(crate) fn declared<H: Host + ?Sized>(
     host: &H,
-    provider: Provider,
+    provider: &str,
     cwd: &str,
     project: &str,
     choice: &crate::agents::harnesses::Choice,
     session_id: &str,
 ) -> Result<LaunchReceipt> {
-    let guard = ResumeGuard::acquire(host, provider.as_str(), session_id)?;
+    let guard = ResumeGuard::acquire(host, provider, session_id)?;
     let file = crate::agents::providers::resolve_session_file(provider, session_id, None)?
         .context("Its conversation's transcript is gone")?;
     let file = file.to_str().context("Non-UTF8 session file")?;
@@ -707,7 +700,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
     let uncertain = |error| crate::scheduling::dispatch::uncertain(error, serde_json::Value::Null);
     let receipt = remember_launch(
         host,
-        provider.as_str(),
+        provider,
         cwd,
         LaunchDestination::New { name: project },
         &command,
@@ -725,7 +718,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
 /// `arguments` are this launch's alone.
 pub(crate) fn agent<H: Host + ?Sized>(
     host: &H,
-    provider: Provider,
+    provider: &str,
     cwd: &str,
     destination: LaunchDestination<'_>,
     choice: &crate::agents::harnesses::Choice,
@@ -745,20 +738,12 @@ pub(crate) fn agent<H: Host + ?Sized>(
     command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(arguments);
-    remember_launch(
-        host,
-        provider.as_str(),
-        cwd,
-        destination,
-        &command,
-        base_len,
-        None,
-    )
+    remember_launch(host, provider, cwd, destination, &command, base_len, None)
 }
 
 pub(crate) fn profile<H: Host + ?Sized>(
     host: &H,
-    provider: Provider,
+    provider: &str,
     cwd: &str,
     destination: LaunchDestination<'_>,
     profile: &crate::agents::session_profiles::Profile,
@@ -766,7 +751,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
     extra: &[&str],
 ) -> Result<LaunchReceipt> {
     ensure!(
-        provider.as_str() == profile.provider.as_str(),
+        provider == profile.provider.as_str(),
         "Session capability profile provider does not match launch provider"
     );
     ensure!(
@@ -798,15 +783,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
     command.extend(arguments.iter().map(String::as_str));
     let base_len = command.len();
     command.extend_from_slice(extra);
-    let mut receipt = remember_launch(
-        host,
-        provider.as_str(),
-        cwd,
-        destination,
-        &command,
-        base_len,
-        None,
-    )?;
+    let mut receipt = remember_launch(host, provider, cwd, destination, &command, base_len, None)?;
     receipt.launch_token = Some(token);
     Ok(receipt)
 }
@@ -1008,22 +985,21 @@ fn place<H: Host + ?Sized>(
     command: &[&str],
 ) -> Result<LaunchReceipt> {
     if let Some(provider) = launches(command) {
-        crate::agents::harnesses::prepare(provider, cwd)?;
+        crate::agents::harnesses::prepare(&provider, cwd)?;
     }
     host.place(cwd, destination, command)
 }
 
 /// The harness `command` starts: the one whose executable it runs, past any
 /// `env [--] NAME=value…` prefix.
-fn launches(command: &[&str]) -> Option<Provider> {
+fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
     let executable = command.iter().find(|arg| {
         !arg.contains('=')
             && **arg != "--"
             && Path::new(arg).file_name().is_none_or(|name| name != "env")
     })?;
     let name = Path::new(executable).file_name()?.to_str()?;
-    crate::agents::providers::detect::named(name)
-        .and_then(|harness| Provider::parse(harness.id().as_str()))
+    crate::agents::providers::detect::named(name).map(|harness| harness.id().clone())
 }
 
 #[cfg(test)]

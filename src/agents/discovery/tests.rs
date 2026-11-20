@@ -1,6 +1,5 @@
 use super::*;
 use std::fs;
-use vendetta_protocol::Provider;
 
 /// Not a test: what [`idler`] runs on macOS, idling until killed.
 #[test]
@@ -182,7 +181,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
     child.kill().unwrap();
     child.wait().unwrap();
     let found = found.expect("discovered without a pane");
-    assert_eq!(found.agent.provider, Provider::Claude);
+    assert_eq!(found.agent.provider, "claude");
     assert_eq!(
         found.agent.cwd,
         dir.path().canonicalize().unwrap().to_str().unwrap()
@@ -239,7 +238,7 @@ fn agents_in_another_pid_namespace_are_not_listed() {
             let found = Monitor::default().all_agents().into_iter().any(|found| {
                 vendetta_protocol::process::cwd(found.agent.pid)
                     .is_some_and(|cwd| cwd == dir.path().canonicalize().unwrap())
-                    && found.agent.provider == Provider::Claude
+                    && found.agent.provider == "claude"
             });
             if found || std::time::Instant::now() > deadline {
                 return found;
@@ -282,7 +281,7 @@ fn agents_started_by_another_agent_are_not_listed() {
     let found = |pid: u32, ancestry: Vec<u32>| Discovered {
         ancestry,
         ..Discovered::outside_tmux(Agent {
-            provider: Provider::Claude,
+            provider: "claude".parse().unwrap(),
             title: String::new(),
             pid,
             session_id: String::new(),

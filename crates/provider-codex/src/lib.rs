@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle, Provider,
+    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle,
     ProviderId, TitleStep,
 };
 use vendetta_provider::{
@@ -26,8 +26,8 @@ use vendetta_provider::{
 pub struct Codex;
 
 impl ProviderPlugin for Codex {
-    fn id(&self) -> Provider {
-        Provider::Codex
+    fn id(&self) -> &'static str {
+        "codex"
     }
 
     fn status_records(&self) -> Option<Box<dyn vendetta_provider::StatusRecords>> {
@@ -348,7 +348,7 @@ fn parse_final(value: &Value, line_start: u64, line_hash: u64) -> Option<Message
         .or_else(|| value["id"].as_str())
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
         .map(str::to_owned)
-        .unwrap_or_else(|| fallback_id(Provider::Codex, line_start, line_hash));
+        .unwrap_or_else(|| fallback_id("codex", line_start, line_hash));
     Some(Message {
         id,
         text,

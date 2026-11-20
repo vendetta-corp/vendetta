@@ -274,7 +274,7 @@ mod tests {
         let list: AgentList = serde_json::from_value(json!({"agents": [
             {"provider": "claude", "pid": 1, "id": "a", "managed": false,
                 "shares": "odd", "machine": {"name": "m", "state": "later"}},
-            {"provider": "unknown", "pid": 2},
+            {"provider": "Not An Id", "pid": 2},
             {"provider": "codex", "pid": 3, "declared": {"folder": 1}},
         ]}))
         .unwrap();

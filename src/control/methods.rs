@@ -18,7 +18,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Provider;
 use vendetta_protocol::rpc::Id;
 
 pub(crate) use vendetta_protocol::{
@@ -35,7 +34,7 @@ struct Identity {
     pane_start: String,
     pid: u32,
     start: String,
-    provider: Provider,
+    provider: vendetta_protocol::ProviderId,
     session_id: String,
     executable: std::path::PathBuf,
 }
@@ -362,12 +361,12 @@ const MAX_AGENT_NAME: usize = 80;
 
 /// Launch arguments that give a new conversation its display name up front,
 /// from a harness that takes one at launch.
-fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<String>> {
+fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
     let Some(name) = name else {
         return Ok(Vec::new());
     };
     ensure!(
-        crate::agents::providers::capabilities(provider.as_str()).names_at_launch,
+        crate::agents::providers::capabilities(provider).names_at_launch,
         "{provider} takes no name at launch"
     );
     ensure!(
@@ -621,13 +620,13 @@ impl Control {
         let identity = self.agents.get(id)?;
         Some(crate::agents::prompts::Target {
             boot: identity.boot.clone(),
-            provider: identity.provider,
+            provider: identity.provider.clone(),
             pid: identity.pid,
             start: identity.start.clone(),
             session_id: identity.session_id.clone(),
             conversation_key: conversation_key(
                 &identity.boot,
-                identity.provider.as_str(),
+                &identity.provider,
                 identity.pid,
                 &identity.start,
                 &identity.session_id,
@@ -838,7 +837,7 @@ impl Control {
             .filter(|pane| pane.project() == project)
             .flat_map(|pane| &pane.agents)
             .any(|agent| {
-                crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+                crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
             });
         Ok(live
             || history::refresh(&panes, &self.unplaced, 2000)
@@ -1064,7 +1063,7 @@ impl Control {
 
     /// After a prompt was taken: a waiting manager is named, by its Mod for
     /// Claude, else by Vendetta from the request.
-    fn named(&mut self, named: Option<Named>, provider: Provider) {
+    fn named(&mut self, named: Option<Named>, provider: &str) {
         let Some(named) = named else {
             return;
         };
@@ -1074,7 +1073,7 @@ impl Control {
                 Ok(())
             });
         }
-        if !crate::agents::providers::capabilities(provider.as_str()).has_mod
+        if !crate::agents::providers::capabilities(provider).has_mod
             && let crate::claude::bridge::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
@@ -1222,7 +1221,7 @@ impl Control {
         receipt: &crate::hosts::host::LaunchReceipt,
         started: &str,
         prompt: &str,
-        provider: Provider,
+        provider: &str,
         images: &[vendetta_media::Image],
     ) -> (String, std::result::Result<(), String>) {
         let (key, ready) = self.await_input(receipt, started, "agent");
@@ -1246,11 +1245,11 @@ impl Control {
         &mut self,
         id: &str,
         prompt: &str,
-        provider: Provider,
+        provider: &str,
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
         let sent = if images.is_empty()
-            || crate::agents::providers::capabilities(provider.as_str()).native_images
+            || crate::agents::providers::capabilities(provider).native_images
         {
             if images.is_empty() {
                 self.call(
@@ -1350,15 +1349,16 @@ impl Control {
                         .flatten();
                     if let Some(status) = status {
                         if status["input_ready"] == true {
+                            let default = crate::agents::harnesses::default_provider();
                             let provider = agent["provider"]
                                 .as_str()
-                                .and_then(Provider::parse)
-                                .unwrap_or_else(crate::agents::harnesses::default_provider);
+                                .and_then(crate::agents::providers::registry::id_of)
+                                .unwrap_or(&default);
                             let text = prompt.unwrap_or_default();
                             if text.is_empty() && images.is_empty() {
                                 return done(FirstOutcome::Ready, None, conversation);
                             }
-                            return match self.send_first(&id, text, provider, images) {
+                            return match self.send_first(&id, text, &provider, images) {
                                 Ok(()) => done(FirstOutcome::Sent, None, conversation),
                                 Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
                             };
@@ -2116,7 +2116,7 @@ impl Control {
                 .unwrap_or_default(),
             pid: agent.pid,
             start: discovery::process_start(agent.pid),
-            provider: agent.provider,
+            provider: agent.provider.clone(),
             session_id: agent.session_id.clone(),
             executable: vendetta_protocol::process::executable(agent.pid).unwrap_or_default(),
         }
@@ -2136,13 +2136,13 @@ impl Control {
     fn describe(id: &str, pane: Option<&Pane>, agent: &Agent, identity: &Identity) -> Value {
         let process_key = process_key(
             &identity.boot,
-            identity.provider.as_str(),
+            &identity.provider,
             identity.pid,
             &identity.start,
         );
         let conversation_key = conversation_key(
             &identity.boot,
-            identity.provider.as_str(),
+            &identity.provider,
             identity.pid,
             &identity.start,
             &identity.session_id,
@@ -2185,7 +2185,7 @@ impl Control {
         if let Some(identity) = self.agents.get(id) {
             let conversation = conversation_key(
                 &identity.boot,
-                identity.provider.as_str(),
+                &identity.provider,
                 identity.pid,
                 &identity.start,
                 &identity.session_id,
@@ -2197,7 +2197,7 @@ impl Control {
                 self.transcript_paths.get(id).cloned().or_else(|| {
                     history::session_file(
                         &identity.boot,
-                        identity.provider.as_str(),
+                        &identity.provider,
                         identity.pid,
                         &identity.start,
                         &identity.session_id,
@@ -2234,7 +2234,7 @@ impl Control {
             .flat_map(|pane| &pane.agents)
             .chain(self.unplaced.iter().map(|found| &found.agent));
         if live.any(|agent| {
-            crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+            crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
         }) {
             return Ok(true);
         }
@@ -2289,7 +2289,7 @@ impl Control {
         let live = placed
             .chain(self.unplaced.iter().map(|found| (&found.agent, None)))
             .find(|(agent, _)| {
-                crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+                crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
             });
         if let Some((agent, pane)) = live {
             let start = discovery::process_start(agent.pid);
@@ -2303,7 +2303,7 @@ impl Control {
                 &agent.cwd
             };
             return Ok(commands::list(commands::Agent {
-                provider: agent.provider,
+                provider: &agent.provider,
                 reported,
                 terminal: pane.is_some(),
                 cwd,
@@ -2316,7 +2316,8 @@ impl Control {
                 .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
                 .context("Unknown conversation")?,
         };
-        let provider = Provider::parse(&entry.provider).context("Unknown provider")?;
+        let provider = crate::agents::providers::registry::id_of(&entry.provider)
+            .context("Unknown provider")?;
         Ok(commands::list(commands::Agent {
             provider,
             reported: None,
@@ -2821,13 +2822,13 @@ impl Control {
             .context("missing exact history identity")?;
         let hint = history::session_file(
             &identity.boot,
-            identity.provider.as_str(),
+            &identity.provider,
             identity.pid,
             &identity.start,
             &identity.session_id,
         );
         let file = crate::agents::providers::resolve_session_file(
-            agent.provider,
+            &agent.provider,
             &agent.session_id,
             hint.as_deref(),
         )?
@@ -2891,16 +2892,16 @@ impl Control {
 
     fn identity_keys(&self, id: &str) -> Result<(String, String)> {
         let identity = self.agents.get(id).context("Agent identity unavailable")?;
-        let provider = identity.provider.as_str();
+        let provider = identity.provider.clone();
         Ok((
             vendetta_protocol::conversation_key(
                 &identity.boot,
-                provider,
+                &provider,
                 identity.pid,
                 &identity.start,
                 &identity.session_id,
             ),
-            process_key(&identity.boot, provider, identity.pid, &identity.start),
+            process_key(&identity.boot, &provider, identity.pid, &identity.start),
         ))
     }
 
@@ -3489,7 +3490,7 @@ fn conversation_target<'a>(
     recorded: impl FnOnce() -> Vec<history::Entry>,
 ) -> Option<(String, String, Option<PathBuf>)> {
     if let Some(agent) = live.find(|agent| {
-        crate::agents::names::key(agent.provider, agent.pid, &agent.session_id) == key
+        crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
     }) {
         return Some((
             agent.provider.to_string(),
@@ -3518,7 +3519,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
         &[
             &process_key(
                 &identity.boot,
-                identity.provider.as_str(),
+                &identity.provider,
                 identity.pid,
                 &identity.start,
             ),
@@ -3529,7 +3530,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
                 metadata.dev(),
                 metadata.ino(),
                 activity_len_cached(
-                    identity.provider,
+                    &identity.provider,
                     path,
                     (metadata.dev(), metadata.ino()),
                     metadata.len()
@@ -3541,7 +3542,7 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
 
 /// [`activity_len`], read once per transcript length: a transcript only
 /// grows, so the same file at the same length gives the same answer.
-fn activity_len_cached(provider: Provider, path: &Path, file: (u64, u64), len: u64) -> Result<u64> {
+fn activity_len_cached(provider: &str, path: &Path, file: (u64, u64), len: u64) -> Result<u64> {
     if !idle_bookkeeping(provider) {
         return activity_len(provider, path, len);
     }
@@ -3605,14 +3606,14 @@ pub(crate) fn stale_long_enough(agent: &Value, timeout_ms: i64, now_ms: i64) -> 
             .is_some_and(|at| now_ms.saturating_sub(at) >= timeout_ms)
 }
 
-fn idle_bookkeeping(provider: Provider) -> bool {
-    crate::agents::providers::capabilities(provider.as_str()).idle_bookkeeping
+fn idle_bookkeeping(provider: &str) -> bool {
+    crate::agents::providers::capabilities(provider).idle_bookkeeping
 }
 
 /// The transcript length through its last turn record. Idle, some providers
 /// append untimed bookkeeping (artifact ledgers, titles, latches) that is not
 /// activity.
-fn activity_len(provider: Provider, path: &Path, len: u64) -> Result<u64> {
+fn activity_len(provider: &str, path: &Path, len: u64) -> Result<u64> {
     use std::io::{Read, Seek, SeekFrom};
     const SCAN: u64 = 1 << 20;
     if !idle_bookkeeping(provider) {

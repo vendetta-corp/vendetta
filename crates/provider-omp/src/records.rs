@@ -11,7 +11,7 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
-use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage, Provider};
+use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage};
 use vendetta_provider::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ProgressBlocks,
     SessionLayout, TurnEvent, complete_line, fallback_id, hash_bytes, header_identity,
@@ -163,7 +163,7 @@ pub(crate) fn parse_content(
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
         .map(str::to_owned)
-        .unwrap_or_else(|| fallback_id(Provider::Omp, line_start, line_hash));
+        .unwrap_or_else(|| fallback_id("omp", line_start, line_hash));
     Ok(Some(Message {
         id,
         text,

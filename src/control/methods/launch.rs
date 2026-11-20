@@ -88,8 +88,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             |profile| profile.provider.as_str().to_owned(),
         )
     });
-    let Some(provider) = Provider::parse(&provider)
-        .filter(|p| crate::agents::providers::capabilities(p.as_str()).launchable)
+    let Some(provider) = crate::agents::providers::registry::id_of(&provider)
+        .filter(|p| crate::agents::providers::capabilities(p).launchable)
     else {
         bail!("Unsupported provider");
     };
@@ -187,7 +187,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     for (name, choice) in &args.team {
         let team_provider = crate::agents::harnesses::launchable(Some(name))?;
-        crate::agents::harnesses::arguments(team_provider, choice)?;
+        crate::agents::harnesses::arguments(&team_provider, choice)?;
     }
     let cwd = Path::new(&args.cwd);
     ensure!(
@@ -207,7 +207,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             let mut choice = crate::agents::harnesses::team_choice(
                 provider,
                 chosen.clone(),
-                teams.choice(launcher, provider.as_str()),
+                teams.choice(launcher, provider),
             );
             if args
                 .session_profile
@@ -279,7 +279,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .map(|root| {
             process_key(
                 vendetta_ui_common::process::boot_id(),
-                provider.as_str(),
+                provider,
                 root.pane_pid,
                 &root.pane_start,
             )
