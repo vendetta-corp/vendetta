@@ -137,11 +137,16 @@ class Owner(owned_worker.Control):
 
 
 def run(command, **kwargs):
-    kwargs.setdefault('check', True)
+    """`command`'s result; one that fails says what it printed."""
+    check = kwargs.pop('check', True)
     kwargs.setdefault('capture_output', True)
     kwargs.setdefault('text', True)
     kwargs.setdefault('timeout', 120)
-    return subprocess.run(command, **kwargs)
+    result = subprocess.run(command, **kwargs)
+    if check and result.returncode != 0:
+        raise AssertionError(f'{command} exited {result.returncode}\n'
+                             f'stdout: {(result.stdout or "")[-2000:]}\nstderr: {(result.stderr or "")[-2000:]}')
+    return result
 
 
 def wait(predicate, what, timeout=60, every=.25):
