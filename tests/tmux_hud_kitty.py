@@ -75,7 +75,7 @@ def wait_for(fn, message, timeout=10):
         if result:
             return result
         time.sleep(0.06)
-    raise AssertionError(message)
+    raise AssertionError(message() if callable(message) else message)
 
 
 def popup_chooser():
@@ -201,7 +201,8 @@ while True:
         for target in (first, second, third):
             wait_for(lambda: any(word in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower() for word in ('running', 'waiting')), 'fixture did not initialize')
         hook_dir = temp / 'state/vendetta'
-        hook_dir.mkdir(parents=True)
+        hook_dir.mkdir(parents=True, mode=0o700)
+        hook_dir.chmod(0o700)
         now = int(time.time() * 1000)
         records = []
         for target, state, timestamp in [(first, 'running', now - 2000), (second, 'input', now), (third, 'running', now - 1000)]:
@@ -232,6 +233,10 @@ while True:
         shutil.copy2(BINARY, worker_binary)
         # The worker reaches tmux through the host program installed beside it.
         shutil.copy2(BINARY.with_name('vendetta-host-tmux'), temp / 'vendetta-host-tmux')
+        # Its harness plugins too: the fixtures' records are Codex's.
+        for harness in BINARY.parent.glob('vendetta-harness-*'):
+            if harness.is_file() and os.access(harness, os.X_OK) and harness.suffix != '.d':
+                shutil.copy2(harness, temp / harness.name)
         shutil.copy2(PLUGIN, plugin_binary)
         worker_command = [str(worker_binary), *notify[1:]]
 
@@ -252,7 +257,9 @@ while True:
 
         worker = start_worker()
         wait_for(lambda: 'hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
-        wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
+        wait_for(lambda: len(summary()) == 3 and panels(),
+                 lambda: f'rectangle missing: rows {summary()}, panels {commands("panel")}\n'
+                         + (temp / 'worker.log').read_text()[-3000:])
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         # Each row carries its harness's declared icon.
         assert all(r['icon']['fallback'] == 'Codex' for r in summary())
