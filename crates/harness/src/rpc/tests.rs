@@ -53,6 +53,7 @@ impl Harness for Echo {
     }
     fn messages(&self, read: &MessagesRead) -> Result<Messages> {
         Ok(Messages {
+            local_root: None,
             cursor: cursor(read),
             messages: vec![Message {
                 id: read.session.session_id.clone(),

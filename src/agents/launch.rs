@@ -2,7 +2,7 @@
 //! and profiles, the durable launch journal that lets an exited conversation
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
-use crate::agents::providers::{resume_arguments, safe_session_id, session_metadata};
+use crate::agents::providers::{resume_arguments, safe_session_id};
 use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -675,14 +675,12 @@ pub(crate) fn declared<H: Host + ?Sized>(
     session_id: &str,
 ) -> Result<LaunchReceipt> {
     let guard = ResumeGuard::acquire(host, provider, session_id)?;
-    let file = crate::agents::providers::resolve_session_file(provider, session_id, None)?
-        .context("Its conversation's transcript is gone")?;
-    let file = file.to_str().context("Non-UTF8 session file")?;
     // The transcript's own working directory: a declared agent resumes
     // wherever its conversation began.
-    let (_, saved_cwd) = session_metadata(Path::new(file), provider, session_id)
-        .context("Its conversation's transcript changed")?;
-    let resume = crate::agents::harnesses::resume(provider, session_id, file, &saved_cwd)?;
+    let located = crate::agents::providers::sessions::locate(provider, session_id, None)?
+        .context("Its conversation's transcript is gone")?;
+    let file = located.path.to_str().context("Non-UTF8 session file")?;
+    let resume = crate::agents::harnesses::resume(provider, session_id, file, &located.cwd)?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
