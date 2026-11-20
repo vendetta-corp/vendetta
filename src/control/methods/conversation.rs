@@ -237,12 +237,12 @@ fn plan_keys(identity: &Identity) -> (String, String) {
     (
         conversation_key(
             &identity.boot,
-            &provider,
+            provider,
             identity.pid,
             &identity.start,
             &identity.session_id,
         ),
-        process_key(&identity.boot, &provider, identity.pid, &identity.start),
+        process_key(&identity.boot, provider, identity.pid, &identity.start),
     )
 }
 
