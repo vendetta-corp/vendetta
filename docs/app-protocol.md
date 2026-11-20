@@ -1119,7 +1119,8 @@ what `create` may take; its efforts are the [harness](#harnesses)'s, and a runni
 with `changes_model_live` takes `set_choice`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (an optional
+with an app chat carries it as `topic`; no event says history changed, so a client
+holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
 project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
 `prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`

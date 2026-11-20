@@ -48,6 +48,15 @@ public struct Listing: Equatable, Sendable {
         Tree.projectName(topic, groups: groups)
     }
 
+    /// Whether a chat appeared, went, or changed state since `earlier`: a
+    /// turn's start or end, a question, an exit. History orders and dates its
+    /// conversations by that activity, and the app hears of it only through
+    /// chat events, so a history held is read again.
+    public func historyMoved(since earlier: Listing) -> Bool {
+        topics.count != earlier.topics.count
+            || topics.contains { id, topic in earlier.topics[id]?.state != topic.state }
+    }
+
     public func displayName(_ topic: String?) -> String {
         topic.flatMap { topics[$0]?.title } ?? "Vendetta"
     }

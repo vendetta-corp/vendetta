@@ -25,6 +25,24 @@ final class ListingTests: XCTestCase {
         return state
     }
 
+    /// A turn's end, a new chat, or one gone has History read again; a
+    /// change that keeps every chat's state does not.
+    func testHistoryMovesWithAChatsState() {
+        var state = state()
+        let before = Listing(state)
+        XCTAssertFalse(Listing(state).historyMoved(since: before))
+        state.topics["c"]?.title = "Renamed"
+        XCTAssertFalse(Listing(state).historyMoved(since: before))
+        state.topics["a"]?.state = .idle
+        XCTAssertTrue(Listing(state).historyMoved(since: before))
+        state = self.state()
+        state.topics["f"] = Topic(id: "f", title: "New", state: .starting, group: "g1")
+        XCTAssertTrue(Listing(state).historyMoved(since: before))
+        state = self.state()
+        state.topics["e"] = nil
+        XCTAssertTrue(Listing(state).historyMoved(since: before))
+    }
+
     /// The chat lists show the listing's tree as they showed the state's, with
     /// the same chats in the same order, only without tool calls.
     func testTheListingsTreeIsTheStatesWithoutToolCalls() {
