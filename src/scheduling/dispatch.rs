@@ -1203,27 +1203,23 @@ mod tests {
         let pane_cwd = directory.path().join("later-pane-cwd");
         std::fs::create_dir(&launch_cwd).unwrap();
         std::fs::create_dir(&pane_cwd).unwrap();
-        for (provider, header) in [(
-            "omp",
-            json!({"type":"session","id":"owned-master","cwd":launch_cwd}),
-        )] {
-            let saved = directory.path().join(format!("{provider}.jsonl"));
-            std::fs::write(&saved, format!("{header}\n")).unwrap();
-            let master = json!({
-                "provider":provider,"session_id":"owned-master","session_file":saved,
-                "cwd":pane_cwd,"pane":"%7","process_key":"owned-process",
-            });
-            let schedule = hub_schedule(&master, "logical-master").unwrap();
-            assert_eq!(Path::new(&schedule.cwd), launch_cwd);
-            assert_eq!(schedule.session_file.as_deref(), saved.to_str());
-            assert_eq!(schedule.tmux_session, "logical-master");
-            assert_eq!(
-                exact_match(&[master], provider, "owned-master")
-                    .unwrap()
-                    .unwrap()["pane"],
-                "%7"
-            );
-        }
+        let header = json!({"type":"session","id":"owned-master","cwd":launch_cwd});
+        let saved = directory.path().join("omp.jsonl");
+        std::fs::write(&saved, format!("{header}\n")).unwrap();
+        let master = json!({
+            "provider":"omp","session_id":"owned-master","session_file":saved,
+            "cwd":pane_cwd,"pane":"%7","process_key":"owned-process",
+        });
+        let schedule = hub_schedule(&master, "logical-master").unwrap();
+        assert_eq!(Path::new(&schedule.cwd), launch_cwd);
+        assert_eq!(schedule.session_file.as_deref(), saved.to_str());
+        assert_eq!(schedule.tmux_session, "logical-master");
+        assert_eq!(
+            exact_match(&[master], "omp", "owned-master")
+                .unwrap()
+                .unwrap()["pane"],
+            "%7"
+        );
     }
 
     #[test]
