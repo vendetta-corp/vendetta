@@ -4,7 +4,6 @@
 
 use crate::agents::discovery::State;
 use crate::agents::providers::registry;
-use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
     fs,
@@ -168,12 +167,6 @@ fn journal(observed: Vec<HookRecord>) {
         // A full queue drops the record; the agent's next one carries its state.
         let _ = sender.try_send(record);
     }
-}
-
-/// Installs harness `id`'s integration, its hooks running this executable.
-pub(crate) fn install(id: &str) -> Result<()> {
-    let harness = registry::get(id).with_context(|| format!("Unknown harness: {id}"))?;
-    harness.plugin.install(&std::env::current_exe()?)
 }
 
 #[cfg(test)]

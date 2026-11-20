@@ -117,7 +117,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 26] = [
+const SHIPPED: [(&str, Manifest); 27] = [
     (
         APP,
         Manifest {
@@ -1121,7 +1121,12 @@ mod tests {
         let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
         assert_eq!(
             enabled(&config, true),
-            ["harness-omp", "harness-opencode", "harness-aider", "harness-codex"]
+            [
+                "harness-omp",
+                "harness-opencode",
+                "harness-aider",
+                "harness-codex"
+            ]
         );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());
