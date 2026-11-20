@@ -238,8 +238,21 @@ id no harness has as the id itself with their generic agent icon.
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`.
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch` and the config launches it.
-- `running`: its harness is up.
+- `running`: its harness is up: always for one built in, while its plugin serves it for
+  one a plugin declares.
 - `reset_refusal`: why a chat's `/new` cannot start a new conversation of it, when it cannot.
+
+A harness plugin (manifest `harness`, [plugins](plugins.md#writing-a-harness)) declares its
+harness with `set_harness {declaration}`, which answers `{}` once the worker has reached
+the plugin's harness socket as the plugin's own process. The declaration is what the
+plugin says of itself: `id`, `name`, `icon` (with its `logo` SVGs), `capabilities`,
+`detect` (the executable `names`, runtime `scripts`, and `python_modules` that are its
+agents, and its `services`), `efforts`, `profile_tools`, `refusals`. Refused, with the
+reason, when the caller is not a supervised harness plugin, the declaration is over
+256 KiB or fails the checks above, its id is built in or another plugin's, the plugin
+already declares another running id, or its detection claims a name another harness
+claims. The worker keeps the last declaration while the plugin restarts, so its agents
+stay identified; disabling the plugin forgets it. Each change sends `harnesses`.
 
 `harness_logo {id, hash, format}` answers `{data}`, base64: the logo variant `hash` names,
 as its SVG (`format: "svg"`) or a transparent 96×96 PNG of it (`"png"`). Browsers draw the

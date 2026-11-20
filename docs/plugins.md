@@ -384,6 +384,7 @@ proxies_git = true        # a role, below
 serves_apps = true        # a role, below
 live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
                           # a change to them alone does not restart it
+harness = true            # it serves a harness (below, "Writing a harness")
 ```
 
 `[[plugins.NAME.commands]]` is manifest too: the `vendetta` commands it registers
@@ -598,7 +599,7 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
@@ -704,6 +705,21 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
    one Vendetta does not ship, its manifest keys), as
    [the tmux host's](../plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
+
+## Writing a harness
+
+A harness is an agent program Vendetta observes and launches. A harness plugin, with
+`harness = true` in its table, tells the worker how to find its agents and answers the
+worker's calls about them: their transcripts, usage, titles, and launch arguments.
+
+It serves a Unix socket at
+`$XDG_RUNTIME_DIR/vendetta/harnesses/<control socket's name>-ID.sock`, mode 0600 in a 0700
+directory, answering only the worker's process, one JSON line per request and per answer.
+Then it calls `set_harness {declaration}` on its control connection
+([protocol](protocol.md#harnesses)): the worker reaches its socket as the plugin's own
+process before it accepts. Rust harnesses implement `Harness` in
+[crates/harness](../crates/harness/src/harness.rs) and call `vendetta_harness::rpc::serve`;
+[the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.
 
 ## Writing a host
 
