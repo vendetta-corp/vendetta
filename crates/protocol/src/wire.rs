@@ -126,6 +126,9 @@ pub enum Event {
     Secrets {
         changed: Vec<crate::secrets::Changed>,
     },
+    /// The harnesses changed: one declared, went down, or came back; reread
+    /// `harnesses`.
+    Harnesses,
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -162,6 +165,7 @@ impl Event {
             Self::Notes => Topic::Notes,
             Self::Choosers | Self::FocusMaster { .. } => Topic::Choosers,
             Self::Secrets { .. } => Topic::Secrets,
+            Self::Harnesses => Topic::Harnesses,
             Self::Resync => Topic::Resync,
         }
     }
@@ -199,6 +203,7 @@ pub enum Topic {
     Notes,
     Choosers,
     Secrets,
+    Harnesses,
     Resync,
 }
 

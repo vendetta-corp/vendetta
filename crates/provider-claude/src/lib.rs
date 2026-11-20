@@ -19,18 +19,129 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage, Provider};
+use vendetta_protocol::{
+    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
+    Provider, ProviderId, Refusals, Script,
+};
 use vendetta_provider::{
     Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext,
     ProgressBlocks, ProviderPlugin, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended,
-    UsageRecords, complete_line, header_identity, resume_from_file, session_metadata,
+    UsageRecords, complete_line, header_identity, owned, resume_from_file, session_metadata,
 };
+
+/// Claude's native built-in tools, which a session profile may name.
+pub const PROFILE_TOOLS: &[&str] = &[
+    "Agent",
+    "Artifact",
+    "AskUserQuestion",
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EndConversation",
+    "EnterPlanMode",
+    "EnterWorktree",
+    "ExitPlanMode",
+    "ExitWorktree",
+    "Glob",
+    "Grep",
+    "ListAgents",
+    "ListMcpResourcesTool",
+    "LSP",
+    "Monitor",
+    "NotebookEdit",
+    "PowerShell",
+    "PushNotification",
+    "Read",
+    "ReadMcpResourceTool",
+    "RemoteTrigger",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SendFeedback",
+    "SendMessage",
+    "SendUserFile",
+    "ShareOnboardingGuide",
+    "Skill",
+    "SubagentHandback",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskOutput",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WaitForMcpServers",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write",
+];
 
 pub struct Claude;
 
 impl ProviderPlugin for Claude {
     fn id(&self) -> Provider {
         Provider::Claude
+    }
+
+    fn declaration(&self) -> Declaration {
+        use Capability::*;
+        Declaration {
+            id: ProviderId::new("claude").expect("valid id"),
+            name: "Claude".into(),
+            icon: HarnessIcon {
+                glyph: "\u{ec82}".into(), // nf-cod-claude
+                fallback: "Claude".into(),
+                color: "#fab387".into(),
+                logo: Some(Logo {
+                    svg: include_str!("../logo/light.svg").into(),
+                    svg_dark: None,
+                }),
+            },
+            capabilities: vec![
+                Launch,
+                Transcripts,
+                NativeInteraction,
+                ModBridge,
+                NativeReports,
+                NamesAtLaunch,
+                ResumesFromFile,
+                ChangesModelLive,
+                SessionProfiles,
+                UsageLimits,
+                Machines,
+                DefersBaseline,
+                TitlesPane,
+                TranscriptCwd,
+                RepeatsFinals,
+                IdleBookkeeping,
+            ],
+            detect: Detect {
+                names: owned(&["claude"]),
+                scripts: vec![
+                    Script {
+                        basename: "claude".into(),
+                        suffix: None,
+                    },
+                    Script {
+                        basename: "cli.js".into(),
+                        suffix: Some("/@anthropic-ai/claude-code/cli.js".into()),
+                    },
+                ],
+                python_modules: Vec::new(),
+                services: None,
+            },
+            efforts: owned(self.efforts()),
+            profile_tools: owned(PROFILE_TOOLS),
+            refusals: Refusals {
+                reset: Some(
+                    "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
+                        .into(),
+                ),
+            },
+        }
     }
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -663,6 +774,22 @@ fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_profile_tools_are_those_a_profile_takes() {
+        let profile = |tools: &[&str]| vendetta_protocol::Profile {
+            name: "p".into(),
+            provider: vendetta_protocol::SessionProvider::Claude,
+            tools: Some(owned(tools)),
+            ..Default::default()
+        };
+        assert!(profile(PROFILE_TOOLS).validate().is_ok());
+        assert!(profile(&["Bash(git *)"]).validate().is_err());
+        assert_eq!(
+            vendetta_provider::Capabilities::declared(&Claude.declaration().capabilities),
+            Claude.capabilities()
+        );
+    }
 
     #[test]
     fn launches_detects_claude_past_env_prefixes() {

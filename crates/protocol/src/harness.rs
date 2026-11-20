@@ -1,0 +1,514 @@
+//! Harnesses: the agent programs Vendetta observes and launches, as data. A
+//! harness declares itself ([`Declaration`]); clients read what the worker
+//! made of the declarations ([`HarnessInfo`], kept in a [`Harnesses`] table)
+//! and know no harness by name.
+
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{borrow::Borrow, fmt, str::FromStr, sync::Arc};
+
+/// A harness's id: `[a-z0-9-]{1,32}`. Cheap to clone; serde as a plain
+/// string, refusing an invalid one.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProviderId(Arc<str>);
+
+impl ProviderId {
+    pub const MAX_LEN: usize = 32;
+
+    pub fn new(id: &str) -> Result<Self> {
+        ensure!(
+            Self::valid(id),
+            "A harness id is 1 to 32 of a-z, 0-9, and -, not {id:?}"
+        );
+        Ok(Self(Arc::from(id)))
+    }
+
+    pub fn valid(id: &str) -> bool {
+        (1..=Self::MAX_LEN).contains(&id.len())
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ProviderId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for ProviderId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ProviderId {
+    type Err = anyhow::Error;
+
+    fn from_str(id: &str) -> Result<Self> {
+        Self::new(id)
+    }
+}
+
+impl Borrow<str> for ProviderId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for ProviderId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for ProviderId {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ProviderId {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for ProviderId {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl Serialize for ProviderId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ProviderId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        Self::new(&id).map_err(serde::de::Error::custom)
+    }
+}
+
+/// What a harness can do. Strings on the wire; a client keeps one it does
+/// not know as `Other` and ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    /// Vendetta starts agents of it.
+    Launch,
+    /// Transcripts Vendetta can read, resolve, and resume exactly.
+    Transcripts,
+    /// The guarded native bridge accepts image input.
+    NativeImages,
+    /// A native extension or Mod answers questions and delivers images.
+    NativeInteraction,
+    /// A Mod runs inside it: it reports usage, subagent tool calls,
+    /// approvals, and the fates of the prompts it took, and its helper is the
+    /// native peer.
+    ModBridge,
+    /// The native bridge reports the agent's todos and slash commands.
+    NativeReports,
+    /// Takes a conversation's display name as a launch argument.
+    NamesAtLaunch,
+    /// Resumes an exact conversation from its transcript file.
+    ResumesFromFile,
+    /// `/new` from a chat resets its idle conversation in the same process.
+    ResetsFromChat,
+    /// `/queue` from a chat queues a prompt behind the running turn.
+    QueuesPrompts,
+    /// Its native questions take a free-text note beside the chosen options.
+    QuestionNotes,
+    /// A running agent's model and effort change through its own commands.
+    ChangesModelLive,
+    /// Launches with and resumes under a session capability profile.
+    SessionProfiles,
+    /// It reports its plan's usage limits.
+    UsageLimits,
+    /// It runs inside project machines.
+    Machines,
+    // What the worker reads; on the wire too, and clients ignore them.
+    /// Creates the transcript only after the first input.
+    DefersBaseline,
+    /// Atomically rewrites earlier transcript records during a live turn.
+    RewritesTranscripts,
+    /// Its conversations' titles come from their own metadata, never the pane's.
+    ConversationTitles,
+    /// Those titles are kept in a title index, apart from the transcript.
+    IndexTitles,
+    /// It titles its pane with the conversation's name.
+    TitlesPane,
+    /// The transcript header holds the working directory a conversation resumes in.
+    TranscriptCwd,
+    /// It may write a final answer again; the record's identity dedupes it.
+    RepeatsFinals,
+    /// Idle, it appends untimed bookkeeping records that are not activity.
+    IdleBookkeeping,
+    /// One this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// How a harness looks: the terminal form, and its logo for the apps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessIcon {
+    /// A Nerd Font glyph for terminals.
+    pub glyph: String,
+    /// What terminals without Nerd Fonts show.
+    pub fallback: String,
+    /// `#rrggbb`, the terminal tint.
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<Logo>,
+}
+
+/// A harness's logo as SVG text: a square, static mark of at most
+/// [`Logo::MAX_BYTES`] a variant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Logo {
+    /// The mark on a light background.
+    pub svg: String,
+    /// The mark on a dark background, when the brand has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svg_dark: Option<String>,
+}
+
+impl Logo {
+    pub const MAX_BYTES: usize = 32 * 1024;
+}
+
+/// What a harness says of itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declaration {
+    pub id: ProviderId,
+    /// The one label every surface shows.
+    pub name: String,
+    pub icon: HarnessIcon,
+    pub capabilities: Vec<Capability>,
+    pub detect: Detect,
+    /// The efforts a launch takes, lowest first; empty for none.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// The tools a session profile may name, when it checks them; empty
+    /// takes any.
+    #[serde(default)]
+    pub profile_tools: Vec<String>,
+    #[serde(default)]
+    pub refusals: Refusals,
+}
+
+impl Declaration {
+    pub fn has(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+}
+
+/// How the worker tells a harness's processes from the rest, on every scan.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detect {
+    /// Executable names (`/proc/PID/comm`) that are this harness.
+    #[serde(default)]
+    pub names: Vec<String>,
+    /// Scripts a runtime (node, bun, python) runs that are this harness.
+    #[serde(default)]
+    pub scripts: Vec<Script>,
+    /// Modules `python -m` runs that are this harness.
+    #[serde(default)]
+    pub python_modules: Vec<String>,
+    /// Its executable's processes that are services, not agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Services>,
+}
+
+/// A script a runtime runs: its file name, and when given, the end of its
+/// path, so a common name like `cli.js` is only this harness's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Script {
+    pub basename: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+}
+
+/// Service processes that share an agent's executable, told apart by the
+/// command line's first positional argument; later arguments, which may be a
+/// prompt, are never searched.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Services {
+    /// First positional arguments that start a service.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// A first argument starting with one of these is a service.
+    #[serde(default)]
+    pub prefixes: Vec<String>,
+    /// Arguments after which nothing is a service, such as `--` or `--help`.
+    #[serde(default)]
+    pub ends: Vec<String>,
+    /// Options whose value is always the next argument.
+    #[serde(default)]
+    pub value_options: Vec<String>,
+    /// Long options that take no value. Any other long option, and each of
+    /// `optional_values`, takes the next argument as its value unless it
+    /// starts with `-`; `--name=value` takes none.
+    #[serde(default)]
+    pub switches: Vec<String>,
+    /// Short options that take the next argument unless it starts with `-`.
+    #[serde(default)]
+    pub optional_values: Vec<String>,
+}
+
+/// What a harness refuses, worded for the owner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusals {
+    /// Why a chat's `/new` cannot start a new conversation of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<String>,
+}
+
+/// A harness's look as clients get it: the logo by hash, which
+/// `harness_logo` serves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconRef {
+    pub glyph: String,
+    pub fallback: String,
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<LogoRef>,
+}
+
+/// A logo's variants, each the hex SHA-256 of its SVG text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogoRef {
+    pub hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<String>,
+}
+
+/// A logo variant's form: the SVG itself, or a 96×96 PNG of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogoFormat {
+    Svg,
+    Png,
+}
+
+/// A harness as clients know it: `harnesses {}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessInfo {
+    pub id: ProviderId,
+    pub name: String,
+    pub icon: IconRef,
+    pub capabilities: Vec<Capability>,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// It has `launch`, and the worker's config launches it.
+    #[serde(default)]
+    pub launchable: bool,
+    /// Its harness is up.
+    #[serde(default)]
+    pub running: bool,
+    /// Why a chat's `/new` cannot start a new conversation of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_refusal: Option<String>,
+}
+
+impl HarnessInfo {
+    pub fn has(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+}
+
+/// The harnesses a client knows, in the worker's order. An id it does not
+/// know has no capability and shows as itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Harnesses(Vec<HarnessInfo>);
+
+impl Harnesses {
+    pub fn new(harnesses: Vec<HarnessInfo>) -> Self {
+        Self(harnesses)
+    }
+
+    pub fn get(&self, id: &str) -> Option<&HarnessInfo> {
+        self.0.iter().find(|harness| harness.id == id)
+    }
+
+    /// `false` for an id it does not know.
+    pub fn has(&self, id: &str, capability: Capability) -> bool {
+        self.get(id).is_some_and(|harness| harness.has(capability))
+    }
+
+    /// The declared name; else the id itself; "Agent" for none.
+    pub fn name(&self, id: &str) -> String {
+        match self.get(id) {
+            Some(harness) => harness.name.clone(),
+            None if id.is_empty() => "Agent".to_owned(),
+            None => id.to_owned(),
+        }
+    }
+
+    /// The harnesses new agents can run, in order.
+    pub fn launchable(&self) -> impl Iterator<Item = &HarnessInfo> {
+        self.0.iter().filter(|harness| harness.launchable)
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, HarnessInfo> {
+        self.0.iter()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl<'a> IntoIterator for &'a Harnesses {
+    type Item = &'a HarnessInfo;
+    type IntoIter = std::slice::Iter<'a, HarnessInfo>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// A client reads each harness leniently: one it cannot read, from a worker
+/// of another build, is left out.
+impl<'de> Deserialize<'de> for Harnesses {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = Vec::<serde_json::Value>::deserialize(deserializer)?;
+        Ok(Self(
+            entries
+                .into_iter()
+                .filter_map(|entry| serde_json::from_value(entry).ok())
+                .collect(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn info(id: &str, name: &str, capabilities: &[Capability], launchable: bool) -> HarnessInfo {
+        HarnessInfo {
+            id: ProviderId::new(id).unwrap(),
+            name: name.into(),
+            icon: IconRef {
+                glyph: "\u{f121}".into(),
+                fallback: name.into(),
+                color: "#89b4fa".into(),
+                logo: None,
+            },
+            capabilities: capabilities.to_vec(),
+            efforts: Vec::new(),
+            launchable,
+            running: true,
+            reset_refusal: None,
+        }
+    }
+
+    #[test]
+    fn ids_are_short_lowercase_words() {
+        for id in ["a", "harness-1", &"x".repeat(32)] {
+            let parsed = ProviderId::new(id).unwrap();
+            assert_eq!(parsed, id);
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), json!(id));
+            assert_eq!(
+                serde_json::from_value::<ProviderId>(json!(id)).unwrap(),
+                parsed
+            );
+        }
+        for id in ["", "Upper", "under_score", "space d", &"x".repeat(33), "ü"] {
+            assert!(ProviderId::new(id).is_err(), "{id:?}");
+            assert!(serde_json::from_value::<ProviderId>(json!(id)).is_err());
+        }
+    }
+
+    #[test]
+    fn unknown_capabilities_are_kept_as_other() {
+        let read: Vec<Capability> =
+            serde_json::from_value(json!(["launch", "teleports", "usage_limits"])).unwrap();
+        assert_eq!(
+            read,
+            [
+                Capability::Launch,
+                Capability::Other,
+                Capability::UsageLimits
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(Capability::ModBridge).unwrap(),
+            json!("mod_bridge")
+        );
+    }
+
+    #[test]
+    fn an_unknown_id_has_nothing_and_shows_as_itself() {
+        let harnesses = Harnesses::new(vec![
+            info("alpha", "Alpha", &[Capability::Launch], true),
+            info("beta", "Beta", &[Capability::Transcripts], false),
+        ]);
+        assert_eq!(harnesses.name("alpha"), "Alpha");
+        assert_eq!(harnesses.name("zeta"), "zeta");
+        assert_eq!(harnesses.name(""), "Agent");
+        assert!(harnesses.has("alpha", Capability::Launch));
+        assert!(!harnesses.has("beta", Capability::Launch));
+        assert!(!harnesses.has("zeta", Capability::Launch));
+        assert!(harnesses.get("zeta").is_none());
+        let launchable: Vec<_> = harnesses.launchable().map(|h| h.id.as_str()).collect();
+        assert_eq!(launchable, ["alpha"]);
+    }
+
+    #[test]
+    fn a_list_drops_entries_it_cannot_read() {
+        let harnesses: Harnesses = serde_json::from_value(json!([
+            {"id": "alpha", "name": "Alpha",
+             "icon": {"glyph": "A", "fallback": "Alpha", "color": "#000000",
+                      "logo": {"hash": "ab"}},
+             "capabilities": ["launch", "future"], "efforts": ["low"],
+             "launchable": true, "running": true, "reset_refusal": "No"},
+            {"id": "Not An Id", "name": "Bad", "icon": {"glyph": "", "fallback": "", "color": ""},
+             "capabilities": []},
+            {"id": "gamma"}
+        ]))
+        .unwrap();
+        assert_eq!(harnesses.len(), 1);
+        let alpha = harnesses.get("alpha").unwrap();
+        assert_eq!(alpha.capabilities, [Capability::Launch, Capability::Other]);
+        assert_eq!(alpha.reset_refusal.as_deref(), Some("No"));
+        assert_eq!(alpha.icon.logo.as_ref().unwrap().hash, "ab");
+    }
+
+    #[test]
+    fn harness_info_round_trips() {
+        let mut harness = info("alpha", "Alpha", &[Capability::Launch], true);
+        harness.icon.logo = Some(LogoRef {
+            hash: "00".into(),
+            dark: Some("11".into()),
+        });
+        let value = serde_json::to_value(&harness).unwrap();
+        assert_eq!(
+            value,
+            json!({"id": "alpha", "name": "Alpha",
+                   "icon": {"glyph": "\u{f121}", "fallback": "Alpha", "color": "#89b4fa",
+                            "logo": {"hash": "00", "dark": "11"}},
+                   "capabilities": ["launch"], "efforts": [], "launchable": true,
+                   "running": true})
+        );
+        assert_eq!(
+            serde_json::from_value::<HarnessInfo>(value).unwrap(),
+            harness
+        );
+    }
+}

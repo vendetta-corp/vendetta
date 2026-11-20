@@ -5,6 +5,7 @@ mod client;
 mod config;
 pub mod deletion;
 mod dictation;
+mod harness;
 pub mod history;
 mod host_tmux;
 mod keys;
@@ -47,6 +48,10 @@ pub const MCP_START_FAILED: &str = "notifications/vendetta/start_failed";
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;
+pub use harness::{
+    Capability, Declaration, Detect, HarnessIcon, HarnessInfo, Harnesses, IconRef, Logo,
+    LogoFormat, LogoRef, ProviderId, Refusals, Script, Services,
+};
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
     conversation_key, key_provider, machine_identity, machine_key, machine_name, peer_identity,

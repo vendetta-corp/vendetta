@@ -4,6 +4,7 @@
 
 pub(crate) mod agent_cli;
 pub(crate) mod auto_delete;
+pub(crate) mod declared;
 pub(crate) mod deletion;
 pub(crate) mod discovery;
 pub(crate) mod harnesses;
@@ -12,6 +13,7 @@ pub(crate) mod interactive;
 pub(crate) mod kept;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
+pub(crate) mod logos;
 pub(crate) mod master_start;
 pub(crate) mod mutes;
 pub(crate) mod names;

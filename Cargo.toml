@@ -68,6 +68,7 @@ vendetta-secret-exec = { path = "crates/secret-exec" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 regex.workspace = true
+resvg = { version = "0.50", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

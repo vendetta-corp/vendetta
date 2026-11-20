@@ -3,8 +3,8 @@
 //! in `plugin`. Gemini and Aider, only observed, are defined here.
 
 use super::detect;
-use vendetta_protocol::Provider;
-use vendetta_provider::ProviderPlugin;
+use vendetta_protocol::{Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Script};
+use vendetta_provider::{ProviderPlugin, owned};
 
 /// The implementation of `provider`.
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
@@ -28,6 +28,39 @@ impl ProviderPlugin for Gemini {
     fn id(&self) -> Provider {
         Provider::Gemini
     }
+    fn declaration(&self) -> Declaration {
+        Declaration {
+            id: ProviderId::new("gemini").expect("valid id"),
+            name: "Gemini".into(),
+            icon: HarnessIcon {
+                glyph: "\u{f005}".into(), // nf-fa-star
+                fallback: "Gemini".into(),
+                color: "#89b4fa".into(),
+                logo: Some(Logo {
+                    svg: include_str!("logo/gemini.svg").into(),
+                    svg_dark: None,
+                }),
+            },
+            capabilities: Vec::new(),
+            detect: Detect {
+                names: owned(&["gemini"]),
+                scripts: vec![
+                    Script {
+                        basename: "gemini".into(),
+                        suffix: None,
+                    },
+                    Script {
+                        basename: "index.js".into(),
+                        suffix: Some("/@google/gemini-cli/dist/index.js".into()),
+                    },
+                ],
+                ..Detect::default()
+            },
+            efforts: Vec::new(),
+            profile_tools: Vec::new(),
+            refusals: Default::default(),
+        }
+    }
     fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
         identifies(self.id(), name, command_line)
     }
@@ -38,6 +71,35 @@ struct Aider;
 impl ProviderPlugin for Aider {
     fn id(&self) -> Provider {
         Provider::Aider
+    }
+    fn declaration(&self) -> Declaration {
+        let script = |basename: &str| Script {
+            basename: basename.into(),
+            suffix: None,
+        };
+        Declaration {
+            id: ProviderId::new("aider").expect("valid id"),
+            name: "Aider".into(),
+            icon: HarnessIcon {
+                glyph: "\u{f0ad}".into(), // nf-fa-wrench
+                fallback: "Aider".into(),
+                color: "#a6e3a1".into(),
+                logo: Some(Logo {
+                    svg: include_str!("logo/aider.svg").into(),
+                    svg_dark: None,
+                }),
+            },
+            capabilities: Vec::new(),
+            detect: Detect {
+                names: owned(&["aider"]),
+                scripts: vec![script("aider"), script("vendetta-aider")],
+                python_modules: owned(&["aider"]),
+                services: None,
+            },
+            efforts: Vec::new(),
+            profile_tools: Vec::new(),
+            refusals: Default::default(),
+        }
     }
     fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
         identifies(self.id(), name, command_line)
@@ -54,6 +116,50 @@ mod tests {
     fn each_provider_registers_under_its_own_id() {
         for provider in Provider::ALL {
             assert_eq!(plugin(provider).id(), provider);
+        }
+    }
+
+    #[test]
+    fn declarations_say_what_the_providers_do() {
+        for provider in Provider::ALL {
+            let plugin = plugin(provider);
+            let declaration = plugin.declaration();
+            assert_eq!(declaration.id, provider.as_str());
+            assert_eq!(
+                vendetta_provider::Capabilities::declared(&declaration.capabilities),
+                plugin.capabilities(),
+                "{provider}"
+            );
+            assert_eq!(declaration.efforts, owned(plugin.efforts()), "{provider}");
+            assert_eq!(
+                declaration.refusals.reset.is_some(),
+                provider == Provider::Claude
+            );
+            assert!(
+                declaration
+                    .detect
+                    .names
+                    .iter()
+                    .all(|name| detect::process_provider(name, b"x\0") == Some(provider)),
+                "{provider}"
+            );
+            for script in &declaration.detect.scripts {
+                let path = match &script.suffix {
+                    Some(suffix) => format!("/opt{suffix}"),
+                    None => format!("/opt/{}", script.basename),
+                };
+                let runtime = if declaration.detect.python_modules.is_empty() {
+                    "node"
+                } else {
+                    "python3"
+                };
+                let line = format!("{runtime}\0{path}\0");
+                assert_eq!(
+                    detect::process_provider(runtime, line.as_bytes()),
+                    Some(provider),
+                    "{line}"
+                );
+            }
         }
     }
 

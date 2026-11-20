@@ -5,12 +5,15 @@ use vendetta_protocol::rpc::agents::{
     AgentInWindow, BindSessionProfile, CloseAgent, CloseIdleAgent, Conversation, ListHistory,
     ProcessReplaced, ProjectItem, ReadAgent, RenameAgent, WaitForAgent,
 };
+use vendetta_protocol::rpc::harnesses::HarnessLogo;
 
 pub(super) const METHODS: &[Method] = &[
     ("process_replaced", process_replaced),
     ("process_gone", process_gone),
     ("screen", screen),
     ("launch_options", launch_options),
+    ("harnesses", harnesses),
+    ("harness_logo", harness_logo),
     ("list_tmux_sessions", list_tmux_sessions),
     ("list_agents", list_agents),
     ("agent_in_window", agent_in_window),
@@ -69,6 +72,20 @@ fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Resu
     options["terminal"] = json!(crate::agents::terminal::configured());
     options["host"] = json!(crate::agents::terminal::default_host());
     Ok(options)
+}
+
+/// Every harness, as clients show it.
+fn harnesses(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    empty(&arguments)?;
+    Ok(json!({"harnesses": crate::agents::declared::list()}))
+}
+
+/// One variant of a harness's logo, base64.
+fn harness_logo(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let args: HarnessLogo = serde_json::from_value(arguments)?;
+    let data = crate::agents::declared::logo(args.id.as_str(), &args.hash, args.format)?;
+    Ok(json!({"data": STANDARD.encode(data)}))
 }
 
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

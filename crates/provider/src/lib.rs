@@ -26,7 +26,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::Provider;
+use vendetta_protocol::{Capability, Declaration, Provider};
 
 /// What a provider can do, as data. Mirrors the capability methods on
 /// `Provider` and the provider-wide facts core reads from transcripts.
@@ -86,6 +86,34 @@ pub struct Unattended {
 }
 
 impl Capabilities {
+    /// What a declaration's capability list says.
+    pub fn declared(capabilities: &[Capability]) -> Self {
+        let has = |capability| capabilities.contains(&capability);
+        Self {
+            launchable: has(Capability::Launch),
+            transcripts: has(Capability::Transcripts),
+            native_images: has(Capability::NativeImages),
+            native_interaction: has(Capability::NativeInteraction),
+            has_mod: has(Capability::ModBridge),
+            native_reports: has(Capability::NativeReports),
+            names_at_launch: has(Capability::NamesAtLaunch),
+            resumes_from_file: has(Capability::ResumesFromFile),
+            resets_from_chat: has(Capability::ResetsFromChat),
+            queues_prompts: has(Capability::QueuesPrompts),
+            question_notes: has(Capability::QuestionNotes),
+            session_profiles: has(Capability::SessionProfiles),
+            defers_baseline: has(Capability::DefersBaseline),
+            rewrites_transcripts: has(Capability::RewritesTranscripts),
+            changes_model_live: has(Capability::ChangesModelLive),
+            conversation_titles: has(Capability::ConversationTitles),
+            index_titles: has(Capability::IndexTitles),
+            titles_pane: has(Capability::TitlesPane),
+            transcript_cwd: has(Capability::TranscriptCwd),
+            repeats_finals: has(Capability::RepeatsFinals),
+            idle_bookkeeping: has(Capability::IdleBookkeeping),
+        }
+    }
+
     pub const fn of(provider: Provider) -> Self {
         let mut launchable = false;
         let mut index = 0;
@@ -124,6 +152,10 @@ impl Capabilities {
 /// virtual call and no allocation beyond what the method itself returns.
 pub trait ProviderPlugin: Send + Sync {
     fn id(&self) -> Provider;
+
+    /// What it says of itself: its name, look, capabilities, how its
+    /// processes are told apart, and its efforts.
+    fn declaration(&self) -> Declaration;
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::of(self.id())
@@ -492,6 +524,11 @@ pub fn config_folder(environment: &[String], variable: &str, default: &str) -> O
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(default)))
 }
 
+/// Owned strings from literals, as a declaration holds them.
+pub fn owned(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,6 +538,23 @@ mod tests {
     impl ProviderPlugin for Observed {
         fn id(&self) -> Provider {
             Provider::Gemini
+        }
+        fn declaration(&self) -> Declaration {
+            Declaration {
+                id: vendetta_protocol::ProviderId::new("gemini").unwrap(),
+                name: "Gemini".into(),
+                icon: vendetta_protocol::HarnessIcon {
+                    glyph: "G".into(),
+                    fallback: "Gemini".into(),
+                    color: "#000000".into(),
+                    logo: None,
+                },
+                capabilities: Vec::new(),
+                detect: Default::default(),
+                efforts: Vec::new(),
+                profile_tools: Vec::new(),
+                refusals: Default::default(),
+            }
         }
     }
 

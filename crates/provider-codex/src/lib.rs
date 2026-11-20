@@ -11,7 +11,9 @@ use std::{
     io::BufRead,
     path::{Path, PathBuf},
 };
-use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, Provider};
+use vendetta_protocol::{
+    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, Provider, ProviderId,
+};
 use vendetta_provider::{
     Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
     SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, fallback_id,
@@ -23,6 +25,37 @@ pub struct Codex;
 impl ProviderPlugin for Codex {
     fn id(&self) -> Provider {
         Provider::Codex
+    }
+
+    fn declaration(&self) -> Declaration {
+        use Capability::*;
+        Declaration {
+            id: ProviderId::new("codex").expect("valid id"),
+            name: "Codex".into(),
+            icon: HarnessIcon {
+                glyph: "\u{ec81}".into(), // nf-cod-openai
+                fallback: "Codex".into(),
+                color: "#cba6f7".into(),
+                logo: Some(Logo {
+                    svg: include_str!("../logo/light.svg").into(),
+                    svg_dark: Some(include_str!("../logo/dark.svg").into()),
+                }),
+            },
+            capabilities: vec![
+                Launch,
+                Transcripts,
+                UsageLimits,
+                ConversationTitles,
+                IndexTitles,
+            ],
+            detect: Detect {
+                names: vendetta_provider::owned(&["codex"]),
+                ..Detect::default()
+            },
+            efforts: vendetta_provider::owned(self.efforts()),
+            profile_tools: Vec::new(),
+            refusals: Default::default(),
+        }
     }
 
     fn name(&self) -> &'static str {
