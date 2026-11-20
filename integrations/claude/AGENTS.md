@@ -5,7 +5,7 @@ Rules for the Claude Mod (`integrations/claude/`), its helper and installer (`pl
 ## Files
 
 - `plugins/harness-claude` (`vendetta-harness-claude`): `bridge` is the exact-root helper the Mod starts (`src/bridge.rs`), `install` installs the Mod (`src/install.rs`). `integrations/claude/`: the native Claude Mod and its guarded prompt/question/task APIs.
-- `crates/provider-claude`: Claude as a provider: transcripts, resume, usage and account limits, models, slash commands, workspace trust.
+- `plugins/harness-claude/src/lib.rs`: Claude as a harness the worker runs as a plugin: transcripts, resume, usage and account limits (`usage.rs`, live limits merged from the Mod's readings), models, slash commands, workspace trust, and its composer as its terminal shows it (`composer.rs`).
 
 ## Behavior to preserve
 

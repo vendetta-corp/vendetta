@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use vendetta_harness::wire::SessionRef;
 
-pub(crate) use vendetta_harness::usage::{Info, Limit};
+pub(crate) use vendetta_harness::usage::Info;
 
 /// What `provider` records about one exact conversation, and the transcript
 /// read, if any. A provider without readable records, or a conversation

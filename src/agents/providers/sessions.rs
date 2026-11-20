@@ -1,21 +1,34 @@
 //! Finding a conversation's saved session file and the provider executable.
 use super::registry;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use vendetta_harness::wire::{Located, SessionRef};
 
+/// A history entry's working directory and transcript, from the transcript
+/// its harness finds for it. A harness whose transcript header holds the
+/// directory a conversation resumes in (`transcript_cwd`) needs that exact
+/// transcript and directory; others fill in what the entry lacks.
 pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
     let provider = crate::agents::providers::registry::id_of(&entry.provider);
-    if provider == Some("claude") {
-        return super::claude::recover_metadata(entry);
-    }
     let Some(provider) = provider.filter(|provider| registry::capabilities(provider).transcripts)
     else {
         return Ok(());
     };
+    if registry::capabilities(provider).transcript_cwd {
+        let hint = (!entry.session_file.is_empty()).then(|| Path::new(&entry.session_file));
+        let found = locate(provider, &entry.session_id, hint)?
+            .context("The exact saved conversation is unavailable")?;
+        ensure!(
+            entry.cwd.is_empty() || entry.cwd == found.cwd,
+            "The saved working directory does not match its transcript"
+        );
+        entry.cwd = found.cwd;
+        entry.session_file = found.path.to_string_lossy().into_owned();
+        return Ok(());
+    }
     if !entry.cwd.is_empty() {
         return Ok(());
     }

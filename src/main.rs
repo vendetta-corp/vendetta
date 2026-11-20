@@ -3,7 +3,6 @@
 
 mod agents;
 mod chooser;
-mod claude;
 mod claude_proxy;
 mod config;
 mod control;
