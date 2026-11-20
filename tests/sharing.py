@@ -267,7 +267,10 @@ for path in {paths!r}:
         print('PASS ana starts an agent in the shared project')
 
         # A team in the shared project reaches ana's `teams`, keyed as her listings are; not carol's.
-        own = [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
+        def named():
+            own = [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
+            return len(own) == 2 and all(':conversation:' in a['conversation_key'] for a in own) and own
+        own = wait(named, 'both machine agents\' conversations', timeout=120)
         lead = next(a for a in own if a['process_key'] == mine['process_key'])
         member = next(a for a in own if a['process_key'] != mine['process_key'])
         owner.call('assign_agents', {'manager': lead['conversation_key'],
