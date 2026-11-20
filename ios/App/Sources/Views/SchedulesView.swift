@@ -670,6 +670,7 @@ struct RunRow: View {
 /// Creates a schedule or replaces one's configuration.
 struct ScheduleEditor: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     let original: Schedule?
     /// The project a new schedule starts in, as from its schedules screen.
@@ -819,6 +820,8 @@ struct ScheduleEditor: View {
                 if target == .new { Text("Default").tag("") }
                 ForEach(target.providers, id: \.self) { ProviderIcon.item($0, in: model).tag($0) }
             }
+            .id(model.logos.generation)
+            .task(id: model.harnesses) { model.logos.want(model.harnesses, dark: scheme == .dark) }
             if target == .session {
                 TextField("Session ID", text: $sessionId)
                     .font(.body.monospaced())

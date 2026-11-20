@@ -7,6 +7,7 @@ import SwiftUI
 /// the text to the Master's chat instead and opens it.
 struct NewChatScreen: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     /// The project it opened from, chosen at first.
     var project: String?
@@ -308,6 +309,8 @@ struct NewChatScreen: View {
                         }
                     }
                 }
+                .id(model.logos.generation)
+                .task(id: model.harnesses) { model.logos.want(model.harnesses.launchable, dark: scheme == .dark) }
                 if let current {
                     ChoiceChip(value: pick.model ?? LaunchPick.defaultLabel(nil), id: "new-chat-model") {
                         Picker("Model", selection: $pick.model) {

@@ -767,7 +767,12 @@ extension AppModel {
 @MainActor @Observable
 final class HarnessLogos {
     /// Each loaded logo by blob ID.
-    private var images: [String: UIImage] = [:]
+    private var images: [String: UIImage] = [:] {
+        didSet { generation += 1 }
+    }
+    /// Counts each change to the loaded logos: a menu, which keeps the items
+    /// it was built with, takes it as its identity to show new ones.
+    private(set) var generation = 0
     /// Menus draw images at their own size: each logo at a mark's side.
     @ObservationIgnored private var menuImages: [String: UIImage] = [:]
     /// The blob IDs the current harnesses list.
@@ -798,12 +803,9 @@ final class HarnessLogos {
     }
 
     /// The logo as a menu item draws it: a mark's side, its dark variant in
-    /// dark mode. Asks for both, as a menu's items have no `task`.
+    /// dark mode. A menu's items have no `task`: its picker asks for them.
     func menuImage(_ harness: WireHarness?) -> UIImage? {
-        guard let logo = harness?.logo else { return nil }
-        want(logo.png)
-        if let dark = logo.png_dark { want(dark) }
-        guard let light = images[logo.png] else { return nil }
+        guard let logo = harness?.logo, let light = images[logo.png] ?? logo.png_dark.flatMap({ images[$0] }) else { return nil }
         let key = logo.png + (logo.png_dark ?? "")
         if let made = menuImages[key] { return made }
         func sized(_ image: UIImage) -> UIImage {
@@ -844,6 +846,15 @@ final class HarnessLogos {
         wanted.insert(id)
         guard first else { return }
         Task { await fetchWanted() }
+    }
+
+    /// Asks for the logo of each of these harnesses that `dark` draws: a
+    /// picker does as it shows, since the menu it opens draws its items as
+    /// they are then.
+    func want(_ harnesses: [WireHarness], dark: Bool) {
+        for harness in harnesses {
+            if let blob = Self.blob(harness, dark: dark) { want(blob) }
+        }
     }
 
     private func fetchWanted() async {

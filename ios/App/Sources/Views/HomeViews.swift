@@ -454,6 +454,7 @@ struct NewAgentSheet: View {
     }
 
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     var project: String?
@@ -713,6 +714,8 @@ struct NewAgentSheet: View {
                     }
                 }
             }
+            .id(model.logos.generation)
+            .task(id: model.harnesses) { model.logos.want(model.harnesses.launchable, dark: scheme == .dark) }
             if let choices {
                 ModelChoice(title: "Model", id: "new-agent-model", choices: choices, model: $pick.model) {
                     typeModel(pick.model, of: choices, team: false)
