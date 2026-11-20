@@ -217,7 +217,7 @@ def main():
             wait_for(lambda: "shop's vendetta.toml" in screen(), 'Enter did not show the info')
             text = screen()
             for shown in [f'Folder   {folder}', 'State    Waiting for trust',
-                          'Lead (lead) · omp · ⚑ manages a team', 'waiting for the file',
+                          'Lead (lead) · OMP · ⚑ manages a team', 'waiting for the file',
                           'nightly · Daily at 03:00, Europe/Athens (0 3 * * *)', 'prompts Lead',
                           'A trust project file', 'Esc close']:
                 assert shown in text, (shown, text)
@@ -246,8 +246,8 @@ def main():
             key('A')
             wait_for(lambda: "Trust shop's vendetta.toml?" in screen(), 'no trust confirmation')
             text = screen()
-            assert 'Lead (lead) · omp · ⚑ manages a team' in text, text
-            assert "Helper (helper) · omp · in Lead's team, muted" in text, text
+            assert 'Lead (lead) · OMP · ⚑ manages a team' in text, text
+            assert "Helper (helper) · OMP · in Lead's team, muted" in text, text
             assert 'nightly · cron 0 3 * * * Europe/Athens · prompts Lead' in text, text
             show('trust confirmation')
             key('Enter')

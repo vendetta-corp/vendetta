@@ -424,10 +424,10 @@ def main():
                 return re.search(rf'{label}\s+‹?\s*{re.escape(value)}', screen())
 
             key('n')
-            wait_for(lambda: field('Provider', 'Claude Code'), 'n did not open the new-agent dialog')
+            wait_for(lambda: field('Provider', 'Claude'), 'n did not open the new-agent dialog')
             assert 'Team model' not in screen(), 'an agent was asked for a team'
             key('Left')
-            wait_for(lambda: field('Provider', 'omp'), 'the provider did not change')
+            wait_for(lambda: field('Provider', 'OMP'), 'the provider did not change')
             key('Tab', 'Tab', 'C-u')
             key('-l', str(workdir))
             key('Tab', 'Tab', 'Tab', 'Tab', 'Right')
@@ -463,11 +463,11 @@ def main():
                 key('-l', row[3:5].strip())
                 wait_for(lambda: (manager_row() or '  ')[1] == '›', 'the manager was not selected')
             key('E')
-            wait_for(lambda: 'Team model & effort' in screen() and field('Provider', 'Claude Code')
+            wait_for(lambda: 'Team model & effort' in screen() and field('Provider', 'Claude')
                      and field('Model', 'Default'),
                      'E did not open the team dialog on the default provider')
             key('Left')
-            wait_for(lambda: field('Provider', 'omp') and field('Model', 'team-model')
+            wait_for(lambda: field('Provider', 'OMP') and field('Model', 'team-model')
                      and field('Effort', 'low'),
                      "the dialog did not show the team's omp choice")
             # The worker's refusal shows in the dialog, which keeps the values.
@@ -484,7 +484,7 @@ def main():
                      'the model and effort were not changed')
             key('Enter')
             wait_for(lambda: 'Team model & effort' not in screen()
-                     and 'new omp agents run on model other-model, effort medium.' in screen(),
+                     and 'new OMP agents run on model other-model, effort medium.' in screen(),
                      'the save did not close the dialog and say what changed')
             assert control.call('team', {'manager': manager})['choices'] == {
                 'omp': {'model': 'other-model', 'effort': 'medium'}}
