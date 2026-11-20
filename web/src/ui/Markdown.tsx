@@ -210,7 +210,7 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   );
 }
 
-/** A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`; `more` counts other calls in flight beside it.
+/** A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`; `more` counts other calls in flight beside it.
  *  A `done` call is the last one the agent made, dimmed, as it thinks before the next. */
 const TOOL_ICONS: Record<ToolKind, typeof Wrench> = {
   terminal: SquareTerminal,

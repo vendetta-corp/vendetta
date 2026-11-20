@@ -16,7 +16,7 @@ export type MarkdownBlock =
   | { type: "list"; items: ListItem[] }
   | { type: "table"; header: string[]; rows: string[][] }
   | { type: "rule" }
-  /** A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
+  /** A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */
   | { type: "tool"; name: string; detail?: string };
 
 /** The blocks of a message's Markdown, from the shared kit. */

@@ -137,7 +137,7 @@ export function placeDeclared<R extends { topic: { id: string; declared?: { fold
 
 const placedDepth = <R extends { depth: number }>(p: PlacedRow<R>): number => (p.kind === "chat" ? p.row.depth : p.depth);
 
-/** What starting a declared agent starts, in one line: "Agent Lead: claude · opus · manages a team · in Boss's team". */
+/** What starting a declared agent starts, in one line: "Agent Lead: lumen · large · manages a team · in Boss's team". */
 export function agentLine(agent: DeclaredAgent, agents: readonly DeclaredAgent[] = []): string {
   const view = fileView({ folder: "", project: "", hash: "", state: "trusted", trusted: true, agents: [...agents.filter((a) => a.id !== agent.id), agent], schedules: [], pending: [] });
   return `Agent ${kit.declaredWords(JSON.stringify(agent))[0]}: ${view?.agents.at(-1)?.run ?? ""}`;
@@ -210,10 +210,10 @@ export function scheduleWhen(schedule: FileSchedule): string {
   return kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[1];
 }
 
-/** What a file schedule starts each run: "Prompts declared agent lead", or "A new Codex agent each run". */
+/** What a file schedule starts each run: "Prompts declared agent lead", or "A new Lumen agent each run". */
 export function scheduleTarget(schedule: FileSchedule): string {
   return kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[2];
 }
 
-/** A declared agent's provider, model, and effort in one line: "claude · opus · high". */
+/** A declared agent's provider, model, and effort in one line: "lumen · large · high". */
 export const agentSetup = (agent: DeclaredAgent): string => kit.declaredWords(JSON.stringify(agent))[3];
