@@ -1,10 +1,10 @@
-# Claude and git proxy, shared tools
+# Claude proxy, shared tools
 
-Rules for `plugins/claude-proxy` (the admin's Claude and git logins), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `src/claude_proxy/shared_reload.rs`, `src/claude_proxy/mcp_bridge.rs`).
+Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `src/claude_proxy/shared_reload.rs`, `src/claude_proxy/mcp_bridge.rs`).
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `crates/git-proxy` (`git.rs`, its sockets in `listen.rs`, the HTTP relay both proxies use in `http.rs`; the GitHub plugin serves each person's login with it too) is the admin's git login beside it: `git.sock`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding only smart-HTTP clone, fetch, and push to `[plugins.claude-proxy.git.hosts]` with a token from a `TokenSource` held in memory. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/claude_proxy/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
   picker (`share_picker`), and each target's picks; `plugins/claude-proxy/src/people.rs` draws each
   person's picker as a `people` page (`share-NAME`) and refuses callers who aren't the owner;
@@ -27,13 +27,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
-- The admin's git login never leaves `vendetta-claude-proxy` either: its token comes from the
-  configured `TokenSource` (run as the admin, with the host's `env` and the session bus), is held
-  in memory only, and goes only to `https://HOST` for a configured host. A target reaches it only
-  through its own `git.sock`, which forwards only git's smart-HTTP clone, fetch, and
-  push for `OWNER/REPO` (no push with `push = false`), drops the client's credentials and the
-  host's cookies, and never answers `401`. A machine's `/etc/gitconfig` includes the mounted
-  one; a person with `--git own` gets none.
+- The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
+  proxy, and the git proxy without it.
 - The admin's skills and MCP servers are the exception to a person having the admin's
   capabilities by default: none is shared until the admin picks it for that person, for
   everyone, or for the admin's own container projects. A shared MCP server runs as the
@@ -63,13 +58,6 @@ allow list, the token swap, real Claude in socket mode with the Mod in its own n
 namespace, refresh, a failed refresh, the plugin's restart, a target's removal, and no token in
 any log; machine changes run `tests/machines.py`, whose machines reach a host model only through
 the proxy, after the image build's check.
-Git proxy changes also run `python3 tests/git_proxy.py`, which has an owned worker supervise the
-real plugin on a synthetic token command and a loopback stand-in git host (`git http-backend` behind
-a Basic login check): real git clones, lists, and pushes through a target's `git.sock` by https and
-ssh remotes, a `push = false` host, refusals that never reach the host, the host's cookies kept back,
-a rotated token loaded again, a failing token command, the status, the target's removal, and no
-token in any log; `tests/machines.py` pushes from inside a machine, and `tests/instances.py`
-checks the git step.
 
 Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, which has the
 admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and

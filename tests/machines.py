@@ -191,7 +191,7 @@ upstream = "http://127.0.0.1:{port}"
 
 def git_fixture(scratch):
     """A stand-in git host on loopback, its bare repo for `gitdemo`, and the
-    `[plugins.claude-proxy.git]` hosts table with a synthetic token command."""
+    `[plugins.git-proxy]` hosts table with a synthetic token command."""
     git_proxy.forge['root'] = scratch / 'forge'
     git_proxy.expected['token'] = GIT_TOKEN
     forge = git_proxy.http.server.ThreadingHTTPServer(('127.0.0.1', 0), git_proxy.Forge)
@@ -200,7 +200,7 @@ def git_fixture(scratch):
     command.write_text(f'#!/bin/sh\n[ "$VENDETTA_TEST_REASON" = machines ] || exit 4\necho {GIT_TOKEN}\n')
     command.chmod(0o700)
     return forge, f'''
-[plugins.claude-proxy.git.hosts."{git_proxy.HOST}"]
+[plugins.git-proxy.hosts."{git_proxy.HOST}"]
 username = "owner"
 token = {{ command = ["{command}"] }}
 env = {{ VENDETTA_TEST_REASON = "machines" }}
@@ -879,7 +879,12 @@ print(",".join(reached))
             # The admin's git proxy: a machine made now clones with its repo's
             # own remote as origin, and pushes there from inside.
             includes = run([*inside, 'git', 'config', '--system', '--get-all', 'include.path']).stdout
-            assert includes.split() == ['/run/vendetta-claude/gitconfig', '/run/vendetta-providers/gitconfig'], includes
+            assert includes.split() == ['/run/vendetta-git/gitconfig', '/run/vendetta-providers/gitconfig'], includes
+            # Each proxy's folder of its own: git's apart from Claude's.
+            git_mount = run([*inside, 'ls', '/run/vendetta-git']).stdout.split()
+            assert sorted(git_mount) == ['git.sock', 'gitconfig'], git_mount
+            claude_mount = run([*inside, 'ls', '/run/vendetta-claude']).stdout.split()
+            assert 'claude.sock' in claude_mount and 'git.sock' not in claude_mount, claude_mount
             bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
             quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
             run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)

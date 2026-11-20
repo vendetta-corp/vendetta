@@ -6,7 +6,7 @@ Georgi), and ana and carol, added by the real `vendetta instance add` under the
 same account with only `systemctl` and `tailscale` stood in (tests/people.py).
 The admin's worker links an owned machine (`vendetta-test-*` container, volumes,
 and image) whose Claude talks to a synthetic loopback model through the admin's
-Claude proxy; ana's machine asks that proxy for its socket (`claude_target`).
+Claude and git proxies; ana's machine asks them for its sockets (`proxy_target`).
 
 Checks: the directory and links; a project share, in full; what stays with the
 sharer refused before sending and by the sharer; the sender line first and
@@ -486,25 +486,29 @@ for path in {paths!r}:
 
 
         # A person's machine asks the admin's Claude proxy for its socket.
-        target = ana.call('claude_target', {'machine': 'shop'})
+        target = ana.call('proxy_target', {'machine': 'shop'})
         shop_dir = people.root('ana') / 'targets/machines/shop'
-        assert target == {'dir': str(shop_dir)}, target
-        assert ana.call('claude_target', {'machine': '../x'}, error=True).startswith('claude_target'), 'bad name'
+        shop_git = people.root('ana') / 'targets/git/shop'
+        assert target == {'claude': str(shop_dir), 'git': str(shop_git)}, target
+        assert ana.call('proxy_target', {'machine': '../x'}, error=True).startswith('proxy_target'), 'bad name'
         targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
                        .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
                        'the instance machine as a target', timeout=60)
         assert any(t['id'] == f'machine:{name}' for t in targets), targets
-        assert owner.call('claude_target', {'machine': 'shop'}, error=True).startswith('claude_unavailable')
-        # It takes the admin's Claude and git logins, on sockets of its own, private.
-        wait(lambda: (shop_dir / 'claude.sock').exists() and (shop_dir / 'git.sock').exists(),
+        assert owner.call('proxy_target', {'machine': 'shop'}, error=True).startswith('proxy_unavailable')
+        git_ids = lambda: {t['id'] for t in owner.call('git_login')['targets']}
+        wait(lambda: 'instance:ana/machine:shop' in git_ids(), 'the instance machine as a git target', timeout=60)
+        # It takes the admin's Claude and git logins, each on a socket of its own
+        # proxy, in a folder of its own, private.
+        wait(lambda: (shop_dir / 'claude.sock').exists() and (shop_git / 'git.sock').exists(),
              'her machine\'s sockets', timeout=30)
-        for path in (shop_dir, shop_dir / 'claude.sock', shop_dir / 'git.sock'):
+        for path in (shop_dir, shop_dir / 'claude.sock', shop_git, shop_git / 'git.sock', shop_git / 'gitconfig'):
             mode = path.stat().st_mode & 0o777
             assert mode in (0o700, 0o600), (path, oct(mode))
-        own_target = scratch / 'georgi/state/vendetta/machines' / name / 'claude'
-        assert (own_target / 'git.sock').exists() and (own_target / 'gitconfig').exists(), \
-            list(own_target.iterdir())
-        print('PASS a person\'s machine becomes a Claude and git proxy target at the admin through claude_target')
+        assert not (shop_dir / 'git.sock').exists() and not (shop_git / 'claude.sock').exists()
+        own_git = scratch / 'georgi/state/vendetta/machines' / name / 'git'
+        assert (own_git / 'git.sock').exists() and (own_git / 'gitconfig').exists(), list(own_git.iterdir())
+        print('PASS a person\'s machine becomes a Claude proxy and a git proxy target at the admin through proxy_target')
 
         # The admin sees ana's own providers' state over the link, and nobody else does.
         as_admin, admin_link = raw(links / 'ana' / f'{ADMIN}.sock', ADMIN)

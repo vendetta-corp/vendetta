@@ -487,9 +487,9 @@ fn linked(
     }
 }
 
-/// The admin's Claude proxy serves each person's machines: their names,
-/// as their worker lists them over its own socket, become their targets.
-fn claude_targets(peers: &Peers, link: &Link, client: &Client) {
+/// The admin's proxies serve each person's machines: their names, as their
+/// worker lists them over its own socket, become their targets.
+fn proxy_targets(peers: &Peers, link: &Link, client: &Client) {
     let person = link.person.lock().unwrap().clone();
     if !peers.directory().me.admin || person.admin {
         return;
@@ -550,7 +550,7 @@ fn refresh(peers: &Peers, link: &Link, client: &Client, hello: &Value, due: u8) 
     };
     let mut next = link.snapshot.lock().unwrap().clone();
     if due & AGENTS != 0 {
-        claude_targets(peers, link, client);
+        proxy_targets(peers, link, client);
         next.agents = bounded(list(&call("list_agents", json!({}))?, "agents"), MAX_AGENTS);
     }
     if due & HISTORY != 0 {

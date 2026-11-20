@@ -80,22 +80,20 @@ pub struct Target {
     pub dir: PathBuf,
     /// `dir` as the target's processes see it: [`MOUNT`] in a machine.
     pub inside: PathBuf,
-    /// Whether it gets the admin's Claude login, git login, or both.
+    /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
-    pub git: bool,
     /// The admin's skills and MCP servers picked for it.
     pub shared: crate::claude_proxy::shared_tools::Set,
     /// The `vendetta` its processes run, for the MCP bridge.
     pub bridge: Option<PathBuf>,
 }
 
-/// A person the proxy serves: their name, which logins they take, and what
-/// is shared with them.
+/// A person the proxy serves: their name, whether they take the admin's
+/// Claude login, and what is shared with them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Served {
     pub name: String,
     pub claude: bool,
-    pub git: bool,
     pub shared: crate::claude_proxy::shared_tools::Set,
 }
 
@@ -113,15 +111,14 @@ pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
 }
 
 /// A machine's target folder on this side: the admin's under its machine
-/// folder; a person's in their folder, when they take the admin's Claude or
-/// git login (one with both their own has none).
+/// folder; a person's in their folder, when they take the admin's Claude
+/// login (one with their own has none).
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
     let Some(person) = crate::people::person::current() else {
         return Some(machine_dir(machine_directory));
     };
     let modes = crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
-    use crate::people::instances::registry::Mode;
-    (modes.claude == Mode::Proxy || modes.git == Mode::Proxy)
+    (modes.claude == crate::people::instances::registry::Mode::Proxy)
         .then(|| person.machine_target(machine))
 }
 
@@ -159,10 +156,10 @@ pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Re
 }
 
 /// Each person's machines, as their link last reported them.
-type Reported = BTreeMap<String, Vec<String>>;
+pub(crate) type Reported = BTreeMap<String, Vec<String>>;
 
 /// Each person's machines: those their link last listed, and those they
-/// asked for (`claude_target`) before the container exists.
+/// asked for (`proxy_target`) before the container exists.
 #[derive(Default)]
 struct PersonMachines {
     listed: Reported,
@@ -189,6 +186,12 @@ fn merged(known: &PersonMachines) -> Reported {
     merged
 }
 
+/// Each person's machines the admin's proxies serve: listed and requested.
+/// The git proxy's targets follow them too (`crate::git_proxy`).
+pub(crate) fn reported_machines() -> Reported {
+    merged(&person_machines().lock().unwrap())
+}
+
 /// The admin's link's listing of one person's machines. A requested
 /// machine that is listed is no longer only requested. Returns whether the
 /// targets changed, so the caller publishes `proxy_targets`.
@@ -206,13 +209,13 @@ pub fn set_instance_machines(person: &str, mut machines: Vec<String>) -> bool {
     merged(&known) != before
 }
 
-/// A person asks for their machine's target before the container exists
-/// (the peer method `claude_target`, on their own socket). Returns the
-/// target's folder, and whether the targets changed.
-pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf, bool)> {
+/// A person asks for their machine's targets before the container exists
+/// (the peer method `proxy_target`, on their own socket): the Claude proxy's
+/// and the git proxy's. Returns whether the targets changed.
+pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
     anyhow::ensure!(
         vendetta_protocol::valid_machine_name(machine),
-        "claude_target: {machine:?} is not a machine name"
+        "proxy_target: {machine:?} is not a machine name"
     );
     let mut known = person_machines().lock().unwrap();
     let before = merged(&known);
@@ -223,7 +226,7 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf,
     if !already {
         anyhow::ensure!(
             total < MAX_PERSON_MACHINES,
-            "claude_target: a person has at most {MAX_PERSON_MACHINES} machines"
+            "proxy_target: a person has at most {MAX_PERSON_MACHINES} machines"
         );
         known
             .requested
@@ -231,13 +234,12 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<(PathBuf,
             .or_default()
             .push(machine.to_owned());
     }
-    let changed = merged(&known) != before;
-    Ok((person_machine_dir(person, machine), changed))
+    Ok(merged(&known) != before)
 }
 
 /// Every target, from the machines, the registry's people, and their
-/// reported machines. A person with their own Claude and git and nothing
-/// shared has none.
+/// reported machines. A person with their own Claude and nothing shared has
+/// none.
 pub fn targets(
     machines: &[(String, PathBuf)],
     machines_shared: &crate::claude_proxy::shared_tools::Set,
@@ -254,7 +256,6 @@ pub fn targets(
             dir: machine_dir(directory),
             inside: MOUNT.into(),
             claude: true,
-            git: true,
             shared: machines_shared.clone(),
             bridge: Some(MACHINE_BRIDGE.into()),
         });
@@ -270,7 +271,6 @@ pub fn targets(
                 dir: person_machine_dir(person, machine),
                 inside: MOUNT.into(),
                 claude: served.claude,
-                git: served.git,
                 shared: served.shared.clone(),
                 bridge: Some(MACHINE_BRIDGE.into()),
             });
@@ -299,7 +299,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
         })
         .collect::<Vec<_>>();
     let people = served_people(&state)?;
-    let reported = merged(&person_machines().lock().unwrap());
+    let reported = reported_machines();
     let machines_shared =
         crate::claude_proxy::shared_tools::picked_for(crate::claude_proxy::shared_tools::MACHINES);
     let mut targets = targets(&machines, &machines_shared, &people, &reported);
@@ -321,7 +321,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
 }
 
 /// The people the proxy serves: this registry's ready ones that use the
-/// admin's Claude or git login, or have something shared.
+/// admin's Claude login, or have something shared.
 fn served_people(state: &Path) -> Result<Vec<Served>> {
     Ok(crate::people::instances::registry::Store::peek(state)?
         .instances
@@ -329,11 +329,10 @@ fn served_people(state: &Path) -> Result<Vec<Served>> {
         .filter(|instance| instance.state == crate::people::instances::registry::State::Ready)
         .map(|instance| Served {
             claude: instance.claude == crate::people::instances::registry::Claude::Proxy,
-            git: instance.git == crate::people::instances::registry::Git::Proxy,
             shared: crate::claude_proxy::shared_tools::picked_for(&instance.name),
             name: instance.name,
         })
-        .filter(|served| served.claude || served.git || !served.shared.is_empty())
+        .filter(|served| served.claude || !served.shared.is_empty())
         .collect())
 }
 
@@ -356,7 +355,7 @@ fn valid(report: &Value) -> bool {
         source.keys().all(|key| {
             matches!(
                 key.as_str(),
-                "present" | "expires_ms" | "refreshed_ms" | "refresh" | "git"
+                "present" | "expires_ms" | "refreshed_ms" | "refresh"
             )
         })
     });
@@ -376,9 +375,6 @@ fn valid(report: &Value) -> bool {
                                 | "input_tokens"
                                 | "output_tokens"
                                 | "error"
-                                | "git_requests"
-                                | "git_refused"
-                                | "git_last_used_ms"
                                 | "mcp_in_use"
                         )
                     }) && target.get("mcp_in_use").is_none_or(|in_use| {
@@ -475,14 +471,14 @@ pub fn status_command(json_output: bool) -> Result<()> {
     Ok(())
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
 }
 
-fn ago(now: u64, then: u64) -> String {
+pub(crate) fn ago(now: u64, then: u64) -> String {
     let seconds = now.saturating_sub(then) / 1000;
     match seconds {
         0..60 => format!("{seconds}s ago"),
@@ -544,17 +540,6 @@ pub fn describe(status: &Value, now: u64) -> String {
                 .map(|e| format!(" ({e})"))
                 .unwrap_or_default(),
         ));
-        let git = target["git_requests"].as_u64().unwrap_or(0);
-        let refused = target["git_refused"].as_u64().unwrap_or(0);
-        if git > 0 || refused > 0 {
-            let used = target["git_last_used_ms"]
-                .as_u64()
-                .map_or(String::new(), |at| format!(", used {}", ago(now, at)));
-            out.push_str(&format!(
-                "  {:<40} git: {git} requests, {refused} refused{used}\n",
-                ""
-            ));
-        }
     }
     out
 }
@@ -569,35 +554,32 @@ mod tests {
             "groceries".to_owned(),
             PathBuf::from("/s/machines/groceries"),
         )];
-        let served = |name: &str, claude, git| Served {
+        let served = |name: &str, claude, shared: &[&str]| Served {
             name: name.into(),
             claude,
-            git,
-            shared: Default::default(),
+            shared: crate::claude_proxy::shared_tools::Set {
+                skills: shared.iter().map(|skill| (*skill).to_owned()).collect(),
+                ..Default::default()
+            },
         };
-        let people = vec![served("ana", true, true), served("eve", false, true)];
+        let people = vec![served("ana", true, &[]), served("eve", false, &["notes"])];
         let mut reported = BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
         reported.insert("eve".to_owned(), vec!["x".to_owned()]);
-        // Not in this registry (unregistered, or with their own logins): none.
+        // Not in this registry (unregistered, or with their own login): none.
         reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
         let targets = targets(&machines, &Default::default(), &people, &reported);
         let ids: Vec<_> = targets
             .iter()
-            .map(|t| {
-                (
-                    t.id.as_str(),
-                    t.inside.display().to_string(),
-                    (t.claude, t.git),
-                )
-            })
+            .map(|t| (t.id.as_str(), t.inside.display().to_string(), t.claude))
             .collect();
         assert_eq!(
             ids,
             vec![
-                ("machine:groceries", MOUNT.into(), (true, true)),
-                ("instance:ana/machine:shop", MOUNT.into(), (true, true)),
-                ("instance:eve/machine:x", MOUNT.into(), (false, true)),
+                ("machine:groceries", MOUNT.into(), true),
+                ("instance:ana/machine:shop", MOUNT.into(), true),
+                // Their own Claude, a skill shared: only that.
+                ("instance:eve/machine:x", MOUNT.into(), false),
             ]
         );
         assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/claude"));
@@ -680,8 +662,7 @@ mod tests {
         let status = json!({"plugin": "running",
             "source": {"present": true, "expires_ms": now + 3_600_000, "refreshed_ms": now - 120_000, "refresh": "ok"},
             "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 5000,
-                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null,
-                         "git_requests": 4, "git_refused": 1, "git_last_used_ms": now - 60_000}]});
+                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null}]});
         let text = describe(&status, now);
         assert!(
             text.starts_with("Claude login: present, expires in 60m; last refresh ok 2m ago\n"),
@@ -690,10 +671,6 @@ mod tests {
         assert!(text.contains("machine:groceries"), "{text}");
         assert!(
             text.contains("active   used 5s ago, 3 requests, 10 in / 2 out tokens"),
-            "{text}"
-        );
-        assert!(
-            text.contains("git: 4 requests, 1 refused, used 1m ago"),
             "{text}"
         );
         assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));

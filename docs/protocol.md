@@ -94,7 +94,7 @@ connections always scan afresh.
 | `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people`. |
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
-| `proxy` | The [proxy](#claude-proxy)'s targets changed; the plugin that proxies rereads `proxy_targets`. |
+| `proxy` | The [proxies](#claude-proxy)' targets changed; the plugin that proxies rereads `proxy_targets`, and the one that [proxies git](#git-proxy) `git_targets`. |
 | `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `expose` | What is [exposed](#tailscale) changed; the plugin that exposes rereads `expose_targets`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
@@ -638,8 +638,9 @@ only these, with the caller's shares applied:
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the [container project](#container-projects) methods; to the
-  admin only, from a person: `claude_target {machine}`, which makes that machine a
-  [Claude proxy](#claude-proxy) target of theirs before its container exists, `{dir}`; and
+  admin only, from a person: `proxy_target {machine}`, which makes that machine a
+  [Claude proxy](#claude-proxy) and [git proxy](#git-proxy) target of theirs before its
+  container exists, `{claude, git}` (each folder); and
   [services for people](#services-for-people) (`admin_services`, `admin_service_call`) to
   people who take them. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
@@ -803,7 +804,7 @@ therefore add and remove people and their containers.
 | `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `instance_remove {plan}` | A job, only while the plan is unchanged. |
 | `instance_rename {name, display_name}` | |
-| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report and whether any service method declares [`people`](#services) other than one with `fill`, which only says what is offered. Any caller. |
+| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report, the [git proxy](#git-proxy)'s (a host it serves), and whether any service method declares [`people`](#services) other than one with `fill`, which only says what is offered. Any caller. |
 
 ### Container projects
 
@@ -1229,26 +1230,45 @@ and audited on both with the person's name (`requester.person`).
 
 The plugin that proxies (its manifest's `proxies`, [plugins](plugins.md#roles); Vendetta
 ships `claude-proxy`) serves the admin's Claude login to each target (a machine, an
-instance's host Claude, an instance's machine) on a Unix socket of its own, and with
-`[plugins.claude-proxy.git]` the admin's git login on another beside it
-([plugins](plugins.md#claude-proxy)). These carry names, states, and counts, never a token.
+instance's machine) on a Unix socket of its own ([plugins](plugins.md#claude-proxy)).
+These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, git}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), and which logins it gets: the admin's machines, and each person's machines (as the admin's link lists them or `claude_target` asked) when they take the admin's Claude or git login, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
-| `proxy_sync {}` | any | Publishes `proxy`, so the plugin rereads its targets now; `vendetta machine` calls it before a machine starts. `{}`. |
-| `claude_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's target; `{dir}`. `claude_unavailable` without a link to the admin. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), and whether it gets the Claude login (`claude`; without it, only what is shared): the admin's machines, and each person's machines (as the admin's link lists them or `proxy_target` asked) when they take the admin's Claude login or have something shared, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
+| `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
+| `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git}`, each folder. `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
 | `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
-`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null, git}`,
-the access token's expiry only; `git` says it serves the admin's git login. While a report
-is kept, people may take the admin's Claude login, and with `git` its git login. Each target: `{id, kind, instance, machine, state, last_used_ms,
-requests, input_tokens, output_tokens, error, git_requests, git_refused, git_last_used_ms, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
+`source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
+the access token's expiry only. While a report is kept, people may take the admin's Claude
+login. Each target: `{id, kind, instance, machine, state, last_used_ms,
+requests, input_tokens, output_tokens, error, mcp_in_use}`, `mcp_in_use` `{NAME: count}` the Claude sessions connected to each shared server now, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another account in
 the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
-The plugin rereads its targets on `claude_proxy`, `machines`, and `people` events, and
+The plugin rereads its targets on `proxy`, `machines`, and `people` events, and
 every 10 seconds.
+
+## Git proxy
+
+The plugin that proxies git (its manifest's `proxies_git`, [plugins](plugins.md#roles);
+Vendetta ships `git-proxy`) serves the admin's git login for the hosts of
+`[plugins.git-proxy.hosts]` to each target (a machine, an instance's machine) on a Unix
+socket of its own, `git.sock`, with the `gitconfig` that sends the target's git there
+([plugins](plugins.md#git-proxy)). It needs no Claude proxy, nor the Claude proxy it. These
+carry names, states, and counts, never a token.
+
+| Method | Callers | Result |
+|---|---|---|
+| `git_targets {}` | the plugin that proxies git | `{targets: [{id, kind: "machine", instance, machine, dir, inside}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-git` in a machine): the admin's machines (`machines/NAME/git`), and each person's machines (as the admin's link lists them or `proxy_target` asked) when they take the admin's git login, in `people/NAME/targets/git/M`. A target's folder is mounted into that machine alone. Empty on a person's worker. |
+| `git_report {source, targets}` | the plugin that proxies git | Its status, whole; kept until the next report or until its connection ends. |
+| `git_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
+
+`source`: `{hosts}`, the hosts it serves; while one is, people may take the admin's git
+login. Each target: `{id, kind, instance, machine, state, last_used_ms, requests, refused,
+error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy`,
+`machines`, and `people` events, and every 10 seconds.
 
 ## Shared skills and MCP servers
 

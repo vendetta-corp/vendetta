@@ -143,9 +143,11 @@ Git to github.com uses your own GitHub when you connect it ([plugins](plugins.md
 the machine's `/run/vendetta-providers` holds your providers' sockets and `gitconfig`,
 which the image's `/etc/gitconfig` includes; the token stays on the host.
 
-With `[plugins.claude-proxy.git]` (see [plugins](plugins.md#claude-proxy)), the same
-plugin serves your git login for the hosts it lists. Each machine's folder gets `git.sock`
-and a `gitconfig`, which the image's `/etc/gitconfig` includes. It rewrites each host's
+With `[plugins.git-proxy]` (see [plugins](plugins.md#git-proxy)), the `git-proxy`
+plugin serves your git login for the hosts it lists. Each machine gets `git.sock` and a
+`gitconfig` in its own folder, mounted at `/run/vendetta-git` (from
+`~/.local/state/vendetta/machines/NAME/git`), which the image's `/etc/gitconfig`
+includes. It rewrites each host's
 `https://HOST/`, `ssh://git@HOST/`, and `git@HOST:` remotes to `http://vendetta-git/HOST/`,
 reached through `git.sock` as a SOCKS proxy. The proxy adds your token and forwards only
 git's clone, fetch, and push (smart HTTP) to `https://HOST`. Everything else is refused,
@@ -156,8 +158,11 @@ Git LFS included.
 - A machine made with the git login has its clone's `origin` set to your repo's own
   remote when that remote is on one of the hosts, so agents can `git push origin`. An older
   machine's `origin` stays your repo's path.
-- `vendetta claude-proxy status` counts each machine's git requests and refusals.
-- Without the plugin's git table, git in a machine has no login, as before.
+- `vendetta git-proxy status` counts each machine's git requests and refusals.
+- Without the plugin, git in a machine has no login for those hosts. It needs no Claude
+  proxy, nor the Claude proxy it.
+- A machine made before the git proxy had its own plugin gets `/run/vendetta-git` with
+  `vendetta machine image build` (or `refresh`) and `vendetta machine recreate NAME`.
 
 ## Skills and MCP servers
 

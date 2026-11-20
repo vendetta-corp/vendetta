@@ -1,0 +1,24 @@
+[package]
+name = "vendetta-git-proxy-plugin"
+version = "0.1.0"
+edition = "2024"
+description = "The admin's git login for machines and instances, through one SOCKS socket each"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-git-proxy"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+vendetta-git-proxy = { path = "../../crates/git-proxy" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+tempfile.workspace = true

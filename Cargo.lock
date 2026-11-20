@@ -4093,6 +4093,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-git-proxy-plugin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-git-proxy",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-github"
 version = "0.1.0"
 dependencies = [

@@ -79,7 +79,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "share" => return share(args).map(Some),
         "unshare" => return unshare(args).map(Some),
         "leave_share" => return leave(args).map(Some),
-        "claude_target" => return claude_target(args).map(Some),
+        "proxy_target" => return proxy_target(args).map(Some),
         "list_agents" => return listing(control, name, args, "agents", false).map(Some),
         "list_history" => return listing(control, name, args, "entries", true).map(Some),
         "overview" => return overview(control, args).map(Some),
@@ -648,19 +648,19 @@ fn unshare(args: &Value) -> Result<Value> {
 }
 
 /// Leaves a share another person gave: their worker removes it.
-/// An instance's machine asks the admin's Claude proxy for its socket.
-fn claude_target(args: &Value) -> Result<Value> {
-    let peers = super::peers().context("claude_unavailable: this worker links to no admin")?;
+/// An instance's machine asks the admin's proxies for its folders.
+fn proxy_target(args: &Value) -> Result<Value> {
+    let peers = super::peers().context("proxy_unavailable: this worker links to no admin")?;
     let admin = peers
         .links
         .all()
         .into_iter()
         .find(|link| link.person.lock().unwrap().admin)
-        .context("claude_unavailable: this worker links to no admin")?;
+        .context("proxy_unavailable: this worker links to no admin")?;
     let link = link_of(&peers, &admin.name())?;
     link.call(
         &peers,
-        "claude_target",
+        "proxy_target",
         json!({ "machine": text(args, "machine") }),
         timeout("", &Value::Null),
     )

@@ -2,13 +2,14 @@
 """The git proxy end to end, on a synthetic token and a stand-in git host.
 
 An owned worker on an owned tmux server supervises the real
-`vendetta-claude-proxy`, whose `[plugins.claude-proxy.git]` names two hosts
+`vendetta-git-proxy`, with no Claude proxy, whose `[plugins.git-proxy]` names two hosts
 served by a loopback stand-in (`git http-backend` over owned bare repos,
 answering 401 unless it sees the exact Basic login), with a synthetic token
 command that needs its configured environment. A fixture container project is
 its one target. Real git, with the target's gitconfig included, clones,
 fetches, and pushes through `git.sock`, by the https and the ssh form of the
-remote. Checks: the socket and gitconfig; clone, ls-remote, and push with the
+remote. Checks: the socket and gitconfig in the target's own git folder, with no
+Claude proxy; what people may take; clone, ls-remote, and push with the
 token swapped in and the client's own credential dropped; a host with
 `push = false`; paths, hosts, and SOCKS requests that are refused unforwarded;
 the host's cookies and challenges kept from the client; a token rotated at the
@@ -39,7 +40,7 @@ from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
-PLUGIN = build.BIN / 'vendetta-claude-proxy'
+PLUGIN = build.BIN / 'vendetta-git-proxy'
 HOST = 'git.test.invalid'
 PUSHLESS = 'pushless.test.invalid'
 TOKENS = ['SYNTHETIC-git-token-first-' + 'a' * 30,
@@ -184,7 +185,7 @@ cat '{token_file}'
         command.chmod(0o700)
         config = root / 'config.toml'
         hosts = ''.join(f'''
-[plugins.claude-proxy.git.hosts."{name}"]
+[plugins.git-proxy.hosts."{name}"]
 username = "owner"
 token = {{ command = ["{command}"] }}
 env = {{ VENDETTA_TEST_REASON = "git proxy test" }}
@@ -192,10 +193,6 @@ upstream = "http://127.0.0.1:{port}"
 push = {'false' if name == PUSHLESS else 'true'}
 ''' for name in (HOST, PUSHLESS))
         config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
-[plugins.claude-proxy]
-credentials = "{root / 'no-claude-login.json'}"
-claude = "/bin/false"
-upstream = "http://127.0.0.1:1"
 {hosts}
 [machines]
 prefix = "vendetta-test-gitproxy-"
@@ -206,7 +203,7 @@ prefix = "vendetta-test-gitproxy-"
                    # A refused token reloads after 15 s here, not 5 minutes.
                    VENDETTA_TEST_GIT_RELOAD_SECONDS='15')
         owned_worker.container_projects(env, {'fixture': repo})
-        target = state / 'vendetta/machines/fixture/claude'
+        target = state / 'vendetta/machines/fixture/git'
         socket = target / 'git.sock'
         gitconfig = target / 'gitconfig'
         log = root / 'worker.log'
@@ -223,9 +220,18 @@ prefix = "vendetta-test-gitproxy-"
             text = gitconfig.read_text()
             for line in (f'[url "http://vendetta-git/{HOST}/"]', f'insteadOf = https://{HOST}/',
                          f'insteadOf = git@{HOST}:', f'insteadOf = ssh://git@{HOST}/',
-                         'proxy = "socks5h://localhost/run/vendetta-claude/git.sock"'):
+                         'proxy = "socks5h://localhost/run/vendetta-git/git.sock"'):
                 assert line in text, (line, text)
-            print('PASS the target gets git.sock and a gitconfig sending each host through it')
+            assert oct(target.stat().st_mode & 0o777) == '0o700', oct(target.stat().st_mode)
+            # No Claude proxy: no Claude folder, and nothing of Claude's beside git.
+            assert sorted(p.name for p in target.iterdir()) == ['git.sock', 'gitconfig'], list(target.iterdir())
+            assert not (state / 'vendetta/machines/fixture/claude/claude.sock').exists()
+            assert control.call('claude_login')['plugin'] == 'unavailable'
+            offered = wait(lambda: (lambda c: c if c['git'] else None)(control.call('capabilities')),
+                           lambda: control.call('capabilities'))
+            assert offered['claude'] is False, offered
+            print('PASS the target gets git.sock and a gitconfig sending each host through it, '
+                  'with no Claude proxy, and people may take git alone')
 
             # The client: the target's gitconfig, with its socket where this
             # test sees it, and a password of its own the proxy must drop.
@@ -331,13 +337,15 @@ prefix = "vendetta-test-gitproxy-"
             fail.unlink()
             print('PASS a failing token command answers 502 and is not run again at once')
 
-            status = wait(lambda: (lambda s: s if s['targets'] and s['targets'][0].get('git_requests', 0) >= 3
-                                   and s['targets'][0].get('git_refused', 0) >= 4 else None)(
-                control.call('claude_login')), lambda: control.call('claude_login'))
-            assert status['targets'][0]['git_last_used_ms'], status
-            described = subprocess.run([str(BINARY), 'claude-proxy', 'status'], env=env, capture_output=True,
+            status = wait(lambda: (lambda s: s if s['targets'] and s['targets'][0].get('requests', 0) >= 3
+                                   and s['targets'][0].get('refused', 0) >= 4 else None)(
+                control.call('git_login')), lambda: control.call('git_login'))
+            assert status['targets'][0]['last_used_ms'], status
+            assert sorted(status['source']['hosts']) == sorted([HOST, PUSHLESS]), status
+            described = subprocess.run([str(BINARY), 'git-proxy', 'status'], env=env, capture_output=True,
                                        text=True, timeout=30)
-            assert ' git: ' in described.stdout and 'refused' in described.stdout, described.stdout
+            assert described.stdout.startswith('Git login for ') and 'machine:fixture' in described.stdout \
+                and 'refused' in described.stdout, described.stdout
             print('PASS the status counts the target\'s git requests and refusals')
 
             owned_worker.container_projects(env, {})

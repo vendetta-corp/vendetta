@@ -700,6 +700,7 @@ fn serve(
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut proxy_reported = false;
+    let mut git_reported = false;
     let mut shares_reported = false;
     let mut declared_providers = false;
     let mut published_ui = false;
@@ -1147,6 +1148,18 @@ fn serve(
                 })(),
                 // Names, states, and counts only; never a token.
                 "claude_login" => Ok(crate::claude_proxy::status()),
+                "git_targets" => (|| -> Result<Value> {
+                    git_proxy_role(supervision, peer_pid, "git_targets")?;
+                    crate::git_proxy::targets_value()
+                })(),
+                "git_report" => (|| -> Result<Value> {
+                    git_proxy_role(supervision, peer_pid, "git_report")?;
+                    crate::git_proxy::report(params)?;
+                    git_reported = true;
+                    Ok(json!({}))
+                })(),
+                // Hosts, states, and counts only; never a token.
+                "git_login" => Ok(crate::git_proxy::status()),
                 // One-line notes for agents' chats, such as a reload for new tools.
                 "agent_notes" => Ok(crate::claude_proxy::shared_reload::notes()),
                 // In a machine, from its host: its sessions reload for new tools.
@@ -1172,8 +1185,8 @@ fn serve(
                     }
                     Ok(status)
                 }
-                // A machine about to start: the proxy reads its targets now,
-                // not at its next pass, so the socket and gitconfig are there.
+                // A machine about to start: the proxies read their targets now,
+                // not at their next pass, so the sockets and gitconfig are there.
                 "proxy_sync" => {
                     crate::people::connections::plumb(
                         &vendetta_protocol::state_directory(),
@@ -1288,6 +1301,9 @@ fn serve(
     if proxy_reported && crate::claude_proxy::forget() {
         hub.publish(&Event::ClaudeLogin);
     }
+    if git_reported {
+        crate::git_proxy::forget();
+    }
     if shares_reported && crate::claude_proxy::shared_tools::forget() {
         hub.publish(&Event::People);
     }
@@ -1376,6 +1392,12 @@ fn expose_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> 
 /// and reports.
 fn proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
     supervision.role(pid, method, "proxies", |manifest| manifest.proxies)
+}
+
+/// Only the plugin that proxies git (`proxies_git`) reads its targets and
+/// reports.
+fn git_proxy_role(supervision: &Supervision, pid: u32, method: &str) -> Result<()> {
+    supervision.role(pid, method, "proxies_git", |manifest| manifest.proxies_git)
 }
 
 /// The first kind of caller a method allows that this peer is: a supervised

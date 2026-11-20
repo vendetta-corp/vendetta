@@ -671,12 +671,12 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
 }
 
 /// The hosts the admin's git proxy serves this person, from the gitconfig it
-/// keeps in their machines' folders.
+/// keeps in their machines' git folders.
 fn git_proxy_hosts() -> Vec<String> {
     let Some(person) = crate::people::person::current() else {
         return Vec::new();
     };
-    let machines = person.root.join("targets/machines");
+    let machines = person.root.join("targets/git");
     let text = std::fs::read_dir(machines)
         .into_iter()
         .flatten()

@@ -7,7 +7,8 @@
 //! <admin state>/people/NAME/          0700
 //!   state/      XDG_STATE_HOME: their worker's whole state
 //!   config/     XDG_CONFIG_HOME: config/vendetta/config.toml
-//!   targets/    their machines' Claude proxy targets (machines/M)
+//!   targets/    their machines' Claude proxy targets (machines/M) and git
+//!               proxy targets (git/M)
 //! <admin runtime>/vendetta/people/NAME/   their XDG_RUNTIME_DIR
 //! <admin runtime>/vendetta/links/S/C.sock the socket worker S serves caller C on
 //! ```
@@ -53,9 +54,14 @@ impl Settings {
         Ok(())
     }
 
-    /// Their machines' Claude proxy target folder.
+    /// Their machine's Claude proxy target folder.
     pub(crate) fn machine_target(&self, machine: &str) -> PathBuf {
         machine_target(&self.root, machine)
+    }
+
+    /// Their machine's git proxy target folder.
+    pub(crate) fn git_target(&self, machine: &str) -> PathBuf {
+        git_target(&self.root, machine)
     }
 }
 
@@ -166,6 +172,10 @@ pub(crate) fn machine_target(root: &Path, machine: &str) -> PathBuf {
     root.join("targets/machines").join(machine)
 }
 
+pub(crate) fn git_target(root: &Path, machine: &str) -> PathBuf {
+    root.join("targets/git").join(machine)
+}
+
 /// Every worker's link sockets: `<runtime>/vendetta/links`.
 pub(super) fn links_root(admin_runtime: &Path) -> PathBuf {
     admin_runtime.join("vendetta/links")
@@ -268,6 +278,10 @@ mod tests {
         assert_eq!(
             machine_target(&root, "pinebox"),
             Path::new("/s/vendetta/people/ana/targets/machines/pinebox")
+        );
+        assert_eq!(
+            git_target(&root, "pinebox"),
+            Path::new("/s/vendetta/people/ana/targets/git/pinebox")
         );
         let links = links_root(Path::new("/run/user/1000"));
         assert_eq!(

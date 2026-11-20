@@ -4,8 +4,8 @@
 An owned worker on an owned tmux server supervises the real
 `vendetta-claude-proxy`, whose config names a synthetic credentials file, a
 stand-in `claude` that rewrites it as a refresh would, and a loopback stand-in
-upstream. A fixture container project is its one target. Checks: the
-socket and `claude_login`; the local hello, a refused path that never reaches
+upstream, with no git proxy. A fixture container project is its one target.
+Checks: the socket and `claude_login`, with no git of any kind; the local hello, a refused path that never reaches
 the upstream, and the token swap with the OAuth beta; real Claude in its
 socket mode with the Mod on the owned tmux server, in a network namespace of
 its own, taking a prompt and showing the limits the upstream's headers carry;
@@ -227,7 +227,16 @@ prefix = "vendetta-test-proxy-"
             assert status['plugin'] == 'running' and status['source']['present'] is True, status
             assert [t['id'] for t in status['targets']] == ['machine:fixture'], status
             assert status['targets'][0]['state'] == 'ready', status
-            print('PASS the proxy makes its target\'s socket and reports it in claude_login')
+            assert not any(key.startswith('git') for key in (*status['source'], *status['targets'][0])), status
+            # No git proxy: no git folder, and nothing of git's beside Claude's.
+            assert not (target / 'git.sock').exists() and not (target / 'gitconfig').exists(), \
+                list(target.iterdir())
+            assert not (state / 'vendetta/machines/fixture/git/git.sock').exists()
+            assert control.call('git_login')['plugin'] == 'unavailable'
+            offered = control.call('capabilities')
+            assert offered['claude'] is True and offered['git'] is False, offered
+            print('PASS the proxy makes its target\'s socket and reports it in claude_login, '
+                  'with no git proxy, and people may take Claude alone')
 
             assert call(socket, 'HEAD', '/api/hello')[0] == 200
             assert call(socket, 'GET', '/api/oauth/profile')[0] == 403

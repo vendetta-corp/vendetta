@@ -1218,6 +1218,7 @@ mod tests {
             directory: "/state/machines/groceries".into(),
             memory: String::new(),
             claude_dir: None,
+            git_dir: None,
             own_claude: false,
             cpus: None,
             pids: None,

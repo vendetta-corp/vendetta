@@ -238,7 +238,7 @@ pub fn listen(
         handler,
     };
     let thread = thread::Builder::new()
-        .name(format!("claude-proxy {} {socket}", spot.id))
+        .name(format!("proxy {} {socket}", spot.id))
         .spawn(move || accept(listener, accepting))
         .context("Start a listener thread")?;
     Ok(Listener {
@@ -251,7 +251,7 @@ pub fn listen(
 pub fn quiet_error(id: &str, error: &anyhow::Error) {
     let text = format!("{error:#}");
     if !text.contains("timed out") && !text.contains("Resource temporarily unavailable") {
-        eprintln!("vendetta-claude-proxy: {id}: {text}");
+        eprintln!("{}: {id}: {text}", crate::program());
     }
 }
 
@@ -293,7 +293,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
                 continue;
             }
             Err(error) => {
-                eprintln!("vendetta-claude-proxy: {id} accept: {error}");
+                eprintln!("{}: {id} accept: {error}", crate::program());
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
@@ -304,7 +304,8 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
             if refused.swap(now, Ordering::Relaxed) + REFUSED_FOR <= now {
                 let (uid, pid) = peer.map_or((None, None), |(uid, pid)| (Some(uid), Some(pid)));
                 eprintln!(
-                    "vendetta-claude-proxy: {id} refused a connection from uid {uid:?} pid {pid:?}"
+                    "{}: {id} refused a connection from uid {uid:?} pid {pid:?}",
+                    crate::program()
                 );
             }
             continue;
@@ -327,7 +328,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
         }
         let handler = handler.clone();
         let spawned = thread::Builder::new()
-            .name("claude-proxy conn".into())
+            .name("proxy conn".into())
             .spawn(move || {
                 // Ended here once served: the list above holds a clone.
                 let end = stream.try_clone();
@@ -338,7 +339,10 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
                 drop(slot);
             });
         if spawned.is_err() {
-            eprintln!("vendetta-claude-proxy: {id}: could not start a connection thread");
+            eprintln!(
+                "{}: {id}: could not start a connection thread",
+                crate::program()
+            );
         }
     }
     let _ = std::fs::remove_file(path);
