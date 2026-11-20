@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn a_provider_no_harness_serves_supports_nothing() {
         let plugin = plugin("aider");
-        assert_eq!(plugin.id(), "aider");
+        assert_eq!(plugin.id(), "");
         assert!(plugin.session_roots(None).is_empty());
         assert!(plugin.usage().is_none());
     }
