@@ -63,12 +63,11 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         .as_str()
         .unwrap_or_default()
         .to_owned();
+    // A new chat's name until its agent names it: its harness's.
     let title = if manager {
         "Manager".to_owned()
-    } else if provider.is_empty() {
-        "Agent".to_owned()
     } else {
-        provider_title(&provider).to_owned()
+        vendetta_kit::words::provider_name(&shared.hub.lock().harnesses, &provider)
     };
     // The first message, as the worker takes it; documents saved now.
     let mut prepared = Prepared {
@@ -146,19 +145,6 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         manager.then_some(args["task"].clone()),
     );
     Ok(json!(wire::CreatedAgent { topic }))
-}
-
-/// A new chat's name until its agent names it.
-fn provider_title(provider: &str) -> &'static str {
-    match provider {
-        "claude" => "Claude",
-        "codex" => "Codex",
-        "omp" => "OMP",
-        "opencode" => "OpenCode",
-        "gemini" => "Gemini",
-        "aider" => "Aider",
-        _ => "Agent",
-    }
 }
 
 /// Documents and videos as a chat's send gives them: private files in the

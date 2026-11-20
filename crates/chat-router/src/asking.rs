@@ -33,7 +33,7 @@ impl Router {
     }
 
     pub(super) fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
-        if !agent.provider.has_native_interaction()
+        if !self.has(agent.provider.as_str(), Capability::NativeInteraction)
             || !matches!(
                 agent.state,
                 AgentState::Idle | AgentState::Input | AgentState::Running
@@ -173,8 +173,8 @@ impl Router {
                 .get(key)
                 .is_none_or(|draft| draft.nonce() != question.id)
             {
-                self.questions
-                    .insert(key.clone(), Draft::new(question, agent.provider.as_str())?);
+                let draft = Draft::new(question, self.harnesses().get(agent.provider.as_str()))?;
+                self.questions.insert(key.clone(), draft);
             }
         } else {
             self.questions.remove(key);

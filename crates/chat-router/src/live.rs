@@ -20,8 +20,6 @@ const OVERVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Usage changes slowly: read at most this often, unless the providers in
 /// use change.
 const USAGE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
-/// The providers whose records carry account limits, in the order shown.
-const USAGE_PROVIDERS: &[&str] = &["claude", "codex"];
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -91,10 +89,12 @@ pub(crate) fn shown_usage(
 /// Whose `agent_info` says each provider's usage: the Master's conversation
 /// for its provider, as the apps' strip reads it, else the provider's first
 /// agent of the lanes (needing the owner, working, ready), this machine's
-/// before a project machine's; never another person's. One per provider with limits, Claude first.
+/// before a project machine's; never another person's. One per harness with
+/// `usage_limits`, the Master's first, then in the worker's order.
 pub(crate) fn usage_targets(
     overview: &serde_json::Value,
     master: Option<&str>,
+    harnesses: &vendetta_protocol::Harnesses,
 ) -> Vec<(String, String)> {
     let mut agents: Vec<&serde_json::Value> = ["attention", "running", "ready"]
         .iter()
@@ -116,15 +116,25 @@ pub(crate) fn usage_targets(
             .find(|agent| agent["conversation_key"] == master)
             .copied()
     });
-    USAGE_PROVIDERS
+    let mut providers: Vec<&str> = harnesses
         .iter()
+        .filter(|harness| harness.has(vendetta_protocol::Capability::UsageLimits))
+        .map(|harness| harness.id.as_str())
+        .collect();
+    if let Some(first) = master.and_then(|master| master["provider"].as_str())
+        && let Some(index) = providers.iter().position(|provider| *provider == first)
+    {
+        providers[..=index].rotate_right(1);
+    }
+    providers
+        .into_iter()
         .filter_map(|provider| {
             master
                 .into_iter()
                 .chain(agents.iter().copied())
-                .find(|agent| agent["provider"] == *provider)
+                .find(|agent| agent["provider"] == provider)
                 .and_then(key)
-                .map(|key| ((*provider).to_owned(), key))
+                .map(|key| (provider.to_owned(), key))
         })
         .take(vendetta_kit::live::MAX_USAGE)
         .collect()
@@ -343,7 +353,8 @@ impl Router {
     /// once when the providers in use change; a failed read keeps that
     /// provider's last.
     fn read_usage(&mut self, overview: &serde_json::Value, master: Option<&str>) {
-        let targets = usage_targets(overview, master);
+        let harnesses = self.harnesses().clone();
+        let targets = usage_targets(overview, master, &harnesses);
         let providers: Vec<String> = targets
             .iter()
             .map(|(provider, _)| provider.clone())
@@ -453,25 +464,26 @@ mod tests {
             "ready": [{"conversation_key": "master", "provider": "claude"}],
             "ended": [{"conversation_key": "old", "provider": "claude"}],
         });
+        let harnesses = crate::router::harness::fixture_harnesses();
         let pairs = |master| {
-            usage_targets(&overview, master)
+            usage_targets(&overview, master, &harnesses)
                 .into_iter()
                 .map(|(provider, key)| format!("{provider}:{key}"))
                 .collect::<Vec<_>>()
         };
         assert_eq!(pairs(Some("master")), ["claude:master", "codex:asks"]);
-        assert_eq!(pairs(None), ["claude:member", "codex:asks"]);
+        assert_eq!(pairs(None), ["codex:asks", "claude:member"]);
         let machine = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}},
                                           {"conversation_key": "here", "provider": "claude"}],
                              "ended": [{"conversation_key": "old", "provider": "claude"}]});
         assert_eq!(
-            usage_targets(&machine, None),
+            usage_targets(&machine, None, &harnesses),
             [("claude".to_owned(), "here".to_owned())]
         );
         let away = json!({"running": [{"conversation_key": "box", "provider": "claude", "machine": {"name": "box"}}],
                           "ended": [{"conversation_key": "old", "provider": "claude"}]});
         assert_eq!(
-            usage_targets(&away, None),
+            usage_targets(&away, None, &harnesses),
             [("claude".to_owned(), "box".to_owned())]
         );
     }

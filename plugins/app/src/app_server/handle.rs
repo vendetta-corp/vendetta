@@ -750,17 +750,19 @@ pub(super) fn page_marks(
 
 /// A chat's slash commands: the agent's, less those this router handles
 /// itself, and the router's own that work from the app.
-pub(super) fn chat_commands(value: &Value) -> Value {
+pub(super) fn chat_commands(value: &Value, harnesses: &[wire::Harness]) -> Value {
     let agent = value["commands"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    let provider = value["provider"].as_str().unwrap_or_default();
+    let capabilities = harnesses
+        .iter()
+        .find(|harness| harness.id == provider)
+        .map_or(&[][..], |harness| harness.capabilities.as_slice());
     json!({
         "live": value["live"].as_bool().unwrap_or(false),
-        "commands": crate::router::commands::app_commands(
-            value["provider"].as_str().unwrap_or_default(),
-            agent,
-        ),
+        "commands": crate::router::commands::app_commands(capabilities, agent),
     })
 }
 
@@ -813,7 +815,8 @@ pub(super) fn spawn_call(
                     .context("Invalid launch options")?
             );
         } else if method == "agent_commands" {
-            value = chat_commands(&value);
+            let harnesses = worker.hub.lock().harnesses.clone();
+            value = chat_commands(&value, &harnesses);
         } else if method == "set_agent_choice" {
             // A refusal says why in the owner's words; nothing changed.
             if value["changed"] != true {

@@ -8,6 +8,77 @@ use tempfile::TempDir;
 #[cfg(feature = "testing")]
 pub use crate::testing::*;
 
+/// The harnesses the scripted worker lists, as the shipped ones declare
+/// themselves.
+pub fn fixture_harnesses() -> vendetta_protocol::Harnesses {
+    serde_json::from_value(fixture_harnesses_json()).unwrap()
+}
+
+fn fixture_harnesses_json() -> Value {
+    let harness = |id: &str, name: &str, capabilities: &[&str], launchable: bool| {
+        json!({"id": id, "name": name,
+               "icon": {"glyph": "\u{f121}", "fallback": name, "color": "#89b4fa"},
+               "capabilities": capabilities, "efforts": [], "launchable": launchable,
+               "running": true})
+    };
+    let mut claude = harness(
+        "claude",
+        "Claude",
+        &[
+            "launch",
+            "transcripts",
+            "native_interaction",
+            "mod_bridge",
+            "native_reports",
+            "names_at_launch",
+            "resumes_from_file",
+            "changes_model_live",
+            "session_profiles",
+            "usage_limits",
+            "machines",
+        ],
+        true,
+    );
+    claude["reset_refusal"] = json!(
+        "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
+    );
+    json!([
+        harness(
+            "codex",
+            "Codex",
+            &["launch", "transcripts", "usage_limits"],
+            true
+        ),
+        harness(
+            "omp",
+            "OMP",
+            &[
+                "launch",
+                "transcripts",
+                "native_images",
+                "native_interaction",
+                "native_reports",
+                "resumes_from_file",
+                "resets_from_chat",
+                "queues_prompts",
+                "question_notes",
+                "changes_model_live",
+                "session_profiles"
+            ],
+            true,
+        ),
+        claude,
+        harness(
+            "opencode",
+            "OpenCode",
+            &["launch", "native_images", "native_interaction"],
+            true
+        ),
+        harness("gemini", "Gemini", &[], false),
+        harness("aider", "Aider", &[], false),
+    ])
+}
+
 pub fn hub_snapshot(generation: &str, count: usize) -> Value {
     json!({"generation":generation,"complete":true,"errors":[],"timezone":"Europe/Athens",
             "as_of":"2026-10-01T12:00:00Z","tasks":
@@ -1004,6 +1075,7 @@ pub fn open_with(
             bail!("{refusal}");
         }
         match name {
+            "harnesses" => Ok(json!({"harnesses": fixture_harnesses_json()})),
             "read_agent_page" => {
                 let page = args["page"].as_str().unwrap_or_default();
                 let data = harness
@@ -1449,7 +1521,15 @@ pub fn open_with(
             _ => bail!("Unexpected control operation"),
         }
     });
-    Router::open(path, backend, transport, master.into(), stop, None).unwrap()
+    let mut router = Router::open(path, backend, transport, master.into(), stop, None).unwrap();
+    router.configure_harnesses(fixture_harnesses());
+    router.configure_default_provider(ProviderId::new("claude").ok());
+    router.configure_launch_providers(
+        ["omp", "claude"]
+            .map(|id| ProviderId::new(id).unwrap())
+            .into(),
+    );
+    router
 }
 
 /// The router on the state file in `directory`, as the plugin opens it at each start.

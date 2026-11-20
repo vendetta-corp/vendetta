@@ -15,7 +15,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
-use vendetta_protocol::{Event, Provider};
+use vendetta_protocol::{Event, Harnesses, ProviderId};
 
 pub trait RouterTesting: Sized {
     fn open(
@@ -40,11 +40,12 @@ pub trait RouterTesting: Sized {
     fn expire_pending_deliveries(&mut self, now_ms: i64) -> Result<()>;
     fn set_inbox(&mut self, inbox: Arc<Inbox>);
     fn configure_master_start(&mut self, startable: bool);
-    fn configure_default_provider(&mut self, provider: Provider);
+    fn configure_default_provider(&mut self, provider: Option<ProviderId>);
+    fn configure_harnesses(&mut self, harnesses: Harnesses);
     fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent);
     fn configure_idle_timeout(&mut self, settings: IdleTimeoutSettings);
     fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings);
-    fn configure_launch_providers(&mut self, providers: Vec<Provider>);
+    fn configure_launch_providers(&mut self, providers: Vec<ProviderId>);
 }
 
 impl RouterTesting for Router {
@@ -100,8 +101,11 @@ impl RouterTesting for Router {
     fn configure_master_start(&mut self, startable: bool) {
         Router::configure_master_start(self, startable)
     }
-    fn configure_default_provider(&mut self, provider: Provider) {
+    fn configure_default_provider(&mut self, provider: Option<ProviderId>) {
         Router::configure_default_provider(self, provider)
+    }
+    fn configure_harnesses(&mut self, harnesses: Harnesses) {
+        Router::configure_harnesses(self, harnesses)
     }
     fn configure_progress(&mut self, content: vendetta_protocol::ProgressContent) {
         Router::configure_progress(self, content)
@@ -112,7 +116,7 @@ impl RouterTesting for Router {
     fn configure_sessions(&mut self, settings: vendetta_protocol::SessionSettings) {
         Router::configure_sessions(self, settings)
     }
-    fn configure_launch_providers(&mut self, providers: Vec<Provider>) {
+    fn configure_launch_providers(&mut self, providers: Vec<ProviderId>) {
         Router::configure_launch_providers(self, providers)
     }
 }
@@ -154,7 +158,10 @@ pub trait DraftTesting: Sized {
 
 impl DraftTesting for Draft {
     fn new(question: vendetta_protocol::Question, provider: &str) -> Result<Self> {
-        Draft::new(question, provider)
+        Draft::new(
+            question,
+            crate::router::harness::fixture_harnesses().get(provider),
+        )
     }
     fn render(&self) -> Result<(String, Value)> {
         Draft::render(self)
@@ -202,11 +209,11 @@ pub fn stable_topic_name(agent: &Agent, master: bool) -> String {
     crate::router::stable_topic_name(agent, master)
 }
 
-pub fn default_provider(options: &Value) -> Provider {
+pub fn default_provider(options: &Value) -> Option<ProviderId> {
     crate::run::default_provider(options)
 }
 
-pub fn launch_providers(options: &Value) -> Vec<Provider> {
+pub fn launch_providers(options: &Value) -> Vec<ProviderId> {
     crate::run::launch_providers(options)
 }
 

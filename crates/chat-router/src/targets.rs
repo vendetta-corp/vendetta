@@ -12,16 +12,24 @@ impl Router {
         // Persisted older topics may not have project metadata. Resolve the
         // unique configured master from current discovery, never its topic name.
         self.personal_master = None;
+        // Without the worker's harnesses no agent is known: discovery fails,
+        // as when the worker does not answer, rather than finding none.
+        let harnesses = self.harnesses().clone();
+        ensure!(
+            !harnesses.is_empty(),
+            "The worker's harnesses are unavailable"
+        );
         let result = self.call("list_agents", json!({}))?;
         let values = result["agents"]
             .as_array()
             .context("Invalid agent discovery response")?;
         let mut agents = Vec::new();
         for value in values {
-            // Unknown providers cannot affect routing, even if their schema differs.
+            // Agents of harnesses the worker does not list cannot affect
+            // routing, even if their schema differs.
             if !value["provider"]
                 .as_str()
-                .is_some_and(|provider| vendetta_protocol::Provider::parse(provider).is_some())
+                .is_some_and(|provider| harnesses.get(provider).is_some())
             {
                 continue;
             }
@@ -175,7 +183,8 @@ impl Router {
                     ),
                     "Master needs local intervention; this prompt will not be replayed"
                 );
-                if (!agent.provider.has_transcripts() || !agent.session_id.is_empty())
+                if (!self.has(agent.provider.as_str(), Capability::Transcripts)
+                    || !agent.session_id.is_empty())
                     && matches!(
                         agent.state,
                         AgentState::Idle | AgentState::Input | AgentState::Running
@@ -274,11 +283,12 @@ impl Router {
     }
 
     pub(super) fn bind_process(&mut self, index: usize, agent: &Agent) {
+        let transcripts = self.has(agent.provider.as_str(), Capability::Transcripts);
         let topic = &mut self.state.topics[index];
         topic.process_key.clone_from(&agent.process_key);
         topic.question_id = None;
         topic.question_pending = false;
-        if !agent.provider.has_transcripts() {
+        if !transcripts {
             topic.state = None;
             topic.observed_ms = None;
         }

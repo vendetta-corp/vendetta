@@ -1249,7 +1249,8 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
-`/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
+`/unmute`, `/keep`, `/unkeep`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
+when it has `resets_from_chat`. Nothing is kept;
 fetch it again after reconnecting.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded

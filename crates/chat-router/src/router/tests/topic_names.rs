@@ -48,8 +48,7 @@ fn archived_topic_replaces_stale_status_once_and_reactivates() {
     let (_directory, harness, mut router) = fixture("running");
     router.tick().unwrap();
     let destination = router.state.topics[0].destination.clone();
-    // Existing archives can retain an old OMP prompt prefix after the running marker.
-    router.state.topics[0].name = "▶ project / > Worker".into();
+    router.state.topics[0].name = "▶ project / Worker".into();
     router.state.topics[0].closed = true;
     harness.lock().agents.clear();
     router.tick().unwrap();

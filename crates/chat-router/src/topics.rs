@@ -285,7 +285,8 @@ impl Router {
         // Transcript-backed providers need a conversation identity before a topic
         // is useful. Startup/helper processes may never acquire one; a process
         // title alone must not create an orphan beside the real conversation.
-        if agent.provider.has_transcripts() && agent.session_id.is_empty() {
+        if self.has(agent.provider.as_str(), Capability::Transcripts) && agent.session_id.is_empty()
+        {
             return Ok(());
         }
         ensure!(
@@ -303,7 +304,7 @@ impl Router {
             {
                 return Ok(());
             }
-            // New OMP sessions have an identity before their first transcript.
+            // A new session has its identity before its first transcript.
             // Reserve the existing guarded baseline, without submitting a prompt.
             let baseline = self.call("prepare_agent_messages", json!({"id": agent.id}))?;
             ensure!(
@@ -557,7 +558,7 @@ impl Router {
     /// Failures only cost the backfill; routing never depends on it.
     pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
         if !self.transport.wants_history()
-            || !agent.provider.has_transcripts()
+            || !self.has(agent.provider.as_str(), Capability::Transcripts)
             || !self.history_shown.insert(agent.conversation_key.clone())
         {
             return;
@@ -604,6 +605,7 @@ impl Router {
         if !self.transport.wants_history() {
             return;
         }
+        let harnesses = self.harnesses().clone();
         let waiting: Vec<(String, String, Destination)> = self
             .state
             .topics
@@ -611,7 +613,7 @@ impl Router {
             .filter(|topic| {
                 !topic.deleted
                     && !topic.superseded
-                    && Provider::parse(&topic.provider).is_some_and(Provider::has_transcripts)
+                    && harnesses.has(&topic.provider, Capability::Transcripts)
                     && !self.history_shown.contains(&topic.conversation_key)
                     && !agents
                         .iter()
@@ -685,7 +687,9 @@ impl Router {
     /// join a chat that shows history once their turn is seen; one the chat
     /// sent or already shows stays as it is.
     pub(super) fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.wants_history() || !agent.provider.has_transcripts() {
+        if !self.transport.wants_history()
+            || !self.has(agent.provider.as_str(), Capability::Transcripts)
+        {
             return;
         }
         let result = self
@@ -781,7 +785,7 @@ impl Router {
         let event_changed = self.state.topics[index]
             .observed_ms
             .is_some_and(|previous| agent.updated_ms > previous);
-        let terminal_provider = !agent.provider.has_transcripts();
+        let terminal_provider = !self.has(agent.provider.as_str(), Capability::Transcripts);
         let completed = terminal_provider
             && !question_pending
             && self.state.topics[index]

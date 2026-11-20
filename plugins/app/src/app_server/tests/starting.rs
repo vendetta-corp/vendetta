@@ -66,6 +66,7 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         _ => None,
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,

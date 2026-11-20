@@ -21,7 +21,7 @@ use std::{
     },
 };
 use vendetta_media::Image;
-use vendetta_protocol::{Deletion, DeletionState, Provider};
+use vendetta_protocol::{Capability, Deletion, DeletionState, ProviderId};
 
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TOPICS: usize = 4096;
@@ -1080,7 +1080,7 @@ impl State {
         }
         for topic in &self.topics {
             ensure!(
-                vendetta_protocol::Provider::parse(&topic.provider).is_some()
+                ProviderId::valid(&topic.provider)
                     && bounded(&topic.conversation_key, 8192)
                     && bounded(&topic.process_key, 8192)
                     && (topic.session_known || topic.conversation_key == topic.process_key)
@@ -1213,7 +1213,7 @@ impl State {
                     candidate,
                 }) => ensure!(
                     crate::owner_chat(&self.platform)
-                        && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
+                        && ProviderId::valid(&topic.provider)
                         && topic.session_known
                         && !topic.closed
                         && !topic.closing
@@ -1226,7 +1226,7 @@ impl State {
                         && bounded(window, 256)
                         && bounded(pane, 256)
                         && vendetta_protocol::key_provider(&topic.process_key)
-                            .is_some_and(Provider::resets_from_chat)
+                            .is_some_and(|provider| provider.as_str() == topic.provider)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
                                 && key != topic.conversation_key
@@ -1360,8 +1360,8 @@ pub struct Router {
     archived_names: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
-    /// The worker's harnesses, read when first needed and again after it
-    /// says they changed; empty until a read succeeds.
+    /// The worker's harnesses, and whether they are current: an event says
+    /// they changed.
     harnesses: vendetta_protocol::Harnesses,
     harnesses_read: bool,
     #[cfg(feature = "testing")]
@@ -1405,9 +1405,10 @@ pub struct Router {
     voice_retries: Vec<VoiceRetry>,
     local_deletions: HashSet<String>,
     sessions: vendetta_protocol::SessionSettings,
-    default_provider: Provider,
+    /// The harness new sessions start with, when the worker names one.
+    default_provider: Option<ProviderId>,
     /// What the session wizard offers; the worker's `launch_options` says.
-    launch_providers: Vec<Provider>,
+    launch_providers: Vec<ProviderId>,
     /// The router thread's watch, beaten before each bounded operation.
     heartbeat: Option<Arc<vendetta_protocol::Heartbeat>>,
     #[cfg(feature = "testing")]
@@ -1561,8 +1562,8 @@ impl Router {
             voice_retries: Vec::new(),
             local_deletions: HashSet::new(),
             sessions: vendetta_protocol::SessionSettings::default(),
-            default_provider: Provider::Claude,
-            launch_providers: vec![Provider::Omp, Provider::Claude],
+            default_provider: None,
+            launch_providers: Vec::new(),
             heartbeat: None,
             session_wizard: None,
             initial_sessions: Vec::new(),
@@ -1632,7 +1633,7 @@ impl Router {
         self.master_start = startable;
     }
 
-    pub(crate) fn configure_default_provider(&mut self, provider: Provider) {
+    pub(crate) fn configure_default_provider(&mut self, provider: Option<ProviderId>) {
         self.default_provider = provider;
     }
 
@@ -1868,8 +1869,21 @@ impl Router {
         self.store.save(&self.state)
     }
 
-    /// The worker's harnesses; an id it does not know has no capability and
-    /// shows as itself.
+    /// The worker's harnesses as it listed them on connect.
+    pub(crate) fn configure_harnesses(&mut self, harnesses: vendetta_protocol::Harnesses) {
+        self.harnesses = harnesses;
+        self.harnesses_read = true;
+    }
+
+    /// Whether `provider`'s harness has `capability`; one the worker does not
+    /// list has none.
+    pub(crate) fn has(&mut self, provider: &str, capability: Capability) -> bool {
+        self.harnesses().has(provider, capability)
+    }
+
+    /// The worker's harnesses, read again after it says they changed; the
+    /// last list while a read fails. An id it does not know has no capability
+    /// and shows as itself.
     pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
         if !self.harnesses_read
             && let Ok(reply) = self.control.call("harnesses", json!({}))
@@ -2768,18 +2782,7 @@ fn named_topic_name(topic: &Topic, title: &str) -> Option<String> {
 }
 
 fn inactive_topic_name(topic: &Topic, symbol: &str) -> String {
-    let body = topic_body(&topic.name);
-    let name = if topic.provider == Provider::Omp
-        && let Some((project, title)) = body.split_once(" / ")
-    {
-        format!(
-            "{symbol} {project} / {}",
-            vendetta_protocol::omp_title(title)
-        )
-    } else {
-        format!("{symbol} {body}")
-    };
-    bounded_topic_name(&name)
+    bounded_topic_name(&format!("{symbol} {}", topic_body(&topic.name)))
 }
 
 fn bounded_topic_name(name: &str) -> String {

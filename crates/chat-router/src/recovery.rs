@@ -91,7 +91,7 @@ pub(super) fn validate_receipt(state: &State, topic: &Topic) -> Result<()> {
     for receipt in &topic.retired_operations {
         ensure!(
             crate::owner_chat(&state.platform)
-                && vendetta_protocol::Provider::parse(&receipt.provider).is_some()
+                && vendetta_protocol::ProviderId::valid(&receipt.provider)
                 && receipt.provider == topic.provider
                 && bounded(&receipt.conversation_key, 8192)
                 && bounded(&receipt.process_key, 8192)

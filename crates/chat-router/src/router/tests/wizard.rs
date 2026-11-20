@@ -12,8 +12,12 @@ fn wizard_begin(router: &mut Router, destination: Destination) {
 fn session_wizard_offers_the_workers_providers_and_binds_one_without_profiles() {
     let (directory, harness, mut router) = session_fixture();
     harness.lock().history = vec![json!({"project":"history-project","cwd":directory.path()})];
-    router.configure_launch_providers(vec![Provider::Omp, Provider::Codex, Provider::Claude]);
-    router.configure_default_provider(Provider::Codex);
+    router.configure_launch_providers(
+        ["omp", "codex", "claude"]
+            .map(|id| ProviderId::new(id).unwrap())
+            .into(),
+    );
+    router.configure_default_provider(ProviderId::new("codex").ok());
     // No terminal host runs: the history's projects are offered alone.
     harness.lock().fail_list_sessions = true;
     let destination = destination(Some("fresh-topic"));

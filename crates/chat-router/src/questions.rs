@@ -1,6 +1,6 @@
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
-use vendetta_protocol::Provider;
+use vendetta_protocol::{Capability, HarnessInfo};
 
 use vendetta_protocol::{Answer, Question};
 
@@ -49,11 +49,13 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub(crate) fn new(question: Question, provider: &str) -> Result<Self> {
+    /// `harness` is the asking agent's.
+    pub(crate) fn new(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
         question.validate()?;
-        let provider =
-            Provider::parse(provider).filter(|provider| provider.has_native_interaction());
-        ensure!(provider.is_some(), "Provider has no native question UI");
+        ensure!(
+            harness.is_some_and(|harness| harness.has(Capability::NativeInteraction)),
+            "Provider has no native question UI"
+        );
         let selections = question
             .questions
             .iter()
@@ -65,7 +67,7 @@ impl Draft {
         Ok(Self {
             question,
             selections,
-            notes: provider.is_some_and(Provider::has_question_notes),
+            notes: harness.is_some_and(|harness| harness.has(Capability::QuestionNotes)),
             page: 0,
             generation: 0,
             reply: None,
@@ -531,6 +533,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router::harness::fixture_harnesses;
     use vendetta_protocol::{QuestionItem, QuestionOption};
 
     fn question(multi: bool, count: usize) -> Question {
@@ -570,7 +573,7 @@ mod tests {
 
     #[test]
     fn single_choice_submits_original_label_and_id() {
-        let mut draft = Draft::new(question(false, 1), "omp").unwrap();
+        let mut draft = Draft::new(question(false, 1), fixture_harnesses().get("omp")).unwrap();
         let answers = submitted(press(&mut draft, "pick", Some(1)));
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].id, "item-0");
@@ -581,7 +584,7 @@ mod tests {
 
     #[test]
     fn multi_toggles_preserve_source_order_and_allow_empty_selection() {
-        let mut draft = Draft::new(question(true, 1), "opencode").unwrap();
+        let mut draft = Draft::new(question(true, 1), fixture_harnesses().get("opencode")).unwrap();
         assert!(matches!(
             press(&mut draft, "pick", Some(2)),
             Action::Selected(_)
@@ -591,7 +594,7 @@ mod tests {
         press(&mut draft, "pick", Some(1));
         let answers = submitted(press(&mut draft, "done", None));
         assert_eq!(answers[0].selected_options, ["Alpha", "Gamma"]);
-        let mut empty = Draft::new(question(true, 1), "omp").unwrap();
+        let mut empty = Draft::new(question(true, 1), fixture_harnesses().get("omp")).unwrap();
         assert!(
             submitted(press(&mut empty, "done", None))[0]
                 .selected_options
@@ -601,7 +604,7 @@ mod tests {
 
     #[test]
     fn multiple_questions_review_and_back_edit_without_early_submission() {
-        let mut draft = Draft::new(question(false, 2), "omp").unwrap();
+        let mut draft = Draft::new(question(false, 2), fixture_harnesses().get("omp")).unwrap();
         let stale = draft.token("pick", Some(0));
         assert!(matches!(press(&mut draft, "pick", Some(0)), Action::Render));
         assert!(draft.callback(&stale).is_err());
@@ -621,7 +624,8 @@ mod tests {
 
     #[test]
     fn custom_requires_exact_current_reply_binding_and_preserves_whitespace() {
-        let mut draft = Draft::new(question(false, 1), "opencode").unwrap();
+        let mut draft =
+            Draft::new(question(false, 1), fixture_harnesses().get("opencode")).unwrap();
         assert!(draft.text(None, "ordinary chat").is_err());
         assert!(matches!(
             press(&mut draft, "custom", None),
@@ -651,7 +655,7 @@ mod tests {
 
     #[test]
     fn notes_before_choice_attach_only_to_a_real_answer_and_are_omp_only() {
-        let mut draft = Draft::new(question(false, 1), "omp").unwrap();
+        let mut draft = Draft::new(question(false, 1), fixture_harnesses().get("omp")).unwrap();
         press(&mut draft, "note", None);
         draft.set_reply_target("note".into(), "menu".into());
         assert!(
@@ -668,25 +672,27 @@ mod tests {
         let answers = submitted(press(&mut draft, "pick", Some(0)));
         assert_eq!(answers[0].note.as_deref(), Some("  rationale\n"));
         assert_eq!(answers[0].selected_options, ["Alpha"]);
-        let mut other = Draft::new(question(false, 1), "opencode").unwrap();
+        let mut other =
+            Draft::new(question(false, 1), fixture_harnesses().get("opencode")).unwrap();
         assert!(other.callback(&other.token("note", None)).is_err());
     }
 
     #[test]
     fn claude_questions_render_as_menus_without_notes() {
-        let mut draft = Draft::new(question(false, 1), "claude").unwrap();
+        let mut draft = Draft::new(question(false, 1), fixture_harnesses().get("claude")).unwrap();
         assert!(draft.callback(&draft.token("note", None)).is_err());
         let answers = submitted(press(&mut draft, "pick", Some(0)));
         assert_eq!(answers[0].selected_options, ["Alpha"]);
         assert_eq!(answers[0].note, None);
-        assert!(Draft::new(question(false, 1), "codex").is_err());
+        assert!(Draft::new(question(false, 1), fixture_harnesses().get("codex")).is_err());
+        assert!(Draft::new(question(false, 1), fixture_harnesses().get("zeta")).is_err());
     }
 
     #[test]
     fn custom_only_question_accepts_exact_byte_limit_without_trimming() {
         let mut source = question(false, 1);
         source.questions[0].options.clear();
-        let mut draft = Draft::new(source, "omp").unwrap();
+        let mut draft = Draft::new(source, fixture_harnesses().get("omp")).unwrap();
         press(&mut draft, "custom", None);
         draft.set_reply_target("custom".into(), "menu".into());
         let text = "é".repeat(MAX_TEXT_BYTES / 2);
@@ -697,7 +703,7 @@ mod tests {
 
     #[test]
     fn custom_multi_waits_for_done_and_review_includes_custom_and_notes() {
-        let mut draft = Draft::new(question(true, 2), "omp").unwrap();
+        let mut draft = Draft::new(question(true, 2), fixture_harnesses().get("omp")).unwrap();
         press(&mut draft, "pick", Some(1));
         press(&mut draft, "custom", None);
         draft.set_reply_target("custom".into(), "menu".into());
@@ -731,7 +737,7 @@ mod tests {
     fn forged_actions_and_disabled_custom_are_rejected_and_cancel_is_not_an_answer() {
         let mut source = question(false, 1);
         source.questions[0].custom = false;
-        let mut draft = Draft::new(source, "omp").unwrap();
+        let mut draft = Draft::new(source, fixture_harnesses().get("omp")).unwrap();
         let valid = draft.token("pick", Some(0));
         for forged in [
             valid.replacen(draft.nonce(), "ffffffffffffffffffffffffffffffff", 1),
@@ -753,7 +759,7 @@ mod tests {
 
     #[test]
     fn empty_multi_omits_staged_note_but_keeps_it_when_editing() {
-        let mut draft = Draft::new(question(true, 2), "omp").unwrap();
+        let mut draft = Draft::new(question(true, 2), fixture_harnesses().get("omp")).unwrap();
         press(&mut draft, "note", None);
         draft.set_reply_target("note".into(), "menu".into());
         draft.text(Some("note"), "only with an answer").unwrap();
@@ -778,7 +784,7 @@ mod tests {
         let description = "Description <script>".repeat(300);
         source.questions[0].options[0].description = Some(description.clone());
         source.questions[0].options[0].preview = Some("Preview **literal**".into());
-        let draft = Draft::new(source, "omp").unwrap();
+        let draft = Draft::new(source, fixture_harnesses().get("omp")).unwrap();
         let (text, markup) = draft.render().unwrap();
         assert!(text.contains(&label));
         assert!(text.contains(&description));
