@@ -9,8 +9,7 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/chooser_layout.rs`: `[tui.layout]`, where the chooser's panels go and how big they are.
 - `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
 - The shared kit (`crates/kit`) words and orders what the apps also show: search folding, task order and labels (through `ui-common`'s task model), schedule run labels, and cron in words.
-- `apps/tui/src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
-- `apps/tui/src/harnesses.rs`: the worker's `harnesses`, read with the agents and again on its `harnesses` event: every provider's name, icon, capabilities, and efforts. The chooser names no provider itself; an id the worker did not list shows as itself with the generic icon.
+- `apps/tui/src/launch_options.rs`, `harnesses.rs`: the worker's `launch_options` and `harnesses`: provider names.
 - `apps/tui/src/host.rs`: the chooser's `vendetta_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `apps/tui/src/tasks_ui.rs` and `apps/tui/src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
@@ -90,7 +89,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Enter restores and `x` deletes archives in either view, including with the history
   panel hidden. Immediate jump hints use the same opening path; preserve
   `confirm_jumps` and use the configured confirm key, not a separate restore action.
-  Recover missing Codex/OMP/Claude cwd only from exact validated session metadata;
+  Recover a missing cwd only from exact validated session metadata;
   never guess unrecorded project/window locations.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.

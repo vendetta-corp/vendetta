@@ -134,9 +134,9 @@ def main():
             key('Escape')
             assert not records(), 'cancel launched a provider'
             key('n')
-            wait(lambda: re.search(r'Provider\s+‹ Claude Code ›', screen()), 'configured default provider not preselected')
+            wait(lambda: re.search(r'Provider\s+‹ Claude ›', screen()), 'configured default provider not preselected')
             key('Left')
-            wait(lambda: re.search(r'Provider\s+‹ omp ›', screen()), 'provider selection failed')
+            wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
             key('Tab', 'Tab')
             replace(str(root), str(cwd))
             key('Tab', 'Right')
