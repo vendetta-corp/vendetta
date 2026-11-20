@@ -392,10 +392,15 @@ impl Dialog {
         self.manager && !self.terminal
     }
 
+    /// The configured session profiles for the provider, when it takes them.
     fn profiles(&self) -> impl Iterator<Item = &Profile> {
+        let takes = crate::harnesses::has(
+            &self.provider,
+            vendetta_protocol::Capability::SessionProfiles,
+        );
         self.profiles
             .iter()
-            .filter(|p| p.provider.as_str() == self.provider)
+            .filter(move |p| takes && p.provider.as_str() == self.provider)
     }
 
     /// The fields shown: the type only when nothing was tagged, after the

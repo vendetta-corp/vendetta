@@ -5,7 +5,7 @@ use std::sync::{
     RwLock,
     atomic::{AtomicU64, Ordering},
 };
-use vendetta_protocol::{HarnessInfo, Harnesses};
+use vendetta_protocol::{Capability, HarnessInfo, Harnesses};
 
 static TABLE: RwLock<Option<Harnesses>> = RwLock::new(None);
 /// Counts the changes to the table, so what is drawn from it is redone.
@@ -52,6 +52,11 @@ pub(crate) fn with<R>(read: impl FnOnce(&Harnesses) -> R) -> R {
 /// A provider's declared name; else its id; "Agent" for none.
 pub(crate) fn name(id: &str) -> String {
     with(|harnesses| harnesses.name(id))
+}
+
+/// Whether `id` declares `capability`; never for an id the worker did not list.
+pub(crate) fn has(id: &str, capability: Capability) -> bool {
+    with(|harnesses| harnesses.has(id, capability))
 }
 
 /// A listed harness.
