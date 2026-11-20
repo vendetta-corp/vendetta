@@ -1,0 +1,400 @@
+//! Harnesses served by plugins: the declaration each plugin set with
+//! `set_harness`, checked against every other harness, kept in
+//! `$STATE/harnesses/ID.json` so its agents stay identified while the plugin
+//! restarts, and whether the plugin is running now.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+use vendetta_harness::rpc::Remote;
+use vendetta_protocol::{Declaration, Detect, Event, ProviderId};
+
+/// The most a declaration may take as JSON.
+const MAX_DECLARATION: usize = 256 * 1024;
+const FILE_VERSION: u8 = 1;
+
+/// Whether the plugin serving a harness is up.
+pub(crate) enum State {
+    /// Not running, or its connection ended: its agents stay identified.
+    Down,
+    /// Spawned, not yet declared.
+    Starting,
+    /// Declared on control connection `connection`.
+    Running { connection: u64 },
+}
+
+pub(crate) struct Entry {
+    /// The `[plugins.NAME]` that serves it.
+    pub(crate) plugin: String,
+    pub(crate) declaration: Declaration,
+    pub(crate) state: State,
+}
+
+impl Entry {
+    pub(crate) fn running(&self) -> bool {
+        matches!(self.state, State::Running { .. })
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    entries: BTreeMap<ProviderId, Entry>,
+    /// Where entries are kept; none until the supervisor configures it.
+    directory: Option<PathBuf>,
+}
+
+static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+    entries: BTreeMap::new(),
+    directory: None,
+});
+/// One `set_harness` at a time, so two plugins never both pass the checks.
+static SETTING: Mutex<()> = Mutex::new(());
+static WORKER: OnceLock<Worker> = OnceLock::new();
+
+struct Worker {
+    control: PathBuf,
+    publish: Box<dyn Fn(&Event) + Send + Sync>,
+}
+
+/// Where harness sockets are found, beside `control`, and how a change is told.
+pub(crate) fn install(control: &Path, publish: Box<dyn Fn(&Event) + Send + Sync>) {
+    let _ = WORKER.set(Worker {
+        control: control.to_owned(),
+        publish,
+    });
+}
+
+fn changed() {
+    if let Some(worker) = WORKER.get() {
+        (worker.publish)(&Event::Harnesses);
+    }
+}
+
+/// The file kept for each declared harness.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    v: u8,
+    plugin: String,
+    declaration: Declaration,
+}
+
+/// Keeps the harnesses of `plugins`, the enabled harness plugins, first
+/// listed winning a conflict, and forgets every other: their files go.
+/// Reads the kept files the first time.
+pub(crate) fn configure(directory: &Path, plugins: &[String]) {
+    let mut registry = REGISTRY.lock().unwrap();
+    if registry.directory.is_none() {
+        registry.directory = Some(directory.to_owned());
+        for (id, entry) in load(directory, plugins) {
+            registry.entries.insert(id, entry);
+        }
+    }
+    let before = registry.entries.len();
+    let gone: Vec<ProviderId> = registry
+        .entries
+        .iter()
+        .filter(|(_, entry)| !plugins.contains(&entry.plugin))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in gone {
+        registry.entries.remove(&id);
+        forget_file(directory, &id);
+    }
+    if registry.entries.len() != before {
+        drop(registry);
+        changed();
+    }
+}
+
+/// The kept harnesses whose plugin is in `plugins`; a file of any other, or
+/// one that conflicts with a harness kept before it, is removed.
+fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
+    let mut found: Vec<(usize, ProviderId, Kept)> = Vec::new();
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(id) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|id| ProviderId::new(id).ok())
+        else {
+            continue;
+        };
+        let kept = std::fs::read(&path)
+            .ok()
+            .filter(|bytes| bytes.len() <= MAX_DECLARATION + 1024)
+            .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok())
+            .filter(|kept| kept.v == FILE_VERSION && kept.declaration.id == id);
+        match kept.and_then(|kept| Some((plugins.iter().position(|p| *p == kept.plugin)?, kept))) {
+            Some((rank, kept)) => found.push((rank, id, kept)),
+            None => forget_file(directory, &id),
+        }
+    }
+    found.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+    let mut entries: BTreeMap<ProviderId, Entry> = BTreeMap::new();
+    for (_, id, kept) in found {
+        let conflict = entries.values().find_map(|other| {
+            (other.plugin == kept.plugin)
+                .then(|| format!("{} already declares {}", kept.plugin, other.declaration.id))
+                .or_else(|| claims(&kept.declaration.detect, &other.declaration.detect))
+        });
+        if let Some(conflict) = conflict {
+            eprintln!("Kept harness {id} dropped: {conflict}");
+            forget_file(directory, &id);
+            continue;
+        }
+        entries.insert(
+            id,
+            Entry {
+                plugin: kept.plugin,
+                declaration: kept.declaration,
+                state: State::Down,
+            },
+        );
+    }
+    entries
+}
+
+fn file(directory: &Path, id: &ProviderId) -> PathBuf {
+    directory.join(format!("{id}.json"))
+}
+
+fn forget_file(directory: &Path, id: &ProviderId) {
+    let _ = std::fs::remove_file(file(directory, id));
+}
+
+/// Writes `kept` in place of the old file, whole or not at all.
+fn keep(directory: &Path, kept: &Kept) -> Result<()> {
+    vendetta_protocol::private_state_directory(directory)?;
+    let bytes = serde_json::to_vec(kept)?;
+    let temporary = directory.join(format!(
+        "{}.harness.tmp",
+        vendetta_protocol::process::uuid()?
+    ));
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temporary)?;
+    let result = (|| -> Result<()> {
+        out.write_all(&bytes)?;
+        out.sync_all()?;
+        std::fs::rename(&temporary, file(directory, &kept.declaration.id))?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+/// What of `detect` another harness's `other` already claims, worded.
+fn claims(detect: &Detect, other: &Detect) -> Option<String> {
+    if let Some(name) = detect.names.iter().find(|name| other.names.contains(name)) {
+        return Some(format!("the executable name {name} is claimed"));
+    }
+    if let Some(module) = detect
+        .python_modules
+        .iter()
+        .find(|module| other.python_modules.contains(module))
+    {
+        return Some(format!("the Python module {module} is claimed"));
+    }
+    detect.scripts.iter().find_map(|script| {
+        other
+            .scripts
+            .iter()
+            .find(|theirs| {
+                let (ours, theirs_suffix) = (
+                    script.suffix.as_deref().unwrap_or(""),
+                    theirs.suffix.as_deref().unwrap_or(""),
+                );
+                theirs.basename == script.basename
+                    && (ours.ends_with(theirs_suffix) || theirs_suffix.ends_with(ours))
+            })
+            .map(|_| format!("the script {} is claimed", script.basename))
+    })
+}
+
+/// The supervisor started `plugin`: its harnesses are starting.
+pub(crate) fn spawned(plugin: &str) {
+    let mut registry = REGISTRY.lock().unwrap();
+    if move_to(
+        &mut registry,
+        |entry| entry.plugin == plugin,
+        || State::Starting,
+    ) {
+        drop(registry);
+        changed();
+    }
+}
+
+/// `plugin` exited: its harnesses are down.
+pub(crate) fn exited(plugin: &str) {
+    let mut registry = REGISTRY.lock().unwrap();
+    if move_to(
+        &mut registry,
+        |entry| entry.plugin == plugin,
+        || State::Down,
+    ) {
+        drop(registry);
+        changed();
+    }
+}
+
+/// Control connection `connection` ended: what it declared is down. Whether
+/// that changed what clients list, for the caller to publish.
+pub(crate) fn disconnected(connection: u64) -> bool {
+    move_to(
+        &mut REGISTRY.lock().unwrap(),
+        |entry| matches!(entry.state, State::Running { connection: held } if held == connection),
+        || State::Down,
+    )
+}
+
+/// Moves the entries `which` picks to `state`; whether one stopped running.
+fn move_to(
+    registry: &mut Registry,
+    which: impl Fn(&Entry) -> bool,
+    state: impl Fn() -> State,
+) -> bool {
+    let mut moved = false;
+    for entry in registry.entries.values_mut().filter(|entry| which(entry)) {
+        moved |= entry.running();
+        entry.state = state();
+    }
+    moved
+}
+
+/// A supervised harness plugin's `set_harness`: `plugin`, live as `pid`
+/// started at `start`, declares `declaration` on control connection
+/// `connection` and already serves it (docs/protocol.md, "Harnesses").
+pub(crate) fn set(
+    plugin: &str,
+    pid: u32,
+    start: &str,
+    connection: u64,
+    declaration: serde_json::Value,
+) -> Result<()> {
+    ensure!(
+        serde_json::to_vec(&declaration)?.len() <= MAX_DECLARATION,
+        "A declaration takes at most {} KiB",
+        MAX_DECLARATION / 1024
+    );
+    let declaration: Declaration =
+        serde_json::from_value(declaration).context("Invalid declaration")?;
+    let id = declaration.id.clone();
+    let _setting = SETTING.lock().unwrap();
+    {
+        let registry = REGISTRY.lock().unwrap();
+        check(&registry, plugin, &declaration)?;
+    }
+    let worker = WORKER
+        .get()
+        .context("set_harness: the worker is not serving harnesses")?;
+    let path = vendetta_harness::rpc::socket_path_in(&worker.control, &id)?;
+    Remote::connect(&path, id.clone(), pid, start.to_owned())
+        .with_context(|| format!("set_harness: {id} must serve {} first", path.display()))?;
+    let mut registry = REGISTRY.lock().unwrap();
+    let directory = registry
+        .directory
+        .clone()
+        .context("set_harness: the worker is not serving harnesses")?;
+    let unchanged = registry
+        .entries
+        .get(&id)
+        .is_some_and(|entry| entry.declaration == declaration);
+    if !unchanged {
+        keep(
+            &directory,
+            &Kept {
+                v: FILE_VERSION,
+                plugin: plugin.to_owned(),
+                declaration: declaration.clone(),
+            },
+        )?;
+    }
+    // A declaration of another id this plugin kept from an earlier run gives way.
+    let replaced: Vec<ProviderId> = registry
+        .entries
+        .iter()
+        .filter(|(other, entry)| entry.plugin == plugin && **other != id)
+        .map(|(other, _)| other.clone())
+        .collect();
+    for other in replaced {
+        registry.entries.remove(&other);
+        forget_file(&directory, &other);
+    }
+    registry.entries.insert(
+        id,
+        Entry {
+            plugin: plugin.to_owned(),
+            declaration,
+            state: State::Running { connection },
+        },
+    );
+    drop(registry);
+    changed();
+    Ok(())
+}
+
+/// The rules of docs/protocol.md "set_harness", but for reaching it.
+fn check(registry: &Registry, plugin: &str, declaration: &Declaration) -> Result<()> {
+    let id = &declaration.id;
+    crate::agents::declared::check(declaration)?;
+    let built_in = crate::agents::providers::registry::all();
+    if built_in
+        .iter()
+        .any(|harness| harness.declaration.id == *id)
+    {
+        bail!("{id} is built in");
+    }
+    if let Some(entry) = registry.entries.get(id)
+        && entry.plugin != plugin
+    {
+        bail!("{id} is declared by the plugin {}", entry.plugin);
+    }
+    if let Some((other, _)) = registry
+        .entries
+        .iter()
+        .find(|(other, entry)| entry.plugin == plugin && *other != id && entry.running())
+    {
+        bail!("The plugin {plugin} already declares {other}");
+    }
+    let others = built_in.iter().map(|harness| &harness.declaration).chain(
+        registry
+            .entries
+            .values()
+            .filter(|entry| entry.plugin != plugin)
+            .map(|entry| &entry.declaration),
+    );
+    for other in others {
+        if let Some(claimed) = claims(&declaration.detect, &other.detect) {
+            bail!("{id}: {claimed} by {}", other.id);
+        }
+    }
+    Ok(())
+}
+
+/// Each plugin-served harness: its declaration and whether it is running.
+pub(crate) fn listed() -> Vec<(Declaration, bool)> {
+    REGISTRY
+        .lock()
+        .unwrap()
+        .entries
+        .values()
+        .map(|entry| (entry.declaration.clone(), entry.running()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

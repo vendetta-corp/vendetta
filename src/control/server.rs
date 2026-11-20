@@ -83,13 +83,29 @@ impl Supervision {
             .lock()
             .unwrap()
             .insert((pid, start), (plugin.to_owned(), manifest));
+        if manifest.harness {
+            crate::agents::harness_plugins::spawned(plugin);
+        }
     }
 
     pub(crate) fn revoke(&self, pid: u32, start: &str) {
-        self.trusted
+        let revoked = self
+            .trusted
             .lock()
             .unwrap()
             .remove(&(pid, start.to_owned()));
+        if let Some((plugin, manifest)) = revoked
+            && manifest.harness
+        {
+            crate::agents::harness_plugins::exited(&plugin);
+        }
+    }
+
+    /// A live supervised peer that serves a harness: its name and start time.
+    fn harness_plugin(&self, pid: u32) -> Option<(String, String)> {
+        let start = crate::agents::discovery::process_start(pid);
+        let (name, manifest) = self.supervised(pid)?;
+        manifest.harness.then_some((name, start))
     }
 
     /// The plugin name for a live peer, or none for any other process. The
@@ -324,6 +340,7 @@ impl Server {
         // The worker's own service calls announce themselves here.
         crate::plugins::services::install(server.publisher());
         crate::secrets::install(server.publisher());
+        crate::agents::harness_plugins::install(&server.path, server.publisher());
         Ok(server)
     }
 
@@ -705,6 +722,7 @@ fn serve(
     let mut declared_providers = false;
     let mut published_ui = false;
     let mut declared_services = false;
+    let mut declared_harness = false;
     let mut tailnet_reported = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
@@ -736,6 +754,20 @@ fn serve(
                 "hold_alerts" => hold_alerts(hub, supervision.plugin(peer_pid), connection),
                 "report_shown" => report_shown(hub, supervision.plugin(peer_pid), params),
                 "actions" => Ok(actions(hub)),
+                "set_harness" => (|| -> Result<Value> {
+                    let (plugin, start) = supervision.harness_plugin(peer_pid).context(
+                        "set_harness is only available to the supervised plugin that serves a harness",
+                    )?;
+                    crate::agents::harness_plugins::set(
+                        &plugin,
+                        peer_pid,
+                        &start,
+                        connection,
+                        params["declaration"].clone(),
+                    )?;
+                    declared_harness = true;
+                    Ok(json!({}))
+                })(),
                 "set_providers" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
@@ -1319,6 +1351,9 @@ fn serve(
     }
     if declared_services && crate::plugins::services::forget(connection) {
         hub.publish(&Event::Services);
+    }
+    if declared_harness && crate::agents::harness_plugins::disconnected(connection) {
+        hub.publish(&Event::Harnesses);
     }
     hub.deliverers.remove(&connection);
     if declared_providers && crate::people::connections::forget(connection) {
