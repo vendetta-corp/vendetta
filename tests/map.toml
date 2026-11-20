@@ -63,7 +63,7 @@ paths = ["src/agents/harness_link.rs", "src/agents/transcripts*", "src/agents/tr
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
-paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.vendetta/**", "tests/*.test.ts", "package.json", "bun.lock"]
+paths = ["integrations/omp.ts", "plugins/harness-opencode/integrations/**", "integrations/.vendetta/**", "tests/*.test.ts", "package.json", "bun.lock"]
 before = ["bun"]
 
 [[test]]

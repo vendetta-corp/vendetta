@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider", "plugins/harness-opencode"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -68,7 +68,7 @@ vendetta-provider = { path = "crates/provider" }
 vendetta-provider-claude = { path = "crates/provider-claude" }
 vendetta-provider-codex = { path = "crates/provider-codex" }
 vendetta-provider-omp = { path = "crates/provider-omp" }
-vendetta-provider-opencode = { path = "crates/provider-opencode" }
+vendetta-harness-opencode = { path = "plugins/harness-opencode" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-secret-exec = { path = "crates/secret-exec" }
 vendetta-ui-common = { path = "crates/ui-common" }

@@ -1,0 +1,19 @@
+[package]
+name = "vendetta-harness-opencode"
+version = "0.1.0"
+edition = "2024"
+description = "OpenCode as a Vendetta harness: launched and resumed by session, answered through its plugin"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-opencode"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-provider = { path = "../../crates/provider" }
+
+[dev-dependencies]
+tempfile.workspace = true
+vendetta-provider = { path = "../../crates/provider", features = ["conformance"] }

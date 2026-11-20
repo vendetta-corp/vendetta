@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
-import plugin from "../integrations/opencode";
+import plugin from "../plugins/harness-opencode/integrations/opencode";
 import type { QuestionRequest } from "@opencode-ai/sdk/v2/client";
 import type { Identity, Question, Request as InteractiveRequest } from "../integrations/.vendetta/interactive";
 

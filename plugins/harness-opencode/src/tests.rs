@@ -1,0 +1,72 @@
+use super::*;
+use std::fs;
+
+#[test]
+fn it_conforms() {
+    use vendetta_provider::conformance::{Fixtures, run};
+    run(
+        &OpenCode,
+        &Fixtures {
+            agents: &[
+                ("opencode", b"opencode\0"),
+                ("opencode", b"opencode\0--session\0ses_1\0"),
+            ],
+            not_agents: &[
+                ("node", b"node\0opencode\0"),
+                ("bash", b"bash\0-c\0opencode\0"),
+            ],
+            pane_titles: &[(
+                "  OpenCode session  ",
+                Some("Named"),
+                "app",
+                "/w/app",
+                "OpenCode session",
+            )],
+            ..Default::default()
+        },
+    );
+}
+
+#[test]
+fn its_status_comes_from_its_plugin() {
+    assert_eq!(OpenCode.declaration().status_source, "plugin");
+}
+
+#[test]
+fn resumes_by_session() {
+    let target = ResumeTarget {
+        session_id: "ses_1",
+        session_file: "",
+        cwd: "/",
+    };
+    assert_eq!(
+        OpenCode.resume_arguments(&target).unwrap(),
+        ["--session", "ses_1"]
+    );
+}
+
+#[test]
+fn install_writes_the_plugin_beside_the_helper_it_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    let install = || {
+        vendetta_provider::install::install(
+            "OpenCode",
+            None,
+            Some(extension_in(&plugins)),
+            Path::new("/unused/vendetta-harness-opencode"),
+        )
+        .unwrap()
+    };
+    install();
+    assert_eq!(
+        fs::read_to_string(plugins.join("vendetta.ts")).unwrap(),
+        include_str!("../integrations/opencode.ts")
+    );
+    assert_eq!(
+        fs::read_to_string(plugins.join(".vendetta/interactive.ts")).unwrap(),
+        include_str!("../../../integrations/.vendetta/interactive.ts")
+    );
+    install();
+    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 2);
+}

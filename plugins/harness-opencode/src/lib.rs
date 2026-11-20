@@ -1,8 +1,9 @@
-//! OpenCode as a Vendetta provider: launched and resumed by session ID; its
-//! transcripts are not read.
+//! OpenCode as a Vendetta harness: launched and resumed by session ID, its
+//! questions and images answered through the plugin `install` puts in its
+//! config folder; its transcripts are not read.
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId};
 use vendetta_provider::{Extension, ExtensionFile, ProviderPlugin, ResumeTarget, Unattended};
 
@@ -57,7 +58,15 @@ impl ProviderPlugin for OpenCode {
     /// The plugin in OpenCode's config folder, beside the interactive helper
     /// it loads.
     fn extension(&self) -> Result<Option<Extension>> {
-        let dir = if let Some(path) = std::env::var_os("OPENCODE_CONFIG_DIR") {
+        Ok(Some(extension_in(&plugins_folder()?)))
+    }
+}
+
+/// OpenCode's plugins folder: in `OPENCODE_CONFIG_DIR`, else its folder in
+/// the config home.
+fn plugins_folder() -> Result<PathBuf> {
+    Ok(
+        if let Some(path) = std::env::var_os("OPENCODE_CONFIG_DIR") {
             PathBuf::from(path)
         } else if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
             PathBuf::from(path).join("opencode")
@@ -65,62 +74,28 @@ impl ProviderPlugin for OpenCode {
             PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
                 .join(".config/opencode")
         }
-        .join("plugins");
-        Ok(Some(Extension {
-            files: vec![
-                ExtensionFile {
-                    path: dir.join(".vendetta/interactive.ts"),
-                    contents: include_str!("../../../integrations/.vendetta/interactive.ts"),
-                    mode: 0o644,
-                },
-                ExtensionFile {
-                    path: dir.join("vendetta.ts"),
-                    contents: include_str!("../../../integrations/opencode.ts"),
-                    mode: 0o644,
-                },
-            ],
-            next: "Restart OpenCode to load the integration.",
-        }))
+        .join("plugins"),
+    )
+}
+
+/// The plugin and its helper in plugins folder `dir`, the helper first.
+fn extension_in(dir: &Path) -> Extension {
+    Extension {
+        files: vec![
+            ExtensionFile {
+                path: dir.join(".vendetta/interactive.ts"),
+                contents: include_str!("../integrations/.vendetta/interactive.ts"),
+                mode: 0o644,
+            },
+            ExtensionFile {
+                path: dir.join("vendetta.ts"),
+                contents: include_str!("../integrations/opencode.ts"),
+                mode: 0o644,
+            },
+        ],
+        next: "Restart OpenCode to load the integration.",
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_conforms() {
-        use vendetta_provider::conformance::{Fixtures, run};
-        run(
-            &OpenCode,
-            &Fixtures {
-                agents: &[("opencode", b"opencode\0")],
-                not_agents: &[
-                    ("node", b"node\0opencode\0"),
-                    ("bash", b"bash\0-c\0opencode\0"),
-                ],
-                pane_titles: &[(
-                    "  OpenCode session  ",
-                    Some("Named"),
-                    "app",
-                    "/w/app",
-                    "OpenCode session",
-                )],
-                ..Default::default()
-            },
-        );
-    }
-
-    #[test]
-    fn resumes_by_session() {
-        let target = ResumeTarget {
-            session_id: "ses_1",
-            session_file: "",
-            cwd: "/",
-        };
-        assert_eq!(
-            OpenCode.resume_arguments(&target).unwrap(),
-            ["--session", "ses_1"]
-        );
-    }
-}
+mod tests;

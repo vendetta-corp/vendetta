@@ -12,7 +12,7 @@ const PLUGINS: [&dyn ProviderPlugin; 4] = [
     &vendetta_provider_codex::Codex,
     &vendetta_provider_omp::Omp,
     &vendetta_provider_claude::Claude,
-    &vendetta_provider_opencode::OpenCode,
+    &vendetta_harness_opencode::OpenCode,
 ];
 
 /// A registered harness: its implementation and what it declared.
