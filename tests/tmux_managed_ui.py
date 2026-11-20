@@ -59,6 +59,7 @@ def main():
                           '[tui.keys]\npreview_enter = ["F8"]\n'
                           + owned_worker.TREE_LAYOUT +
                           f'[plugins.host-tmux]\nsocket = {socket!r}\n'
+                          '[harnesses]\ndefault = "claude"\n'
                           '[[master.sessions.profiles]]\nname = "limited"\nprovider = "omp"\ntools = []\nskills = []\n')
 
         def tmux(*args):
