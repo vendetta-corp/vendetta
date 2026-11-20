@@ -22,7 +22,7 @@ bash install.sh
 `install.sh` puts these in `~/.local/bin`:
 
 - `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
-  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, and `vendetta-harness-codex`,
+  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
   with the `vendetta-aider` and `claude-master` launchers;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
@@ -69,7 +69,7 @@ back to its rollout files.
 | --- | --- | --- |
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install-omp` | Restart omp and resume; `/reload` does not reload extensions. |
-| Claude Code 2.1.296+ | `vendetta install-claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
+| Claude Code 2.1.296+ | `vendetta-harness-claude install` | Restart Claude and resume. Idle sessions may also reload it automatically. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
 | Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
 | Aider 0.86.2 | `vendetta install aider`, then run `vendetta-aider` instead of `aider` | Other versions run unobserved with a warning. |

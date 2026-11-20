@@ -159,7 +159,7 @@ pub enum ProjectCommand {
 #[derive(clap::Subcommand)]
 pub enum ImageCommand {
     /// Pull CI's image of this install's commit, or with --local build it here
-    /// with this install's vendetta and vendetta-host-tmux.
+    /// with this install's vendetta and the programs the image runs beside it.
     Build {
         /// Build here instead of pulling: for an install of an unpushed commit
         /// or uncommitted changes, or a change to the image itself.
@@ -494,7 +494,7 @@ fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Resul
 }
 
 /// The build context's files.
-fn context_files() -> Result<[(&'static str, Vec<u8>); 5]> {
+fn context_files() -> Result<[(&'static str, Vec<u8>); 6]> {
     let executable = std::env::current_exe()?;
     let bin = executable.parent().context("No install directory")?;
     Ok([
@@ -513,6 +513,11 @@ fn context_files() -> Result<[(&'static str, Vec<u8>); 5]> {
             "vendetta-diff",
             std::fs::read(bin.join("vendetta-diff"))
                 .context("vendetta-diff is not installed beside vendetta")?,
+        ),
+        (
+            "vendetta-harness-claude",
+            std::fs::read(bin.join("vendetta-harness-claude"))
+                .context("vendetta-harness-claude is not installed beside vendetta")?,
         ),
     ])
 }
@@ -553,6 +558,7 @@ fn install_hash() -> Result<String> {
         executable.clone(),
         bin.join("vendetta-host-tmux"),
         bin.join("vendetta-diff"),
+        bin.join("vendetta-harness-claude"),
     ]
     .iter()
     .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
@@ -1683,7 +1689,7 @@ mod tests {
         // Vendetta's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-harness-claude /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE

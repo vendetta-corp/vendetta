@@ -75,7 +75,9 @@ def main():
         for plugin in BINARY.parent.glob('vendetta-*'):
             if plugin.is_file() and os.access(plugin, os.X_OK) and not plugin.suffix:
                 shutil.copy2(plugin, installed.parent / plugin.name)
-        subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
+        # The Mod runs its helper from the harness's copy beside it.
+        harness = installed.with_name('vendetta-harness-claude')
+        subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
         # The worker runs the same installation, so it trusts the helpers it starts.
         tmux_control.BINARY = installed
         projects = json.loads((config / '.claude.json').read_text())
@@ -111,12 +113,12 @@ def main():
                      f'{call("list_agents")["agents"]}\n{screen()}', timeout=30)
         print('PASS an idle Claude session reads idle again after its Mod reloads, untouched')
 
-        # A deploy replaces the binary: the helper exits, and the Mod starts a new one.
+        # A deploy replaces the harness's binary: the helper exits, and the Mod starts a new one.
         for _ in range(3):
             before = helpers()
-            fresh = installed.with_name('vendetta.new')
-            shutil.copy2(BINARY, fresh)
-            fresh.replace(installed)
+            fresh = harness.with_name('vendetta-harness-claude.new')
+            shutil.copy2(BINARY.with_name(harness.name), fresh)
+            fresh.replace(harness)
             wait(lambda: helpers() - before, f'No new helper after the binary was replaced:\n{screen()}', timeout=60)
             agent = wait(idle, 'Claude did not read idle after its helper was replaced: '
                          f'{call("list_agents")["agents"]}\n{screen()}', timeout=30)
@@ -128,9 +130,9 @@ def main():
             helper = int(sorted(before, key=lambda path: path.stat().st_mtime)[-1].stem.split('-')[4])
             os.kill(helper, signal.SIGSTOP)
             time.sleep(2)
-            fresh = installed.with_name('vendetta.new')
-            shutil.copy2(BINARY, fresh)
-            fresh.replace(installed)
+            fresh = harness.with_name('vendetta-harness-claude.new')
+            shutil.copy2(BINARY.with_name(harness.name), fresh)
+            fresh.replace(harness)
             os.kill(helper, signal.SIGCONT)
             wait(lambda: helpers() - before, 'No new helper after one exited with requests waiting:\n'
                  f'{screen()}', timeout=60)
@@ -143,9 +145,9 @@ def main():
         tmux('send-keys', '-t', 'idle', 'C-o')
         time.sleep(2)
         before = helpers()
-        fresh = installed.with_name('vendetta.new')
-        shutil.copy2(BINARY, fresh)
-        fresh.replace(installed)
+        fresh = harness.with_name('vendetta-harness-claude.new')
+        shutil.copy2(BINARY.with_name(harness.name), fresh)
+        fresh.replace(harness)
         bridge.write_text(bridge.read_text() + '\n// Another owned test change.\n')
         try:
             wait(lambda: helpers() - before, f'No new helper while the transcript view shows:\n{screen()}', timeout=60)

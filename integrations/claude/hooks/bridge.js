@@ -634,7 +634,7 @@ export class NativeBridge {
   }
   spawn(api) {
     const bootstrapSession = this.session;
-    const child = api.process.spawn({ argv: [executable, 'claude-bridge'], input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
+    const child = api.process.spawn({ argv: [executable, 'bridge'], input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
     this.child = child;
     void (async () => {
       let line = '';

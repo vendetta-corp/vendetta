@@ -1,8 +1,6 @@
-//! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
-use crate::{
-    agents::discovery::State, agents::interactive::TodoSnapshot, agents::prompts::Delivery,
-    agents::providers::commands::Reported, agents::transcripts::ToolCall,
-};
+//! The Claude Mod's helper (`vendetta-harness-claude bridge`), the Mod's
+//! private transport to the worker. Sensitive snapshots and commands never
+//! leave memory.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,7 +18,14 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_harness::Reported;
+use vendetta_harness::native::{
+    self, Approval, Delivery, Known, Naming, NativeRecord, Usage, earlier_records,
+};
 use vendetta_harness::status::HookRecord;
+use vendetta_harness::wire::ToolCall;
+use vendetta_protocol::State;
+use vendetta_protocol::plan::TodoSnapshot;
 use vendetta_protocol::{Answer, Question};
 
 const FRESH: Duration = Duration::from_secs(5);
@@ -128,100 +133,6 @@ impl Snapshot {
         })
     }
 }
-/// A permission dialog as the Mod describes it: which call asks, the first
-/// line of each string field of its input, and why Claude asks.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub(crate) struct Approval {
-    pub(crate) id: String,
-    pub(super) tool: String,
-    pub(super) input: std::collections::BTreeMap<String, String>,
-    /// The command, or an edit's text and replacement, a write's content,
-    /// whole as far as the Mod clips them, for the owner deciding.
-    #[serde(default)]
-    pub(super) full: std::collections::BTreeMap<String, String>,
-    pub(super) reason: Option<String>,
-}
-impl Approval {
-    pub(crate) fn validate(&self) -> Result<()> {
-        let line = |text: &str, chars: usize| {
-            text.chars().count() <= chars && !text.chars().any(|c| c.is_control())
-        };
-        ensure!(
-            self.id.len() == 32
-                && self
-                    .id
-                    .bytes()
-                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-            "Invalid approval id"
-        );
-        ensure!(
-            !self.tool.is_empty() && line(&self.tool, 128),
-            "Invalid approval tool"
-        );
-        ensure!(
-            self.input.len() <= 16
-                && self
-                    .input
-                    .iter()
-                    .all(|(key, value)| !key.is_empty() && line(key, 64) && line(value, 200)),
-            "Invalid approval input"
-        );
-        ensure!(
-            self.full.iter().all(|(key, value)| {
-                matches!(
-                    key.as_str(),
-                    "command" | "old_string" | "new_string" | "content"
-                ) && value.chars().count() <= 2000
-                    && !value
-                        .chars()
-                        .any(|c| c.is_control() && c != '\n' && c != '\t')
-            }),
-            "Invalid approval text"
-        );
-        ensure!(
-            self.reason
-                .as_deref()
-                .is_none_or(|reason| line(reason, 300)),
-            "Invalid approval reason"
-        );
-        Ok(())
-    }
-}
-/// The account's rate-limit windows as Claude's responses reported them, each
-/// as of when its value last changed, and what the session has cost so far.
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct Usage {
-    pub(crate) limits: Vec<RateLimit>,
-    pub(crate) cost_usd: Option<f64>,
-}
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct RateLimit {
-    /// `five_hour`, `seven_day`, or a gateway's `spend_limit`.
-    pub(crate) kind: String,
-    /// Past 100 on an exceeded spend limit.
-    pub(crate) used_percent: f64,
-    /// ISO 8601.
-    pub(crate) resets_at: Option<String>,
-    /// When its value last changed; unknown for one Claude had before the
-    /// Mod loaded.
-    pub(crate) at_ms: Option<i64>,
-}
-impl Usage {
-    pub(crate) fn valid(&self) -> bool {
-        self.limits.len() <= 8
-            && self.limits.iter().all(|limit| {
-                !limit.kind.is_empty()
-                    && limit.kind.len() <= 64
-                    && limit.used_percent.is_finite()
-                    && (0.0..=1000.0).contains(&limit.used_percent)
-                    && limit.resets_at.as_ref().is_none_or(|at| at.len() <= 64)
-                    && limit.at_ms.is_none_or(|at| at >= 0)
-            })
-            && self
-                .cost_usd
-                .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
-    }
-}
 /// A subagent's call as the Mod sends it: the tool and the first line of each
 /// string field of its input, which the shown line picks from.
 #[derive(Deserialize)]
@@ -292,16 +203,6 @@ struct External {
     #[serde(flatten)]
     op: Operation,
 }
-/// How a prompt names its session: not at all (a manager's brief or team
-/// update), or from this text, the owner's request, rather than the prompt.
-/// Left out, the Mod names a fresh session from its first prompt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Naming {
-    None,
-    From(String),
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
@@ -349,8 +250,10 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let path =
-            crate::agents::providers::resolve_session_file("claude", session_id, None).ok()??;
+        let claude = &vendetta_provider_claude::Claude;
+        let roots = vendetta_harness::Plugin::session_roots(claude, None);
+        let (path, _) =
+            vendetta_harness::served::find_session(claude, &roots, session_id).ok()??;
         let offset = fs::metadata(&path).ok()?.len();
         Some(Self { path, offset })
     }
@@ -393,6 +296,25 @@ struct Host {
     deliveries: VecDeque<(String, Delivery)>,
 }
 
+/// The harness this helper serves.
+const ID: &str = "claude";
+
+/// Whether process `name` with arguments `args` is a Claude this helper serves.
+fn is_claude(name: &str, args: &[u8]) -> bool {
+    use vendetta_harness::Plugin;
+    vendetta_harness::detect::identifies(
+        &vendetta_provider_claude::Claude.declaration().detect,
+        name,
+        args,
+    )
+}
+
+/// This helper is the exact direct child of the Claude root `root` started at `start`.
+fn verify_self(root: u32, start: &str) -> Result<()> {
+    native::verify_root(root, start, is_claude)?;
+    native::verify_child(std::process::id(), root)
+}
+
 fn uid() -> u32 {
     vendetta_protocol::process::uid()
 }
@@ -401,115 +323,12 @@ fn parent(pid: u32) -> Result<u32> {
         .map(|(parent, _)| parent)
         .context("Missing process parent")
 }
-fn root_valid(pid: u32, start: &str) -> Result<()> {
-    ensure!(
-        pid > 1 && !start.is_empty() && crate::agents::discovery::process_start(pid) == start,
-        "Stale Claude root"
-    );
-    ensure!(
-        vendetta_protocol::process::owner(pid) == Some(uid()),
-        "Claude owner mismatch"
-    );
-    let (_, name) = vendetta_protocol::process::info(pid).context("Missing Claude root")?;
-    let args = vendetta_protocol::process::command_line(pid).context("Missing Claude arguments")?;
-    ensure!(
-        crate::agents::providers::detect::harness(&name, &args)
-            .is_some_and(|harness| harness.capabilities.has_mod),
-        "Not a Claude root"
-    );
-    Ok(())
-}
 /// Whether Claude was started with a display name (`-n`/`--name`).
 fn named(args: &[u8]) -> bool {
     args.split(|byte| *byte == 0)
         .take_while(|arg| *arg != b"--")
         .any(|arg| arg == b"-n" || arg == b"--name" || arg.starts_with(b"--name="))
 }
-/// Exact direct child only; descendants and other installed Vendetta copies are not trusted.
-pub(crate) fn verify_helper(helper: u32, root: u32, start: &str) -> Result<()> {
-    root_valid(root, start)?;
-    let helper_start = crate::agents::discovery::process_start(helper);
-    ensure!(!helper_start.is_empty(), "Missing helper lifetime");
-    ensure!(
-        helper != root && parent(helper)? == root,
-        "Invalid Claude helper parent"
-    );
-    ensure!(
-        vendetta_protocol::process::owner(helper) == Some(uid()),
-        "Helper owner mismatch"
-    );
-    let ours = vendetta_protocol::process::program(std::process::id())
-        .context("Missing own executable")?;
-    let theirs =
-        vendetta_protocol::process::program(helper).context("Missing helper executable")?;
-    let path = |pid| vendetta_protocol::process::executable(pid).context("Missing executable path");
-    // Reinstalling replaces the binary at the same path; long-lived workers and
-    // restarted helpers then run different inodes of the same installation.
-    ensure!(
-        (ours.dev() == theirs.dev() && ours.ino() == theirs.ino())
-            || installation(&path(std::process::id())?) == installation(&path(helper)?),
-        "Helper executable mismatch"
-    );
-    ensure!(
-        crate::agents::discovery::process_start(helper) == helper_start,
-        "Helper lifetime changed"
-    );
-    Ok(())
-}
-
-/// The installed path of a running executable, including one replaced since start.
-fn installation(link: &Path) -> &Path {
-    link.to_str()
-        .and_then(|link| link.strip_suffix(" (deleted)"))
-        .map_or(link, Path::new)
-}
-
-/// A native record: the status the worker reads, and the last known state an
-/// `unknown` one stands in for, so the next helper of the same root carries its time.
-#[derive(Serialize, Deserialize)]
-struct NativeRecord {
-    #[serde(flatten)]
-    hook: HookRecord,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    known: Option<Known>,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct Known {
-    state: State,
-    question: bool,
-}
-
-/// The records earlier helpers of this root left in `dir`, other than `own`,
-/// with whether that helper is gone.
-fn earlier_records(dir: &Path, root: u32, start: &str, own: &Path) -> Vec<(PathBuf, bool)> {
-    let prefix = format!("claude-native-{root}-{start}-");
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = path.file_name()?.to_str()?;
-            let (helper, helper_start) = name
-                .strip_prefix(&prefix)?
-                .strip_suffix(".json")?
-                .split_once('-')?;
-            let helper: u32 = helper.parse().ok()?;
-            if path == own || helper_start.is_empty() {
-                return None;
-            }
-            let meta = fs::symlink_metadata(&path).ok()?;
-            if !meta.is_file() || meta.uid() != uid() {
-                return None;
-            }
-            let gone = crate::agents::discovery::process_start(helper) != helper_start;
-            Some((path, gone))
-        })
-        .collect()
-}
-
 /// The last known state, its question, session, and time an earlier helper of
 /// this root recorded: a new helper is no activity.
 fn carried(
@@ -526,7 +345,7 @@ fn carried(
             }
             let record: NativeRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
             let hook = &record.hook;
-            if hook.provider != "claude" || hook.pid != root || hook.process_start != start {
+            if hook.provider != ID || hook.pid != root || hook.process_start != start {
                 return None;
             }
             Some(record)
@@ -549,60 +368,6 @@ fn carried(
         })
 }
 
-/// What a Claude's Mod last knew once every record of its process has gone
-/// stale.
-pub(crate) struct Stale {
-    pub(crate) session_id: String,
-    pub(crate) state: State,
-    pub(crate) question: bool,
-}
-
-/// The last known state of the root `root` started at `start`, when none of
-/// its records is fresh; `None` while one is, or none knows a state.
-pub(crate) fn stale(root: u32, start: &str) -> Option<Stale> {
-    stale_in(&crate::agents::hooks::directory(), root, start)
-}
-
-fn stale_in(dir: &Path, root: u32, start: &str) -> Option<Stale> {
-    let mut newest: Option<NativeRecord> = None;
-    for (path, _) in earlier_records(dir, root, start, Path::new("")) {
-        let Some(record) = fs::symlink_metadata(&path)
-            .ok()
-            .filter(|meta| meta.is_file() && meta.len() <= 64 * 1024)
-            .and_then(|_| fs::read(&path).ok())
-            .and_then(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
-        else {
-            continue;
-        };
-        let hook = &record.hook;
-        if hook.provider != "claude" || hook.pid != root || hook.process_start != start {
-            continue;
-        }
-        if record_fresh(&path, hook) != Some(false) {
-            return None;
-        }
-        if newest
-            .as_ref()
-            .is_none_or(|newest| hook.heartbeat_ms > newest.hook.heartbeat_ms)
-        {
-            newest = Some(record);
-        }
-    }
-    let record = newest?;
-    let known = match record.hook.state {
-        State::Unknown => record.known?,
-        state => Known {
-            state,
-            question: record.hook.question_pending.unwrap_or(false),
-        },
-    };
-    Some(Stale {
-        session_id: record.hook.session_id,
-        state: known.state,
-        question: known.question,
-    })
-}
-
 /// Removes the records of this root's helpers that are gone; bounded to one root.
 fn prune(records: &[(PathBuf, bool)]) {
     for (path, gone) in records {
@@ -610,60 +375,6 @@ fn prune(records: &[(PathBuf, bool)]) {
             let _ = fs::remove_file(path);
         }
     }
-}
-
-/// Native markers remain after helper death so classic Stop cannot resurrect Idle.
-pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
-    let name = path.file_name()?.to_str()?;
-    if !name.starts_with("claude-native-") {
-        return None;
-    }
-    let valid = || -> Result<()> {
-        ensure!(hook.provider == "claude", "Invalid native provider");
-        let prefix = format!("claude-native-{}-{}-", hook.pid, hook.process_start);
-        let suffix = name
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix(".json"))
-            .context("Invalid native filename")?;
-        let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
-        let helper: u32 = helper.parse()?;
-        ensure!(
-            !helper_start.is_empty()
-                && crate::agents::discovery::process_start(helper) == helper_start,
-            "Stale helper lifetime"
-        );
-        verify_helper(helper, hook.pid, &hook.process_start)?;
-        ensure!(
-            crate::agents::discovery::process_start(helper) == helper_start,
-            "Helper lifetime changed"
-        );
-        let meta = fs::symlink_metadata(path)?;
-        ensure!(
-            meta.is_file() && meta.uid() == uid() && meta.mode() & 0o777 == 0o600,
-            "Unsafe native marker"
-        );
-        ensure!(
-            matches!(
-                hook.detail.as_str(),
-                "claude-native-running"
-                    | "claude-native-idle"
-                    | "claude-native-input"
-                    | "claude-native-approval"
-                    | "claude-native-unknown"
-            ),
-            "Invalid native detail"
-        );
-        let age = chrono::Utc::now()
-            .timestamp_millis()
-            .checked_sub(hook.heartbeat_ms)
-            .context("Invalid native timestamp")?;
-        ensure!(
-            (0..=FRESH.as_millis() as i64).contains(&age),
-            "Stale native marker"
-        );
-        Ok(())
-    };
-    Some(valid().is_ok())
 }
 
 fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
@@ -798,7 +509,7 @@ fn reclaim_owned_socket(
             same_private_socket(socket, &owner),
             "Socket identity mismatch"
         );
-        match crate::agents::interactive::connect(path, Instant::now() + IO_TIME) {
+        match native::connect(path, Instant::now() + IO_TIME) {
             Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => (),
             _ => bail!("Stale socket still accepts connections or has unknown state"),
         }
@@ -1160,13 +871,16 @@ impl Host {
         } else {
             State::Unknown
         };
-        let detail = match state {
-            State::Running => "claude-native-running",
-            State::Idle => "claude-native-idle",
-            State::Input => "claude-native-input",
-            State::Approval => "claude-native-approval",
-            State::Unknown => "claude-native-unknown",
-        };
+        let detail = native::detail(
+            ID,
+            match state {
+                State::Running => "running",
+                State::Idle => "idle",
+                State::Input => "input",
+                State::Approval => "approval",
+                State::Unknown => "unknown",
+            },
+        );
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         let now = chrono::Utc::now().timestamp_millis();
         // Heartbeats prove liveness only; activity time moves on observed changes.
@@ -1192,14 +906,14 @@ impl Host {
                 question: *asked,
             });
         let hook = HookRecord {
-            provider: "claude".to_string(),
+            provider: ID.to_string(),
             pid: self.identity.pid,
             process_start: self.identity.process_start.clone(),
             session_id: self.identity.session_id.clone(),
             state,
             activity: None,
             question_pending: Some(question),
-            detail: detail.into(),
+            detail,
             updated_ms,
             heartbeat_ms: now,
             cwd: String::new(),
@@ -1669,8 +1383,8 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
 
 pub(crate) fn run() -> Result<()> {
     let root = parent(std::process::id())?;
-    let start = crate::agents::discovery::process_start(root);
-    verify_helper(std::process::id(), root, &start)?;
+    let start = vendetta_protocol::process::process_start(root);
+    verify_self(root, &start)?;
     // Duplicate the inherited descriptor without closing or buffering the caller's stdin.
     let stdin = unsafe { std::os::fd::BorrowedFd::borrow_raw(0) }.try_clone_to_owned()?;
     let mut stdin = fs::File::from(stdin);
@@ -1687,11 +1401,11 @@ pub(crate) fn run() -> Result<()> {
         bootstrap.v == 1 && valid_session(&bootstrap.session_id) && valid_cwd(&bootstrap.cwd),
         "Invalid bridge bootstrap"
     );
-    let directory = crate::agents::interactive::directory()?;
+    let directory = native::directory()?;
     private_dir(&directory)?;
-    let hooks = crate::agents::hooks::directory();
+    let hooks = vendetta_protocol::state_directory();
     private_dir(&hooks)?;
-    let helper_start = crate::agents::discovery::process_start(std::process::id());
+    let helper_start = vendetta_protocol::process::process_start(std::process::id());
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
     let control = Socket::bind(
         directory.join(format!(
@@ -1710,7 +1424,7 @@ pub(crate) fn run() -> Result<()> {
     )?;
     let mut host = Host {
         identity: Identity {
-            provider: "claude".to_string(),
+            provider: ID.to_string(),
             pid: root,
             process_start: start.clone(),
             session_id: bootstrap.session_id,
@@ -1721,7 +1435,8 @@ pub(crate) fn run() -> Result<()> {
         pending: None,
         settled: None,
         hook: hooks.join(format!(
-            "claude-native-{root}-{start}-{}-{helper_start}.json",
+            "{}{}-{helper_start}.json",
+            native::record_prefix(ID, root, &start),
             std::process::id()
         )),
         hook_inode: None,
@@ -1729,7 +1444,7 @@ pub(crate) fn run() -> Result<()> {
         commands: None,
         deliveries: VecDeque::new(),
     };
-    let earlier = earlier_records(&hooks, root, &start, &host.hook);
+    let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);
     host.persist()?;
     prune(&earlier);
@@ -1745,7 +1460,7 @@ pub(crate) fn run() -> Result<()> {
     let mut health_deadline = Instant::now();
     loop {
         if Instant::now() >= health_deadline {
-            if executable.replaced() || verify_helper(std::process::id(), root, &start).is_err() {
+            if executable.replaced() || verify_self(root, &start).is_err() {
                 host.invalidate();
                 let _ = host.persist();
                 return Ok(());
@@ -1753,7 +1468,7 @@ pub(crate) fn run() -> Result<()> {
             health_deadline = Instant::now() + Duration::from_secs(1);
             // A helper this one replaced may still have been exiting at start.
             if Instant::now() >= prune_deadline {
-                prune(&earlier_records(&hooks, root, &start, &host.hook));
+                prune(&earlier_records(&hooks, ID, root, &start, &host.hook));
                 prune_deadline = Instant::now() + PRUNE_EVERY;
             }
         }
@@ -1774,7 +1489,7 @@ pub(crate) fn run() -> Result<()> {
                     // macOS hands on the listener's nonblocking mode.
                     stream.set_nonblocking(false)?;
                     ensure!(peer(&stream)? == (root, uid()), "Control peer mismatch");
-                    root_valid(root, &start)?;
+                    native::verify_root(root, &start, is_claude)?;
                     let (path, body) = http(&mut stream)?;
                     host.control(&path, &body)
                 })();

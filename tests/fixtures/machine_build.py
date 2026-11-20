@@ -1,8 +1,8 @@
 """Builds the machine image's binaries for the tests that build an image (`[before] machine`).
 
-`vendetta machine image build --local` copies the running vendetta and the vendetta-host-tmux
-and vendetta-diff beside it into the image, so they must run on its Debian. A host with a
-newer glibc builds binaries the image cannot run, so this builds those three from this tree
+`vendetta machine image build --local` copies the running vendetta and the vendetta-host-tmux,
+vendetta-diff, and vendetta-harness-claude beside it into the image, so they must run on its
+Debian. A host with a newer glibc builds binaries the image cannot run, so this builds those from this tree
 with the itest profile in the image's own Rust base (the Dockerfile's `build` stage, as CI
 does), into `target/machine/itest`, and puts them in `target/machine/bin` beside links to
 every other `target/itest` binary: tests run that folder's vendetta, on the host and in the
@@ -21,7 +21,7 @@ except ImportError:  # run as a script
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import build  # noqa: E402
 
-IMAGE_BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-diff')
+IMAGE_BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-diff', 'vendetta-harness-claude')
 TARGET = build.ROOT / 'target/machine'
 MACHINE_BIN = Path(os.environ.get('VENDETTA_MACHINE_BIN') or TARGET / 'bin')
 

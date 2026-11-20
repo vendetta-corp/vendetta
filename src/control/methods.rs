@@ -213,7 +213,7 @@ pub(crate) struct Control {
     /// The manager the worker's reconciler starts an agent for.
     creating_for: Option<String>,
     /// How what Vendetta sends in its own name names its session.
-    naming: Option<crate::claude::bridge::Naming>,
+    naming: Option<vendetta_harness::native::Naming>,
     /// This connection's handles for machine agents and entries.
     machine_handles: crate::people::machines::route::Handles,
     /// How deep in its own calls this control is: only a caller's own call,
@@ -236,7 +236,7 @@ pub(crate) struct Control {
 /// How one prompt names the conversation it goes to.
 struct Named {
     conversation: String,
-    naming: crate::claude::bridge::Naming,
+    naming: vendetta_harness::native::Naming,
     /// The manager waited for this prompt to name it.
     waited: bool,
 }
@@ -990,8 +990,8 @@ impl Control {
             request
                 .map(str::trim)
                 .filter(|request| !request.is_empty())
-                .map_or(crate::claude::bridge::Naming::None, |request| {
-                    crate::claude::bridge::Naming::From(request.to_owned())
+                .map_or(vendetta_harness::native::Naming::None, |request| {
+                    vendetta_harness::native::Naming::From(request.to_owned())
                 }),
         );
         self.sending_as = Some(crate::agents::prompts::Origin::of(
@@ -1043,7 +1043,7 @@ impl Control {
     /// or, for a manager that started with no request, from this first
     /// prompt anyone else sends it. Never over the owner's name.
     fn naming_for(&self, id: &str, text: &str) -> Option<Named> {
-        use crate::claude::bridge::Naming;
+        use vendetta_harness::native::Naming;
         let conversation = self.message_target(id).ok()?.2;
         let waited = self.naming.is_none();
         if waited && !crate::agents::teams::current().is_unnamed(&conversation) {
@@ -1074,7 +1074,7 @@ impl Control {
             });
         }
         if !crate::agents::providers::capabilities(provider).has_mod
-            && let crate::claude::bridge::Naming::From(text) = &named.naming
+            && let vendetta_harness::native::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
             let _ = crate::agents::names::request(
@@ -2371,7 +2371,7 @@ impl Control {
         &mut self,
         config: &Path,
         except: Option<u32>,
-    ) -> Vec<crate::claude::bridge::Usage> {
+    ) -> Vec<vendetta_harness::native::Usage> {
         let Ok((_, panes)) = self.snapshot() else {
             return Vec::new();
         };
@@ -3576,7 +3576,7 @@ fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
     if crate::agents::providers::capabilities(agent.provider.as_str()).has_mod
         && agent.state == State::Unknown
         && agent.bridge_stale_ms.is_some()
-        && let Some(stale) = crate::claude::bridge::stale(agent.pid, start)
+        && let Some(stale) = crate::agents::native::stale(&agent.provider, agent.pid, start)
         && stale.session_id == agent.session_id
     {
         return (stale.state, stale.question, true);

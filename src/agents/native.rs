@@ -1,0 +1,170 @@
+//! The worker's side of a harness's native bridge
+//! (`vendetta_harness::native`): which helper it trusts, and the native
+//! records it reads.
+
+use crate::agents::discovery::{State, process_start};
+use crate::agents::providers::{detect, registry};
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::Path,
+    time::Duration,
+};
+use vendetta_harness::native::{self, NativeRecord};
+use vendetta_harness::status::HookRecord;
+
+/// A native record older than this, its helper has stopped reporting.
+const FRESH: Duration = Duration::from_secs(5);
+
+/// The program a harness's native helper runs: its harness plugin's binary,
+/// installed beside this one.
+fn helper_program(id: &str) -> Result<std::path::PathBuf> {
+    crate::plugins::sibling(&format!("vendetta-harness-{id}"))
+}
+
+/// The installed path of a running executable: reinstalling replaces the
+/// binary at the same path, and a helper started before runs the replaced
+/// inode, whose link names that path with " (deleted)".
+fn installation(link: &Path) -> &Path {
+    link.to_str()
+        .and_then(|link| link.strip_suffix(" (deleted)"))
+        .map_or(link, Path::new)
+}
+
+/// Helper `helper` serves harness `id`'s root `root`, started at `start`:
+/// its exact direct child, this user's, running that harness's helper
+/// program. Descendants and other installed copies are not trusted.
+pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
+    native::verify_root(root, start, |name, args| {
+        detect::harness(name, args)
+            .is_some_and(|harness| harness.id().as_str() == id && harness.capabilities.has_mod)
+    })?;
+    let helper_start = process_start(helper);
+    ensure!(!helper_start.is_empty(), "Missing helper lifetime");
+    native::verify_child(helper, root)?;
+    let program =
+        vendetta_protocol::process::executable(helper).context("Missing helper executable")?;
+    ensure!(
+        installation(&program) == helper_program(id)?,
+        "Helper executable mismatch"
+    );
+    ensure!(
+        process_start(helper) == helper_start,
+        "Helper lifetime changed"
+    );
+    Ok(())
+}
+
+/// Whether the native record at `path` is fresh: `None` for a path that is
+/// none, `Some(false)` for one whose helper is gone or stopped reporting.
+/// Native records remain after their helper ends, so an observer's Stop
+/// cannot bring back Idle.
+pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
+    let name = path.file_name()?.to_str()?;
+    // Named for the harness whose helper keeps it.
+    let (id, _) = name.split_once("-native-")?;
+    if !registry::capabilities(id).has_mod {
+        return None;
+    }
+    let valid = || -> Result<()> {
+        ensure!(hook.provider == id, "Invalid native provider");
+        let prefix = native::record_prefix(id, hook.pid, &hook.process_start);
+        let suffix = name
+            .strip_prefix(&prefix)
+            .and_then(|suffix| suffix.strip_suffix(".json"))
+            .context("Invalid native filename")?;
+        let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
+        let helper: u32 = helper.parse()?;
+        ensure!(
+            !helper_start.is_empty() && process_start(helper) == helper_start,
+            "Stale helper lifetime"
+        );
+        verify_helper(id, helper, hook.pid, &hook.process_start)?;
+        ensure!(
+            process_start(helper) == helper_start,
+            "Helper lifetime changed"
+        );
+        let meta = fs::symlink_metadata(path)?;
+        ensure!(
+            meta.is_file()
+                && meta.uid() == vendetta_protocol::process::uid()
+                && meta.permissions().mode() & 0o777 == 0o600,
+            "Unsafe native marker"
+        );
+        ensure!(
+            native::STATES
+                .iter()
+                .any(|state| hook.detail == native::detail(id, state)),
+            "Invalid native detail"
+        );
+        let age = chrono::Utc::now()
+            .timestamp_millis()
+            .checked_sub(hook.heartbeat_ms)
+            .context("Invalid native timestamp")?;
+        ensure!(
+            (0..=FRESH.as_millis() as i64).contains(&age),
+            "Stale native marker"
+        );
+        Ok(())
+    };
+    Some(valid().is_ok())
+}
+
+/// What a root's helper last knew once every native record of it has gone
+/// stale.
+pub(crate) struct Stale {
+    pub(crate) session_id: String,
+    pub(crate) state: State,
+    pub(crate) question: bool,
+}
+
+/// The last known state of harness `id`'s root `root`, started at `start`,
+/// when none of its native records is fresh; `None` while one is, or none
+/// knows a state.
+pub(crate) fn stale(id: &str, root: u32, start: &str) -> Option<Stale> {
+    stale_in(&crate::agents::hooks::directory(), id, root, start)
+}
+
+pub(super) fn stale_in(dir: &Path, id: &str, root: u32, start: &str) -> Option<Stale> {
+    let mut newest: Option<NativeRecord> = None;
+    for (path, _) in native::earlier_records(dir, id, root, start, Path::new("")) {
+        let Some(record) = fs::symlink_metadata(&path)
+            .ok()
+            .filter(|meta| meta.is_file() && meta.len() <= 64 * 1024)
+            .and_then(|_| fs::read(&path).ok())
+            .and_then(|raw| serde_json::from_slice::<NativeRecord>(&raw).ok())
+        else {
+            continue;
+        };
+        let hook = &record.hook;
+        if hook.provider != id || hook.pid != root || hook.process_start != start {
+            continue;
+        }
+        if record_fresh(&path, hook) != Some(false) {
+            return None;
+        }
+        if newest
+            .as_ref()
+            .is_none_or(|newest| hook.heartbeat_ms > newest.hook.heartbeat_ms)
+        {
+            newest = Some(record);
+        }
+    }
+    let record = newest?;
+    let known = match record.hook.state {
+        State::Unknown => record.known?,
+        state => native::Known {
+            state,
+            question: record.hook.question_pending.unwrap_or(false),
+        },
+    };
+    Some(Stale {
+        session_id: record.hook.session_id,
+        state: known.state,
+        question: known.question,
+    })
+}
+
+#[cfg(test)]
+mod tests;

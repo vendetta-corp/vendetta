@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code with the installed Mod lists the vendetta skill and carries its note.
 
-Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR where `vendetta
-install-claude` writes the Mod, and a synthetic loopback model that records
+Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR where
+`vendetta-harness-claude install` writes the Mod, and a synthetic loopback model that records
 the request for one typed prompt in the owned pane.
 """
 import json
@@ -54,7 +54,7 @@ def main():
                    ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
-        subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
+        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
 
         def tmux(*args):
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],

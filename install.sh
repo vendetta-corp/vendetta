@@ -80,7 +80,7 @@ PLIST
 
 # Install a Vendetta skill into the shared skills folder and link it for agents
 # that read their own; existing entries that are not ours are left alone.
-# Claude's vendetta skill is its Mod's folder, which install-claude writes.
+# Claude's vendetta skill is its Mod's folder, which its install writes.
 install_skill() (
     set -euo pipefail
     local source="$1" name shared link
@@ -169,6 +169,11 @@ main() {
     install_binary target/release/vendetta-harness-codex "$HOME/.local/bin/vendetta-harness-codex"
     "$HOME/.local/bin/vendetta-harness-codex" install \
         || printf 'Skipped the Codex hooks; rerun `vendetta install codex` once Codex is installed.\n' >&2
+    # A Claude Mod starts its helper from the binary its host.js names; the
+    # Mod reinstalled names the harness's, before `vendetta` is replaced.
+    install_binary target/release/vendetta-harness-claude "$HOME/.local/bin/vendetta-harness-claude"
+    "$HOME/.local/bin/vendetta-harness-claude" install \
+        || printf 'Skipped the Claude Mod; rerun `vendetta-harness-claude install` once Claude Code is installed.\n' >&2
     install_binary target/release/vendetta "$HOME/.local/bin/vendetta"
     ln -sfn vendetta "$HOME/.local/bin/vt"
     install_binary target/release/vendetta-tui "$HOME/.local/bin/vendetta-tui"
@@ -241,7 +246,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' "install codex" install-omp install-claude "install opencode" "install gemini" "install aider"
+    printf '%s\n' "install codex" install-omp "install opencode" "install gemini" "install aider"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

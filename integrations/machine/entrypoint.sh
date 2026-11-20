@@ -31,7 +31,7 @@ merge("settings.json", {"permissions": {"defaultMode": "bypassPermissions"},
                         "skipDangerousModePermissionPrompt": True})
 merge(".claude.json", {"hasCompletedOnboarding": True, "hasSeenAutoDefaultNudge": True})
 PY
-/usr/local/bin/vendetta install-claude
+/usr/local/bin/vendetta-harness-claude install
 # Claude's login is the admin's, through the proxy: a credentials file here
 # would be adopted on a 401, so none stays. A machine of an instance with its
 # own account ("own") keeps its /login.

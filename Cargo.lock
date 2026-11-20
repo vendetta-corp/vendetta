@@ -4302,6 +4302,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-harness-claude"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+ "vendetta-provider-claude",
+]
+
+[[package]]
 name = "vendetta-harness-codex"
 version = "0.1.0"
 dependencies = [

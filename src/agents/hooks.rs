@@ -60,7 +60,7 @@ fn load_paths(
         };
         // Only absence proves death: permissions and transient read failures
         // must never remove the last known status of a live agent.
-        let bridged = crate::claude::bridge::record_fresh(&path, &hook);
+        let bridged = crate::agents::native::record_fresh(&path, &hook);
         if !vendetta_protocol::process::alive(hook.pid) {
             if clear {
                 if bridged.is_none() && !registry::capabilities(&hook.provider).has_mod {

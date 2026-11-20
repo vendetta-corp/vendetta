@@ -15,7 +15,7 @@ fn executable_fixture(path: &Path) -> Executable {
 #[test]
 fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     use std::os::unix::fs::PermissionsExt;
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let executable = executable_fixture(&directory.path().join("vendetta"));
     assert!(!executable.replaced());
     let _old = fs::File::open(&executable.path).unwrap();
@@ -34,20 +34,6 @@ fn upgrade_ignores_missing_empty_nonexecutable_and_directory_replacements() {
     executable_fixture(&replacement);
     fs::rename(replacement, &executable.path).unwrap();
     assert!(executable.replaced());
-}
-
-#[test]
-fn replaced_installation_keeps_its_path_identity() {
-    let installed = Path::new("/home/user/.local/bin/vendetta");
-    assert_eq!(installation(installed), installed);
-    assert_eq!(
-        installation(Path::new("/home/user/.local/bin/vendetta (deleted)")),
-        installed
-    );
-    assert_ne!(
-        installation(Path::new("/tmp/other/vendetta (deleted)")),
-        installed
-    );
 }
 
 fn host() -> Host {
@@ -87,7 +73,7 @@ fn host() -> Host {
 }
 #[test]
 fn the_mods_command_list_is_read_only_and_follows_the_session() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let list = |session: &str| {
@@ -136,7 +122,7 @@ fn the_mods_command_list_is_read_only_and_follows_the_session() {
 }
 #[test]
 fn heartbeats_keep_the_activity_time_until_the_state_changes() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let read = |host: &Host| -> HookRecord {
@@ -157,47 +143,39 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     assert!(changed.updated_ms > first.updated_ms);
 }
 #[test]
-fn a_stale_mod_is_read_by_the_state_it_last_knew() {
-    let dir = crate::test_support::tempdir().unwrap();
-    // A helper long gone: its lifetime no longer matches.
-    let record = |helper: u32| {
-        dir.path()
-            .join(format!("claude-native-1-1-{helper}-1.json"))
-    };
+fn a_quiet_mod_is_recorded_unknown_with_the_state_it_last_knew() {
+    let dir = tempfile::tempdir().unwrap();
     let mut idle = host();
-    idle.hook = record(4_000_000);
+    idle.hook = dir.path().join("claude-native-1-1-4000000-1.json");
     idle.persist().unwrap();
-    // The Mod went quiet: the helper wrote unknown, keeping what it knew.
+    // The Mod went quiet: the helper writes unknown, keeping what it knew.
     idle.healthy = None;
     idle.persist().unwrap();
-    let raw: Value = serde_json::from_slice(&fs::read(&idle.hook).unwrap()).unwrap();
-    assert_eq!(raw["state"], "unknown");
-    let stale = stale_in(dir.path(), 1, "1").unwrap();
-    assert_eq!((stale.state, stale.question), (State::Idle, false));
-    assert_eq!(stale.session_id, "session");
-    // Another process's records say nothing of this one.
-    assert!(stale_in(dir.path(), 1, "2").is_none());
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&idle.hook).unwrap()).unwrap();
+    assert_eq!(record.hook.state, State::Unknown);
+    assert_eq!(record.hook.detail, "claude-native-unknown");
+    let known = record.known.unwrap();
+    assert_eq!((known.state, known.question), (State::Idle, false));
 
     // Running when it went quiet: never idle.
     let mut running = host();
-    running.hook = record(4_000_001);
+    running.hook = dir.path().join("claude-native-1-1-4000001-1.json");
     running.snapshot.as_mut().unwrap().state = State::Running;
     running.persist().unwrap();
     running.healthy = None;
     std::thread::sleep(Duration::from_millis(5));
     running.persist().unwrap();
-    assert_eq!(stale_in(dir.path(), 1, "1").unwrap().state, State::Running);
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&running.hook).unwrap()).unwrap();
+    assert_eq!(record.known.unwrap().state, State::Running);
 
     // Unknown from its start, it knew nothing.
-    let unknown = dir.path().join("unknown");
-    fs::create_dir(&unknown).unwrap();
     let mut never = host();
-    never.hook = unknown.join("claude-native-1-1-4000002-1.json");
+    never.hook = dir.path().join("claude-native-1-1-4000002-1.json");
     never.healthy = None;
     never.persist().unwrap();
-    assert!(stale_in(&unknown, 1, "1").is_none());
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&never.hook).unwrap()).unwrap();
+    assert!(record.known.is_none());
 }
-
 #[test]
 fn stale_state_never_allows_submission() {
     let mut host = host();
@@ -303,7 +281,7 @@ fn interrupt_needs_a_running_turn_without_a_question() {
 }
 #[test]
 fn the_owner_answers_only_the_open_dialog_the_mod_named() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let id = "c".repeat(32);
@@ -363,7 +341,7 @@ fn the_owner_answers_only_the_open_dialog_the_mod_named() {
 }
 #[test]
 fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"approval","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
@@ -374,7 +352,7 @@ fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
 }
 #[test]
 fn subagent_calls_are_served_as_shown_lines_without_their_input() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let tools = |host: &Host| {
@@ -420,7 +398,7 @@ fn subagent_calls_are_served_as_shown_lines_without_their_input() {
 }
 #[test]
 fn usage_is_served_with_the_claude_configuration_it_counts_for() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let usage = |host: &Host| {
@@ -464,7 +442,7 @@ fn usage_is_served_with_the_claude_configuration_it_counts_for() {
 }
 #[test]
 fn inspection_tells_a_stop_from_the_terminal() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let stopped = |host: &Host| {
@@ -494,7 +472,7 @@ fn inspection_tells_a_stop_from_the_terminal() {
 }
 #[test]
 fn a_mod_from_another_release_keeps_its_session_linked() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     // The Mod before limits were dated one by one, still running mid-turn
@@ -780,7 +758,7 @@ fn recovery_requires_dead_lifetime_and_refused_socket() {
 fn recovery_rejects_live_helpers_and_replaced_inodes() {
     let mut fixture = SocketFixture::new();
     fixture.owner.helper = std::process::id();
-    fixture.owner.helper_start = crate::agents::discovery::process_start(std::process::id());
+    fixture.owner.helper_start = vendetta_protocol::process::process_start(std::process::id());
     fixture.provenance();
     fixture.listener.take();
     assert!(reclaim_socket(&fixture.path, 42, "77").is_err());
@@ -808,7 +786,7 @@ fn recovery_rejects_wrong_root_unknown_owner_and_symlinks() {
 #[test]
 fn helper_lifetime_distinguishes_pid_reuse_without_assuming_death() {
     let pid = std::process::id();
-    let start = crate::agents::discovery::process_start(pid);
+    let start = vendetta_protocol::process::process_start(pid);
     assert!(!lifetime_gone(pid, &start).unwrap());
     assert!(lifetime_gone(pid, "0").unwrap());
     assert!(lifetime_gone(pid, "").is_err());
@@ -911,7 +889,7 @@ fn recovery_removes_proven_stale_orphan_and_allows_rebind() {
         fixture.path.clone(),
         42,
         "77",
-        &crate::agents::discovery::process_start(std::process::id()),
+        &vendetta_protocol::process::process_start(std::process::id()),
     )
     .unwrap();
     assert!(socket.path.exists());
@@ -924,7 +902,7 @@ fn recovery_removes_proven_stale_orphan_and_allows_rebind() {
 fn orphan_recovery_preserves_live_unknown_and_wrong_root_provenance() {
     let mut live = SocketFixture::new();
     live.owner.helper = std::process::id();
-    live.owner.helper_start = crate::agents::discovery::process_start(std::process::id());
+    live.owner.helper_start = vendetta_protocol::process::process_start(std::process::id());
     live.provenance();
     live.listener.take();
     fs::remove_file(&live.path).unwrap();
@@ -1093,7 +1071,7 @@ fn companion_replacement_is_preserved_with_external_provenance() {
 }
 #[test]
 fn unknown_keeps_the_last_known_time_and_state() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
     let read = |host: &Host| -> NativeRecord {
@@ -1123,9 +1101,9 @@ fn host_snapshot() -> Option<Snapshot> {
 
 #[test]
 fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
     let own = std::process::id();
-    let own_start = crate::agents::discovery::process_start(own);
+    let own_start = vendetta_protocol::process::process_start(own);
     // An earlier helper of root 1 (started "1"), gone, last wrote unknown over idle.
     let gone = dir.path().join("claude-native-1-1-999999999-5.json");
     let mut earlier = host();
@@ -1147,7 +1125,7 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
 
     let mut host = host();
     host.hook = dir.path().join("claude-native-1-1-1-1.json");
-    let records = earlier_records(dir.path(), 1, "1", &host.hook);
+    let records = earlier_records(dir.path(), ID, 1, "1", &host.hook);
     assert_eq!(records.len(), 2);
     host.observed = carried(&records, 1, "1");
     std::thread::sleep(Duration::from_millis(5));
