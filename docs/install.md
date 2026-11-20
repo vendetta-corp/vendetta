@@ -22,7 +22,7 @@ bash install.sh
 `install.sh` puts these in `~/.local/bin`:
 
 - `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
-  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, and `vendetta-harness-aider`,
+  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, and `vendetta-harness-codex`,
   with the `vendetta-aider` and `claude-master` launchers;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
@@ -67,7 +67,7 @@ back to its rollout files.
 
 | Provider | Install | Then |
 | --- | --- | --- |
-| Codex | `vendetta install-hooks` | Trust the hooks under `/hooks` in Codex. |
+| Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install-omp` | Restart omp and resume; `/reload` does not reload extensions. |
 | Claude Code 2.1.296+ | `vendetta install-claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
@@ -121,7 +121,7 @@ running processes keep their old code until restarted:
 - On Linux, restart the notification worker.
 - Restart omp, OpenCode, and Claude Code agents to load their updated integrations.
 
-Codex and Gemini hooks use the new binary on their next event.
+Gemini hooks use the new binary on their next event. Codex's hooks run its harness's binary once `vendetta install codex` rewrites them, which `install.sh` does; approve them under `/hooks` in Codex.
 
 ### macOS
 

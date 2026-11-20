@@ -1,0 +1,23 @@
+# Codex harness
+
+Rules for `plugins/harness-codex`.
+
+## Files
+
+- `src/lib.rs`: Codex as a harness: how its processes are told apart, its logo (`logo/`), launch, resume, and live model arguments, its title index (`session_index.jsonl` beside `sessions/`), and its transcripts' records. `src/main.rs` is `run`.
+- `src/hooks.rs`: the observer hooks `install` merges into `$CODEX_HOME/hooks.json`, each running `vendetta-harness-codex hook`, and what each event records.
+- `src/status.rs`: an agent's status as its rollout records it, which the plugin follows for the worker (`watch`).
+- `src/usage.rs`, `src/models.rs`, `src/commands.rs`: usage and limits from rollouts, the model picker, slash commands.
+- `src/tests/`: conformance, and the transcript, usage, title, session, and fate tests, each run against `Served` in process and over a loopback socket (`support.rs`).
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+
+- A hook records no prompt, answer, tool name, or tool argument; it never reports another thread's event.
+- Installing hooks keeps every hook it did not write and replaces the Vendetta hook commands an earlier install wrote.
+- install.sh points the hooks at this binary before it replaces `vendetta`: a hook Codex runs must never fail, since a PreToolUse hook that exits 2 blocks the tool call.
+
+## Validation
+
+`cargo test -p vendetta-harness-codex`; `tests/harness_transcripts.py` and `tests/transcript_status.py` with the real plugin under an owned worker.
