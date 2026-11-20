@@ -81,7 +81,8 @@ mode = "never"
 [tui.preview]
 min_width = 60
 ''' + owned_worker.TREE_LAYOUT)
-        # The owned worker's tmux host binds Vendetta's keys and extended keys.
+        # The owned worker's tmux host turns extended keys on, as it does for a
+        # server it binds a key in; its config below names one.
         startup = [] if args.socket else ['-f', '/dev/null']
         pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',
                     '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}',
@@ -130,9 +131,14 @@ min_width = 60
         original = tmux('display-message', '-p', '-t', pane, '#{pane_width}x#{pane_height}:#{pane_pid}')
         # The chooser gets its agents and history from a worker on this state.
         env['XDG_STATE_HOME'] = str(state)
-        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
+        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+                          + '[plugins.host-tmux.keys]\nchooser = "alt+s"\n')
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
+        if not args.socket:
+            # Shift+Enter reaches the chooser as itself only with extended keys on.
+            wait_for(lambda: tmux('show-option', '-sv', 'extended-keys') == 'on',
+                     "The tmux host did not turn extended keys on")
         popup = subprocess.Popen([str(args.binary.with_name("vendetta-tui")), '--socket', socket, '--client', client,
                                   '--config', str(config), 'popup'], env=env,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
