@@ -110,6 +110,32 @@ pub fn environment(pid: u32) -> Option<Vec<u8>> {
     imp::environment(pid)
 }
 
+/// The variables of a process's environment a terminal host places it by.
+pub const TERMINAL_VARIABLES: [&str; 4] = ["TMUX", "TMUX_PANE", "KITTY_PID", "KITTY_WINDOW_ID"];
+
+/// `pid`'s [`TERMINAL_VARIABLES`], as `NAME=value`: where it runs, kept
+/// so it can still be placed once it has exited.
+pub fn terminal_variables(pid: u32) -> Vec<String> {
+    let environment = environment(pid).unwrap_or_default();
+    environment
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| std::str::from_utf8(entry).ok())
+        .filter(|entry| {
+            entry
+                .split_once('=')
+                .is_some_and(|(name, _)| TERMINAL_VARIABLES.contains(&name))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Variable `name` among `NAME=value` `entries`.
+pub fn variable<'a>(entries: &'a [String], name: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find_map(|entry| entry.strip_prefix(name)?.strip_prefix('='))
+}
+
 /// A process's working directory.
 pub fn cwd(pid: u32) -> Option<PathBuf> {
     imp::cwd(pid)

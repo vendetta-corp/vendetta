@@ -896,9 +896,18 @@ pub fn exact_id(value: &str, prefix: char) -> bool {
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The tmux pane process `pid` runs in: server, session, and pane.
-pub fn hook_placement(pid: u32) -> Option<(String, String, String)> {
-    let (tmux, pane) = pane_environment(pid)?;
+/// The tmux pane process `pid` runs in: server, session, and pane; by its
+/// `terminal` variables as its hook ran, when given.
+pub fn hook_placement(pid: u32, terminal: &[String]) -> Option<(String, String, String)> {
+    use vendetta_protocol::process::variable;
+    let (tmux, pane) = if terminal.is_empty() {
+        pane_environment(pid)?
+    } else {
+        (
+            variable(terminal, "TMUX")?.to_owned(),
+            variable(terminal, "TMUX_PANE").map(str::to_owned),
+        )
+    };
     let pane = pane?;
     let (server, session) = tmux.rsplit_once(',')?;
     let server = server_identity(server);

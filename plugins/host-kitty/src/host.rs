@@ -883,12 +883,23 @@ impl Backend for Kitty {
         Ok(recent.into_iter().map(|(_, pane)| pane).collect())
     }
 
-    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
+    fn placement(&self, pid: u32, start: &str, terminal: &[String]) -> Result<Option<Placement>> {
+        use vendetta_protocol::process::variable;
+        // As its hook ran: its Kitty and window, which outlive it.
+        let window = variable(terminal, "KITTY_PID")
+            .and_then(|kitty| kitty.parse::<u32>().ok())
+            .zip(variable(terminal, "KITTY_WINDOW_ID").and_then(|id| id.parse::<u64>().ok()));
         for instance in self.instances() {
             let server = instance.server();
             let listing = self.listing(&instance).unwrap_or_default();
             for pane in tree::panes(&server, instance.pid, &listing) {
-                if crate::discover::descendant(pid, pane.pid) {
+                let shown = match window {
+                    Some((kitty, id)) => {
+                        kitty == instance.pid && pane.id == tree::pane_id(instance.pid, id)
+                    }
+                    None => crate::discover::descendant(pid, pane.pid),
+                };
+                if shown {
                     let root = pane.pid == pid && !start.is_empty() && process_start(pid) == start;
                     return Ok(Some(Placement {
                         server,

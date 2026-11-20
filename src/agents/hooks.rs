@@ -18,27 +18,35 @@ pub(crate) fn directory() -> PathBuf {
 }
 
 /// Each live agent's status records, by pid. Observer hook records newer
-/// than the history last saw go to the history too.
+/// than the history last saw go to the history too, an exited agent's last
+/// ones among them.
 pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
-    let (agents, observed) = load_from(&directory());
     // Only the worker keeps the history; a command that lists agents reads it.
-    if crate::people::capabilities::in_worker() {
+    let worker = crate::people::capabilities::in_worker();
+    let (agents, observed) = load_from(&directory(), worker);
+    if worker {
         journal(observed);
     }
     agents
 }
 
-/// The status records in `dir` by pid, and the observer hook records among them.
-fn load_from(dir: &std::path::Path) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
+/// The status records in `dir` by pid, and the observer hook records among
+/// them. With `clear`, an exited agent's records go once read, its observer
+/// records among those journaled: it may have exited before any scan.
+fn load_from(
+    dir: &std::path::Path,
+    clear: bool,
+) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
     // A record renamed over during the listing is still read by its path:
     // missing it would drop a live Claude's session for that scan.
     let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
     let paths = crate::listing::list(dir, json).unwrap_or_default();
-    load_paths(paths.into_iter().map(|(path, _)| path))
+    load_paths(paths.into_iter().map(|(path, _)| path), clear)
 }
 
 fn load_paths(
     paths: impl Iterator<Item = PathBuf>,
+    clear: bool,
 ) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
     let mut hooks: HashMap<u32, Vec<HookRecord>> = HashMap::new();
     let mut observed = Vec::new();
@@ -52,11 +60,17 @@ fn load_paths(
         };
         // Only absence proves death: permissions and transient read failures
         // must never remove the last known status of a live agent.
+        let bridged = crate::claude::bridge::record_fresh(&path, &hook);
         if !vendetta_protocol::process::alive(hook.pid) {
-            let _ = fs::remove_file(path);
+            if clear {
+                if bridged.is_none() && !registry::capabilities(&hook.provider).has_mod {
+                    observed.push(hook);
+                }
+                let _ = fs::remove_file(path);
+            }
             continue;
         }
-        if let Some(fresh) = crate::claude::bridge::record_fresh(&path, &hook) {
+        if let Some(fresh) = bridged {
             let key = (hook.pid, hook.process_start.clone());
             if native.get(&key).is_none_or(|(previous, was_fresh)| {
                 (fresh, hook.heartbeat_ms) > (*was_fresh, previous.heartbeat_ms)
@@ -123,9 +137,10 @@ fn journal(observed: Vec<HookRecord>) {
     let fresh = {
         let mut journaled = JOURNALED.lock().unwrap();
         let journaled = journaled.get_or_insert_with(HashMap::new);
+        let fresh = unjournaled(journaled, observed);
         journaled
             .retain(|(pid, start, _), _| !crate::chooser::history::process_exited(*pid, start));
-        unjournaled(journaled, observed)
+        fresh
     };
     if fresh.is_empty() {
         return;

@@ -271,8 +271,10 @@ pub trait Backend: Send + Sync {
     /// this host's panes cannot be shown elsewhere.
     fn attach_command(&self, location: &TerminalRef) -> Result<Option<Vec<String>>>;
 
-    /// Where process `pid`, started at `start`, is shown, for its hook's record.
-    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>>;
+    /// Where process `pid`, started at `start`, is shown, for its hook's
+    /// record: by `terminal`, its terminal variables as its hook ran
+    /// (`NAME=value`), when given, since it may have exited since.
+    fn placement(&self, pid: u32, start: &str, terminal: &[String]) -> Result<Option<Placement>>;
 
     /// A desktop-wide `key` for `action`, pressed while the desktop window of
     /// process `window` has focus: handled there as this host's own key, running

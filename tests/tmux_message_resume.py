@@ -169,6 +169,33 @@ def main():
             assert (records[0]['pane'], records[0]['project'], records[0]['tab']) == (
                 hook_pane, project, '7: hook-fixture'), records
             print('PASS native hook records its exact inactive pane, not the active window')
+            # An agent that exits right after its hook, before any scan, is
+            # journaled where its hook ran; its pane outlives it in a shell.
+            exited_fixture = root / 'exited_hook.py'
+            exited_fixture.write_text(
+                'import ctypes, json, os, subprocess, sys\n'
+                'ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)\n'
+                'subprocess.run([sys.argv[1], "hook"], '
+                'input=json.dumps({"session_id":"owned-hook-exited","hook_event_name":"Stop"}), '
+                'text=True, env={**os.environ, "CODEX_THREAD_ID":"owned-hook-exited"}, check=True)\n')
+            exited_pane = subprocess.check_output(tmux + [
+                'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:8',
+                '-n', 'exited-fixture', '-c', str(root / 'project'), '--', 'sh', '-c',
+                f'{shlex.quote(sys.executable)} {shlex.quote(str(exited_fixture))} '
+                f'{shlex.quote(str(tmux_control.BINARY.with_name("vendetta-harness-codex")))}; exec sleep 300'],
+                env=env, text=True).strip()
+
+            def exited_records():
+                return [entry for path in (root / 'state/vendetta/history').glob('*.json')
+                        for entry in json.loads(path.read_text())
+                        if entry.get('session_id') == 'owned-hook-exited']
+            wait_for(exited_records, 'The worker did not journal the exited agent\'s hook record')
+            exited = exited_records()
+            subprocess.run(tmux + ['kill-pane', '-t', exited_pane], env=env, check=True)
+            assert len(exited) == 1, exited
+            assert (exited[0]['pane'], exited[0]['project'], exited[0]['tab'], exited[0]['cwd']) == (
+                exited_pane, project, '8: exited-fixture', str(root / 'project')), exited
+            print('PASS an agent that exits before a scan is journaled in its pane and project')
             panes = [subprocess.check_output(tmux + [
                 'new-window', '-d', '-P', '-F', '#{pane_id}', '-t', f'{project}:{index}',
                 '-c', str(root / 'project'), str(root / 'bin/omp')], env=env, text=True).strip()

@@ -71,6 +71,8 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             detail: format!("Echo {state:?}"),
             updated_ms: chrono_ms(),
             heartbeat_ms: 0,
+            cwd: String::new(),
+            terminal: Vec::new(),
             stale: false,
         }
         .write(&vendetta_protocol::state_directory());

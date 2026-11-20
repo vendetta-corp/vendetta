@@ -1052,6 +1052,8 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         detail: "Working".into(),
         updated_ms,
         heartbeat_ms: 0,
+        cwd: String::new(),
+        terminal: Vec::new(),
         stale: false,
     };
     let entries = || -> usize {
@@ -1078,4 +1080,34 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
     assert!(!hook_journaled_in(dir, &answered));
     journal_first(&answered);
     assert_eq!(entries(), 3);
+}
+
+#[test]
+fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path().join("history");
+    let project = directory.path().join("journal-project");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    // A pid no process has: the agent exited before the worker read it.
+    let record = HookRecord {
+        provider: "gemini".into(),
+        pid: u32::MAX - 2,
+        process_start: "9".into(),
+        session_id: "gone".into(),
+        state: State::Idle,
+        activity: Some(Activity::Completed),
+        question_pending: Some(false),
+        detail: "Done".into(),
+        updated_ms: 1,
+        heartbeat_ms: 0,
+        cwd: project.to_string_lossy().into_owned(),
+        terminal: Vec::new(),
+        stale: false,
+    };
+    record_hook_in(&dir, &record).unwrap();
+    let raw = fs::read(dir.join(format!("hook-gemini-{}-9.json", u32::MAX - 2))).unwrap();
+    let entries: Vec<Entry> = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(entries[0].cwd, project.to_string_lossy());
+    assert_eq!(entries[0].project, "journal-project");
+    assert_eq!(entries[0].activity(), Activity::Completed);
 }

@@ -78,6 +78,10 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         question_pending: Some(status.activity == Activity::Input),
         detail: status.detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
+        cwd: vendetta_protocol::process::cwd(pid)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        terminal: vendetta_protocol::process::terminal_variables(pid),
         heartbeat_ms: 0,
         stale: false,
     }))
