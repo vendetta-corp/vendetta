@@ -118,10 +118,6 @@ Machine changes also run `python3 tests/machines.py`, which has an owned worker 
 server link an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude talks
 to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
 screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
-The tests that build a machine image first run `python3 tests/fixtures/machine_build.py`
-(`[before] machine`), which builds `vendetta`, `vendetta-host-tmux`, and `vendetta-diff` from the tree
-in the Dockerfile's Rust base, so they run on the image's glibc, and puts them in `target/machine/bin`
-beside links to the rest of `target/itest`; those tests run that folder's vendetta.
 Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
 client against such a machine: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
