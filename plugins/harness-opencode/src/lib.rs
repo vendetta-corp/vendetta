@@ -82,7 +82,7 @@ fn plugins_folder() -> Result<PathBuf> {
 fn extension_in(dir: &Path) -> Extension {
     Extension {
         files: vec![
-            vendetta_provider::install::interactive_helper(dir),
+            vendetta_harness::install::interactive_helper(dir),
             ExtensionFile {
                 path: dir.join("vendetta.ts"),
                 contents: include_str!("../integrations/opencode.ts"),

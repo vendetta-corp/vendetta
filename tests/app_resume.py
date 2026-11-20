@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 
 from app_transport import Client as BaseClient, free_port, wait_for
-from fixtures import build, openai_model  # noqa: E402
+from fixtures import build, openai_model, omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = 'OWNED_RESUMED_PROMPT'
@@ -94,7 +94,7 @@ def main():
         omp.write_text('#!/bin/sh\nexec ' + shlex.join([
             args.omp, '--session-dir', str(root / 'sessions'), '--no-extensions', '--no-skills',
             '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
-            '--system-prompt', 'Owned loopback fixture.', '-e', str(ROOT / 'integrations/omp.ts'),
+            '--system-prompt', 'Owned loopback fixture.', '-e', omp_extension.path(),
             '--provider', 'openai', '--model', 'fixture']) + ' "$@"\n')
         omp.chmod(0o700)
         # Isolate provider configuration and state without repurposing HOME/CODEX_HOME.

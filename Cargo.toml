@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -65,7 +65,6 @@ vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-provider-claude = { path = "crates/provider-claude" }
-vendetta-provider-omp = { path = "crates/provider-omp" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-secret-exec = { path = "crates/secret-exec" }
 vendetta-ui-common = { path = "crates/ui-common" }
@@ -80,6 +79,7 @@ vt100.workspace = true
 
 [dev-dependencies]
 vendetta-harness = { path = "crates/harness", features = ["conformance"] }
+vendetta-harness-omp = { path = "plugins/harness-omp" }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true
 

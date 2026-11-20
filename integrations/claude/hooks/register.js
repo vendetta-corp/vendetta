@@ -61,7 +61,7 @@ async function drawHeld($, e, api, beneath) {
 }
 
 // The vendetta skill says what reaches the owner and how; this points every
-// session at it. Keep in step with integrations/omp.ts.
+// session at it. Keep in step with plugins/harness-omp/integrations/omp.ts.
 const OWNER_NOTE = 'The owner may follow and answer this session away from this terminal, from their phone or another computer, through Vendetta (its app, web client, Telegram, or Discord). Read the `vendetta` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.';
 
 /** @type {import('claude-code').Register} */

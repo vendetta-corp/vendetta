@@ -41,7 +41,7 @@ import threading
 import time
 
 from app_transport import Client, free_port, png, wait_for
-from fixtures import build  # noqa: E402
+from fixtures import build, omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures/media/tiny.mp4'
@@ -227,7 +227,7 @@ def main():
                                    '--session-dir', str(root / 'sessions'), '--no-extensions',
                                    '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read',
                                    '--thinking', 'off', '--system-prompt', 'Owned loopback fixture.',
-                                   '-e', str(ROOT / 'integrations/omp.ts'),
+                                   '-e', omp_extension.path(),
                                    '--provider', 'openai', '--model', 'fixture'],
                            env=env, check=True)
             pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,

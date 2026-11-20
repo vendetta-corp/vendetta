@@ -61,8 +61,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use std::io::Write;
 use vendetta_harness::MAX_IMAGE_BYTES;
+use vendetta_harness_omp::{read_blob as read_omp_blob, read_image as read_omp_image};
 use vendetta_protocol::MessageImage;
-use vendetta_provider_omp::{read_blob as read_omp_blob, read_image as read_omp_image};
 
 const CLAUDE_SESSION: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 

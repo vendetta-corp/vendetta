@@ -39,6 +39,7 @@ import plugin_smoke
 import tmux_control
 from tmux_message_resume import wait_for
 from tmux_omp_submit import assert_model_image_batch
+from fixtures import omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
@@ -505,7 +506,7 @@ def main():
                        '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,write,todo,ask',
                        '--thinking', 'off', '--approval-mode', 'always-ask',
                        '--system-prompt', 'Owned loopback fixture.',
-                       '-e', str(ROOT / 'integrations/omp.ts'),
+                       '-e', omp_extension.path(),
                        '--provider', 'openai', '--model', 'fixture']
         for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name

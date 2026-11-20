@@ -1,0 +1,22 @@
+[package]
+name = "vendetta-harness-omp"
+version = "0.1.0"
+edition = "2024"
+description = "omp (oh-my-pi) as a Vendetta harness: launched and resumed, its transcripts read, answered through its extension"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-omp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-harness = { path = "../../crates/harness" }
+
+[dev-dependencies]
+vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

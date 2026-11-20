@@ -16,7 +16,7 @@ import tempfile
 import time
 
 import tmux_control
-from fixtures import openai_model, waiting  # noqa: E402
+from fixtures import openai_model, waiting, omp_extension  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,7 +115,7 @@ def main():
                    '--session-dir', str(directory / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read,ask', '--thinking', 'off',
                    '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
-                   '-e', str(ROOT / 'integrations/omp.ts'),
+                   '-e', omp_extension.path(),
                    '--provider', 'openai', '--model', 'fixture']
         omp = None
         try:

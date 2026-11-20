@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
-import { createInteractiveBridge, type Identity, type Question, type Request } from "../crates/provider/integrations/interactive";
-import extension from "../integrations/omp";
+import { createInteractiveBridge, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
+import extension from "../plugins/harness-omp/integrations/omp";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-test-"));

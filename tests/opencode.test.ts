@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import type { Hooks, PluginInput } from "@opencode-ai/plugin";
 import plugin from "../plugins/harness-opencode/integrations/opencode";
 import type { QuestionRequest } from "@opencode-ai/sdk/v2/client";
-import type { Identity, Question, Request as InteractiveRequest } from "../crates/provider/integrations/interactive";
+import type { Identity, Question, Request as InteractiveRequest } from "../crates/harness/integrations/interactive";
 
 type Reply = { ok: boolean; error?: string; rejected?: boolean; question?: Question | null; images_supported?: boolean; submitted?: boolean };
 
