@@ -79,6 +79,17 @@ fn changed() {
     }
 }
 
+/// Discovery identifies the agents of what `registry` holds now.
+fn identify(registry: &Registry) {
+    crate::agents::providers::registry::declared(
+        registry
+            .entries
+            .values()
+            .map(|entry| entry.declaration.clone())
+            .collect(),
+    );
+}
+
 /// The file kept for each declared harness.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +121,7 @@ pub(crate) fn configure(directory: &Path, plugins: &[String]) {
         registry.entries.remove(&id);
         forget_file(directory, &id);
     }
+    identify(&registry);
     if registry.entries.len() != before {
         drop(registry);
         changed();
@@ -348,6 +360,7 @@ pub(crate) fn set(
             state: State::Running { connection },
         },
     );
+    identify(&registry);
     drop(registry);
     changed();
     Ok(())
