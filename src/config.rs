@@ -213,13 +213,18 @@ mod tests {
     }
 
     #[test]
-    fn harness_default_provider_is_claude_and_configurable() {
+    fn harness_default_is_the_first_launchable_and_configurable() {
         let config: Config = toml::from_str("").unwrap();
-        assert_eq!(config.harnesses.default, "claude");
-        for provider in crate::agents::providers::LAUNCHABLE {
+        let mut launchable = crate::agents::providers::registry::launchable();
+        assert_eq!(
+            config.harnesses.default,
+            launchable.next().unwrap().id().as_str()
+        );
+        for harness in crate::agents::providers::registry::launchable() {
+            let id = harness.id();
             let config: Config =
-                toml::from_str(&format!("[harnesses]\ndefault = \"{provider}\"")).unwrap();
-            assert_eq!(config.harnesses.default, provider);
+                toml::from_str(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
+            assert_eq!(config.harnesses.default, id.as_str());
         }
     }
 

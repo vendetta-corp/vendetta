@@ -2,6 +2,7 @@
 //! progress, models, and slash commands.
 
 mod commands;
+mod hooks;
 mod models;
 mod usage;
 
@@ -15,9 +16,9 @@ use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, Provider, ProviderId,
 };
 use vendetta_provider::{
-    Command, Message, ParseContext, ProgressBlocks, ProviderPlugin, Reported, ResumeTarget,
-    SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, fallback_id,
-    header_identity, safe_session_id,
+    Command, HookSettings, HookStatus, Message, ParseContext, ProgressBlocks, ProviderPlugin,
+    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line,
+    fallback_id, header_identity, safe_session_id,
 };
 
 pub struct Codex;
@@ -25,6 +26,15 @@ pub struct Codex;
 impl ProviderPlugin for Codex {
     fn id(&self) -> Provider {
         Provider::Codex
+    }
+
+    fn hook_settings(&self) -> Option<HookSettings> {
+        Some(hooks::SETTINGS)
+    }
+
+    fn hook_status(&self, event: &str, value: &Value) -> Option<HookStatus> {
+        let thread = std::env::var("CODEX_THREAD_ID").ok();
+        hooks::status(event, value, thread.as_deref())
     }
 
     fn declaration(&self) -> Declaration {
@@ -53,14 +63,10 @@ impl ProviderPlugin for Codex {
                 names: vendetta_provider::owned(&["codex"]),
                 ..Detect::default()
             },
-            efforts: vendetta_provider::owned(self.efforts()),
+            efforts: vendetta_provider::owned(&["minimal", "low", "medium", "high", "xhigh"]),
             profile_tools: Vec::new(),
             refusals: Default::default(),
         }
-    }
-
-    fn name(&self) -> &'static str {
-        "Codex"
     }
 
     /// The pane's own title, unless it is a spinner over a generic name:
@@ -154,10 +160,6 @@ impl ProviderPlugin for Codex {
 
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
         Ok(vec!["resume", target.session_id])
-    }
-
-    fn efforts(&self) -> &'static [&'static str] {
-        &["minimal", "low", "medium", "high", "xhigh"]
     }
 
     fn effort_argument(&self, effort: &str) -> Option<String> {

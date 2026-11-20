@@ -89,7 +89,9 @@ fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
 /// OMP may relocate the record during an atomic rewrite, but never replace it.
 pub(crate) fn read_final(reference: &FinalReference) -> Result<String> {
     reference.validate()?;
-    let provider = Provider::parse(&reference.provider).context("Unsupported final provider")?;
+    let provider = Provider::parse(&reference.provider)
+        .filter(|provider| providers::capabilities(provider.as_str()).transcripts)
+        .context("Unsupported final provider")?;
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(NOFOLLOW | NONBLOCK)
@@ -287,7 +289,9 @@ fn history_within(
     content: HistoryContent,
     windows: &[u64],
 ) -> Result<Option<Vec<HistoryEntry>>> {
-    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
+    let Some(provider) = Provider::parse(provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    else {
         return Ok(None);
     };
     ensure!(
@@ -352,7 +356,9 @@ pub(crate) fn peek(
     hint: Option<&Path>,
     cached: Option<&Peek>,
 ) -> Result<Option<Peek>> {
-    let Some(parsed) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
+    let Some(parsed) = Provider::parse(provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    else {
         return Ok(None);
     };
     if session_id.is_empty() {
@@ -661,7 +667,9 @@ pub(crate) fn read(
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
 ) -> Result<ReadResult> {
-    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
+    let Some(provider) = Provider::parse(provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    else {
         return Ok(ReadResult {
             cursor: String::new(),
             messages: Vec::new(),
@@ -919,7 +927,9 @@ pub(crate) fn read_progress(
     from_turn_start: bool,
     content: ProgressContent,
 ) -> Result<ProgressResult> {
-    let Some(provider) = Provider::parse(provider).filter(|p| p.has_transcripts()) else {
+    let Some(provider) = Provider::parse(provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    else {
         return Ok(ProgressResult {
             cursor: String::new(),
             text: String::new(),
@@ -1929,11 +1939,8 @@ fn decode_cursor(value: &str) -> Result<Cursor> {
             .claude_final
             .as_ref()
             .is_none_or(
-                |(id, _)| Provider::parse(&cursor.provider).is_some_and(|provider| {
-                    providers::registry::plugin(provider)
-                        .capabilities()
-                        .repeats_finals
-                }) && !id.is_empty()
+                |(id, _)| providers::capabilities(&cursor.provider).repeats_finals
+                    && !id.is_empty()
                     && id.len() <= MAX_MESSAGE_ID_BYTES
             ),
         "Invalid Claude final cursor identity"

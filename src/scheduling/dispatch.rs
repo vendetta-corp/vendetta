@@ -149,7 +149,9 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
         .session_id
         .as_deref()
         .context("A Master schedule names the Master's conversation")?;
-    let Some(kind) = Provider::parse(&schedule.provider).filter(|p| p.has_transcripts()) else {
+    let Some(kind) = Provider::parse(&schedule.provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    else {
         return Ok(schedule.clone());
     };
     let path = crate::agents::providers::resolve_session_file(
@@ -220,7 +222,7 @@ fn launch_master(
     let settings = config.master.start.as_ref()
         .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
-        Provider::parse(&schedule.provider).is_some_and(Provider::resumes_from_file),
+        crate::agents::providers::capabilities(&schedule.provider).resumes_from_file,
         "Managed master resume requires an OMP or Claude launcher with exact transcript resume"
     );
     ensure!(
@@ -312,7 +314,8 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    let provider = Provider::parse(&schedule.provider).filter(|p| p.has_transcripts());
+    let provider = Provider::parse(&schedule.provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts);
     let Some(provider) = provider else {
         bail!(
             "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
@@ -369,7 +372,7 @@ pub(super) fn reusable(
     hint: Option<&Path>,
 ) -> Result<Option<std::path::PathBuf>> {
     let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| provider.has_transcripts())
+        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     if crate::chooser::history::conversation_deleted(provider.as_str(), session_id)? {
         return Ok(None);
@@ -410,7 +413,7 @@ pub(super) fn dispatch(
         return dispatch_target(host, schedule);
     };
     let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| provider.has_transcripts())
+        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     // A transcript that moved is looked for where the provider keeps them.
     let mut target = schedule.clone();
@@ -868,7 +871,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
         schedule.provider
     );
     ensure!(
-        crate::agents::providers::LAUNCHABLE.contains(&provider),
+        crate::agents::providers::capabilities(provider.as_str()).launchable,
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );

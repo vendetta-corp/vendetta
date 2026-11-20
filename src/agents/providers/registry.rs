@@ -1,166 +1,135 @@
-//! The provider registry: each `Provider`'s implementation of the
-//! `vendetta-provider` contract. Adding a provider is its crate and one line
-//! in `plugin`. Gemini and Aider, only observed, are defined here.
+//! The harness registry: each harness's implementation of the
+//! `vendetta-provider` contract, keyed by its declared id, with its
+//! declaration read and checked once. Adding a harness is its crate and one
+//! line in `PLUGINS`.
 
-use super::detect;
-use vendetta_protocol::{Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Script};
-use vendetta_provider::{ProviderPlugin, owned};
+use super::{aider::Aider, gemini::Gemini};
+use std::sync::LazyLock;
+use vendetta_protocol::{Declaration, Provider, ProviderId};
+use vendetta_provider::{Capabilities, ProviderPlugin};
 
-/// The implementation of `provider`.
+/// Every harness, in the order clients list them.
+const PLUGINS: [&dyn ProviderPlugin; 6] = [
+    &vendetta_provider_codex::Codex,
+    &vendetta_provider_omp::Omp,
+    &vendetta_provider_claude::Claude,
+    &vendetta_provider_opencode::OpenCode,
+    &Gemini,
+    &Aider,
+];
+
+/// A registered harness: its implementation and what it declared.
+pub(crate) struct Harness {
+    pub(crate) plugin: &'static dyn ProviderPlugin,
+    pub(crate) declaration: Declaration,
+    pub(crate) capabilities: Capabilities,
+}
+
+impl Harness {
+    pub(crate) fn id(&self) -> &ProviderId {
+        &self.declaration.id
+    }
+}
+
+static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
+    PLUGINS
+        .into_iter()
+        .filter_map(|plugin| {
+            let declaration = plugin.declaration();
+            if let Err(error) = crate::agents::declared::check(&declaration) {
+                eprintln!("Harness {} refused: {error:#}", declaration.id);
+                return None;
+            }
+            Some(Harness {
+                plugin,
+                capabilities: Capabilities::declared(&declaration.capabilities),
+                declaration,
+            })
+        })
+        .collect()
+});
+
+/// Every registered harness, in order.
+pub(crate) fn all() -> &'static [Harness] {
+    &HARNESSES
+}
+
+/// The harnesses Vendetta starts agents of, in order.
+pub(crate) fn launchable() -> impl Iterator<Item = &'static Harness> {
+    all()
+        .iter()
+        .filter(|harness| harness.capabilities.launchable)
+}
+
+/// Harness `id`, when one is registered.
+pub(crate) fn get(id: &str) -> Option<&'static Harness> {
+    all().iter().find(|harness| harness.declaration.id == id)
+}
+
+/// What harness `id` declared it can do; nothing for an unknown one.
+pub(crate) fn capabilities(id: &str) -> Capabilities {
+    get(id).map_or_else(Capabilities::default, |harness| harness.capabilities)
+}
+
+/// The implementation of a known `provider`.
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
-    match provider {
-        Provider::Codex => &vendetta_provider_codex::Codex,
-        Provider::Omp => &vendetta_provider_omp::Omp,
-        Provider::Claude => &vendetta_provider_claude::Claude,
-        Provider::OpenCode => &vendetta_provider_opencode::OpenCode,
-        Provider::Gemini => &Gemini,
-        Provider::Aider => &Aider,
-    }
-}
-
-fn identifies(provider: Provider, name: &str, command_line: &[u8]) -> bool {
-    detect::process_provider(name, command_line) == Some(provider)
-}
-
-struct Gemini;
-
-impl ProviderPlugin for Gemini {
-    fn id(&self) -> Provider {
-        Provider::Gemini
-    }
-    fn declaration(&self) -> Declaration {
-        Declaration {
-            id: ProviderId::new("gemini").expect("valid id"),
-            name: "Gemini".into(),
-            icon: HarnessIcon {
-                glyph: "\u{f005}".into(), // nf-fa-star
-                fallback: "Gemini".into(),
-                color: "#89b4fa".into(),
-                large_glyph: false,
-                logo: Some(Logo {
-                    svg: include_str!("logo/gemini.svg").into(),
-                    svg_dark: None,
-                }),
-            },
-            capabilities: Vec::new(),
-            detect: Detect {
-                names: owned(&["gemini"]),
-                scripts: vec![
-                    Script {
-                        basename: "gemini".into(),
-                        suffix: None,
-                    },
-                    Script {
-                        basename: "index.js".into(),
-                        suffix: Some("/@google/gemini-cli/dist/index.js".into()),
-                    },
-                ],
-                ..Detect::default()
-            },
-            efforts: Vec::new(),
-            profile_tools: Vec::new(),
-            refusals: Default::default(),
-        }
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
-    }
-}
-
-struct Aider;
-
-impl ProviderPlugin for Aider {
-    fn id(&self) -> Provider {
-        Provider::Aider
-    }
-    fn declaration(&self) -> Declaration {
-        let script = |basename: &str| Script {
-            basename: basename.into(),
-            suffix: None,
-        };
-        Declaration {
-            id: ProviderId::new("aider").expect("valid id"),
-            name: "Aider".into(),
-            icon: HarnessIcon {
-                glyph: "\u{f0ad}".into(), // nf-fa-wrench
-                fallback: "Aider".into(),
-                color: "#a6e3a1".into(),
-                large_glyph: false,
-                logo: Some(Logo {
-                    svg: include_str!("logo/aider.svg").into(),
-                    svg_dark: None,
-                }),
-            },
-            capabilities: Vec::new(),
-            detect: Detect {
-                names: owned(&["aider"]),
-                scripts: vec![script("aider"), script("vendetta-aider")],
-                python_modules: owned(&["aider"]),
-                services: None,
-            },
-            efforts: Vec::new(),
-            profile_tools: Vec::new(),
-            refusals: Default::default(),
-        }
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        identifies(self.id(), name, command_line)
-    }
+    get(provider.as_str())
+        .expect("every provider is registered")
+        .plugin
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::providers::detect;
     use crate::agents::providers::{resume_arguments, sessions::tests::exited_entry};
+    use vendetta_protocol::Runtime;
     use vendetta_provider::ResumeTarget;
 
     #[test]
-    fn each_provider_registers_under_its_own_id() {
-        for provider in Provider::ALL {
-            assert_eq!(plugin(provider).id(), provider);
+    fn each_harness_registers_under_its_own_id_in_order() {
+        let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
+        assert_eq!(
+            ids,
+            ["codex", "omp", "claude", "opencode", "gemini", "aider"]
+        );
+        for harness in all() {
+            assert_eq!(harness.plugin.id(), harness.id().as_str());
+            assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
+            assert_eq!(
+                harness.capabilities,
+                Capabilities::declared(&harness.declaration.capabilities)
+            );
         }
+        assert!(get("unknown").is_none());
+        assert_eq!(capabilities("unknown"), Capabilities::default());
     }
 
     #[test]
-    fn declarations_say_what_the_providers_do() {
-        for provider in Provider::ALL {
-            let plugin = plugin(provider);
-            let declaration = plugin.declaration();
-            assert_eq!(declaration.id, provider.as_str());
-            assert_eq!(
-                vendetta_provider::Capabilities::declared(&declaration.capabilities),
-                plugin.capabilities(),
-                "{provider}"
-            );
-            assert_eq!(declaration.efforts, owned(plugin.efforts()), "{provider}");
-            assert_eq!(
-                declaration.refusals.reset.is_some(),
-                provider == Provider::Claude
-            );
-            assert!(
-                declaration
-                    .detect
-                    .names
-                    .iter()
-                    .all(|name| detect::process_provider(name, b"x\0") == Some(provider)),
-                "{provider}"
-            );
-            for script in &declaration.detect.scripts {
+    fn each_declared_detection_rule_finds_its_harness() {
+        for harness in all() {
+            let detect = &harness.declaration.detect;
+            for name in &detect.names {
+                let found = detect::harness(name, b"x\0").map(Harness::id);
+                assert_eq!(found, Some(harness.id()), "{name}");
+            }
+            for script in &detect.scripts {
                 let path = match &script.suffix {
                     Some(suffix) => format!("/opt{suffix}"),
                     None => format!("/opt/{}", script.basename),
                 };
-                let runtime = if declaration.detect.python_modules.is_empty() {
-                    "node"
-                } else {
-                    "python3"
+                let runtime = match script.runtime {
+                    Runtime::Node => "node",
+                    Runtime::Python => "python3",
                 };
                 let line = format!("{runtime}\0{path}\0");
-                assert_eq!(
-                    detect::process_provider(runtime, line.as_bytes()),
-                    Some(provider),
-                    "{line}"
-                );
+                let found = detect::harness(runtime, line.as_bytes()).map(Harness::id);
+                assert_eq!(found, Some(harness.id()), "{line}");
+            }
+            for module in &detect.python_modules {
+                let line = format!("python3\0-m\0{module}\0");
+                let found = detect::harness("python3", line.as_bytes()).map(Harness::id);
+                assert_eq!(found, Some(harness.id()), "{line}");
             }
         }
     }
@@ -192,12 +161,5 @@ mod tests {
                 "{provider}"
             );
         }
-    }
-
-    #[test]
-    fn detection_matches_process_names() {
-        assert!(plugin(Provider::Claude).identifies("claude", b"claude\0"));
-        assert!(!plugin(Provider::Codex).identifies("claude", b"claude\0"));
-        assert!(!plugin(Provider::Omp).identifies("omp", b"omp\0browser-relay\0"));
     }
 }

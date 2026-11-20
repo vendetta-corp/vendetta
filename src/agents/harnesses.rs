@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use vendetta_protocol::Provider;
 
-use crate::agents::providers::{LAUNCHABLE, registry};
+use crate::agents::providers::registry;
 use vendetta_provider::{Unattended, valid_model};
 
 #[derive(Clone, Debug)]
@@ -42,7 +42,8 @@ struct Configuration {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
-    /// Provider preselected for new launches when none is explicitly chosen.
+    /// Provider preselected for new launches when none is explicitly chosen:
+    /// the first launchable one unless configured.
     pub(crate) default: Provider,
     /// Each launchable provider's harness.
     harnesses: BTreeMap<Provider, Harness>,
@@ -60,11 +61,11 @@ impl Settings {
     /// A machine's run without prompts: the container is their boundary.
     fn defaults(machine: bool) -> Self {
         let owned = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
-        let harnesses = LAUNCHABLE
-            .into_iter()
-            .map(|provider| {
+        let harnesses = registry::launchable()
+            .map(|registered| {
+                let provider = registered.plugin.id();
                 let unattended = if machine {
-                    registry::plugin(provider).unattended()
+                    registered.plugin.unattended()
                 } else {
                     Unattended::default()
                 };
@@ -77,10 +78,12 @@ impl Settings {
                 (provider, harness)
             })
             .collect();
-        Self {
-            default: Provider::Claude,
-            harnesses,
-        }
+        let default = registry::launchable()
+            .next()
+            .expect("a launchable harness")
+            .plugin
+            .id();
+        Self { default, harnesses }
     }
 }
 
@@ -89,10 +92,10 @@ impl<'de> Deserialize<'de> for Settings {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
         let launchable = |name: &str| {
-            LAUNCHABLE
-                .into_iter()
-                .find(|provider| *provider == name)
-                .ok_or_else(|| LAUNCHABLE.map(Provider::as_str).join(", "))
+            registry::get(name)
+                .filter(|harness| harness.capabilities.launchable)
+                .map(|harness| harness.plugin.id())
+                .ok_or_else(launchable_ids)
         };
         if let Some(default) = configuration.default {
             settings.default = launchable(&default).map_err(|names| {
@@ -256,24 +259,27 @@ pub(crate) fn launchable(name: Option<&str>) -> Result<Provider> {
     let Some(name) = name else {
         return Ok(settings().default);
     };
-    LAUNCHABLE
-        .into_iter()
-        .find(|provider| provider.as_str() == name)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "provider must be one of {}",
-                LAUNCHABLE.map(Provider::as_str).join(", ")
-            )
-        })
+    registry::get(name)
+        .filter(|harness| harness.capabilities.launchable)
+        .map(|harness| harness.plugin.id())
+        .ok_or_else(|| anyhow::anyhow!("provider must be one of {}", launchable_ids()))
+}
+
+/// The launchable harnesses' ids, as a list for the owner.
+fn launchable_ids() -> String {
+    registry::launchable()
+        .map(|harness| harness.id().as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
 pub(crate) fn options() -> serde_json::Value {
     let settings = settings();
-    let providers: Vec<_> = LAUNCHABLE
-        .into_iter()
-        .filter_map(|provider| {
+    let providers: Vec<_> = registry::launchable()
+        .filter_map(|registered| {
+            let provider = registered.plugin.id();
             let harness = settings.harness(provider).ok()?;
             Some(serde_json::json!({
                 "provider": provider.as_str(),

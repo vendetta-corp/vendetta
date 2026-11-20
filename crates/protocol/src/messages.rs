@@ -1,4 +1,3 @@
-use crate::Provider;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -47,7 +46,7 @@ pub struct FinalReference {
 impl FinalReference {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            Provider::parse(&self.provider).is_some_and(Provider::has_transcripts),
+            crate::ProviderId::new(&self.provider).is_ok(),
             "Unsupported final provider"
         );
         ensure!(
@@ -250,7 +249,7 @@ mod tests {
         reference().validate().unwrap();
         for bad in [
             FinalReference {
-                provider: "gemini".into(),
+                provider: "Not An Id".into(),
                 ..reference()
             },
             FinalReference {

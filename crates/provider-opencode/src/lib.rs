@@ -39,9 +39,6 @@ impl ProviderPlugin for OpenCode {
             refusals: Default::default(),
         }
     }
-    fn name(&self) -> &'static str {
-        "OpenCode"
-    }
     fn status_source(&self) -> &'static str {
         "plugin"
     }
@@ -62,7 +59,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resumes_by_session_and_identifies_by_name() {
+    fn resumes_by_session() {
         let target = ResumeTarget {
             session_id: "ses_1",
             session_file: "",
@@ -72,7 +69,5 @@ mod tests {
             OpenCode.resume_arguments(&target).unwrap(),
             ["--session", "ses_1"]
         );
-        assert!(OpenCode.identifies("opencode", b"opencode\0"));
-        assert!(!OpenCode.identifies("node", b"node\0opencode\0"));
     }
 }

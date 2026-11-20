@@ -223,9 +223,9 @@ impl Store {
         expected: Option<&Profile>,
     ) -> Result<Profile> {
         ensure!(
-            vendetta_protocol::Provider::parse(provider)
-                .is_some_and(vendetta_protocol::Provider::has_session_profiles)
-                && token_valid(token)
+            vendetta_protocol::Provider::parse(provider).is_some_and(|provider| {
+                crate::agents::providers::capabilities(provider.as_str()).session_profiles
+            }) && token_valid(token)
                 && crate::agents::providers::safe_session_id(session),
             "Invalid session profile binding identity"
         );

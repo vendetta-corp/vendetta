@@ -47,7 +47,9 @@ impl Recorded for Entry {
         &mut self,
         indexes: &mut std::collections::HashMap<PathBuf, Option<crate::chooser::titles::Titles>>,
     ) -> bool {
-        let Some(provider) = Provider::parse(&self.provider).filter(|p| p.has_transcripts()) else {
+        let Some(provider) = Provider::parse(&self.provider)
+            .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+        else {
             return true;
         };
         if !crate::agents::providers::safe_session_id(&self.session_id) {
@@ -56,8 +58,7 @@ impl Recorded for Entry {
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
         // A title from a title index changes apart from the transcript;
         // the others' only from the transcript itself.
-        let plugin = crate::agents::providers::registry::plugin(provider);
-        let capabilities = plugin.capabilities();
+        let capabilities = crate::agents::providers::capabilities(provider.as_str());
         let cached = (!capabilities.index_titles)
             .then(|| hint.and_then(|hint| Recovered::key(provider, &self.session_id, hint)))
             .flatten();
@@ -286,7 +287,9 @@ pub(crate) fn record_hook(signal: &HookState) -> Result<()> {
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
         session_profile_id: Provider::parse(&signal.provider)
-            .is_some_and(Provider::has_session_profiles)
+            .is_some_and(|provider| {
+                crate::agents::providers::capabilities(provider.as_str()).session_profiles
+            })
             .then(|| {
                 crate::agents::session_profiles::process_marker(signal.pid, &signal.process_start)
             })
@@ -1089,13 +1092,11 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
         if process_start.is_empty() {
             return None;
         }
-        let session_profile_id = agent
-            .provider
-            .has_session_profiles()
+        let capabilities = crate::agents::providers::capabilities(agent.provider.as_str());
+        let session_profile_id = capabilities
+            .session_profiles
             .then(|| crate::agents::session_profiles::process_marker(agent.pid, &process_start))
             .flatten();
-        let capabilities =
-            crate::agents::providers::registry::plugin(agent.provider).capabilities();
         Some(Entry {
             boot: boot_id().to_owned(),
             server: pane.map(|pane| pane.server.clone()).unwrap_or_default(),

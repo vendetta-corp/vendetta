@@ -38,7 +38,8 @@ pub(crate) fn read(
         provider: provider.to_owned(),
         ..Info::default()
     };
-    let Some(parsed) = Provider::parse(provider).filter(|provider| provider.has_transcripts())
+    let Some(parsed) = Provider::parse(provider)
+        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
     else {
         return Ok((info, None));
     };

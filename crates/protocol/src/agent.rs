@@ -47,7 +47,7 @@ pub struct Agent {
     pub updated_ms: i64,
     pub source: String,
     pub cwd: String,
-    /// When its Claude Mod last reported, while it reports no more.
+    /// When its native bridge last reported, while it reports no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_stale_ms: Option<i64>,
 }
@@ -144,7 +144,7 @@ pub struct AgentInfo {
     /// Its provider has reported nothing since it started.
     #[serde(default)]
     pub starting: bool,
-    /// When its Claude Mod last reported, while it reports no more: its
+    /// When its native bridge last reported, while it reports no more: its
     /// state reads unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_stale_ms: Option<i64>,

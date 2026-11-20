@@ -91,12 +91,11 @@ pub(crate) fn build(
             // A pane title's own glyphs read without them.
             let title = entry["provider"]
                 .as_str()
-                .and_then(vendetta_protocol::Provider::parse)
-                .map(crate::agents::providers::registry::plugin)
-                .filter(|plugin| plugin.capabilities().titles_pane)
+                .and_then(crate::agents::providers::registry::get)
+                .filter(|harness| harness.capabilities.titles_pane)
                 .map_or_else(
                     || title.to_owned(),
-                    |plugin| plugin.pane_title(title, None, "", ""),
+                    |harness| harness.plugin.pane_title(title, None, "", ""),
                 );
             let mut ended = json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],

@@ -1,13 +1,17 @@
 //! Provider-specific knowledge. Each submodule owns one harness; this module
 //! dispatches by provider so callers never match on provider names.
 
+pub(crate) mod aider;
 pub(crate) mod claude;
 pub(crate) mod commands;
 pub(crate) mod detect;
+pub(crate) mod gemini;
 pub(crate) mod info;
 pub(crate) mod sessions;
 
 pub(crate) mod registry;
+
+pub(crate) use registry::capabilities;
 
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
 pub(crate) use vendetta_provider::safe_session_id;
@@ -22,11 +26,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::Provider;
-use vendetta_provider::ProviderPlugin as _;
-use vendetta_provider_claude::Claude;
-
-/// Providers Vendetta starts itself; Gemini and Aider are only observed.
-pub(crate) use vendetta_protocol::LAUNCHABLE;
 
 /// A transcript may be unsafe to name even when its text is a valid ID.
 pub(super) fn ensure_session_id(provider: Provider, id: &str) -> Result<()> {
@@ -67,8 +66,8 @@ pub(crate) fn session_metadata_file(
 pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
-    let provider =
-        Provider::parse(&entry.provider).filter(|provider| LAUNCHABLE.contains(provider));
+    let provider = Provider::parse(&entry.provider)
+        .filter(|provider| capabilities(provider.as_str()).launchable);
     let Some(provider) = provider else {
         bail!("Cannot restore unknown provider: {}", entry.provider);
     };
@@ -100,14 +99,12 @@ pub(super) fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -
 
 /// The provider creates the transcript only after the first input.
 pub(super) fn defers_baseline(provider: Provider) -> bool {
-    registry::plugin(provider).capabilities().defers_baseline
+    capabilities(provider.as_str()).defers_baseline
 }
 
 /// The provider atomically rewrites earlier records during a live turn.
 pub(super) fn rewrites_transcripts(provider: Provider) -> bool {
-    registry::plugin(provider)
-        .capabilities()
-        .rewrites_transcripts
+    capabilities(provider.as_str()).rewrites_transcripts
 }
 
 /// Resume after a rewrite only at one unchanged, already consumed record.
@@ -136,82 +133,55 @@ pub(super) fn validate_record(
     value: Option<&Value>,
     session_id: &str,
 ) -> Result<()> {
-    if provider != Provider::Claude {
-        return Ok(());
-    }
-    Claude.validate_record(value, session_id)
+    registry::plugin(provider).validate_record(value, session_id)
 }
 
 /// The transcript's own identifier for a record, when it has one.
 pub(super) fn record_id(provider: Provider, value: &Value) -> Option<&str> {
-    match provider {
-        Provider::Claude => value["uuid"].as_str(),
-        _ => registry::plugin(provider).record_id(value),
-    }
+    registry::plugin(provider).record_id(value)
 }
 
-/// Claude may repeat a final under the same UUID; this identifies it for dedupe.
+/// A final the provider may write again, by the identity that dedupes it.
 pub(super) fn final_uuid(provider: Provider, value: &Value) -> Option<&str> {
-    (provider == Provider::Claude && Claude.is_final_record(value))
-        .then(|| value["uuid"].as_str())
-        .flatten()
+    registry::plugin(provider).final_uuid(value)
 }
 
 /// The content blocks of a final answer and the type of its text blocks.
 pub(super) fn final_text_blocks(provider: Provider, value: &Value) -> (&Value, &'static str) {
-    if provider == Provider::Claude {
-        (&value["message"]["content"], "text")
-    } else {
-        registry::plugin(provider).final_text_blocks(value)
-    }
+    registry::plugin(provider).final_text_blocks(value)
 }
 
 /// A user input record that appeared after a deferred baseline.
 pub(super) fn is_user_input(provider: Provider, value: &Value) -> bool {
-    match provider {
-        Provider::Claude => Claude.is_user_input(value),
-        _ => registry::plugin(provider).is_user_input(value),
-    }
+    registry::plugin(provider).is_user_input(value)
 }
 
 /// An API error the agent's turn may be continued past.
 pub(super) fn is_transient_error(provider: Provider, value: &Value) -> bool {
-    provider == Provider::Claude && Claude.is_transient_error(value)
+    registry::plugin(provider).is_transient_error(value)
 }
 
 /// Vendetta's own prompt continuing a turn past a transient error.
 pub(super) fn is_continuation(provider: Provider, value: &Value) -> bool {
-    provider == Provider::Claude && Claude.is_continuation(value)
+    registry::plugin(provider).is_continuation(value)
 }
 
 /// The content of the user record that may carry a scheduled-reminder key.
 pub(super) fn reminder_content(provider: Provider, value: &Value) -> Option<&Value> {
-    match provider {
-        Provider::Claude => Claude.reminder_content(value),
-        _ => registry::plugin(provider).reminder_content(value),
-    }
+    registry::plugin(provider).reminder_content(value)
 }
 
 /// An assistant record that completes the turn.
 pub(super) fn is_final_record(provider: Provider, value: &Value) -> bool {
-    match provider {
-        Provider::Claude => Claude.is_final_record(value),
-        _ => registry::plugin(provider).is_final_record(value),
-    }
+    registry::plugin(provider).is_final_record(value)
 }
 
 pub(super) fn turn_event(provider: Provider, value: &Value, offset: u64) -> TurnEvent {
-    match provider {
-        Provider::Claude => Claude.turn_event(value, offset),
-        _ => registry::plugin(provider).turn_event(value, offset),
-    }
+    registry::plugin(provider).turn_event(value, offset)
 }
 
 pub(super) fn progress_blocks(provider: Provider, value: &Value) -> Option<ProgressBlocks<'_>> {
-    match provider {
-        Provider::Claude => Claude.progress_blocks(value),
-        _ => registry::plugin(provider).progress_blocks(value),
-    }
+    registry::plugin(provider).progress_blocks(value)
 }
 
 /// The tool calls a record makes, as `(name, input)`, for one-line summaries.
@@ -225,10 +195,7 @@ pub(super) fn tool_calls(provider: Provider, value: &Value) -> Vec<(&str, &Value
 /// A record's tool calls as `(id, name, input)`; the ID pairs each with the
 /// record that answers it.
 pub(super) fn calls(provider: Provider, value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
-    match provider {
-        Provider::Claude => Claude.calls(value),
-        _ => registry::plugin(provider).calls(value),
-    }
+    registry::plugin(provider).calls(value)
 }
 
 /// The IDs of the tool calls a record answers.
@@ -238,21 +205,15 @@ pub(super) fn answered(provider: Provider, value: &Value) -> Vec<&str> {
 
 /// The tool-call IDs a tool-result record answers.
 pub(super) fn result_ids(provider: Provider, value: &Value) -> Vec<&str> {
-    match provider {
-        Provider::Claude => Claude.result_ids(value),
-        _ => registry::plugin(provider).result_ids(value),
-    }
+    registry::plugin(provider).result_ids(value)
 }
 
 /// Tool calls of a record as `(id, input)`.
 pub(super) fn call_inputs(provider: Provider, value: &Value) -> Vec<(&str, &Value)> {
-    match provider {
-        Provider::Claude => Claude.call_inputs(value),
-        _ => registry::plugin(provider).call_inputs(value),
-    }
+    registry::plugin(provider).call_inputs(value)
 }
 
-/// A Claude Code style line for one tool call, such as `⏺ Bash(cargo test)`.
+/// A terminal-style line for one tool call, such as `⏺ Bash(cargo test)`.
 pub(super) fn tool_line(name: &str, input: &Value) -> String {
     match tool_call(name, input) {
         (title, Some(detail)) => format!("⏺ {title}({detail})"),
@@ -328,17 +289,11 @@ pub(crate) fn tool_call(name: &str, input: &Value) -> (String, Option<String>) {
 /// Prompts a record's tool result carries, delivered mid-turn, each without
 /// the line the provider puts before it.
 pub(super) fn steered_prompts(provider: Provider, value: &Value) -> Vec<String> {
-    match provider {
-        Provider::Claude => Claude.steered_prompts(value),
-        _ => Vec::new(),
-    }
+    registry::plugin(provider).steered_prompts(value)
 }
 
 pub(super) fn is_tool_result(provider: Provider, value: &Value) -> bool {
-    match provider {
-        Provider::Claude => Claude.is_tool_result(value),
-        _ => registry::plugin(provider).is_tool_result(value),
-    }
+    registry::plugin(provider).is_tool_result(value)
 }
 
 /// The final-answer message of a record.
@@ -347,10 +302,7 @@ pub(super) fn parse_final(
     value: &Value,
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
-    match provider {
-        Provider::Claude => Claude.parse_final(value, context),
-        _ => registry::plugin(provider).parse_final(value, context),
-    }
+    registry::plugin(provider).parse_final(value, context)
 }
 
 /// Images from a tool-result record, carrying no tool text or arguments.
@@ -359,10 +311,7 @@ pub(super) fn parse_tool_images(
     value: &Value,
     context: &ParseContext<'_>,
 ) -> Result<Option<Message>> {
-    match provider {
-        Provider::Claude => Claude.parse_tool_images(value, context),
-        _ => registry::plugin(provider).parse_tool_images(value, context),
-    }
+    registry::plugin(provider).parse_tool_images(value, context)
 }
 
 #[cfg(test)]

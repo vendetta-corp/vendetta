@@ -1,4 +1,4 @@
-// An agent whose status went unreported (a Claude whose Mod stopped) says for how
+// An agent whose status went unreported (its native bridge stopped) says for how
 // long, quietly, on its row and in its chat's header.
 import { expect, test } from "@playwright/test";
 import { open, row } from "./helpers";

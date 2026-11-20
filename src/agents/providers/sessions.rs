@@ -14,7 +14,7 @@ pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Re
         return super::claude::recover_metadata(entry);
     }
     let Some(provider) =
-        provider.filter(|provider| registry::plugin(*provider).capabilities().transcripts)
+        provider.filter(|provider| registry::capabilities(provider.as_str()).transcripts)
     else {
         return Ok(());
     };
@@ -44,7 +44,7 @@ pub(crate) fn resolve_session_file(
     hint: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
     ensure!(
-        provider.has_transcripts(),
+        crate::agents::providers::capabilities(provider.as_str()).transcripts,
         "Unsupported transcript provider: {provider}"
     );
     super::ensure_session_id(provider, id)?;
@@ -71,7 +71,9 @@ pub(crate) fn find_session_metadata(
     id: &str,
 ) -> Result<Option<(PathBuf, String)>> {
     let layout = session_layout(provider, id);
-    let Some(layout) = layout.filter(|_| provider.has_transcripts()) else {
+    let Some(layout) =
+        layout.filter(|_| crate::agents::providers::capabilities(provider.as_str()).transcripts)
+    else {
         bail!("Unsupported transcript provider");
     };
     super::ensure_session_id(provider, id)?;

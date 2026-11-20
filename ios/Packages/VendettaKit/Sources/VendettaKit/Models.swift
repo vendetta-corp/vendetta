@@ -152,7 +152,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// never saved.
     public var reloadPending = false
     /// When the agent's status was last reported, while it reports no more
-    /// (a Claude whose Mod stopped). Live state, never saved.
+    /// (its native bridge stopped). Live state, never saved.
     public var staleMs: Int64?
     /// When auto-delete will remove this stopped conversation, only while it
     /// is exited, not kept, and would be; or, for an ephemeral one, live or

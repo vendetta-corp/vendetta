@@ -256,8 +256,9 @@ enum Action {
     MachineReport,
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
-        #[arg(long, value_enum, default_value = "codex")]
-        provider: agents::hooks::Provider,
+        /// The harness whose hook this is.
+        #[arg(long, default_value = "codex")]
+        provider: String,
     },
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
     InstallHooks,
@@ -457,11 +458,11 @@ fn main() -> Result<()> {
         return agents::agent_cli::service(command);
     }
     if let Some(Action::Hook { provider }) = &cli.command {
-        let _ = agents::hooks::record(*provider);
+        let _ = agents::hooks::record(provider);
         return Ok(());
     }
     if matches!(cli.command, Some(Action::InstallHooks)) {
-        return agents::hooks::install(agents::hooks::Provider::Codex);
+        return agents::hooks::install("codex");
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return agents::hooks::install_omp();
@@ -470,7 +471,7 @@ fn main() -> Result<()> {
         return claude::install::install();
     }
     if matches!(cli.command, Some(Action::InstallGemini)) {
-        return agents::hooks::install(agents::hooks::Provider::Gemini);
+        return agents::hooks::install("gemini");
     }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return agents::hooks::install_opencode();

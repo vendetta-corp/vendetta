@@ -1090,11 +1090,9 @@ impl Reconciler {
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
         // Claude takes its name at launch; the names store names the rest.
-        if let Some(name) = spec
-            .name
-            .as_ref()
-            .filter(|_| spec.provider.names_at_launch())
-        {
+        if let Some(name) = spec.name.as_ref().filter(|_| {
+            crate::agents::providers::capabilities(spec.provider.as_str()).names_at_launch
+        }) {
             args["name"] = json!(name);
         }
         if let Some(model) = &choice.model {
@@ -1229,11 +1227,9 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         let control = self.routed().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": machine});
-        if let Some(name) = spec
-            .name
-            .as_ref()
-            .filter(|_| spec.provider.names_at_launch())
-        {
+        if let Some(name) = spec.name.as_ref().filter(|_| {
+            crate::agents::providers::capabilities(spec.provider.as_str()).names_at_launch
+        }) {
             args["name"] = json!(name);
         }
         if let Some(model) = &choice.model {

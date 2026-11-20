@@ -613,7 +613,9 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     ensure!(
         schedule.session_id.is_some()
             || provider
-                .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider)),
+                .is_some_and(
+                    |provider| crate::agents::providers::capabilities(provider.as_str()).launchable
+                ),
         "This provider supports scheduling only against an exact live conversation"
     );
     ensure!(
@@ -622,7 +624,11 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     );
     ensure!(
         !schedule.reuse
-            || (schedule.session_id.is_none() && provider.is_some_and(Provider::has_transcripts)),
+            || (schedule.session_id.is_none()
+                && provider.is_some_and(|provider| crate::agents::providers::capabilities(
+                    provider.as_str()
+                )
+                .transcripts)),
         "Reusing a conversation needs a provider Vendetta resumes (omp, Codex, or Claude Code) and no session ID"
     );
     ensure!(

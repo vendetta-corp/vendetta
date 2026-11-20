@@ -303,7 +303,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<Provider> {
         None => crate::agents::harnesses::default_provider(),
     };
     ensure!(
-        provider.has_transcripts(),
+        crate::agents::providers::capabilities(provider.as_str()).transcripts,
         "{what}: {provider} cannot be declared; use omp, codex, or claude, which Vendetta resumes"
     );
     Ok(provider)
@@ -496,7 +496,7 @@ pub(super) fn check(
                 );
                 let provider = match schedule.provider.as_deref() {
                     Some(name) => Provider::parse(name)
-                        .filter(|p| crate::agents::providers::LAUNCHABLE.contains(p))
+                        .filter(|p| crate::agents::providers::capabilities(p.as_str()).launchable)
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
                     None => crate::agents::harnesses::default_provider(),
                 };

@@ -12,7 +12,7 @@ fn an_agent_gone_since_the_scan_is_neither_live_nor_observed() {
         session_id: "gone".into(),
         state: State::Unknown,
         question_pending: false,
-        detail: "Native Claude integration is unavailable".into(),
+        detail: "Its native integration is unavailable".into(),
         updated_ms: 1,
         source: "hook".into(),
         cwd: dir.path().to_string_lossy().into_owned(),

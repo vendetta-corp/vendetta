@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::fs;
+use vendetta_protocol::Provider;
 
 /// Not a test: what [`idler`] runs on macOS, idling until killed.
 #[test]

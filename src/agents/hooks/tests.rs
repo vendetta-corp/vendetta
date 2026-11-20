@@ -1,4 +1,18 @@
 use super::*;
+
+fn harness(id: &str) -> &'static Harness {
+    registry::get(id).unwrap()
+}
+
+fn status(id: &str, event: &str, value: &Value) -> Option<(State, String, Activity)> {
+    let status = harness(id).plugin.hook_status(event, value)?;
+    Some((status.state, status.detail, status.activity))
+}
+
+fn settings(id: &str) -> HookSettings {
+    harness(id).plugin.hook_settings().unwrap()
+}
+
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     let dir = crate::test_support::tempdir().unwrap();
@@ -80,50 +94,11 @@ fn merge_preserves_existing_hooks_and_is_idempotent() {
     let existing =
         json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
     let mut value = json!({"description":"mine","hooks":{"PreToolUse":[existing.clone()]}});
-    assert!(merge(&mut value, "/tmp/it's here/vendetta", Provider::Codex).unwrap());
+    assert!(merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
     assert_eq!(value["hooks"]["PreToolUse"][0], existing);
     assert_eq!(value["description"], "mine");
-    assert!(!merge(&mut value, "/tmp/it's here/vendetta", Provider::Codex).unwrap());
+    assert!(!merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
 }
-#[test]
-fn approval_question_and_completion_have_distinct_activities() {
-    assert_eq!(
-        transition(Provider::Codex, "PermissionRequest", &json!({}), None)
-            .unwrap()
-            .2,
-        Activity::Approval
-    );
-    assert_eq!(
-        transition(
-            Provider::Codex,
-            "PreToolUse",
-            &json!({"tool_name":"request_user_input"}),
-            None
-        )
-        .unwrap()
-        .2,
-        Activity::Input
-    );
-    assert_eq!(
-        transition(Provider::Codex, "Stop", &json!({}), None)
-            .unwrap()
-            .2,
-        Activity::Completed
-    );
-}
-
-#[test]
-fn codex_events_reject_a_foreign_thread() {
-    let root = json!({"session_id": "root-thread", "tool_name": "Bash"});
-    assert!(transition(Provider::Codex, "Stop", &root, Some("codex-parent")).is_none());
-    assert_eq!(
-        transition(Provider::Codex, "Stop", &root, Some("root-thread"))
-            .unwrap()
-            .0,
-        State::Input
-    );
-}
-
 #[test]
 fn provider_ancestry_stays_on_the_matching_branch() {
     let tree = std::collections::HashMap::from([
@@ -133,9 +108,9 @@ fn provider_ancestry_stays_on_the_matching_branch() {
         (40, (30, "vendetta".into())),
         (50, (10, "gemini".into())),
     ]);
-    assert_eq!(hook_ancestor(40, &tree, Provider::Gemini), Some(20));
-    assert_eq!(hook_ancestor(40, &tree, Provider::Codex), Some(10));
-    assert_eq!(hook_ancestor(10, &tree, Provider::Gemini), None);
+    assert_eq!(hook_ancestor(40, &tree, harness("gemini")), Some(20));
+    assert_eq!(hook_ancestor(40, &tree, harness("codex")), Some(10));
+    assert_eq!(hook_ancestor(10, &tree, harness("gemini")), None);
 }
 
 #[test]
@@ -149,9 +124,7 @@ fn gemini_permission_notifications_only_allow_explicit_questions() {
     ] {
         let value = json!({"notification_type":"ToolPermission","details":details});
         assert_eq!(
-            transition(Provider::Gemini, "Notification", &value, None)
-                .unwrap()
-                .0,
+            status("gemini", "Notification", &value).unwrap().0,
             expected
         );
     }
@@ -162,9 +135,7 @@ fn gemini_permission_notifications_only_allow_explicit_questions() {
         json!(null),
     ] {
         assert_eq!(
-            transition(Provider::Gemini, "Notification", &value, None)
-                .unwrap()
-                .0,
+            status("gemini", "Notification", &value).unwrap().0,
             State::Unknown
         );
     }
@@ -194,8 +165,7 @@ fn gemini_lifecycle_records_metadata_without_prompt_or_tool_content() {
         ("SessionEnd", State::Idle, Activity::Stopped),
         ("", State::Unknown, Activity::Detected),
     ] {
-        let (state, detail, activity) =
-            transition(Provider::Gemini, event, &value, Some("outer-codex")).unwrap();
+        let (state, detail, activity) = status("gemini", event, &value).unwrap();
         assert_eq!((state, activity), (expected_state, expected_activity));
         let record = HookState {
             provider: "gemini".into(),
@@ -230,7 +200,7 @@ fn gemini_install_preserves_user_hooks_and_security_settings() {
         "hooks":{"Notification":[existing.clone()],"BeforeModel":[existing.clone()]}
     });
     let original = value.clone();
-    assert!(merge(&mut value, "/tmp/it's here/vendetta", Provider::Gemini).unwrap());
+    assert!(merge(&mut value, "/tmp/it's here/vendetta", &settings("gemini")).unwrap());
     assert_eq!(value["hooksConfig"], original["hooksConfig"]);
     assert_eq!(value["security"], original["security"]);
     assert_eq!(value["hooks"]["Notification"][0], existing);
@@ -238,7 +208,7 @@ fn gemini_install_preserves_user_hooks_and_security_settings() {
         value["hooks"]["BeforeModel"],
         original["hooks"]["BeforeModel"]
     );
-    for event in GEMINI_EVENTS {
+    for event in crate::agents::providers::gemini::EVENTS {
         let handler = &value["hooks"][*event].as_array().unwrap().last().unwrap()["hooks"][0];
         assert_eq!(handler["name"], "vendetta");
         assert_eq!(handler["timeout"], 3000);
@@ -248,19 +218,21 @@ fn gemini_install_preserves_user_hooks_and_security_settings() {
         );
     }
     let installed = value.clone();
-    assert!(!merge(&mut value, "/tmp/it's here/vendetta", Provider::Gemini).unwrap());
+    assert!(!merge(&mut value, "/tmp/it's here/vendetta", &settings("gemini")).unwrap());
     assert_eq!(value, installed);
 }
 
 #[test]
 fn aider_hooks_require_the_exact_opt_in_python_launcher() {
-    assert!(hook_process_matches(
-        Provider::Aider,
+    let records = |name: &str, command: &[u8]| {
+        detect::harness(name, command).is_some_and(|found| found.id() == "aider")
+            && harness("aider").plugin.records_hooks(name, command)
+    };
+    assert!(records(
         "python3.13",
         b"python3.13\0/home/me/.local/bin/vendetta-aider\0--model\0example\0"
     ));
-    assert!(hook_process_matches(
-        Provider::Aider,
+    assert!(records(
         "python3",
         b"python3\0-B\0-I\0/home/me/.local/bin/vendetta-aider\0"
     ));
@@ -277,18 +249,19 @@ fn aider_hooks_require_the_exact_opt_in_python_launcher() {
         ("python3", b"python3\0-I\0-m\0vendetta-aider\0".as_slice()),
         ("node", b"node\0/tmp/vendetta-aider\0".as_slice()),
     ] {
-        assert!(!hook_process_matches(Provider::Aider, name, command));
+        assert!(!records(name, command));
     }
 }
 
 #[test]
 fn aider_identity_is_process_only_and_never_a_resume_id() {
-    assert!(valid_session_id(Provider::Aider, ""));
-    assert!(!valid_session_id(Provider::Aider, "invented-session"));
-    for provider in [Provider::Codex, Provider::Gemini] {
-        assert!(!valid_session_id(provider, ""));
-        assert!(valid_session_id(provider, "session-123"));
-        assert!(!valid_session_id(provider, "../session"));
+    let valid = |id: &str, session: &str| harness(id).plugin.hook_session_id(session);
+    assert!(valid("aider", ""));
+    assert!(!valid("aider", "invented-session"));
+    for id in ["codex", "gemini"] {
+        assert!(!valid(id, ""));
+        assert!(valid(id, "session-123"));
+        assert!(!valid(id, "../session"));
     }
 }
 
@@ -304,29 +277,17 @@ fn aider_only_becomes_writable_at_an_explicit_normal_prompt() {
         ("PermissionResolved", State::Running, Activity::Working),
         ("SessionEnd", State::Unknown, Activity::Stopped),
     ] {
-        let (state, detail, activity) =
-            transition(Provider::Aider, event, &value, Some("outer-codex")).unwrap();
+        let (state, detail, activity) = status("aider", event, &value).unwrap();
         assert_eq!((state, activity), (expected_state, expected_activity));
         assert!(!detail.contains("private sentinel"));
     }
-    let (state, _, activity) = transition(
-        Provider::Aider,
-        "InputReady",
-        &json!({"completed":true}),
-        None,
-    )
-    .unwrap();
+    let (state, _, activity) = status("aider", "InputReady", &json!({"completed":true})).unwrap();
     assert_eq!((state, activity), (State::Input, Activity::Completed));
     for completed in [json!(null), json!("true")] {
         assert_eq!(
-            transition(
-                Provider::Aider,
-                "InputReady",
-                &json!({"completed":completed}),
-                None,
-            )
-            .unwrap()
-            .0,
+            status("aider", "InputReady", &json!({"completed":completed}))
+                .unwrap()
+                .0,
             State::Unknown
         );
     }
