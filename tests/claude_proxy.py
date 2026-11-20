@@ -260,7 +260,7 @@ prefix = "vendetta-test-proxy-"
             claude_env = {**env, 'CLAUDE_CONFIG_DIR': str(claude_config), 'ANTHROPIC_UNIX_SOCKET': str(socket),
                           'ANTHROPIC_BASE_URL': 'http://localhost', 'CLAUDE_CODE_OAUTH_TOKEN': 'ssh-placeholder',
                           'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1'}
-            subprocess.run([str(BINARY), 'install-claude'], env=claude_env, check=True, capture_output=True)
+            subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], env=claude_env, check=True, capture_output=True)
             isolate = ['unshare', '--map-current-user', '--net'] \
                 if subprocess.run(['unshare', '--map-current-user', '--net', 'true']).returncode == 0 else []
             launch = ['env', *[f'{key}={claude_env[key]}' for key in (

@@ -25,14 +25,7 @@ const MAX_REMEMBERED: usize = 1024;
 const REMEMBERED_FILE: &str = "prompt-origins.json";
 const MAX_REMEMBERED_BYTES: u64 = 2 * 1024 * 1024;
 /// Transcript bytes read past a waiting prompt's offset in one pass.
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Delivery {
-    Waiting,
-    Read,
-    Dropped,
-}
+pub(crate) use vendetta_harness::native::Delivery;
 
 pub(crate) use vendetta_protocol::rpc::conversation::{Origin, OriginKind, Via};
 

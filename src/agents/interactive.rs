@@ -18,6 +18,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+pub(crate) use vendetta_harness::native::{connect, directory};
 use vendetta_protocol::{Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce};
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
@@ -84,13 +85,13 @@ struct Response {
     #[serde(default)]
     tools: Option<Vec<ToolCall>>,
     #[serde(default)]
-    usage: Option<crate::claude::bridge::Usage>,
+    usage: Option<vendetta_harness::native::Usage>,
     #[serde(default)]
     stopped: bool,
     #[serde(default)]
     config: Option<std::path::PathBuf>,
     #[serde(default)]
-    approval: Option<crate::claude::bridge::Approval>,
+    approval: Option<vendetta_harness::native::Approval>,
     /// A Claude submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
@@ -134,7 +135,7 @@ enum Operation<'a> {
         text: &'a str,
         require_idle: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        naming: Option<&'a crate::claude::bridge::Naming>,
+        naming: Option<&'a vendetta_harness::native::Naming>,
     },
     Answer {
         question_id: &'a str,
@@ -160,23 +161,6 @@ enum Operation<'a> {
 struct ImagePayload<'a> {
     mime_type: &'a str,
     data: String,
-}
-
-pub(crate) fn directory() -> Result<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(".local/state"))
-        })
-        .ok_or_else(|| anyhow!("Native interaction state directory is unavailable"))?;
-    ensure!(
-        state.is_absolute(),
-        "Native interaction state directory must be absolute"
-    );
-    Ok(state.join("vendetta/interactive"))
 }
 
 #[derive(Debug)]
@@ -240,7 +224,7 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
 pub(crate) fn read_usage(
     agent: &Agent,
     start: &str,
-) -> Result<Option<(crate::claude::bridge::Usage, Option<std::path::PathBuf>)>> {
+) -> Result<Option<(vendetta_harness::native::Usage, Option<std::path::PathBuf>)>> {
     if !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod {
         return Ok(None);
     }
@@ -316,7 +300,7 @@ pub(crate) fn send_text(
     process_start: &str,
     text: &str,
     require_idle: bool,
-    naming: Option<&crate::claude::bridge::Naming>,
+    naming: Option<&vendetta_harness::native::Naming>,
 ) -> Result<Option<(String, Delivery)>> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
@@ -395,7 +379,7 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
-) -> Result<Option<crate::claude::bridge::Approval>> {
+) -> Result<Option<vendetta_harness::native::Approval>> {
     if !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod {
         return Ok(None);
     }
@@ -768,75 +752,14 @@ fn same_socket(directory: &Path, path: &Path, before: &fs::Metadata) -> Result<(
     Ok(())
 }
 
-// AF_UNIX can block indefinitely when its listener backlog is full. On Linux,
-// retry a nonblocking connect under the same deadline as the request and reply.
-#[cfg(target_os = "linux")]
-pub(crate) fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
-    use std::os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    };
-    #[repr(C)]
-    struct Address {
-        family: u16,
-        path: [u8; 108],
-    }
-    unsafe extern "C" {
-        fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
-        #[link_name = "connect"]
-        fn socket_connect(fd: i32, address: *const std::ffi::c_void, length: u32) -> i32;
-    }
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.contains(&0) || bytes.len() >= 108 {
-        return Err(io::Error::other("Invalid native socket path"));
-    }
-    let mut address = Address {
-        family: 1,
-        path: [0; 108],
-    };
-    address.path[..bytes.len()].copy_from_slice(bytes);
-    loop {
-        remaining(deadline)?;
-        // AF_UNIX | SOCK_STREAM, with atomic CLOEXEC and nonblocking creation.
-        let fd = unsafe { socket(1, 1 | 0x800 | 0x80000, 0) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // The newly created descriptor has one owner, including on every error path.
-        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let connected = unsafe {
-            socket_connect(
-                fd.as_raw_fd(),
-                (&address as *const Address).cast(),
-                (2 + bytes.len() + 1) as u32,
-            )
-        };
-        if connected == 0 {
-            let stream = UnixStream::from(fd);
-            stream.set_nonblocking(false)?;
-            return Ok(stream);
-        }
-        let error = io::Error::last_os_error();
-        if !matches!(error.raw_os_error(), Some(4 | 11)) {
-            return Err(error);
-        }
-        drop(fd);
-        std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(10)));
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(super) fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
-    UnixStream::connect(path)
-}
-
 fn verify_peer(stream: &UnixStream, identity: &Identity, owner: u32) -> Result<()> {
     let (pid, uid) = vendetta_protocol::process::peer(stream)?;
     let mod_helper = crate::agents::providers::capabilities(&identity.provider).has_mod;
     ensure!(
         (pid == identity.pid && !mod_helper
             || mod_helper
-                && crate::claude::bridge::verify_helper(
+                && crate::agents::native::verify_helper(
+                    &identity.provider,
                     pid,
                     identity.pid,
                     &identity.process_start

@@ -108,7 +108,11 @@ def main():
         for plugin in BINARY.parent.glob('vendetta-*'):
             if plugin.is_file() and os.access(plugin, os.X_OK) and not plugin.suffix:
                 shutil.copy2(plugin, installed.parent / plugin.name)
-        subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
+        harness = installed.with_name('vendetta-harness-claude')
+        if old is None:
+            subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
+        else:
+            subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
         bridge = config / 'skills/vendetta/hooks/bridge.js'
         if old is None:
             text = bridge.read_text()
@@ -156,19 +160,26 @@ def main():
         wait(reads(running), f'The turns did not start: {states()}', timeout=30)
         print('PASS sessions idle, waiting on the model, and running a tool, on a Mod from another release')
 
-        # The deploy: the binary first, each helper restarting on it.
+        # The deploy, in install.sh's order: the harness's binary, each helper
+        # it runs restarting on it; the Mod, which Claude reloads at once in the
+        # idle session; then `vendetta`.
         helpers = lambda: set((root / 'state/vendetta').glob('claude-native-*.json'))
+
+        def replace(binary):
+            fresh = binary.with_name(binary.name + '.new')
+            shutil.copy2(BINARY.with_name(binary.name), fresh)
+            fresh.replace(binary)
+
         before = helpers()
-        fresh = installed.with_name('vendetta.new')
-        shutil.copy2(BINARY, fresh)
-        fresh.replace(installed)
-        wait(lambda: len(helpers() - before) >= 3, 'Not every helper restarted on the new binary')
-        wait(reads(running), f'A session did not read its state on the new helper: {states()}', timeout=15)
-        # Then the Mod, which Claude reloads at once in the idle session.
+        replace(harness)
+        if old is None:
+            wait(lambda: len(helpers() - before) >= 3, 'Not every helper restarted on the new binary')
+            wait(reads(running), f'A session did not read its state on the new helper: {states()}', timeout=15)
         before = helpers()
-        subprocess.run([str(installed), 'install-claude'], check=True, env=env, capture_output=True)
+        subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
         wait(lambda: helpers() - before, 'The idle session did not reload its Mod')
         wait(reads(running), f'A session did not read its state after the Mod changed: {states()}', timeout=15)
+        replace(installed)
         if old is not None:
             # The old worker keeps no running turns: its own restart comes first.
             rpc.close()

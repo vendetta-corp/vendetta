@@ -198,7 +198,7 @@ def main():
     envs = {'georgi': env, 'shop': machine_env}
     for who, folder in (('georgi', scratch / 'host-claude'), ('shop', machine / 'claude')):
         folder.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(BINARY), 'install-claude'], check=True, env=envs[who], capture_output=True)
+        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=envs[who], capture_output=True)
         (folder / 'settings.json').write_text(json.dumps({'permissions': {
             'allow': ['mcp__plugin_shared_stand']}}))
         projects = json.loads((folder / '.claude.json').read_text()) \

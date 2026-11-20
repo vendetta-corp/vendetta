@@ -249,15 +249,11 @@ enum Action {
         #[command(subcommand)]
         command: worker::live::Command,
     },
-    #[command(hide = true)]
-    ClaudeBridge,
     /// Inside a machine: the host worker's link to this machine's worker.
     #[command(hide = true)]
     MachineReport,
     /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
     InstallOmp,
-    /// Install the native Claude Code integration, preserving unrelated settings.
-    InstallClaude,
     /// Install a harness plugin's integration (`vendetta install gemini`): its
     /// observer hooks, extension, or launcher.
     Install {
@@ -363,9 +359,6 @@ fn main() -> Result<()> {
         }
         return plugins::commands::exec(registered, &globals, rest);
     }
-    if matches!(cli.command, Some(Action::ClaudeBridge)) {
-        return claude::bridge::run();
-    }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
     }
@@ -453,9 +446,6 @@ fn main() -> Result<()> {
     }
     if matches!(cli.command, Some(Action::InstallOmp)) {
         return agents::hooks::install("omp");
-    }
-    if matches!(cli.command, Some(Action::InstallClaude)) {
-        return claude::install::install();
     }
     if let Some(Action::Install { id }) = &cli.command {
         return plugins::install_harness(cli.config.clone(), id);

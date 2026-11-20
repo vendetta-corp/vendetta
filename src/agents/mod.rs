@@ -19,6 +19,7 @@ pub(crate) mod logos;
 pub(crate) mod master_start;
 pub(crate) mod mutes;
 pub(crate) mod names;
+pub(crate) mod native;
 pub(crate) mod overview;
 pub(crate) mod pages;
 pub(crate) mod plans;

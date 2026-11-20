@@ -12,6 +12,7 @@ pub mod detect;
 mod harness;
 pub mod hooks;
 pub mod install;
+pub mod native;
 mod plugin;
 pub mod rpc;
 mod run;

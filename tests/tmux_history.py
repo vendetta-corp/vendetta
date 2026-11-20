@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         "bridge = None\n"
         "if os.path.basename(sys.argv[0]) == 'claude':\n"
         "    identity = Path(sys.argv[sys.argv.index('--resume') + 1]).stem\n"
-        f"    bridge = subprocess.Popen([{str(BINARY)!r}, 'claude-bridge'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open({str(Path(temp) / 'claude-helper.log')!r}, 'w'), text=True, env={{**os.environ, 'XDG_STATE_HOME': {str(Path(temp) / 'state')!r}}})\n"
+        f"    bridge = subprocess.Popen([{str(BINARY.with_name('vendetta-harness-claude'))!r}, 'bridge'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open({str(Path(temp) / 'claude-helper.log')!r}, 'w'), text=True, env={{**os.environ, 'XDG_STATE_HOME': {str(Path(temp) / 'state')!r}}})\n"
         "    bridge.stdin.write(json.dumps(dict(v=1, session_id=identity, cwd=os.getcwd())) + '\\n')\n"
         "    bridge.stdin.flush()\n"
         "    control = json.loads(bridge.stdout.readline())['control_socket']\n"

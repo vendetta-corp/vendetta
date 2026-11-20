@@ -243,7 +243,7 @@ with open(received, 'ab', buffering=0) as log:
         native_claude = f'''
 if provider == 'claude':
     import http.client, json, socket, subprocess, threading, time
-    bridge = subprocess.Popen([{str(BINARY)!r}, 'claude-bridge'], stdin=subprocess.PIPE,
+    bridge = subprocess.Popen([{str(BINARY.with_name('vendetta-harness-claude'))!r}, 'bridge'], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     bridge.stdin.write(json.dumps(dict(v=1, session_id='fixture-claude', cwd=os.getcwd())) + '\\n')
     bridge.stdin.flush()

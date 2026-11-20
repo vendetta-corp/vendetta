@@ -1,0 +1,104 @@
+use super::*;
+use vendetta_harness::native::Known;
+
+#[test]
+fn replaced_installation_keeps_its_path_identity() {
+    let installed = Path::new("/home/user/.local/bin/vendetta-harness-claude");
+    assert_eq!(installation(installed), installed);
+    assert_eq!(
+        installation(Path::new(
+            "/home/user/.local/bin/vendetta-harness-claude (deleted)"
+        )),
+        installed
+    );
+    assert_ne!(
+        installation(Path::new("/tmp/other/vendetta-harness-claude (deleted)")),
+        installed
+    );
+}
+
+#[test]
+fn a_helper_is_the_roots_own_child_running_its_harness_binary() {
+    let pid = std::process::id();
+    let start = process_start(pid);
+    // This test binary is no Claude root, and no helper of itself.
+    assert!(verify_helper("claude", pid, pid, &start).is_err());
+    assert!(verify_helper("claude", pid, 1, "1").is_err());
+}
+
+/// A native record of root 1 (started "1") by helper `helper` (started "1").
+fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat_ms: i64) {
+    let record = NativeRecord {
+        hook: HookRecord {
+            provider: "claude".into(),
+            pid: 1,
+            process_start: "1".into(),
+            session_id: "session".into(),
+            state,
+            activity: None,
+            question_pending: Some(false),
+            detail: "claude-native-unknown".into(),
+            updated_ms: 1,
+            cwd: String::new(),
+            terminal: Vec::new(),
+            heartbeat_ms,
+            stale: false,
+        },
+        known,
+    };
+    fs::write(
+        dir.join(format!("claude-native-1-1-{helper}-1.json")),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_stale_mod_is_read_by_the_state_it_last_knew() {
+    let dir = crate::test_support::tempdir().unwrap();
+    // Helpers long gone: their lifetimes no longer match.
+    let idle = Known {
+        state: State::Idle,
+        question: false,
+    };
+    record(dir.path(), 4_000_000, State::Unknown, Some(idle), 1);
+    let stale = stale_in(dir.path(), "claude", 1, "1").unwrap();
+    assert_eq!((stale.state, stale.question), (State::Idle, false));
+    assert_eq!(stale.session_id, "session");
+    // Another process's records say nothing of this one.
+    assert!(stale_in(dir.path(), "claude", 1, "2").is_none());
+    // The newest record wins: running when it went quiet is never idle.
+    let running = Known {
+        state: State::Running,
+        question: false,
+    };
+    record(dir.path(), 4_000_001, State::Unknown, Some(running), 2);
+    assert_eq!(
+        stale_in(dir.path(), "claude", 1, "1").unwrap().state,
+        State::Running
+    );
+    // Unknown from its start, it knew nothing.
+    let never = dir.path().join("never");
+    fs::create_dir(&never).unwrap();
+    record(&never, 4_000_002, State::Unknown, None, 1);
+    assert!(stale_in(&never, "claude", 1, "1").is_none());
+}
+
+#[test]
+fn only_a_harness_with_a_helper_names_native_records() {
+    let dir = crate::test_support::tempdir().unwrap();
+    record(dir.path(), 4_000_000, State::Unknown, None, 1);
+    let path = dir.path().join("claude-native-1-1-4000000-1.json");
+    let hook: NativeRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // A gone helper's record is native, and not fresh.
+    assert_eq!(record_fresh(&path, &hook.hook), Some(false));
+    // A harness without a helper keeps no native records; a hook record is none.
+    assert_eq!(
+        record_fresh(&dir.path().join("omp-native-1-1-2-1.json"), &hook.hook),
+        None
+    );
+    assert_eq!(
+        record_fresh(&dir.path().join("1-session.json"), &hook.hook),
+        None
+    );
+}

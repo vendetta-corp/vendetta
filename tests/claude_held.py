@@ -174,7 +174,7 @@ def main():
                    ANTHROPIC_BASE_URL=f'http://127.0.0.1:{server.server_address[1]}',
                    XDG_STATE_HOME=str(state), VENDETTA_CONFIG=str(root / 'config.toml'),
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
-        subprocess.run([str(BINARY), 'install-claude'], check=True, env=env, capture_output=True)
+        subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
         projects = json.loads((config / '.claude.json').read_text())
         projects['projects'][str(project)] = {'hasTrustDialogAccepted': True}
         (config / '.claude.json').write_text(json.dumps(projects))

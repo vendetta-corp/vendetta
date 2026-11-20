@@ -1,0 +1,23 @@
+[package]
+name = "vendetta-harness-claude"
+version = "0.1.0"
+edition = "2024"
+description = "Claude Code as a Vendetta harness: its Mod's helper and the Mod's installation"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-claude"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-harness = { path = "../../crates/harness" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-provider-claude = { path = "../../crates/provider-claude" }
+
+[dev-dependencies]
+tempfile.workspace = true

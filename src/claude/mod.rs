@@ -1,7 +1,5 @@
-//! The Claude Mod's worker side (integrations/claude/AGENTS.md): its private
-//! transport (`bridge`), installation (`install`), and its composer as the
-//! terminal shows it (`composer`).
+//! What of Claude the worker still holds (integrations/claude/AGENTS.md): its
+//! composer as the terminal shows it (`composer`). The Mod's helper and its
+//! installation are `vendetta-harness-claude`.
 
-pub(crate) mod bridge;
 pub(crate) mod composer;
-pub(crate) mod install;
