@@ -1008,7 +1008,7 @@ fn place<H: Host + ?Sized>(
     command: &[&str],
 ) -> Result<LaunchReceipt> {
     if let Some(provider) = launches(command) {
-        crate::agents::harnesses::prepare(provider, cwd);
+        crate::agents::harnesses::prepare(provider, cwd)?;
     }
     host.place(cwd, destination, command)
 }

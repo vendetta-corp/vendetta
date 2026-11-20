@@ -5,7 +5,7 @@ Rules for `plugins/harness-opencode`.
 ## Files
 
 - `src/lib.rs`: OpenCode as a harness: its declaration (launched, native questions and images, status from its plugin), its logo (`logo/`), resume by session, the unattended permission, and `install`, which writes the plugin and its interactive helper into OpenCode's plugins folder. `src/main.rs` is `run`.
-- `integrations/opencode.ts`: the plugin OpenCode loads. It imports the interactive helper it shares with omp through `integrations/.vendetta`, a link to the repository's `integrations/.vendetta`, the layout `install` writes.
+- `integrations/opencode.ts`: the plugin OpenCode loads. It imports the interactive helper it shares with omp through `integrations/.vendetta`, a link to the repository's `integrations/.vendetta`, the layout `install` writes. When omp leaves core (P4), that shared helper moves where both plugins take it from.
 
 ## Behavior to preserve
 

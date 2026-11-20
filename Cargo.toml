@@ -68,7 +68,6 @@ vendetta-provider = { path = "crates/provider" }
 vendetta-provider-claude = { path = "crates/provider-claude" }
 vendetta-provider-codex = { path = "crates/provider-codex" }
 vendetta-provider-omp = { path = "crates/provider-omp" }
-vendetta-harness-opencode = { path = "plugins/harness-opencode" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-secret-exec = { path = "crates/secret-exec" }
 vendetta-ui-common = { path = "crates/ui-common" }

@@ -154,6 +154,10 @@ impl Config {
         }
         config.people.validate()?;
         crate::plugins::validate(&config)?;
+        crate::agents::harnesses::validate(
+            &config.harnesses,
+            &crate::plugins::harness_plugin_names(&config),
+        )?;
         crate::agents::terminal::validate(&config.launch)?;
         crate::agents::auto_delete::validate(&config.auto_delete)?;
         crate::agents::relay::validate(&config.teams)?;
@@ -184,10 +188,6 @@ mod tests {
                 Provider::Claude,
                 "args = [\"--dangerously-skip-permissions\"]",
             ),
-            (
-                Provider::OpenCode,
-                "env = { OPENCODE_PERMISSION = '\"allow\"' }",
-            ),
         ];
         for source in ["", "[harnesses]", "[harnesses.omp]"] {
             let config: Config = toml::from_str(source).unwrap();
@@ -217,36 +217,49 @@ mod tests {
         let config: Config = toml::from_str("").unwrap();
         let mut launchable = crate::agents::providers::registry::launchable();
         assert_eq!(
-            config.harnesses.default,
+            config.harnesses.default_provider(),
             launchable.next().unwrap().id().as_str()
         );
         for harness in crate::agents::providers::registry::launchable() {
             let id = harness.id();
-            let config: Config =
-                toml::from_str(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
-            assert_eq!(config.harnesses.default, id.as_str());
+            let config = parse(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
+            assert_eq!(config.harnesses.default_provider(), id.as_str());
         }
+    }
+
+    fn parse(source: &str) -> Result<Config> {
+        Config::parse(source, std::path::Path::new("config.toml"))
     }
 
     #[test]
     fn harness_unknown_fields_and_invalid_types_are_rejected() {
         for source in [
-            "[harnesses]\ndefault = \"gemini\"",
             "[harnesses]\ndefault = \"Claude\"",
             "[harnesses.unknown]\nargs = []",
-            "[harnesses.gemini]\nargs = []",
-            "[harnesses.aider]\nargs = []",
             "[harnesses]\nargs = []",
             "[harnesses.omp]\nyolo = true",
             "[harnesses.codex]\nyolo = false",
             "[harnesses.claude]\nargs = '--verbose'",
             "[harnesses.claude]\nargs = [1]",
-            "[harnesses.opencode]\nenv = []",
-            "[harnesses.opencode]\nenv = { KEY = false }",
-            "[harnesses.opencode]\npermission = 'allow'",
+            "[harnesses.codex]\nenv = []",
+            "[harnesses.codex]\nenv = { KEY = false }",
+            "[harnesses.codex]\npermission = 'allow'",
+            "[harnesses.claude]\nteam = { effort = 'sideways' }",
         ] {
-            assert!(toml::from_str::<Config>(source).is_err(), "{source}");
+            assert!(parse(source).is_err(), "{source}");
         }
+    }
+
+    #[test]
+    fn a_harness_a_plugin_serves_is_configured_before_it_declares_itself() {
+        // Gemini's plugin is on without a table; its harness never launches,
+        // which only its declaration says.
+        parse("[harnesses.gemini]\nargs = []").unwrap();
+        parse("[harnesses]\ndefault = \"gemini\"").unwrap();
+        // Turned off, its id names nothing.
+        let off = "[plugins.harness-gemini]\nenabled = false\n";
+        assert!(parse(&format!("{off}[harnesses.gemini]\nargs = []")).is_err());
+        assert!(parse(&format!("{off}[harnesses]\ndefault = \"gemini\"")).is_err());
     }
 
     #[test]
@@ -259,8 +272,6 @@ mod tests {
             args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
             [harnesses.claude]
             env = {}
-            [harnesses.opencode]
-            args = ['--port', '1234']
             "#,
         )
         .unwrap();
@@ -286,13 +297,10 @@ mod tests {
         let claude = config.harnesses.policy(Provider::Claude).unwrap();
         assert!(claude.arguments.is_empty());
         assert!(claude.environment.is_empty());
-        let opencode = config.harnesses.policy(Provider::OpenCode).unwrap();
-        assert_eq!(opencode.arguments, ["--port", "1234"]);
-        assert!(opencode.environment.is_empty());
 
         let cleared: Config = toml::from_str(
             "[harnesses.codex]\nargs = []\nenv = { KEY = 'value' }\n\
-             [harnesses.opencode]\nenv = {}",
+             [harnesses.claude]\nenv = {}",
         )
         .unwrap();
         let codex = cleared.harnesses.policy(Provider::Codex).unwrap();
@@ -301,7 +309,7 @@ mod tests {
         assert!(
             cleared
                 .harnesses
-                .policy(Provider::OpenCode)
+                .policy(Provider::Claude)
                 .unwrap()
                 .environment
                 .is_empty()

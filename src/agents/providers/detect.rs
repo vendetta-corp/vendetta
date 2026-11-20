@@ -92,7 +92,7 @@ mod tests {
         ] {
             assert_eq!(id("omp", args), Some("omp"), "{args:?}");
         }
-        for name in ["codex", "claude", "opencode"] {
+        for name in ["codex", "claude"] {
             assert_eq!(id(name, b"agent\0browser-relay\0"), Some(name));
         }
     }
@@ -128,7 +128,7 @@ mod tests {
         if name == "omp" && omp_service(command_line) {
             return None;
         }
-        if let Some(id) = ["codex", "omp", "claude", "opencode"]
+        if let Some(id) = ["codex", "omp", "claude"]
             .into_iter()
             .find(|id| *id == name)
         {

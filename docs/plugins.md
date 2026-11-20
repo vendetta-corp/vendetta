@@ -31,6 +31,7 @@ plugin can ask but never decide.
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](protocol.md#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
+| `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | On when installed; `[plugins.harness-gemini] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | On when installed; `[plugins.harness-aider] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 

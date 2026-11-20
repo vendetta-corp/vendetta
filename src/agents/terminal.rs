@@ -93,7 +93,7 @@ pub(crate) fn launch(
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
-    crate::agents::harnesses::prepare(provider, cwd);
+    crate::agents::harnesses::prepare(provider, cwd)?;
     let mut process = Command::new(&terminal[0]);
     process
         .args(terminal[1..].iter().map(|arg| arg.replace("{cwd}", cwd)))

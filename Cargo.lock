@@ -3991,7 +3991,6 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "vendetta-harness",
- "vendetta-harness-opencode",
  "vendetta-host",
  "vendetta-kit",
  "vendetta-media",
@@ -4315,6 +4314,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "tempfile",
+ "vendetta-harness",
  "vendetta-protocol",
  "vendetta-provider",
 ]

@@ -8,11 +8,10 @@ use vendetta_protocol::{Declaration, Provider, ProviderId};
 use vendetta_provider::{Capabilities, ProviderPlugin};
 
 /// Every harness, in the order clients list them.
-const PLUGINS: [&dyn ProviderPlugin; 4] = [
+const PLUGINS: [&dyn ProviderPlugin; 3] = [
     &vendetta_provider_codex::Codex,
     &vendetta_provider_omp::Omp,
     &vendetta_provider_claude::Claude,
-    &vendetta_harness_opencode::OpenCode,
 ];
 
 /// A registered harness: its implementation and what it declared.
@@ -122,8 +121,9 @@ pub(crate) fn known() -> Arc<[&'static Harness]> {
 
 /// The harnesses Vendetta starts agents of, in order.
 pub(crate) fn launchable() -> impl Iterator<Item = &'static Harness> {
-    all()
-        .iter()
+    let known = known();
+    (0..known.len())
+        .map(move |index| known[index])
         .filter(|harness| harness.capabilities.launchable)
 }
 
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["codex", "omp", "claude", "opencode"]);
+        assert_eq!(ids, ["codex", "omp", "claude"]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -226,7 +226,6 @@ mod tests {
         std::fs::write(&session, b"").unwrap();
         for (provider, file) in [
             ("codex", String::new()),
-            ("opencode", String::new()),
             ("omp", String::new()),
             ("omp", session.to_string_lossy().into_owned()),
         ] {
@@ -270,7 +269,7 @@ mod tests {
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["codex", "omp", "claude", "opencode", "gemini"]);
+        assert_eq!(ids, ["codex", "omp", "claude", "gemini"]);
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), Provider::Gemini);
@@ -282,9 +281,9 @@ mod tests {
         assert!(detect::harness_in(&declared, "other-agent", b"other-agent\0").is_none());
         // The same declaration is the same harness; a changed one is new.
         let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
-        assert!(std::ptr::eq(again[4], found));
+        assert!(std::ptr::eq(again[3], found));
         let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
-        assert!(!std::ptr::eq(changed[4], found));
+        assert!(!std::ptr::eq(changed[3], found));
         assert_eq!(with_declared(Vec::new()).len(), all().len());
     }
 

@@ -70,3 +70,31 @@ fn install_writes_the_plugin_beside_the_helper_it_loads() {
     install();
     assert_eq!(fs::read_dir(&plugins).unwrap().count(), 2);
 }
+
+#[test]
+fn a_machine_launch_allows_everything_and_a_model_is_its_flag() {
+    use vendetta_harness::{
+        Harness,
+        wire::{Choice, LaunchRequest},
+    };
+    let served = vendetta_provider::served::Served::new(&OpenCode);
+    let unattended = served
+        .launch(&LaunchRequest {
+            unattended: true,
+            ..LaunchRequest::default()
+        })
+        .unwrap();
+    assert!(unattended.arguments.is_empty());
+    assert_eq!(unattended.environment, ["OPENCODE_PERMISSION=\"allow\""]);
+    let chosen = served
+        .launch(&LaunchRequest {
+            choice: Choice {
+                model: Some("anthropic/claude".into()),
+                effort: None,
+            },
+            ..LaunchRequest::default()
+        })
+        .unwrap();
+    assert_eq!(chosen.arguments, ["--model=anthropic/claude"]);
+    assert!(chosen.environment.is_empty());
+}
