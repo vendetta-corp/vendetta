@@ -135,15 +135,16 @@ pub fn is_reporter(pid: u32) -> bool {
         && arguments.get(1) == Some(&b"machine-report".as_slice())
 }
 
+/// The launchable harnesses whose executable this machine's image has.
 fn providers() -> Vec<String> {
-    ["claude", "codex", "omp", "opencode"]
-        .into_iter()
-        .filter(|program| {
+    crate::agents::providers::registry::launchable()
+        .filter(|harness| {
+            let program = harness.id().as_str();
             std::env::var_os("PATH").is_some_and(|path| {
                 std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
             })
         })
-        .map(String::from)
+        .map(|harness| harness.id().to_string())
         .collect()
 }
 

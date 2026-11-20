@@ -1107,7 +1107,24 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         return Ok(Some(json!({"checked": true})));
     }
     let link = links.start_machine(&name)?;
-    let provider = args["provider"].as_str().unwrap_or("claude");
+    // Unnamed: the image's first harness made for machines, else the default.
+    let fallback = || {
+        link.providers()
+            .iter()
+            .find(|id| {
+                crate::agents::providers::registry::get(id.as_str()).is_some_and(|harness| {
+                    harness
+                        .declaration
+                        .has(vendetta_protocol::Capability::Machines)
+                })
+            })
+            .cloned()
+            .unwrap_or_else(|| crate::agents::harnesses::default_provider().to_string())
+    };
+    let provider = &args["provider"]
+        .as_str()
+        .map_or_else(fallback, str::to_owned);
+    let provider = provider.as_str();
     ensure!(
         link.providers().iter().any(|known| known == provider),
         "machine_unsupported: the machine's image has no {provider}"
