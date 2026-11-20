@@ -21,7 +21,7 @@ pub(crate) const SETTINGS: HookSettings = HookSettings {
     folder: ".codex",
     file: "hooks.json",
     events: EVENTS,
-    arguments: "hook",
+    arguments: "hook --provider codex",
     handler: |command| json!({"type": "command", "command": command, "timeout": 3}),
     next: "Open /hooks in Codex to review and trust the new vendetta hooks.\nAlready-running sessions are detected through their live processes and transcripts.",
 };

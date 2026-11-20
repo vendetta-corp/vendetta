@@ -29,7 +29,6 @@ pub mod sharing;
 mod shortcuts;
 mod state;
 pub mod tasks;
-mod titles;
 mod watchdog;
 mod wire;
 
@@ -78,7 +77,6 @@ pub use state::{
     launch_lock, lock_state_file, notifications_directory, open_state_file,
     private_state_directory, runtime_directory, state_directory, state_directory_of,
 };
-pub use titles::{claude_title, omp_title};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,

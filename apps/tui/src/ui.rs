@@ -1091,7 +1091,7 @@ impl App {
     /// now: a history entry, or the one agent a tab or pane row shows.
     fn name_subject(&self) -> Option<(String, String)> {
         if let Some(entry) = self.selected_entry() {
-            return Some((self.conversation(entry), entry.shown_title()));
+            return Some((self.conversation(entry), entry.title.clone()));
         }
         let row = self.rows.get(self.selected)?;
         if row.kind == Kind::Session {
@@ -2185,7 +2185,7 @@ impl App {
     /// A recorded conversation as team actions name it.
     fn entry_agent(&self, entry: &vendetta_protocol::history::Entry) -> TeamAgent {
         let key = self.conversation(entry);
-        let title = clean(&entry.shown_title());
+        let title = clean(&entry.title.clone());
         TeamAgent {
             name: if title.is_empty() {
                 crate::harnesses::name(&entry.provider)

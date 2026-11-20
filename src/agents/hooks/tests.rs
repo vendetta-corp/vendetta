@@ -100,6 +100,23 @@ fn merge_preserves_existing_hooks_and_is_idempotent() {
     assert!(!merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
 }
 #[test]
+fn a_reinstall_replaces_this_executables_earlier_hook_and_keeps_others() {
+    let earlier =
+        |command: &str| json!({"hooks":[{"type":"command","command":command,"timeout":3}]});
+    let mine = "'/opt/vendetta' hook";
+    let other = "'/elsewhere/vendetta' hook";
+    let mut value = json!({"hooks":{"Stop":[earlier(mine), earlier(other)]}});
+    assert!(merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
+    let commands: Vec<_> = value["hooks"]["Stop"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["hooks"][0]["command"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(commands, [other, "'/opt/vendetta' hook --provider codex"]);
+    assert!(!merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
+}
+#[test]
 fn a_native_record_a_listing_missed_keeps_its_session() {
     let dir = crate::test_support::tempdir().unwrap();
     let pid = std::process::id();

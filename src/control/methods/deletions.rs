@@ -95,7 +95,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
     let title = if control.master_project() == Some(entry.project.as_str()) {
         MASTER.into()
     } else {
-        entry.shown_title()
+        entry.title.clone()
     };
     Ok(
         json!({"plan":plan, "title":title, "provider":entry.provider,

@@ -610,7 +610,7 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         .as_ref()
         .is_some_and(|container| container.status == Status::Running);
     for entry in conversations(&machine, running) {
-        let title = entry.shown_title();
+        let title = entry.title.clone();
         let title = if title.trim().is_empty() {
             entry.provider.clone()
         } else {
