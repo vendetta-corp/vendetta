@@ -1358,7 +1358,7 @@ impl Control {
                             if text.is_empty() && images.is_empty() {
                                 return done(FirstOutcome::Ready, None, conversation);
                             }
-                            return match self.send_first(&id, text, &provider, images) {
+                            return match self.send_first(&id, text, provider, images) {
                                 Ok(()) => done(FirstOutcome::Sent, None, conversation),
                                 Err(why) => done(FirstOutcome::Refused, Some(why), conversation),
                             };
