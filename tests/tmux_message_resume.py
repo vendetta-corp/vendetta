@@ -144,7 +144,8 @@ def main():
                 'subprocess.run([sys.argv[1], "hook", "--provider", "codex"], '
                 'input=json.dumps({"session_id":"owned-hook-location","hook_event_name":"SessionStart"}), '
                 'text=True, env={**os.environ, "CODEX_THREAD_ID":"owned-hook-location"}, check=True)\n'
-                'Path(sys.argv[2]).write_text("done")\n')
+                'Path(sys.argv[2]).write_text("done")\n'
+                'import time; time.sleep(120)\n')
             # The hook records its pane through the worker's tmux host.
             tmux_control.ensure_tmux_host(socket, env)
             hook_pane = subprocess.check_output(tmux + [
@@ -152,12 +153,18 @@ def main():
                 '-n', 'hook-fixture', '-c', str(root / 'project'), '--', sys.executable,
                 str(hook_fixture), str(tmux_control.BINARY), str(hook_done)], env=env, text=True).strip()
             wait_for(hook_done.exists, 'Owned native hook did not finish')
+            # The worker journals the hook's record on its next scan, while
+            # the agent that ran the hook lives.
+            def hook_records():
+                return [entry for path in (root / 'state/vendetta/history').glob('*.json')
+                        for entry in json.loads(path.read_text())
+                        if entry.get('session_id') == 'owned-hook-location']
+            wait_for(hook_records, 'The worker did not journal the hook record')
+            records = hook_records()
+            subprocess.run(tmux + ['kill-pane', '-t', hook_pane], env=env, check=True)
             wait_for(lambda: hook_pane not in subprocess.check_output(
                 tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True).splitlines(),
                 'Owned hook fixture did not exit')
-            records = [entry for path in (root / 'state/vendetta/history').glob('*.json')
-                       for entry in json.loads(path.read_text())
-                       if entry.get('session_id') == 'owned-hook-location']
             assert len(records) == 1, records
             assert (records[0]['pane'], records[0]['project'], records[0]['tab']) == (
                 hook_pane, project, '7: hook-fixture'), records

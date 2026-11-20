@@ -233,13 +233,25 @@ pub(crate) fn directory() -> PathBuf {
 pub(crate) use vendetta_host::{server_namespace, server_parts};
 
 /// Whether agent `pid`'s environment names a terminal host at all.
-fn in_a_host(pid: u32) -> bool {
+/// Whether `pid` runs inside a host, and the tmux server it runs in, from
+/// its own environment: the worker that journals its record runs elsewhere.
+fn host_of(pid: u32) -> (bool, Option<PathBuf>) {
     let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
-    environment.split(|byte| *byte == 0).any(|entry| {
-        [b"TMUX=".as_slice(), b"KITTY_WINDOW_ID="]
-            .iter()
-            .any(|name| entry.starts_with(name))
-    })
+    let mut inside = false;
+    let mut socket = None;
+    for entry in environment.split(|byte| *byte == 0) {
+        if let Some(tmux) = entry.strip_prefix(b"TMUX=") {
+            inside = true;
+            socket = std::str::from_utf8(tmux)
+                .ok()
+                .and_then(|tmux| tmux.rsplitn(3, ',').nth(2))
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from);
+        } else if entry.starts_with(b"KITTY_WINDOW_ID=") {
+            inside = true;
+        }
+    }
+    (inside, socket)
 }
 
 /// Journals what an observer hook record says of its agent, with where the
@@ -281,9 +293,10 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
     }
     // Inside a host, the record also says where the agent is shown. Ask only
     // when its environment says it runs in one: hooks run on every agent event.
-    let shown = in_a_host(signal.pid)
+    let (inside, socket) = host_of(signal.pid);
+    let shown = inside
         .then(|| {
-            crate::hosts::host::open(None)
+            crate::hosts::host::open(socket)
                 .ok()?
                 .placement(signal.pid, &signal.process_start)
         })
