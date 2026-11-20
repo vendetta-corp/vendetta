@@ -159,34 +159,6 @@ fn idle_stop_checkpoint_survives_stale_activity_and_refuses_deleted_history() {
     assert!(load(dir.path(), chrono::Utc::now().timestamp_millis()).is_empty());
 }
 
-#[test]
-fn claude_history_recovers_root_cwd_without_adopting_foreign_metadata() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let mut saved = entry();
-    saved.provider = "claude".into();
-    saved.session_id = "977e0895-9d0d-429f-976b-2241cf573f0a".into();
-    let path = dir.path().join(format!("{}.jsonl", saved.session_id));
-    saved.session_file = path.to_string_lossy().into_owned();
-    saved.cwd = "/stale-pane-cwd".into();
-    let record = serde_json::json!({
-        "type":"user","sessionId":saved.session_id,"isSidechain":false,"cwd":dir.path()
-    });
-    fs::write(
-        &path,
-        format!("{{\"type\":\"queue-operation\"}}\n{record}\n"),
-    )
-    .unwrap();
-    saved.recover_title();
-    assert_eq!(saved.cwd, dir.path().to_string_lossy());
-    assert_eq!(saved.session_file, path.to_string_lossy());
-    let mut foreign = record;
-    foreign["isSidechain"] = serde_json::json!(true);
-    fs::write(&path, format!("{foreign}\n")).unwrap();
-    saved.cwd = "/unchanged".into();
-    saved.recover_title();
-    assert_eq!(saved.cwd, "/unchanged");
-}
-
 fn transcript(dir: &Path, id: &str, title: &str) -> String {
     let path = dir.join(format!("{id}.jsonl"));
     fs::write(
@@ -327,13 +299,14 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
             .title
             .is_empty()
     );
-    let mut claude = pane.clone();
-    claude.agents[0].provider = "claude".parse().unwrap();
-    claude.agents[0].title = "Generic agent label".into();
-    claude.title = "Observed native Claude title".into();
+    // A harness that titles its pane is named by it.
+    let mut titled = pane.clone();
+    titled.agents[0].provider = crate::agents::providers::registry::BRIDGED.parse().unwrap();
+    titled.agents[0].title = "Generic agent label".into();
+    titled.title = "Observed native title".into();
     assert_eq!(
-        live_entries(&[claude], &[])[0].title,
-        "Observed native Claude title"
+        live_entries(&[titled], &[])[0].title,
+        "Observed native title"
     );
     let entries = refresh_from(dir.path(), &[pane], &[], 10, old.updated_ms + 1);
     assert_eq!(entries.len(), 1);
@@ -877,29 +850,6 @@ fn live_filtered_processes_are_not_archived_but_reused_pids_are() {
 }
 
 #[test]
-fn an_exited_claude_session_without_a_transcript_is_not_archived() {
-    use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
-    let dir = crate::test_support::tempdir().unwrap();
-    let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
-    fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
-    let mut written = entry();
-    written.provider = "claude".into();
-    written.session_id = CLAUDE_ID.into();
-    written.session_file = transcript.to_string_lossy().into_owned();
-    append(dir.path(), "hook", &written).unwrap();
-    // Opened and closed before a first message: named, never written.
-    let mut empty = written.clone();
-    empty.pid = u32::MAX - 1;
-    empty.session_id = "2f0c7a4e-8b1d-4c3e-9a5f-6d7e8f9a0b1c".into();
-    empty.session_file = String::new();
-    append(dir.path(), "hook", &empty).unwrap();
-    let entries = refresh_from(dir.path(), &[], &[], 10, written.updated_ms);
-    assert_eq!(entries.len(), 1, "{entries:?}");
-    assert!(entries[0].exited);
-    assert_eq!(entries[0].session_id, CLAUDE_ID);
-}
-
-#[test]
 fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join("conversation.jsonl");
@@ -978,19 +928,19 @@ fn a_conversations_transcript_comes_from_its_newest_entry() {
 }
 
 #[test]
-fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
+fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
     use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
     let mut first = entry();
-    first.provider = "claude".into();
+    first.provider = crate::agents::providers::registry::BRIDGED.into();
     first.session_id = CLAUDE_ID.into();
     first.session_file = transcript.to_string_lossy().into_owned();
     first.title = "hello machine".into();
     append(dir.path(), "observed", &first).unwrap();
     // Resumed, then observed once while tmux still titled its pane with the
-    // host's name, and closed before Claude set its own.
+    // host's name, and closed before the agent set its own.
     let pane = Pane {
         server: first.server.clone(),
         session: first.tmux_session.clone(),
@@ -1006,12 +956,12 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
         index: 0,
         active: true,
         pid: std::process::id(),
-        command: "claude".into(),
+        command: "bridged-agent".into(),
         title: crate::chooser::titles::host_name().into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: "claude".parse().unwrap(),
+            provider: crate::agents::providers::registry::BRIDGED.parse().unwrap(),
             title: String::new(),
             pid: std::process::id(),
             session_id: CLAUDE_ID.into(),

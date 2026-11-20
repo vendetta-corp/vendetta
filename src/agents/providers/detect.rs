@@ -53,7 +53,6 @@ pub(crate) fn is_service(harness: &Harness, command_line: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn id(name: &str, command_line: &[u8]) -> Option<&'static str> {
         harness(name, command_line).map(|harness| harness.id().as_str())
@@ -92,55 +91,15 @@ mod tests {
         ] {
             assert_eq!(id("omp", args), Some("omp"), "{args:?}");
         }
-        assert_eq!(id("claude", b"agent\0browser-relay\0"), Some("claude"));
-    }
-
-    #[test]
-    fn runtime_detection_uses_entry_points_not_prompt_contents() {
-        for (name, args, expected) in [
-            (
-                "node",
-                b"node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0".as_slice(),
-                "claude",
-            ),
-            ("node", b"node\0/opt/claude\0", "claude"),
-        ] {
-            assert_eq!(id(name, args), Some(expected), "{args:?}");
-        }
-        for (name, args) in [
-            ("node", b"node\0/tmp/tool.js\0claude\0".as_slice()),
-            ("bash", b"bash\0-c\0claude\0".as_slice()),
-            ("node", b"node\0/tmp/claude-code/cli.js\0".as_slice()),
-            ("python3", b"python3\0/opt/claude\0".as_slice()),
-        ] {
-            assert_eq!(id(name, args), None, "{args:?}");
-        }
     }
 
     /// Detection as it was before harnesses declared it, kept to prove the
     /// declared rules match exactly as narrowly.
     fn before_declarations(name: &str, command_line: &[u8]) -> Option<&'static str> {
-        fn is_node(name: &str) -> bool {
-            matches!(name, "node" | "nodejs" | "bun" | "MainThread")
-        }
         if name == "omp" && omp_service(command_line) {
             return None;
         }
-        if let Some(id) = ["omp", "claude"].into_iter().find(|id| *id == name) {
-            return Some(id);
-        }
-        if !is_node(name) {
-            return None;
-        }
-        let mut args = command_line.split(|byte| *byte == 0);
-        args.next()?;
-        let script = std::str::from_utf8(args.next()?).ok()?;
-        let path = Path::new(script);
-        match path.file_name()?.to_str()? {
-            "claude" => Some("claude"),
-            "cli.js" if script.ends_with("/@anthropic-ai/claude-code/cli.js") => Some("claude"),
-            _ => None,
-        }
+        (name == "omp").then_some("omp")
     }
 
     /// omp's service check as it was, over the option lists omp declares.

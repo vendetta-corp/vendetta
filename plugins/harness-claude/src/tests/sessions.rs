@@ -1,0 +1,102 @@
+//! Which file is a Claude conversation's: its root record's exact identity,
+//! never a subagent's, a prefix's, or an ambiguous copy.
+
+use super::support::*;
+use std::fs;
+
+both! {
+    fn claude_metadata_skips_native_prefix_and_rejects_untrusted_roots() {
+        let dir = tempdir();
+        let path = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
+        let root = claude_root(dir.path());
+        let prefix = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+            serde_json::json!({"type":"last-prompt","sessionId":CLAUDE_ID,"lastPrompt":"not identity"}),
+            serde_json::json!({"type":"agent-name","sessionId":CLAUDE_ID,"agentName":"Named fixture"}),
+            serde_json::json!({"type":"queue-operation","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"summary","summary":"not identity"}),
+            serde_json::json!({"type":"mode","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"permission-mode","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"atis-latch","sessionId":CLAUDE_ID}),
+            serde_json::json!({"type":"system","subtype":"local_command","sessionId":CLAUDE_ID,
+                "isSidechain":false,"cwd":dir.path(),"uuid":"local-menu"}),
+            serde_json::json!({"type":"attachment","sessionId":CLAUDE_ID,
+                "isSidechain":false,"cwd":dir.path(),"uuid":"native-attachment"}),
+            serde_json::json!({"type":"file-history-snapshot","messageId":"not session identity"})
+        );
+        fs::write(&path, format!("{prefix}{root}\n")).unwrap();
+        assert_eq!(
+            vendetta_harness::session_metadata(&crate::Claude, &path, CLAUDE_ID),
+            Some((CLAUDE_ID.into(), dir.path().to_string_lossy().into_owned()))
+        );
+        for (field, value) in [
+            (
+                "sessionId",
+                serde_json::json!("11111111-1111-4111-8111-111111111111"),
+            ),
+            ("isSidechain", serde_json::json!(true)),
+            ("isSidechain", serde_json::Value::Null),
+            ("cwd", serde_json::json!("relative")),
+            ("cwd", serde_json::json!("/tmp/control\n")),
+        ] {
+            let mut invalid = root.clone();
+            invalid[field] = value;
+            fs::write(&path, format!("{prefix}{invalid}\n{root}\n")).unwrap();
+            assert!(
+                vendetta_harness::session_metadata(&crate::Claude, &path, CLAUDE_ID).is_none(),
+                "{field}"
+            );
+        }
+        for contents in [
+            format!("{prefix}{root}"),
+            format!("{{malformed}}\n{root}\n"),
+            format!(
+                "{}\n{root}\n",
+                serde_json::json!({"type":"queue-operation","sessionId":"11111111-1111-4111-8111-111111111111"})
+            ),
+            format!("{}{root}\n", "{\"type\":\"summary\"}\n".repeat(256)),
+            format!(
+                "{{\"type\":\"summary\",\"summary\":\"{}\"}}\n{root}\n",
+                "x".repeat(2 * 1024 * 1024)
+            ),
+        ] {
+            fs::write(&path, contents).unwrap();
+            assert!(vendetta_harness::session_metadata(&crate::Claude, &path, CLAUDE_ID).is_none());
+        }
+    }
+
+    fn claude_discovery_requires_exact_root_filename_and_unambiguous_identity() {
+        let dir = tempdir();
+        let project = dir.path().join("encoded-project");
+        let subagents = project.join(CLAUDE_ID).join("subagents");
+        fs::create_dir_all(&subagents).unwrap();
+        let record = format!("{}\n", claude_root(dir.path()));
+        let nested = subagents.join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&nested, &record).unwrap();
+        fs::write(project.join(format!("prefix-{CLAUDE_ID}.jsonl")), &record).unwrap();
+        let roots = [dir.path().to_owned()];
+        assert!(vendetta_harness::served::find_session(&crate::Claude, &roots, CLAUDE_ID).unwrap().is_none());
+        assert!(
+            harness()
+                .locate(&vendetta_harness::wire::SessionRef {
+                    session_id: CLAUDE_ID.into(),
+                    hint: Some(nested.clone()),
+                })
+                .is_err()
+        );
+        let exact = project.join(format!("{CLAUDE_ID}.jsonl"));
+        fs::write(&exact, &record).unwrap();
+        assert_eq!(
+            vendetta_harness::served::find_session(&crate::Claude, &roots, CLAUDE_ID)
+                .unwrap()
+                .unwrap()
+                .0,
+            exact
+        );
+        assert!(vendetta_harness::served::find_session(&crate::Claude, &roots, "not-a-uuid").is_err());
+        let copy = dir.path().join("other-project");
+        fs::create_dir(&copy).unwrap();
+        fs::write(copy.join(format!("{CLAUDE_ID}.jsonl")), record).unwrap();
+        assert!(vendetta_harness::served::find_session(&crate::Claude, &roots, CLAUDE_ID).is_err());
+    }
+}

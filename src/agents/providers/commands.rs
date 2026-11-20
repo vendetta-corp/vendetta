@@ -100,14 +100,6 @@ mod tests {
         }
     }
 
-    pub(super) fn names(commands: &Commands) -> Vec<&str> {
-        commands
-            .commands
-            .iter()
-            .map(|command| command.name.as_str())
-            .collect()
-    }
-
     #[test]
     fn lists_are_valid_unique_bounded_and_sorted() {
         let command = |name: &str, description: &str| Command {
@@ -167,18 +159,6 @@ mod tests {
             });
             assert!(!commands.live && commands.commands.is_empty());
         }
-    }
-
-    #[test]
-    fn lists_are_built_for_claude_agents_with_or_without_a_terminal() {
-        let commands = list(Agent {
-            provider: "claude",
-            reported: Some(vec![reported("compact", "builtin")]),
-            terminal: false,
-            cwd: "",
-        });
-        assert!(commands.live);
-        assert_eq!(names(&commands), ["compact"]);
     }
 
     #[test]

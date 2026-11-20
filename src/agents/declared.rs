@@ -97,6 +97,9 @@ mod tests {
     fn every_built_in_logo_is_kept() {
         for (harness, variants) in registry::all().iter().zip(LOGOS.iter()) {
             let id = harness.id().as_str();
+            if id == registry::BRIDGED {
+                continue;
+            }
             let (light, dark) = variants.as_ref().expect("a logo");
             for variant in std::iter::once(light).chain(dark) {
                 assert_eq!(
@@ -117,10 +120,14 @@ mod tests {
     fn listed_harnesses_carry_launchable_and_logo_hashes() {
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        assert_eq!(ids, ["omp", "claude"]);
+        assert_eq!(ids, ["omp", crate::agents::providers::registry::BRIDGED]);
         for harness in &listed {
             assert_eq!(harness.launchable, harness.has(Capability::Launch));
             assert!(harness.running);
+            if harness.id.as_str() == crate::agents::providers::registry::BRIDGED {
+                assert!(harness.icon.logo.is_none(), "the fixture declares none");
+                continue;
+            }
             let logo = harness.icon.logo.as_ref().expect("a logo");
             assert_eq!(logo.hash.len(), 64);
         }

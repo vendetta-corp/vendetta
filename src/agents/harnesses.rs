@@ -503,20 +503,15 @@ mod tests {
             effort: effort.map(str::to_owned),
         };
         assert_eq!(
-            arguments("claude", &choice(Some("opus"), Some("high"))).unwrap(),
-            ["--model=opus", "--effort=high"]
-        );
-        assert_eq!(
             arguments("omp", &choice(None, Some("max"))).unwrap(),
             ["--thinking=max"]
         );
-        assert!(arguments("claude", &Choice::default()).unwrap().is_empty());
+        assert!(arguments("omp", &Choice::default()).unwrap().is_empty());
         for (provider, bad) in [
-            ("claude", choice(None, Some("minimal"))),
             ("omp", choice(None, Some("sideways"))),
-            ("claude", choice(Some("--dangerous"), None)),
-            ("claude", choice(Some("two words"), None)),
-            ("claude", choice(Some(""), None)),
+            ("omp", choice(Some("--dangerous"), None)),
+            ("omp", choice(Some("two words"), None)),
+            ("omp", choice(Some(""), None)),
         ] {
             assert!(arguments(provider, &bad).is_err(), "{provider} {bad:?}");
         }
@@ -529,10 +524,6 @@ mod tests {
             effort: effort.map(str::to_owned),
         };
         assert_eq!(
-            live_commands("claude", &choice(Some("opus[1m]"), Some("max"))).unwrap(),
-            ["/model opus[1m]", "/effort max"]
-        );
-        assert_eq!(
             live_commands(
                 "omp",
                 &choice(Some("anthropic/claude-opus-5-5"), Some("off"))
@@ -540,15 +531,10 @@ mod tests {
             .unwrap(),
             ["/switch anthropic/claude-opus-5-5", "/effort off"]
         );
-        assert_eq!(
-            live_commands("claude", &choice(None, Some("low"))).unwrap(),
-            ["/effort low"]
-        );
         for (provider, wrong) in [
-            ("claude", choice(None, None)),
-            ("claude", choice(None, Some("off"))),
-            ("claude", choice(Some("two words"), None)),
-            ("claude", choice(Some("-x"), None)),
+            ("omp", choice(None, None)),
+            ("omp", choice(Some("two words"), None)),
+            ("omp", choice(Some("-x"), None)),
             ("opencode", choice(Some("x"), None)),
         ] {
             assert!(
@@ -561,27 +547,24 @@ mod tests {
     #[test]
     fn team_choices_and_models_are_configured_per_provider() {
         let settings: Settings = toml::from_str(
-            "[claude]\nmodels = [\"opus\"]\nteam = { effort = \"high\" }\n\
-             [omp]\nteam = { model = \"anthropic/claude-opus-5-5\", effort = \"low\" }",
+            "[omp]\nmodels = [\"anthropic/opus\"]\n\
+             team = { model = \"anthropic/claude-opus-5-5\", effort = \"low\" }",
         )
         .unwrap();
         assert_eq!(
-            settings.harness("claude").unwrap().models.as_deref(),
-            Some(&["opus".to_owned()][..])
+            settings.harness("omp").unwrap().models.as_deref(),
+            Some(&["anthropic/opus".to_owned()][..])
         );
         assert_eq!(
-            settings.harness("claude").unwrap().team.effort.as_deref(),
-            Some("high")
+            settings.harness("omp").unwrap().team.effort.as_deref(),
+            Some("low")
         );
         assert_eq!(
             settings.harness("omp").unwrap().team.model.as_deref(),
             Some("anthropic/claude-opus-5-5")
         );
-        assert_eq!(Settings::default().harness("claude").unwrap().models, None);
-        for bad in [
-            "[claude]\nmodels = [\"-x\"]",
-            "[claude]\nteam = { size = 3 }",
-        ] {
+        assert_eq!(Settings::default().harness("omp").unwrap().models, None);
+        for bad in ["[omp]\nmodels = [\"-x\"]", "[omp]\nteam = { size = 3 }"] {
             assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
         }
     }
@@ -590,22 +573,17 @@ mod tests {
     fn host_defaults_ask_for_approval_and_a_machine_keeps_yolo() {
         let host = Settings::defaults(false);
         let machine = Settings::defaults(true);
-        for (provider, flag) in [
-            ("omp", "--approval-mode=yolo"),
-            ("claude", "--dangerously-skip-permissions"),
-        ] {
-            let policy = host.policy(provider).unwrap();
-            assert!(policy.arguments.is_empty(), "{provider}");
-            assert!(policy.environment.is_empty(), "{provider}");
-            let policy = machine.policy(provider).unwrap();
-            assert_eq!(policy.arguments, [flag], "{provider}");
-            assert!(policy.environment.is_empty(), "{provider}");
-        }
+        let policy = host.policy("omp").unwrap();
+        assert!(policy.arguments.is_empty());
+        assert!(policy.environment.is_empty());
+        let policy = machine.policy("omp").unwrap();
+        assert_eq!(policy.arguments, ["--approval-mode=yolo"]);
+        assert!(policy.environment.is_empty());
         // Tests run on the host.
         assert!(!crate::people::machines::inside::inside());
         assert!(
             Settings::default()
-                .policy("claude")
+                .policy("omp")
                 .unwrap()
                 .arguments
                 .is_empty()

@@ -543,13 +543,7 @@ fn update(command: Command) -> Command {
 fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    let saved = request_at(
-        &paths,
-        &socket,
-        reusing("daily", "claude", &paths.dir),
-        None,
-    )
-    .unwrap();
+    let saved = request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
     assert_eq!(saved["reuse"], true);
     assert!(saved["session_id"].is_null());
     let before = fs::read(paths.dir.join("state.json")).unwrap();
@@ -791,15 +785,6 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     assert_eq!(remembered(&paths), None);
     request_at(&paths, &socket, update(reusing("daily", "omp", &cwd)), None).unwrap();
     assert_eq!(remembered(&paths), Some(id("old")));
-    fs::remove_file(&old).unwrap();
-    request_at(
-        &paths,
-        &socket,
-        update(reusing("daily", "claude", &cwd)),
-        None,
-    )
-    .unwrap();
-    assert_eq!(remembered(&paths), None);
 }
 
 #[test]
@@ -1023,14 +1008,15 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     }
     request_at(&paths, &socket, update(retimed), None).unwrap();
     assert_eq!(remembered().unwrap().session_id, "kept");
-    for changed in [
-        reusing("daily", "claude", &paths.dir),
-        reusing("daily", "omp", &other_cwd),
-    ] {
-        remember();
-        request_at(&paths, &socket, update(changed), None).unwrap();
-        assert_eq!(remembered(), None);
-    }
+    remember();
+    request_at(
+        &paths,
+        &socket,
+        update(reusing("daily", "omp", &other_cwd)),
+        None,
+    )
+    .unwrap();
+    assert_eq!(remembered(), None);
     remember();
     let mut fresh = reusing("daily", "omp", &paths.dir);
     if let Command::Add { new, reuse, .. } = &mut fresh {

@@ -6,14 +6,14 @@ use crate::chooser::history::Activity;
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut record = HookRecord {
-        provider: "claude".into(),
+        provider: "bridged".into(),
         pid: std::process::id(),
         process_start: process_start(std::process::id()),
         session_id: "native-session".into(),
         state: State::Idle,
         activity: Some(Activity::Completed),
         question_pending: Some(false),
-        detail: "claude-native-idle".into(),
+        detail: "bridged-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
         cwd: String::new(),
@@ -21,7 +21,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         stale: false,
     };
     let native = dir.path().join(format!(
-        "claude-native-{}-{}-{}-0.json",
+        "bridged-native-{}-{}-{}-0.json",
         record.pid,
         record.process_start,
         u32::MAX
@@ -95,14 +95,14 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     let pid = std::process::id();
     let start = process_start(pid);
     let record = HookRecord {
-        provider: "claude".into(),
+        provider: "bridged".into(),
         pid,
         process_start: start.clone(),
         session_id: "native-session".into(),
         state: State::Idle,
         activity: None,
         question_pending: Some(false),
-        detail: "claude-native-idle".into(),
+        detail: "bridged-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
         cwd: String::new(),
@@ -111,7 +111,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     };
     let native = dir
         .path()
-        .join(format!("claude-native-{pid}-{start}-{}-0.json", u32::MAX));
+        .join(format!("bridged-native-{pid}-{start}-{}-0.json", u32::MAX));
     fs::write(&native, serde_json::to_vec(&record).unwrap()).unwrap();
     let mut seen = std::collections::HashSet::new();
     let listed = |paths: Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {

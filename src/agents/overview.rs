@@ -310,7 +310,7 @@ mod tests {
     fn agents_are_grouped_by_what_they_need_and_ordered_by_urgency() {
         let now = DateTime::from_timestamp_millis(10_000_000_000).unwrap();
         let mut working = live("running", "running", "alpha", 3);
-        working["detail"] = json!("claude-native-running");
+        working["detail"] = json!("codex-native-running");
         let mut loading = live("loading", "unknown", "alpha", 0);
         loading["starting"] = json!(true);
         let agents = json!({"agents":[
@@ -322,7 +322,7 @@ mod tests {
             json!({"id":id,"title":"","tab":"1: agent","provider":"omp","project":"",
                 "tmux_session":"delta","exited":true,"updated_ms":10_000_000_000 - ago_ms})
         };
-        let claude = json!({"id":"claude","title":"✳ Old task","provider":"claude",
+        let claude = json!({"id":"claude","title":"Old task","provider":"omp",
             "project":"delta","exited":true,"updated_ms":10_000_000_000_i64 - 120_000});
         let history = json!({"entries":[
             ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS), claude,
