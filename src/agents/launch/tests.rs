@@ -434,12 +434,24 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
 
 #[test]
 fn a_launch_readies_the_harness_its_command_runs() {
-    assert_eq!(launches(&["claude", "--resume", "x"]), Some(Provider::Claude));
     assert_eq!(
-        launches(&["env", "--", "A=1", "/home/me/.local/bin/claude", "--model=big"]),
+        launches(&["claude", "--resume", "x"]),
         Some(Provider::Claude)
     );
-    assert_eq!(launches(&["omp", "--provider", "claude"]), Some(Provider::Omp));
+    assert_eq!(
+        launches(&[
+            "env",
+            "--",
+            "A=1",
+            "/home/me/.local/bin/claude",
+            "--model=big"
+        ]),
+        Some(Provider::Claude)
+    );
+    assert_eq!(
+        launches(&["omp", "--provider", "claude"]),
+        Some(Provider::Omp)
+    );
     assert_eq!(launches(&["env", "A=1"]), None);
     assert_eq!(launches(&["/bin/bash", "-l"]), None);
 }
