@@ -4,7 +4,9 @@ use super::*;
 
 impl Router {
     pub(super) fn sync_running(&mut self, index: usize, agent: &Agent, due: bool) -> Result<()> {
-        if !agent.provider.has_transcripts() || agent.session_id.is_empty() {
+        if !self.has(agent.provider.as_str(), Capability::Transcripts)
+            || agent.session_id.is_empty()
+        {
             return Ok(());
         }
         let key = &agent.conversation_key;
@@ -424,7 +426,7 @@ impl Router {
 
     /// Returns true only when every available final reply page has been drained.
     pub(crate) fn drain(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !agent.provider.has_transcripts() {
+        if !self.has(agent.provider.as_str(), Capability::Transcripts) {
             if self.state.topics[index].supported != Some(false) {
                 self.state.topics[index].supported = Some(false);
                 self.save()?;

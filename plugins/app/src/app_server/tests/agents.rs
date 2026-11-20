@@ -282,6 +282,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    seed_harnesses(&fixture);
     let thread = app.create("■ omp / Worker", None).unwrap().thread.unwrap();
     std::fs::write(
         fixture.directory.join("messaging-app-native-owner.json"),

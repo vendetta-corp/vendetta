@@ -182,7 +182,7 @@ impl Router {
             return done(self.rejected_input(
                 update,
                 Refusal::Queue,
-                "Use /queue <prompt> inside a live OMP agent topic. Nothing was sent.",
+                "Use /queue <prompt> inside the topic of a live agent that queues prompts. Nothing was sent.",
             ));
         }
         let photo_path = (local == Some("photo")).then_some(arguments);
@@ -355,7 +355,8 @@ impl Router {
                     && !slash
                     && update.callback.is_none()
                     && update.reply_to.is_none()
-                    && (!master.provider.has_transcripts() || !master.session_id.is_empty())
+                    && (!self.has(master.provider.as_str(), Capability::Transcripts)
+                        || !master.session_id.is_empty())
                     && !master.question_pending
                     && matches!(
                         master.state,
@@ -488,13 +489,14 @@ impl Router {
         {
             return done(self.rejected_input(update, Refusal::Blocked, "This agent topic is blocked by an uncertain operation or superseded identity. Nothing was sent. Inspect its terminal and messaging state before recovery."));
         }
-        if self.state.topics[index].provider == Provider::Claude
-            && matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
+        if matches!(text.split_whitespace().next(), Some("/new" | "/clear"))
+            && let provider = self.state.topics[index].provider.clone()
+            && let Some(refusal) = self
+                .harnesses()
+                .get(&provider)
+                .and_then(|harness| harness.reset_refusal.clone())
         {
-            return done(self.rejected_input(
-                update,
-                Refusal::ClaudeReset, "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent.",
-            ));
+            return done(self.rejected_input(update, Refusal::LocalReset, &refusal));
         }
         if initial.is_none() && self.transport.owner_chat() && commands::new_command(text) {
             let agents = self.discover();
@@ -509,10 +511,10 @@ impl Router {
                     agent.conversation_key == key && agent.project == self.master_project
                 }) || (!self.master_project.is_empty()
                     && self.state.topics[index].project == self.master_project);
-            if targets_master
-                || Provider::parse(&self.state.topics[index].provider)
-                    .is_some_and(Provider::resets_from_chat)
-            {
+            if targets_master || {
+                let provider = self.state.topics[index].provider.clone();
+                self.has(&provider, Capability::ResetsFromChat)
+            } {
                 if text.trim() != "/new" {
                     self.refuse_input(update, Refusal::InvalidCommand)?;
                     bail!("Conversation reset requires /new without arguments");
@@ -619,11 +621,11 @@ impl Router {
                 "Initial prompt agent was replaced"
             );
         }
-        if queue && !agent.provider.queues_prompts() {
+        if queue && !self.has(agent.provider.as_str(), Capability::QueuesPrompts) {
             return done(self.rejected_input(
                 update,
                 Refusal::Queue,
-                "/queue is an OMP command. Use it inside a live OMP agent topic; nothing was sent.",
+                "This agent does not queue prompts. Use /queue inside the topic of one that does; nothing was sent.",
             ));
         }
         if command == Some("/status") {
@@ -784,7 +786,9 @@ impl Router {
         }
         let baseline = (|| -> Result<()> {
             // Establish a baseline before accepting a prompt, so its response cannot be mistaken for startup history.
-            if current.provider.has_transcripts() && self.state.topics[index].cursor.is_none() {
+            if self.has(current.provider.as_str(), Capability::Transcripts)
+                && self.state.topics[index].cursor.is_none()
+            {
                 if root && self.master_start {
                     let baseline =
                         self.call("prepare_agent_messages", json!({"id": current.id}))?;
@@ -1150,7 +1154,7 @@ impl Router {
                     );
                 }
                 images.push(image);
-            } else if current.provider.has_native_images() {
+            } else if self.has(current.provider.as_str(), Capability::NativeImages) {
                 let inspection = self.question_state(&fresh);
                 let inspection = self.input_preflight(update, inspection)?;
                 if !inspection.images_supported || inspection.question.is_some() {
@@ -1285,7 +1289,7 @@ impl Router {
             receipt["id"] == current.id && receipt["submitted"] == true,
             "Invalid agent input receipt; outcome is uncertain"
         );
-        if current.provider.has_transcripts() {
+        if self.has(current.provider.as_str(), Capability::Transcripts) {
             match self.live_text.get_mut(&key) {
                 Some(live) if live.process_key == current.process_key => {
                     if live.cursor.is_none() {

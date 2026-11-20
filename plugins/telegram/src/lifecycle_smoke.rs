@@ -29,7 +29,7 @@ use vendetta_chat_router::{
 #[allow(unused_imports)]
 use vendetta_media::Image;
 #[allow(unused_imports)]
-use vendetta_protocol::{Deletion, DeletionState, Provider};
+use vendetta_protocol::{Deletion, DeletionState};
 
 /// The owned worker passes its control socket to the plugin it supervises.
 pub(super) fn owned_backend() -> Backend {
@@ -105,6 +105,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
     let options = worker
         .call("launch_options", serde_json::json!({}))
         .unwrap();
+    router.configure_harnesses(worker.harnesses().unwrap());
     router.configure_default_provider(vendetta_chat_router::testing::default_provider(&options));
     router.configure_master_start(options["master_start"] == true);
     router.configure_launch_providers(vendetta_chat_router::testing::launch_providers(&options));

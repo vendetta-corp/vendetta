@@ -24,7 +24,7 @@ const COMMANDS: &[Command] = &[
         name: "session",
         aliases: &[],
         argument: None,
-        description: "create a separate OMP session with fixed launch capabilities",
+        description: "create a separate agent session with fixed launch capabilities",
         app: App::No,
     },
     Command {
@@ -73,7 +73,7 @@ const COMMANDS: &[Command] = &[
         name: "queue",
         aliases: &["q"],
         argument: Some("prompt"),
-        description: "native OMP queueing in a live OMP topic (/q alias)",
+        description: "queue a prompt for a live agent that queues prompts (/q alias)",
         app: App::Same,
     },
     Command {
@@ -183,13 +183,15 @@ pub(crate) fn parse<'a>(text: &'a str, bot: Option<&str>) -> Parsed<'a> {
 
 /// An app chat's commands: the agent's own, less the names this router
 /// handles itself, and the router's own that work from the app, with
-/// `source: "vendetta"`; by name. `/queue` is an OMP command, and OMP's
-/// `/new` is this router's conversation reset.
-pub fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
-    let omp = provider == "omp";
+/// `source: "vendetta"`; by name. `capabilities` are its harness's: `/queue`
+/// for one that `queues_prompts`, and `/new` as this router's conversation
+/// reset for one that `resets_from_chat`.
+pub fn app_commands(capabilities: &[impl AsRef<str>], agent: &[Value]) -> Vec<Value> {
+    let has = |capability: &str| capabilities.iter().any(|c| c.as_ref() == capability);
+    let (queues, resets) = (has("queues_prompts"), has("resets_from_chat"));
     let ours = COMMANDS
         .iter()
-        .filter(|command| omp || command.name != "queue")
+        .filter(|command| queues || command.name != "queue")
         .filter_map(|command| {
             let description = match command.app {
                 App::No => return None,
@@ -203,7 +205,7 @@ pub fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
                 "source": "vendetta",
             }))
         });
-    let reset = omp.then(|| {
+    let reset = resets.then(|| {
         json!({
             "name": "new",
             "description": "reset the conversation in the same process and chat; idle, without arguments",
@@ -212,7 +214,7 @@ pub fn app_commands(provider: &str, agent: &[Value]) -> Vec<Value> {
         })
     });
     let shadowed = |name: &str| {
-        (omp && name == "new")
+        (resets && name == "new")
             || COMMANDS
                 .iter()
                 .any(|command| command.name == name || command.aliases.contains(&name))
@@ -247,7 +249,7 @@ pub(super) fn help() -> String {
             command.description
         ));
     }
-    text.push_str("/new — In a live Telegram OMP topic (worker or Master), resets the conversation in the same process and topic. Requires idle input with no arguments, native question or approval; uncertain resets are never repeated. Other providers retain their native command behavior.\n");
+    text.push_str("/new — In a live Telegram topic of an agent that resets from chat (worker or Master), resets the conversation in the same process and topic. Requires idle input with no arguments, native question or approval; uncertain resets are never repeated. Other agents keep their own /new.\n");
     text.push_str("\nUnknown slash commands are sent literally through normal guarded agent input. Send commands separately from media and replies. Text, voice and photos use normal input; native questions, approvals, identity and uncertain-delivery guards remain active. Root messages require a unique configured Master. Provider approvals remain local. Ordinary exit and Telegram /stop preserve conversations; a new prompt can restore the exact saved conversation. Uncertain operations are never replayed.");
     text
 }
@@ -272,7 +274,7 @@ mod tests {
             json!({"name":"new","description":"start a new chat","hint":"[prompt]","source":"builtin"}),
             json!({"name":"session","description":"","hint":null,"source":"builtin"}),
         ];
-        let codex = app_commands("codex", &agent);
+        let codex = app_commands(&["launch", "transcripts"], &agent);
         assert_eq!(
             names(&codex),
             [
@@ -297,7 +299,11 @@ mod tests {
         assert!(status["hint"].is_null());
         let stop = codex.iter().find(|c| c["name"] == "stop").unwrap();
         assert!(!stop["description"].as_str().unwrap().contains("Telegram"));
-        let omp = app_commands("omp", &agent);
+        // A harness the worker does not list takes neither /queue nor this router's /new.
+        let unknown = app_commands(&[] as &[&str], &agent);
+        assert!(!unknown.iter().any(|c| c["name"] == "queue"));
+        assert_eq!(names(&unknown), names(&codex));
+        let omp = app_commands(&["queues_prompts", "resets_from_chat"], &agent);
         let queue = omp.iter().find(|c| c["name"] == "queue").unwrap();
         assert_eq!(queue["hint"], "<prompt>");
         let new = omp.iter().find(|c| c["name"] == "new").unwrap();

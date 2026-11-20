@@ -10,6 +10,7 @@ impl Router {
         agent: &Agent,
         text: &str,
     ) -> Result<()> {
+        let resets = self.has(agent.provider.as_str(), Capability::ResetsFromChat);
         let preflight = (|| -> Result<File> {
             let topic = &self.state.topics[index];
             ensure!(
@@ -31,8 +32,8 @@ impl Router {
                     && !topic.deleted
                     && !topic.superseded
                     && topic.destination.is_some()
-                    && Provider::parse(&topic.provider).is_some_and(Provider::resets_from_chat)
-                    && agent.provider.resets_from_chat()
+                    && topic.provider == agent.provider.as_str()
+                    && resets
                     && topic.process_key == agent.process_key
                     && topic.conversation_key == agent.conversation_key
                     && !agent.session_id.is_empty()
@@ -43,7 +44,7 @@ impl Router {
                     && bounded(&agent.window, 256)
                     && bounded(&agent.pane, 256)
                     && vendetta_protocol::key_provider(&agent.process_key)
-                        .is_some_and(Provider::resets_from_chat)
+                        .is_some_and(|provider| provider.as_str() == agent.provider.as_str())
                     // A reset reopens the agent's own host pane; a machine
                     // agent has none.
                     && agent.machine.is_none()
@@ -52,7 +53,7 @@ impl Router {
                         .state
                         .offset
                         .is_some_and(|offset| offset > update.sequence),
-                "Reset requires an idle known OMP conversation in its exact bound process"
+                "Reset requires an idle known conversation in its exact bound process"
             );
             ensure!(
                 self.question_state(agent)?.question.is_none(),

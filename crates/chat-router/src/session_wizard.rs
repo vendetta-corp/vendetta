@@ -61,8 +61,10 @@ pub struct Wizard {
     project: Option<Project>,
     profile: Option<usize>,
     /// What the worker launches, the configured default first.
-    providers: Vec<Provider>,
-    provider: Provider,
+    providers: Vec<ProviderId>,
+    provider: ProviderId,
+    /// The worker's harnesses when the wizard opened: names and profiles.
+    harnesses: vendetta_protocol::Harnesses,
     step: Step,
     auto_bind: bool,
 }
@@ -89,21 +91,17 @@ fn directory(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// How a provider reads on its button.
-fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Codex => "Codex",
-        Provider::Omp => "OMP",
-        Provider::Claude => "Claude",
-        Provider::OpenCode => "OpenCode",
-        Provider::Gemini => "Gemini",
-        Provider::Aider => "Aider",
-    }
+/// Whether a session profile is for `provider`.
+fn profile_for(profile: &vendetta_protocol::Profile, provider: &ProviderId) -> bool {
+    profile.provider.as_str() == provider.as_str()
 }
 
-/// Whether a session profile is for `provider`.
-fn profile_for(profile: &vendetta_protocol::Profile, provider: Provider) -> bool {
-    profile.provider.as_str() == provider.as_str()
+impl Wizard {
+    /// Its harness takes launch-time session profiles.
+    fn profiles_apply(&self) -> bool {
+        self.harnesses
+            .has(self.provider.as_str(), Capability::SessionProfiles)
+    }
 }
 
 pub fn label(path: &Path) -> String {
@@ -137,7 +135,7 @@ impl Router {
     }
 
     /// The providers the worker launches, from its `launch_options`.
-    pub(crate) fn configure_launch_providers(&mut self, providers: Vec<Provider>) {
+    pub(crate) fn configure_launch_providers(&mut self, providers: Vec<ProviderId>) {
         self.launch_providers = providers;
     }
 
@@ -151,7 +149,10 @@ impl Router {
             return self.notice(destination, "A session launch is still unconfirmed. It will not be retried. Inspect its terminal; discovery will finish only from its exact launch receipt.");
         }
         let mut providers = self.launch_providers.clone();
-        if let Some(index) = providers.iter().position(|p| *p == self.default_provider) {
+        if let Some(index) = providers
+            .iter()
+            .position(|p| Some(p) == self.default_provider.as_ref())
+        {
             providers[..=index].rotate_right(1);
         }
         ensure!(
@@ -225,8 +226,9 @@ impl Router {
             profiles: self.sessions.profiles.clone(),
             project: None,
             profile: None,
-            provider: providers[0],
+            provider: providers[0].clone(),
             providers,
+            harnesses: self.harnesses().clone(),
             step: Step::Projects(0),
             auto_bind: false,
         });
@@ -255,7 +257,7 @@ impl Router {
             Step::Text => "New agent session — reply to the project prompt with an existing project name or absolute directory path.".to_owned(),
             Step::Providers => {
                 for provider in &wizard.providers {
-                    rows.push(button(provider_name(*provider).into(), format!("provider-{}", provider.as_str())));
+                    rows.push(button(wizard.harnesses.name(provider.as_str()), format!("provider-{}", provider.as_str())));
                 }
                 "Choose the native provider. Authentication and permissions are unchanged.".to_owned()
             }
@@ -263,7 +265,7 @@ impl Router {
                 let mut text = "Choose launch-time capabilities. These stay fixed for this session.\n".to_owned();
                 rows.push(button("Existing environment".into(), "default".into()));
                 let profiles: Vec<_> = wizard.profiles.iter().enumerate()
-                    .filter(|(_, p)| profile_for(p, wizard.provider)).collect();
+                    .filter(|(_, p)| profile_for(p, &wizard.provider)).collect();
                 for (index, profile) in profiles.iter().skip(page * PAGE).take(PAGE) {
                     rows.push(button(profile.name.chars().take(64).collect(), format!("profile-{index}")));
                     text.push_str(&format!("\n{} — {}", profile.name, profile.description.chars().take(240).collect::<String>()));
@@ -276,12 +278,12 @@ impl Router {
                 let project = wizard.project.as_ref().context("Missing project")?;
                 let profile = wizard.profile.and_then(|i| wizard.profiles.get(i));
                 rows.push(button("Start".into(), "start".into()));
-                let capabilities = if vendetta_protocol::SessionProvider::of(wizard.provider).is_some() {
+                let capabilities = if wizard.profiles_apply() {
                     format!("Profile: {}\n{}\n", profile.map_or("Existing environment", |p| p.name.as_str()), profile.map_or("Inherit existing environment", |p| p.description.as_str()))
                 } else {
                     String::new()
                 };
-                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\n{capabilities}No prompt will be sent. Setup or trust questions require manual approval in the terminal.", provider_name(wizard.provider), project.name, project.cwd.display())
+                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\n{capabilities}No prompt will be sent. Setup or trust questions require manual approval in the terminal.", wizard.harnesses.name(wizard.provider.as_str()), project.name, project.cwd.display())
             }
         };
         if !matches!(wizard.step, Step::Projects(_)) {
@@ -556,12 +558,7 @@ impl Router {
                     "cancel" => cancel = true,
                     "back" => {
                         wizard.step = match wizard.step {
-                            Step::Confirm
-                                if vendetta_protocol::SessionProvider::of(wizard.provider)
-                                    .is_some() =>
-                            {
-                                Step::Profiles(0)
-                            }
+                            Step::Confirm if wizard.profiles_apply() => Step::Profiles(0),
                             Step::Confirm => Step::Providers,
                             Step::Profiles(_) => Step::Providers,
                             _ => Step::Projects(0),
@@ -576,14 +573,12 @@ impl Router {
                     _ if matches!(wizard.step, Step::Providers)
                         && let Some(provider) = action
                             .strip_prefix("provider-")
-                            .and_then(Provider::parse)
-                            .filter(|provider| wizard.providers.contains(provider)) =>
+                            .and_then(|id| wizard.providers.iter().find(|p| **p == id))
+                            .cloned() =>
                     {
                         wizard.provider = provider;
                         wizard.profile = None;
-                        // Only OMP and Claude take launch-time profiles.
-                        wizard.step = if vendetta_protocol::SessionProvider::of(provider).is_some()
-                        {
+                        wizard.step = if wizard.profiles_apply() {
                             Step::Profiles(0)
                         } else {
                             Step::Confirm
@@ -628,7 +623,7 @@ impl Router {
                                         <= wizard
                                             .profiles
                                             .iter()
-                                            .filter(|p| profile_for(p, wizard.provider))
+                                            .filter(|p| profile_for(p, &wizard.provider))
                                             .count()
                                             .saturating_sub(1)
                                             / PAGE =>
@@ -641,7 +636,7 @@ impl Router {
                                         .profiles
                                         .iter()
                                         .enumerate()
-                                        .filter(|(_, p)| profile_for(p, wizard.provider))
+                                        .filter(|(_, p)| profile_for(p, &wizard.provider))
                                         .skip(page * PAGE)
                                         .take(PAGE)
                                         .any(|(i, _)| i == index) =>
@@ -755,6 +750,7 @@ impl Router {
             self.state.session_launches.len() < 128,
             "Session launch journal is full"
         );
+        let profiles_apply = wizard.profiles_apply();
         let project = wizard.project.context("Missing project")?;
         let cwd = directory(&project.cwd)?;
         let before = self
@@ -765,21 +761,21 @@ impl Router {
         // Where profiles exist, even inheritance gets a launch token, so a
         // replacement process cannot be bound by placement or provider alone.
         // Other providers are bound by their fresh pane on the host's server.
-        let profile = vendetta_protocol::SessionProvider::of(wizard.provider)
-            .map(|provider| {
-                serde_json::to_value(
-                    wizard
-                        .profile
-                        .and_then(|i| wizard.profiles.get(i))
-                        .cloned()
-                        .unwrap_or_else(|| vendetta_protocol::Profile {
-                            name: "default".into(),
-                            description: "Existing environment".into(),
-                            provider,
-                            ..Default::default()
-                        }),
-                )
-            })
+        let profile = profiles_apply
+            .then(
+                || match wizard.profile.and_then(|i| wizard.profiles.get(i)) {
+                    Some(profile) => serde_json::to_value(profile),
+                    None => serde_json::to_value(vendetta_protocol::Profile {
+                        name: "default".into(),
+                        description: "Existing environment".into(),
+                        ..Default::default()
+                    })
+                    .map(|mut profile| {
+                        profile["provider"] = json!(wizard.provider.as_str());
+                        profile
+                    }),
+                },
+            )
             .transpose()?;
         // The worker places it on its launch host.
         let mut args =

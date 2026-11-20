@@ -18,8 +18,8 @@ pub enum Refusal {
     InvalidCommand,
     /// /queue outside an agent that queues prompts.
     Queue,
-    /// /new or /clear for Claude, which resets only in its terminal.
-    ClaudeReset,
+    /// /new or /clear for a harness that resets only in its terminal.
+    LocalReset,
     ResetUnconfirmed,
     /// Retry's agent is no longer the one it was for.
     RetryAgentGone,

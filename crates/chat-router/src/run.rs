@@ -116,6 +116,7 @@ impl Runtime {
                                 .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
                             let mut router = router::Router::open(path, backend.clone(), transport,
                                 master.project.clone(), shutdown.clone(), transcriber)?;
+                            router.configure_harnesses(client.harnesses()?);
                             let options = client.call("launch_options", serde_json::json!({}))?;
                             router.configure_default_provider(default_provider(&options));
                             router.configure_heartbeat(heartbeat.clone());
@@ -245,23 +246,23 @@ const TICK: Duration = Duration::from_millis(500);
 
 /// Move core events into the router's inbox until the connection or the
 /// runtime ends. A closed connection still wakes the router to notice it.
-/// The provider new sessions start with, as the worker's `launch_options`
-/// says; Claude when it cannot say.
-pub(crate) fn default_provider(options: &serde_json::Value) -> vendetta_protocol::Provider {
+/// The harness new sessions start with, as the worker's `launch_options` says.
+pub(crate) fn default_provider(
+    options: &serde_json::Value,
+) -> Option<vendetta_protocol::ProviderId> {
     options["default_provider"]
         .as_str()
-        .and_then(vendetta_protocol::Provider::parse)
-        .unwrap_or(vendetta_protocol::Provider::Claude)
+        .and_then(|id| vendetta_protocol::ProviderId::new(id).ok())
 }
 
-/// The providers the worker launches, as its `launch_options` lists them.
-pub(crate) fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::Provider> {
+/// The harnesses the worker launches, as its `launch_options` lists them.
+pub(crate) fn launch_providers(options: &serde_json::Value) -> Vec<vendetta_protocol::ProviderId> {
     options["providers"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| entry["provider"].as_str())
-        .filter_map(vendetta_protocol::Provider::parse)
+        .filter_map(|id| vendetta_protocol::ProviderId::new(id).ok())
         .collect()
 }
 

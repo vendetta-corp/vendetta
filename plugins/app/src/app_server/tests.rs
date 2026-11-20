@@ -27,6 +27,16 @@ fn fixture() -> Fixture {
     fixture_with(None)
 }
 
+/// The hub's harnesses as the worker lists them: OMP queues prompts and
+/// resets from chat.
+fn seed_harnesses(fixture: &Fixture) {
+    fixture.hub.lock().harnesses = serde_json::from_value(json!([{
+        "id": "omp", "name": "OMP", "efforts": [], "launchable": true, "running": true,
+        "capabilities": ["launch", "transcripts", "queues_prompts", "resets_from_chat"],
+    }]))
+    .unwrap();
+}
+
 /// `control` names a socket under the fixture directory.
 fn fixture_with(control: Option<&str>) -> Fixture {
     fixture_idle(control, IDLE)

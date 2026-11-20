@@ -37,7 +37,7 @@ use vendetta_chat_router::{
 #[allow(unused_imports)]
 use vendetta_media::Image;
 #[allow(unused_imports)]
-use vendetta_protocol::{Deletion, DeletionState, Provider};
+use vendetta_protocol::{Deletion, DeletionState};
 
 mod platform;
 mod status_cards;
