@@ -31,6 +31,28 @@ from app_transport import ROOT, Client, free_port, png, wait_for  # noqa: E402
 REFUSAL = 'machine_unreachable: The machine groceries cannot be reached.'
 
 
+def harness(id, name, capabilities, launchable=True):
+    return {'id': id, 'name': name, 'icon': {'glyph': '', 'fallback': name, 'color': '#89b4fa'},
+            'capabilities': capabilities, 'efforts': [], 'launchable': launchable, 'running': True}
+
+
+# The harnesses as the worker lists them, in its order.
+HARNESSES = [
+    harness('codex', 'Codex', ['launch', 'transcripts', 'usage_limits']),
+    harness('omp', 'OMP', ['launch', 'transcripts', 'native_images', 'native_interaction',
+                           'native_reports', 'resumes_from_file', 'resets_from_chat',
+                           'queues_prompts', 'question_notes', 'changes_model_live',
+                           'session_profiles']),
+    harness('claude', 'Claude', ['launch', 'transcripts', 'native_interaction', 'mod_bridge',
+                                 'native_reports', 'names_at_launch', 'resumes_from_file',
+                                 'changes_model_live', 'session_profiles', 'usage_limits',
+                                 'machines']),
+    harness('opencode', 'OpenCode', ['launch', 'native_images', 'native_interaction']),
+    harness('gemini', 'Gemini', [], False),
+    harness('aider', 'Aider', [], False),
+]
+
+
 def key(kind, *parts):
     """`vendetta:KIND:v1/<len>:<part>/…`, as vendetta-protocol serializes keys."""
     return f'vendetta:{kind}:v1' + ''.join(f'/{len(part.encode())}:{part}' for part in parts)
@@ -156,6 +178,8 @@ class StandIn:
             return {'managers': []}
         if method == 'service_call' and params.get('service') == 'speech':
             raise LookupError('service_unknown: no service speech')
+        if method == 'harnesses':
+            return {'harnesses': HARNESSES}
         if method == 'launch_options':
             return {'default_provider': 'omp', 'ephemeral_after_ms': 1_800_000,
                     'master_start': False, 'providers': [{'provider': 'omp'}]}

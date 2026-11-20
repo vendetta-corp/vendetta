@@ -336,9 +336,10 @@ def main():
             assert path == f'/3/device/{STATUS_TOKEN}' and headers['apns-priority'] == '5', (path, headers)
             usage = body['aps']['content-state']['usage']
             codex_info = {'limits': worker.limits['codex']}
-            assert [(u['name'], u['window']) for u in usage] == [('Claude', 'wk'), ('Codex', 'wk')], usage
-            assert usage == [strip('claude', {'limits': worker.limits['claude']})[0], strip('codex', codex_info)[0]], usage
-            assert usage[1]['left'] == 15, usage
+            # Without a Master, in the worker's order of harnesses.
+            assert [(u['name'], u['window']) for u in usage] == [('Codex', 'wk'), ('Claude', 'wk')], usage
+            assert usage == [strip('codex', codex_info)[0], strip('claude', {'limits': worker.limits['claude']})[0]], usage
+            assert usage[0]['left'] == 15, usage
             assert len(json.dumps(body)) < 4096
             print('PASS the status carries usage as the apps show it, weeks first, and pushes for it '
                   'only when it crosses 20%')
