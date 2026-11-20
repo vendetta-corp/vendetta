@@ -19,6 +19,8 @@ mod run;
 pub mod served;
 mod session;
 pub mod status;
+#[cfg(any(test, feature = "conformance"))]
+pub mod testing;
 mod tools;
 mod transcript;
 mod transcript_status;

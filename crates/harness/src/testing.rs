@@ -1,0 +1,224 @@
+//! What a harness's own tests read its transcripts through: the calls the
+//! worker makes, answered by the harness's [`Served`] in this process or over
+//! a loopback socket as a plugin's are ([`over_socket`]), in the shapes the
+//! worker reads them in. [`both_ways!`] runs each test both ways.
+
+use crate::{
+    Harness, Plugin,
+    rpc::Remote,
+    served::Served,
+    wire::{
+        Cursor, HistoryContent, HistoryEntry, HistoryRead, Message, MessagesRead, ProgressRead,
+        SessionRef, ToolCall, Usage,
+    },
+};
+use anyhow::Result;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use vendetta_protocol::{FinalReference, ProgressContent};
+
+thread_local! {
+    static OVER_SOCKET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// This thread's test calls the harness over its loopback socket.
+pub fn over_socket(socket: bool) {
+    OVER_SOCKET.set(socket);
+}
+
+/// `plugin` as this thread's test calls it: in this process, or over a
+/// socket it serves on in this process. Each is made once.
+pub fn harness(plugin: &'static dyn Plugin) -> &'static dyn Harness {
+    type Made = HashMap<String, (&'static Served, &'static Remote)>;
+    static MADE: Mutex<Option<Made>> = Mutex::new(None);
+    let id = plugin.declaration().id;
+    let mut made = MADE.lock().unwrap();
+    let (served, remote) = *made
+        .get_or_insert_with(HashMap::new)
+        .entry(id.to_string())
+        .or_insert_with(|| {
+            let served: &'static Served = Box::leak(Box::new(Served::new(plugin)));
+            let path = std::env::temp_dir()
+                .join(format!("vendetta-harness-tests-{}", std::process::id()))
+                .join(format!("{id}.sock"));
+            let pid = std::process::id();
+            crate::rpc::serve_at(&path, Arc::new(Served::new(plugin)), pid).unwrap();
+            let remote = Remote::connect(
+                &path,
+                id.clone(),
+                pid,
+                vendetta_protocol::process::process_start(pid),
+            )
+            .unwrap();
+            (served, Box::leak(Box::new(remote)))
+        });
+    if OVER_SOCKET.get() { remote } else { served }
+}
+
+/// Runs each test twice: in this process, and over the loopback socket.
+#[macro_export]
+macro_rules! both_ways {
+    ($(fn $name:ident() $body:block)*) => {$(
+        mod $name {
+            #[allow(unused_imports)]
+            use super::*;
+
+            #[test]
+            fn in_process() {
+                $crate::testing::over_socket(false);
+                $body
+            }
+
+            #[test]
+            fn over_socket() {
+                $crate::testing::over_socket(true);
+                $body
+            }
+        }
+    )*};
+}
+
+fn session(session_id: &str, hint: Option<&Path>) -> SessionRef {
+    SessionRef {
+        session_id: session_id.into(),
+        hint: hint.map(Path::to_path_buf),
+    }
+}
+
+fn messages_read(
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    cursor: Option<&str>,
+) -> MessagesRead {
+    MessagesRead {
+        session: session(session_id, hint),
+        conversation: conversation.into(),
+        cursor: cursor.map(|cursor| Cursor(cursor.into())),
+    }
+}
+
+/// The completed replies past a cursor, as the worker reads them.
+pub struct ReadResult {
+    pub cursor: String,
+    /// A harness's reads are of transcripts it keeps.
+    pub supported: bool,
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+    pub reset: bool,
+    pub path: Option<PathBuf>,
+    pub local_root: Option<PathBuf>,
+}
+
+pub fn read(
+    harness: &dyn Harness,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    cursor: Option<&str>,
+) -> Result<ReadResult> {
+    let read = harness.messages(&messages_read(session_id, conversation, hint, cursor))?;
+    Ok(ReadResult {
+        cursor: read.cursor.0,
+        supported: true,
+        messages: read.messages,
+        has_more: read.has_more,
+        reset: read.reset,
+        path: read.path,
+        local_root: read.local_root,
+    })
+}
+
+/// The open turn's text and tool calls past a cursor, as the worker reads them.
+pub struct ProgressResult {
+    pub cursor: String,
+    pub supported: bool,
+    pub text: String,
+    pub tools: Vec<ToolCall>,
+    pub turn_id: Option<String>,
+    pub schedule_run: Option<String>,
+    pub reset: bool,
+    pub path: Option<PathBuf>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn read_progress(
+    harness: &dyn Harness,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    cursor: Option<&str>,
+    from_turn_start: bool,
+    content: ProgressContent,
+) -> Result<ProgressResult> {
+    let progress = harness.progress(&ProgressRead {
+        read: messages_read(session_id, conversation, hint, cursor),
+        from_turn_start,
+        content,
+    })?;
+    Ok(ProgressResult {
+        cursor: progress.cursor.0,
+        supported: true,
+        text: progress.text,
+        tools: progress.tools,
+        turn_id: progress.turn_id,
+        schedule_run: progress.schedule_run,
+        reset: progress.reset,
+        path: progress.path,
+    })
+}
+
+pub fn history_of(
+    harness: &dyn Harness,
+    session_id: &str,
+    hint: Option<&Path>,
+    limit: usize,
+    content: HistoryContent,
+) -> Result<Option<Vec<HistoryEntry>>> {
+    harness.history(&HistoryRead {
+        session: session(session_id, hint),
+        limit,
+        content,
+    })
+}
+
+/// A cursor at the transcript's end, taken before a prompt is sent.
+pub fn prepare_input(
+    harness: &dyn Harness,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+) -> Result<String> {
+    Ok(harness
+        .prepare_input(&messages_read(session_id, conversation, hint, None))?
+        .0)
+}
+
+pub fn read_final(harness: &dyn Harness, reference: &FinalReference) -> Result<String> {
+    harness.final_text(reference)
+}
+
+pub fn usage(harness: &dyn Harness, session_id: &str, hint: Option<&Path>) -> Result<Usage> {
+    harness.usage(&session(session_id, hint))
+}
+
+/// What a messages or progress cursor holds that tests look at.
+#[derive(serde::Deserialize)]
+pub struct CursorFields {
+    pub offset: u64,
+    #[serde(default)]
+    pub awaiting_user_since_ms: Option<i64>,
+    #[serde(default)]
+    pub schedule_run: Option<String>,
+    #[serde(default)]
+    pub closed: bool,
+}
+
+pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
+}
