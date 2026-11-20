@@ -1,4 +1,4 @@
-//! Exact-process native question and image IPC (with `integrations/.vendetta/interactive.ts`).
+//! Exact-process native question and image IPC (with `crates/provider/integrations/interactive.ts`).
 
 use crate::agents::prompts::Delivery;
 use crate::{

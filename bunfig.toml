@@ -1,0 +1,3 @@
+[test]
+# An extension imports the interactive helper from beside itself, as installed.
+preload = ["./tests/interactive-helper.ts"]
